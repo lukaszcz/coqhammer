@@ -1,6 +1,6 @@
 # Operational implementation details
 
-Part of [PLAN.md](PLAN.md). Sections §10.x refer to the design note. ATP outputs and core names are reconstruction hints, not logical certificates. For a derived rule expand its checked support as specified in PLAN.md; names alone are not its derivation. A reported contradictory status is an alarm; do not claim a verified inconsistency without a checked refutation or independent proof.
+Part of [PLAN.md](PLAN.md). Sections §10.x refer to the design note. ATP outputs and core names are reconstruction hints, not logical certificates. For an extracted rule, recover the source family, local hypothesis and equality owners as specified in PLAN.md; use them for minimization and Rocq reconstruction. A reported contradictory status is an alarm; do not claim a verified inconsistency without a checked refutation or independent proof.
 
 ## 3. Stage 0 — Reconstruction (§10.2)
 
