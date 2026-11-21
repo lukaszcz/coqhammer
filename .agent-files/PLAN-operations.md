@@ -25,9 +25,7 @@ change to any emitted problem.
   `$_typeof_` owners); check actual local membership in S0.2.
 * `get_inversions` returns the union of the `$_inversion_` subjects and the
   `hinv_ind` of every `$_hinv_` name.
-* New `get_owners : string list -> string list`: decoded `$_typeof_`
-  subjects (strip their suffix) ∪ every `hinv_owner` ∪ every `hinv_eqs`
-  entry. Separate candidate extraction from local-context lookup.
+* New `get_owners : string list -> string list`: from the decoded names **before** `get_deps`/`get_prefixed` apply the ASCII filter, collect bare premise IDs (including `δ`), the suffix-stripped subjects of both `$_typeof_` and `$_def_`, and each `hinv_owner` and `hinv_eqs` entry. Exclude reserved/internal names. Resolve candidates by exact local-context lookup (S0.2); never shorten a qualified global to an ID. A local definition is a declaration to keep, not a global constant to unfold.
 * `Provers.atp_info` (`provers.ml:7`, `provers.mli`): add
   `owners : string list`; fill it in `get_atp_info` (`:151`).
 * `Provers.get_types` (`:127`): strip the `$` suffix on the `$_inversion_`
@@ -39,7 +37,7 @@ change to any emitted problem.
   selector and writer used by `minimize`; inspect the new `.p` for the
   family's inverse and `h`'s typing, and absence of an unrelated selected
   global. Repeat for an ordinal and a `$_hinv_` name (real emitted bundles
-  in stages 4/5 where certification succeeds). A successful replay or an unsuccessful minimizer falling
+  when the corresponding rules are enabled and emitted). A successful replay or an unsuccessful minimizer falling
   back to the original info would not test this.
 
 Unit tests, `tests/unit/test_atp_names.ml`:
@@ -62,7 +60,7 @@ Unit tests, `tests/unit/test_atp_names.ml`:
   the named context of `env` (`Environ.lookup_named`, guarded by
   `Id.is_valid`), **not** through `Nametab.locate`, which a global of the same
   short name would shadow. The existing closure in `hyps_to_clear` (`:432`)
-  then applies unchanged.
+  then applies unchanged, including dependencies of retained local definitions' bodies and types. Partition local hits before global dependency/definition resolution; do not also unfold a same-short-name global for a local leaf.
 * Factor the block shared by `hammer_main_tac` (`:1060–1099`) and the
   evaluation replay in `hammer_hook_tac` (`:1397–1413`) into one function
 
@@ -74,9 +72,9 @@ Unit tests, `tests/unit/test_atp_names.ml`:
   ```
 
   so the interactive path, the replay path and the new diagnostic of S0.4
-  cannot drift apart. Behaviour-neutral; its own commit.
+  cannot drift apart on one reconstruction attempt. Leave live `run_provers`, greedy/choice selection, minimization, preemption bookkeeping and `ReconstrRetries` in the existing outer loop: on reconstruction failure continue with the next eligible attempt as today. Fixed replay tries its supplied output only; it neither minimizes nor substitutes a fresh ATP win.
 
-### S0.3 `dep: on` second (`hammer_main.ml`, `run_tactics` `:466`)
+### S0.3 Evaluate indexed-data `dep: on` preference separately (`hammer_main.ml`, `run_tactics` `:466`)
 
 * Name the batches: bind the eighth list (`:732–736`) as `dep_batch`.
 * `dep_second` is true when `inverts` contains an indexed data family: an
@@ -85,11 +83,11 @@ Unit tests, `tests/unit/test_atp_names.ml`:
   environment. The fields are `mind_sort` and `mind_nrealargs` in the
   installed Rocq 9.2
   (`_opam/lib/rocq-runtime/kernel/declarations.mli:197`, `:219`).
-* `tactics = first :: dep_batch :: rest` when `dep_second`, else today's
+* Experimental arm: `tactics = first :: dep_batch :: rest` when `dep_second`, else today's
   order (move, do not duplicate, batch eight). The first batch and the
   pretactics are untouched: this preserves preference for an axiom-free proof
   **found by that first batch**, not by arbitrary later batches. The
-  legacy `Reconstr` batches stay last.
+  legacy `Reconstr` batches stay last. Control: current order with identical owner fixes, cores and limits. Compare closures, elapsed time and `Print Assumptions` (especially `eq_rect_eq`) even for goals won by later axiom-free batches in the control. Do not adopt a reorder that trades a stable axiom-free proof for a stronger assumption; keep baseline preference if the comparison does not justify changing it.
 * Predicates need no routing; `inverts` that are all `Prop`-sorted leave the
   order unchanged.
 
@@ -124,21 +122,20 @@ cannot pin a core, so add a prover-free diagnostic:
      the baseline capture. Do not sneak an inverse into the typing-only
      core or disable clearing to make the reduced fixture pass.
   2. A goal with one inverted hypothesis and one unrelated local: the
-     unrelated local is still cleared (assert on the printed
-     `clear …` line) and the proof closes.
+     unrelated local is still cleared and the proof closes. Exercise the real `Tactics.clear` path with `ClearUnused` on: in the reconstruction branch immediately after clearing, assert named-context membership, not just a proposed `clear …` message. Include separate single-leaf fixtures with a bare Unicode-initial hypothesis and `$_def_<local>` for a local definition: neither owner occurs in the goal; require the named owner (and the definition's otherwise unused body dependency) present and an unrelated disposable local absent. Include a qualified-global-only negative with the same local basename.
   3. `fin 0 → False` (g05) and `appf k → ∃n m. k = f n m` (g07).
-  4. A `vec` goal (g03) closes, and the log shows success in batch 2.
+  4. A `vec` goal (g03) closes. Record winning tactic, batch and assumptions in each routing arm; no particular batch number is an acceptance criterion.
   5. A goal closable by the first batch: `Print Assumptions` shows no
      `eq_rect_eq`.
   6. Separate cores naming `$_inversion_<ind>$1` (hint only; pair with
      `$_typeof_h` for the owner) and `$_hinv_h$<ind>$e` (hint plus both
      owners); use names synthetic at S0, then recapture on the enabled S4/S5
-     translations only for checked rules, keeping the generic baseline as a control. Use `e` absent from the goal and from `h`'s type, so the
+     translations only for actually emitted rules, keeping the generic baseline as a control. Use `e` absent from the goal and from `h`'s type, so the
      dependency closure cannot mask a lost owner. Assert the exact inversion
      and clear sets including an unrelated disposable local.
   Pin the diagnostics with a checked shell recipe, not human inspection:
-  delimit each lemma's output, assert the winning (not just attempted) batch,
-  clear set and assumptions; propagate `rocq c` and assertion failures. Add
+  delimit each lemma's output, record the winning (not just attempted) batch,
+  assert post-clear context, proof closure and assumption controls; propagate `rocq c` and assertion failures. Add
   explicit Make recipes/dependencies on `spec_defs.vo`, the checker and cores
   so parallel and Dune's copied-tree builds work. Prover-free, so add
   `spec_defs.vo` and `spec_replay.vo` to `PLUGIN_VOS`
@@ -176,6 +173,18 @@ failures (g01, g05, g07) and the six routing goals pass in `spec_reconstr.v`.
   `extract_*_data`/`get_atp_info` (update `.mli` and dispatch tables); never
   synthesize `Theorem` for a replay. Keep prover, status and core together
   across parallel selection, minimization (including fallback) and retries.
+* For artifact-backed evaluation/debugging, bind the attempt key and prover/format
+  at invocation to the exact submitted `.p`, its provenance sidecar and the
+  resulting output consumed by the parser. Archive their bytes and hashes
+  before temp cleanup. An accepted minimization step replaces the whole record
+  with the reduced problem's record; no improvement, timeout or failure returns
+  the last accepted record intact. Test both paths with distinct original and
+  reduced inputs. Retain contradictory attempts even if a later attempt wins.
+* Fixed-output replay can test reconstruction from hints alone, including
+  synthetic fixtures; `Qed` authenticates the Rocq proof, not the ATP run.
+  For attribution, verify the recorded hashes, not filenames or core names.
+  Swap outputs or sidecars between two inputs sharing leaf names: even if the
+  hints reconstruct, require unknown provenance, not an attributed hit.
 * Both **plugin** output filters already pass the status line
   (`call_vampire` `:311`, `call_eprover` `:222`). Preserve their proof
   records: a conjecture-free refutation lists no conjecture. In contrast
@@ -190,14 +199,20 @@ failures (g01, g05, g07) and the six routing goals pass in `spec_reconstr.v`.
   time mapping emitted names to contributing bundles (goal, individual
   hypothesis, global/background; union for shared axioms). Do not change
   the prover input. Classify a complete core with local/goal provenance as
-  context-dependent, exclusively global/background as a consistency hit;
+  context-dependent (not proof that the locals were necessary), exclusively global/background as a reported global-only alarm;
   empty names, missing/mismatched sidecar, unreadable/incomplete core or
   unclassified origin is unknown, not a hit. Bind the sidecar to the input
   hash, retain it through artifact staging (not a prover input), and supply
   provenance with the debug diagnostic too. Persist verdict plus problem/core
   identifiers for the summarizers independently of debug logs and reconstruction
   success. For each global-only hit retain a reproducer with just the cited
-  global axioms and `$false` as conjecture, no goal/hypothesis bundles.
+  global axioms and `$false` as conjecture, no goal/hypothesis bundles. Without
+  a proof checker, independently rerun that sliced problem and archive bytes,
+  commands and raw statuses. If the core is unavailable/incomplete but the
+  input and sidecar match, try the full exclusively global/background slice
+  with `$false` as a separate diagnostic; do not upgrade the original unknown
+  attribution. A repeated solver verdict is a reproducible alarm, not a
+  verified refutation; timeout or failure to reproduce is inconclusive.
 
 ### S1.2 Evaluation scripts
 
@@ -222,31 +237,27 @@ failures (g01, g05, g07) and the six routing goals pass in `spec_reconstr.v`.
   candidates. Persist a row for every old KEEP (lemma ID, input hash, raw per-prover verdicts, KEEP/VACUOUS/NORESULT), including names of time-limited or missing cases. Review every departure from KEEP. NORESULT is outstanding coverage loss, not permission to remove a canary: keep the old entry and report the gap.
   Require a Rocq justification that the *original local context* entails
   False before excluding any new vacuity; preserve the core and document
-  every exclusion. A global-only or unexplained refutation blocks release;
-  never hide it by regenerating the allowlist.
+  every exclusion. New unexplained alarms block release; never hide one by regenerating the allowlist. Keep the known extensionality reproducer as a separate paired diagnostic on the same selected premises: the omission-off arm must retain its countermodel, and neither arm may reconstruct the false Rocq goal. Its known omission-on alarm is neither a win nor by itself a blocker. This exception does not excuse another canary because extensionality happens to be imported.
 
 ### S1.3 Tests
 
 * Unit tests as above. Deterministically drive the **live** command/filter/
   status/extract/reconstruct path with PATH-local fake Vampire and E emitting
-  the captured proofs; test each alone, disable premise growth retries and
+  the captured proofs; test each alone, disable reconstruction retries for this isolated test and
   pretactics, and assert the accepted status and named core before `Qed`. A Timeout
   substitute with identical proof lines must fail. Drive the evaluation gate
   and summary tools on a tiny artifact tree: Theorem and ContradictoryAxioms
   selected exactly once, Unsatisfiable counted only where applicable,
-  Timeout neither. Assert that the contradictory case contributes one ATP success, one eligible replay and one reconstructed goal. Repeat the negative with `GaveUp` and the identical core. Include local-typing, local-definition (`$_def_<local>`), local auxiliary, global-only and
+  Timeout neither. Run the actual eval replay on the staged candidates (not a fabricated success marker); require at least one `ContradictoryAxioms` candidate reconstructed and counted, separately from ATP success and eligibility counts. Repeat the negative with `GaveUp` and the identical core. Include local-typing, local-definition (`$_def_<local>`), local auxiliary, global-only and
   unknown-provenance contradictory cores; check the hit counts separately
   from curated false-conjecture outcomes.
 * `spec_replay.v`: canned Vampire-format and E-format `ContradictoryAxioms`
   outputs for `x : fin 0 ⊢ False`, replayed with `hammer_replay "vampire"`
   and `hammer_replay "eprover"`, so both proof parsers are exercised on a
   conjecture-free refutation.
-* `spec_reconstr.v`: `x : fin 0 ⊢ False` with only Vampire enabled. Before
-  stage 5 Vampire may answer either status (review 2, finding 5), so this
-  test pins "either status reconstructs". It becomes a
-  `ContradictoryAxioms` test in practice once the negated-atom rule exists;
-  the status cannot be asserted deterministically because it depends on
-  which strategy finishes first.
+* `spec_reconstr.v`: `x : fin 0 ⊢ False` with only Vampire enabled. Require reconstruction, not a particular live status:
+  Vampire may find either proof depending on which strategy finishes first.
+  The fixed-output and fake-prover tests above pin status handling.
 
 ---
 
