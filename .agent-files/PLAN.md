@@ -1,5 +1,7 @@
 # Specification extraction: proof-producing specialization of the existing inversion axioms
 
+**Pre-implementation gate result: BLOCKED for the proposed Stage 2H default.** [Evidence and reproducer](evidence/README.md): with a selected, Rocq-proved function equality and the default unguarded lambda equation, the specified heuristic refutes a satisfiable full baseline and makes E prove `True = False`. The guarded problem has a checked two-element countermodel. Stage 2H's on-default language below describes the candidate that was evaluated, not an approved release setting. Keep it off in shipped configurations; require a redesigned selector and the differential reproducer as a regression before reconsidering. The strictly derived pass, status, and reconstruction work do not depend on shipping H.
+
 Design reference: `$PROJ_DIR/notes/spec_extraction.md`, especially §§9–11. Implementation baseline: `ba29cd0`. This plan **amends** the design: extraction is a derived-rule pass, not a new axiomatization of dependent types. There is one deliberate exception to derivability from the old translation: a default-on, switchable heuristic omits covered antecedent guards on generic inverses (Stage 2H). All other additions must still be derived, relative to the selected guard policy. The rules and their justification are below; Stage 0 (reconstruction), Stage 1 (status) and Stage D (timeouts) retain their implementation instructions in [PLAN-operations.md](PLAN-operations.md).
 
 ## 1. What must be proved
