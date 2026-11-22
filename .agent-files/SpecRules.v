@@ -80,9 +80,16 @@ Section Rules.
 
     Lemma closed_empty_fiber : N z -> (forall x, N x -> N (s x)) -> ~ E (s z).
     Proof. intros hz hs; exact (empty_fiber (hs _ hz)). Qed.
+
+    (* A retained pattern guard is stated on the pattern's own variable: the
+       compound guard follows from it by constructor typing. *)
+    Lemma decomposed_guard :
+      (forall x, N x -> N (s x)) -> forall k, N k -> E (s (s k)) -> E k.
+    Proof. intros hs k hk he; exact (proj2 (two_layers k (hs _ (hs _ hk)) he)). Qed.
   End Fiber.
 End Rules.
 
 Print Assumptions preserve_models.
 Print Assumptions two_layers.
 Print Assumptions closed_empty_fiber.
+Print Assumptions decomposed_guard.

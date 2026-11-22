@@ -1,6 +1,6 @@
 # Operational implementation details
 
-Part of [PLAN.md](PLAN.md). Sections §10.x refer to the design note. ATP outputs and core names are reconstruction hints, not logical certificates. For an extracted rule, recover the source family, local hypothesis and equality owners as specified in PLAN.md; use them for minimization and Rocq reconstruction. A reported contradictory status is an alarm; do not claim a verified inconsistency without a checked refutation or independent proof.
+Part of [PLAN.md](PLAN.md). Sections §10.x refer to the design note. ATP outputs and core names are reconstruction hints, not logical certificates. For an extracted rule, recover the source family, local hypothesis and equality owners from the axiom's name alone (PLAN.md §1, §4); use them for minimization and Rocq reconstruction. There is no per-problem dependency map for owners: a pattern rule is in its family's bundle and a local fact in its hypothesis's bundle in every problem. The evaluation sidecar of S1.1 attributes contradictory cores; it is not an owner map. A reported contradictory status is an alarm; do not claim a verified inconsistency without a checked refutation or independent proof.
 
 ## 3. Stage 0 — Reconstruction (§10.2)
 
@@ -30,8 +30,13 @@ change to any emitted problem.
   `owners : string list`; fill it in `get_atp_info` (`:151`).
 * `Provers.get_types` (`:127`): strip the `$` suffix on the `$_inversion_`
   branch too, so a pattern-rule name does not raise inside the `try`.
-* `Provers.get_atp_deps` (`:184`): add `info.inversions` to the concatenated
-  list. Hypothesis owners need nothing here: the minimized
+* `Provers.get_atp_deps` (`:184`): add the families named by `$_inversion_`
+  axioms, generic or pattern rule, to the concatenated list (a separate
+  `atp_info.inversion_premises` field; `info.inversions` stays the hint list).
+  Do **not** add a family that occurs only as the `hinv_ind` of a local fact:
+  the fact is in `h`'s bundle whether or not its family was selected, and
+  adding the family would put an unselected declaration into the minimized
+  problem. Hypothesis owners need nothing here: the minimized
   writer adds **all** `hyps` to the selected globals. Test the actual rewrite:
   feed fixed info with only a generic inverse and `$_typeof_h` to the same
   selector and writer used by `minimize`; inspect the new `.p` for the
@@ -49,6 +54,9 @@ Unit tests, `tests/unit/test_atp_names.ml`:
 * `get_owners` over a mixed list returns `h`, `e1`, `e2` and the
   `$_typeof_` subjects; `get_inversions` over the same list returns the
   family once.
+* A list holding only `$_hinv_h$Foo.vec` gives the hint `Foo.vec` and an
+  empty `inversion_premises`; adding `$_inversion_Foo.vec$3` gives
+  `inversion_premises = ["Foo.vec"]`.
 * A primed hypothesis name (`h'`, which arrives already decoded by
   `decode_thm_name`) survives. Include a Unicode-initial owner, malformed
   empty segments and a qualified global typing that must not retain a local.
@@ -133,6 +141,10 @@ cannot pin a core, so add a prover-free diagnostic:
      translations only for actually emitted rules, keeping the generic baseline as a control. Use `e` absent from the goal and from `h`'s type, so the
      dependency closure cannot mask a lost owner. Assert the exact inversion
      and clear sets including an unrelated disposable local.
+  7. A `$_hinv_h$<ind>` core for a goal whose premise slice does not contain
+     `<ind>`'s declaration (stage 5, real emitted bundle): the hint is
+     recovered and the goal closes; the actual minimized `.p` holds `h`'s
+     bundle with the fact and no declaration bundle of `<ind>`.
   Pin the diagnostics with a checked shell recipe, not human inspection:
   delimit each lemma's output, record the winning (not just attempted) batch,
   assert post-clear context, proof closure and assumption controls; propagate `rocq c` and assertion failures. Add
@@ -151,6 +163,34 @@ cannot pin a core, so add a prover-free diagnostic:
 
 Acceptance: `just check` green; `make tests-plugin` green; the three clearing
 failures (g01, g05, g07) and the six routing goals pass in `spec_reconstr.v`.
+
+### S0.5 Directed inversion from a named owner (experimental, outside Stage 0 acceptance; `hammer_main.ml`, `run_tactics`)
+
+A core that names `$_hinv_<h>$<ind>` says which hypothesis the ATP inverted. So
+does `$_typeof_<h>` (or the bare proof hypothesis `h`) next to
+`$_inversion_<ind>[$n]` when `h`'s type is in `<ind>`. S0.1–S0.2 use that only
+to keep `h` and to add the `inv:` hint, so the tactics must rediscover which
+hypothesis to invert.
+
+* Experimental arm: one extra batch, placed second (after the unchanged first
+  batch, before the `dep: on` batch of S0.3 when that is also moved). Its
+  tactics are those of the first batch, each prefixed by the directed step on
+  every such `h`, in context order: `sinvert h`, or `sdepinvert h` when
+  `<ind>` is an indexed data family in the sense of S0.3
+  (`theories/Tactics/Tactics.v:759–760`). The batch tactic must close every
+  resulting subgoal. For an empty fiber the directed step alone closes the goal.
+* Cap the number of directed hypotheses at three per attempt; with more, skip
+  the batch. The reported tactic includes the prefix and must replay in a
+  fresh proof.
+* Control: the current order with identical owner fixes, cores and limits.
+  Compare closures, elapsed time and `Print Assumptions`. Adopt under the
+  criterion of S0.3: no stable axiom-free proof may be traded for one with a
+  stronger assumption. `sdepinvert` can depend on `eq_rect_eq`/`JMeq_eq`;
+  record it.
+* Tests in `spec_replay.v`: the `fin 0` core (g05) closes in this batch by the
+  directed step alone; a `vec` core (g03) records its winning batch and
+  assumptions in both arms; a core naming no owner leaves the batch list
+  unchanged.
 
 ---
 
