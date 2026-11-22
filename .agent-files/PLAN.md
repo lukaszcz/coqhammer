@@ -319,3 +319,78 @@ Tests: the inhabited cyclic enum at different OCaml stack limits must give bound
 **Search-cost diagnostics.** On an unindexed recursive family, vectors with ground and symbolic lengths, and a problem where a pattern rule is present and the generic inverse fires anyway, record timeout changes and, where a backend exposes them, generated term depth and instantiation or inference counts. The generic inverse, a pattern rule and a local fact each introduce their own witnesses for the same fields of one value, linked only through constructor injectivity. Count the Skolem symbols per value and compare facts alone, rules alone and both on the same goals. If the duplicate witnesses cost solves, the projection alternative the design deferred (§9.8) is the remedy to evaluate; it is not planned.
 
 **Consistency.** Keep frozen consistency lists, record every departure including `NORESULT`, and distinguish an impossible local hypothesis from global inconsistency. Investigate reproducible on-only refutations and unreconstructible ATP successes with the same selected premises and omission off. The known extensionality fixture is an on/off diagnostic, not a win or by itself a release blocker; the guarded arm must retain its countermodel and neither arm may reconstruct the false goal. An unrelated import of extensionality does not explain a new failure. Because rules other than omission no longer need a derivation from the slice, run the consistency lists on `sound + X` for every `X` as well: a refutation there cannot be blamed on omission and blocks that stage. New unexplained hits, false positives outside the known limitation, or material reconstruction regressions block release until addressed. Canaries detect regressions; timeouts do not prove consistency.
+
+## Review of the proposal at `db06a74`
+
+**Fix constructor completeness before building the matcher.** Keep atomic membership for regular families, one generic inverse, constructor-local typing, and shared witnesses within an alternative. These choices give specialization a small target and preserve a fallback for symbolic fibers. The following findings affect which rules can safely or profitably be emitted.
+
+### 1. A filtered constructor list already permits false inversions (§§1–3, 4)
+
+The availability check is circular. `Coq_convert.to_coqdef` builds `IndType`'s constructor list by scanning the following entries of the **filtered search results**. Checking `List.for_all Defhash.mem constrs` then succeeds for the shortened list. The translator has lost the evidence that an entry is missing. This reproduces on the unmodified translator with ordinary guards and no extensionality.
+
+```coq
+From Hammer Require Import Hammer.
+Unset Elimination Schemes.
+Inductive mark : nat -> Prop := seen : mark 0 | Hidden : mark 1.
+Lemma genuine : mark 1. Proof. exact Hidden. Qed.
+Add Search Blacklist "Hidden".
+Set Hammer Predictions 1.
+Goal mark 1 -> False.
+Proof. intro h. hammer_dump "hole.p". Abort.
+Lemma refute_goal : ~ (mark 1 -> False).
+Proof. intro h. exact (h Hidden). Qed.
+```
+
+In a fresh process the final dump contained `Nat(i) → mark(i) → i = 0`, `genuine` and `h`. E reported `ContradictoryAxioms`. Rocq checked `refute_goal`. The proposed local matcher could go further and emit unconditional falsity from `h` even in a slice without the family's inverse.
+
+Obtain constructor identities and order from Rocq's inductive packet before search filtering. Verify each available telescope against its identity and parent. Gate exhaustiveness, representation changes and branch numbering on that inventory. A partial inventory permits individually justified introduction rules. Add filtered-first, filtered-last and all-filtered controls and exercise the local-fact path with the family absent from the slice. Make this baseline repair an explicit exception to the all-options-off byte contract. [Conversion](../src/plugin/coq_convert.ml) · [Existing blacklist fixture](../tests/plugin/erasure_blacklist.v)
+
+### 2. Guard omission has an independent false-positive mechanism (§§2, 7)
+
+The sealed-singleton reproducer also fails with the plan's **in-place** replacement. On a fresh dump, Vampire found a countermodel for the guarded problem. Replacing just the inverse at its original name gave E `Theorem`, and removing the conjecture gave E `Unsatisfiable`. The path test accepts this monomorphic index. Constructor typing proves forward closure on well-typed inputs and cannot restore the lost model. Accepting a conjecture-free core can now spend the live reconstruction budget on that contradiction.
+
+Use the guarded configuration as the reference for adopting each specialization. My recommendation is to ship omission as an opt-in. If the project keeps its preferred default, require incremental **reconstructed** benefit against the otherwise identical guarded configuration and measure the effect on live core selection. The two repeatable E gains on selected goals justify testing omission. Its incremental benefit after typing and specialization remains open. [Semantic fixture](evidence/semantics/README.md) · [Guarded search controls](evidence/clauses/summary.md)
+
+### 3. Solving a dependent field needs a typed substitution contract (§3.2)
+
+Take `B : nat → Type`, `R : ∀ i, B i → Prop`, and a constructor `∀ n (x : B (f n)), R (f n) x → J (f n) x`. At `h : J k y` the first comparison leaves `k = f n`. The bare-field rule then solves `x := y`. Rocq rejects `R (f n) y` because `y : B k`. The residual equality is in the branch, outside definitional conversion. Rocq can prove the desired `R k y` directly by a dependent match on `h`.
+
+The first-order identity in §3.3 licenses substitution in an already translated formula. Applying the substitution to raw `coqterm` before deciding guards, erasure and arity needs an additional check. Require convertible field and target types after preceding solutions, handle transport explicitly, or retain the witness and residual equation. A transformation after erasure can instead use ordinary FOL substitution on known retained slots. Test a later index whose type depends on an earlier stuck index, including a type family with a proof-valued fiber. Similarly, a family with both a type index and a stable natural-number index can specialize the latter while retaining residual type equations. Report that coverage separately from purely type-indexed families.
+
+### 4. The index reader can disconnect introduction from the conjecture (§3.1)
+
+For `good : ∀ k, Good (1 + k)`, the written constructor statement matches the written goal `Good (1 + k)` directly. Exposing only the declaration gives `Nat(k) → Good(S k)`. In a three-record slice of an actual dump (constructor, local typing, conjecture), E proved the original. Replacing the constructor conclusion by the proposed exposed form gave Vampire `CounterSatisfiable`. This is an isolated slice comparison. The original full dump also selected addition equations.
+
+Keep a written and an exposed view in the reader. Use the exposed one for matching. Preserve introduction at the written index, or apply the same bounded index normalization at corresponding family occurrences in goals and premises. Test both introduction and inversion with the computation equations withheld, including a minimized problem. Measure both choices before paying for duplicate axioms.
+
+### 5. The proposed descent check admits a growing cycle (§3.4)
+
+Consider mutual predicates with the following constructor premises and conclusions. Both declarations and the two-step inversion consequence compile in Rocq.
+
+```text
+Side x (S (S y)) → Up (S x) y
+Up (S (S x)) y   → Side x (S y)
+```
+
+The specialized inverses give `Up(S x,y) → Side(x,S(S y)) → Up(S(S x),S y)`, suppressing natural-number guards. Each rule passes the proper-subterm test at its own split position. Repeating the pair increases both indices. A cap on emitted rules leaves this ATP inference chain unbounded. Require a common decreasing measure for recursive edges across the mutually recursive group, or conservatively skip recursive specializations without one. Keep the nonrecursive and empty-fiber rules. Exercise the pair with the actual extracted rules and record prover inferences or term depth.
+
+### 6. The full local fact excludes a measured success (§4)
+
+For `h : fin (S n)` both `F1` and `FS` survive, and each solves its predecessor field. The current test rejects a full fact. The only common guard, `Nat(n)`, is already the typing of `n`. This loses exactly the constructor disjunction used in the g08 local-fact experiment. With the family outside the slice there may be no rule left to produce it.
+
+For at most two survivors, allow a field solution or a strict reduction in residual equations/witnesses to qualify alongside constructor elimination. Compare with the instantiated generic branch before optional root simplification and discount tautologies or facts already present. Preserve the controls for an arbitrary natural number or list. Require the actual emitted g08 fact, a fixed-core `Qed`, and its size after clausification. [g08 local formula](evidence/clauses/proof/e5-g08.local.p)
+
+### 7. Budget the clauses and the work that are actually generated (§§2, 3.1, 5)
+
+* **Applied typing.** A constructor with fields `n : nat`, `¬P(n)` and two naturals can have a regular indexed result `D n`. Its new direct clause has both `P(n)` and `D(n,c(n,x,y))` positive. E clausification of that schema confirms it is non-Horn. Disjunctive antecedents can yield multiple clauses. Count non-Horn clauses, literals, Skolem arities and any new side axioms, and measure unrestricted 2T against a cheap atomic/Horn fragment.
+* **Local facts.** Two surviving alternatives with `m` and `n` conjuncts cost up to `m × n` clauses by distributive CNF even though their tree size is linear. Backend naming can reduce that cost. Apply a saturating clause/literal estimate to local facts and chains as well as declaration patterns. On excess, retain the common consequence or the last affordable layer.
+* **Reader work.** The combined prototype calls `get_type_app_target` and `destruct_type_app` while inspecting a constructor head. Both paths can normalize its entire declared result before the 256-node exposure limit helps. Use the packet metadata and the syntactic telescope for head, arity and fields. Budget substitutions and side axioms through guard expansion. Stress an index containing a constructor whose own result has a large computed index, and measure translation time and peak memory. [Prototype](evidence/mutual-fixpoints/reader-with-siblings.patch) · [Type destruction](../src/plugin/coq_typing.ml)
+* **Guard expansion.** In a cycle through two families' proof payloads, an active-stack revisit identifies a different first repeated family depending on the entry point. Specify which families become regular before caching the verdict, for example by treating the cyclic component together. Test both discovery orders with construction, elimination and guard generation in the same problem. Include an instance whose carrier or predicate parameter itself expands to another refinement.
+
+### 8. Test invariance and replay at their respective boundaries (§§1, 6–7 and Stage 0)
+
+With 1 and 32 predictions on the same parity goal, the existing writer produced the same inverse ID with different fresh binder suffixes (`21/23` versus `11/13`). It also chooses predicate and arity encodings from the whole problem. Test stable rule IDs, owners and canonical formulas before final serialization, then test that references and bridges resolve in each final dump. Literal per-record byte equality across different slices would require a separate naming and writer change. Keep whole-file byte comparison for fixed-input regressions. [Final writer](../src/plugin/tptp_out.ml)
+
+The fixed-core clearing tests should land early. Add a local-only core whose proof needs **two successive inversions and an index equality**. For a parity predicate, I checked that ordinary `hauto inv: evenish` proves `i = S⁴ k → evenish i → evenish k` with no axioms. Use that as a control for owner retention. The name of a chained fact identifies the outer hypothesis and family. Where replay struggles to rediscover the inner inversions, compare a bounded replay of the same descending field path in Rocq against ordinary reconstruction. Check the printed replacement tactic in a fresh proof, elapsed time and proof assumptions. Include held-out developments with computed indices, multiple constructors and quantified consumers. For changed defaults, pair the offline union-of-replays score with a small live `hammer` run under its ordinary retry and time budgets. Identical ATP input permits reusing ATP output across arms, but translation time and changed reconstruction behavior still require measurement.
+
+**Implementation priority.** Repair the constructor inventory and owner retention first. Then evaluate guarded constructor typing, the index reader and local facts against real positive and negative goals. Add declaration patterns once the dependent-substitution and recursion checks are in place. The current evidence supports particular ATP shortcuts and kernel-checked examples. Held-out end-to-end gains for the combined translation remain open.
