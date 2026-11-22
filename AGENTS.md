@@ -136,6 +136,7 @@ File conventions: `.mlg` files are Rocq grammar extensions (VERNAC/TACTIC EXTEND
 
 - Do not edit CHANGES.md
 - NEVER run `git clean`, never remove `.agent-files` or `_opam`
+- NEVER add files under `.agent-files` to the main repo
 - Do not include session links or coding agent attribution in commit messages
 - When finished, verify with `just check`; if the change alters what the
   translation emits, also run `make test-extraction`, which `just check` does
