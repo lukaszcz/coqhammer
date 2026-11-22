@@ -1,0 +1,357 @@
+diff --git a/src/plugin/coq_erasure.ml b/src/plugin/coq_erasure.ml
+index 1a19e65..813c217 100644
+--- a/src/plugin/coq_erasure.ml
++++ b/src/plugin/coq_erasure.ml
+@@ -150,10 +150,135 @@ let constructor_def cname =
+     raise (Hammer_errors.HammerError
+              ("internal translation error: missing constructor declaration: " ^ cname))
+ 
+-let constructor_index_data params params_num cname =
+-  let (target, targs, cargs) =
+-    Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
++let budgeted_whnf ?exhausted tm =
++  let unfold name =
++    try Some (coqdef_value (Defhash.find name)) with Failure _ -> None
++  in
++  whnf_head ~refold:!opt_index_terms ?exhausted ~budget:opt_whnf_budget ~unfold
++    ~is_constructor:Coq_typing.is_constructor tm
++
++(* PROTOTYPE of the shared index-term reader (PLAN.md 3.1): expose
++   constructor heads, keep stuck terms as written. *)
++exception Exposure_exhausted
++
++let rec has_anonymous tm =
++  match tm with
++  | Fix _ | Case _ -> true
++  | Var _ | Const _ | SortProp | SortSet | SortType | IndType _ -> false
++  | App (x, y) | Equal (x, y) -> has_anonymous x || has_anonymous y
++  | Lam (_, ty, body) | Prod (_, ty, body) | Quant (_, (_, ty, body)) ->
++      has_anonymous ty || has_anonymous body
++  | Let (value, (_, ty, body)) ->
++      has_anonymous value || has_anonymous ty || has_anonymous body
++  | Cast (term, ty) -> has_anonymous term || has_anonymous ty
++
++let expose_layer_limit = 256
++
++let expose_index ctx tm =
++  let layers = ref 0 in
++  let data_constructor c =
++    match Coq_typing.get_type_app_target (coqdef_type (Defhash.find c)) with
++    | Const indname ->
++        begin match Defhash.find indname with
++        | (_, IndType (_, _, params_num), ind_ty, ind_sort)
++             when ind_sort <> SortProp &&
++                  not (Coq_typing.check_type_target_is_prop ind_ty) ->
++            Some params_num
++        | _ -> None
++        end
++    | _ -> None
++  in
++  let rec expose tm =
++    incr layers;
++    if !layers > expose_layer_limit then raise Exposure_exhausted;
++    let exhausted = ref false in
++    let tm2 = budgeted_whnf ~exhausted tm in
++    if !exhausted then raise Exposure_exhausted;
++    match flatten_app tm2 with
++    | Var _, [] -> tm2
++    | Const c, args when Coq_typing.is_constructor c ->
++        begin match (try data_constructor c with _ -> None) with
++        | None -> tm
++        | Some params_num ->
++            let (_, _, formals) =
++              Coq_typing.destruct_type_app (coqdef_type (Defhash.find c))
++            in
++            if List.length args <> List.length formals then
++              tm
++            else
++              let rec walk i formals args =
++                match formals, args with
++                | (name, ty) :: formals2, x :: args2 ->
++                    let x2 =
++                      if i < params_num then x
++                      else if (try Coq_typing.check_prop ctx ty with _ -> true) then x
++                      else expose x
++                    in
++                    let formals3 =
++                      List.map
++                        (fun (n, t) ->
++                           (n, if var_occurs name t then simple_subst name x t else t))
++                        formals2
++                    in
++                    x2 :: walk (i + 1) formals3 args2
++                | _ -> args
++              in
++              mk_long_app (Const c) (walk 0 formals args)
++        end
++    | _ -> tm
++  in
++  try
++    let r = expose tm in
++    if has_anonymous r && not (has_anonymous tm) then tm else r
++  with Exposure_exhausted -> tm
++
++(* One [refresh_bvars] makes every binder of the declared type globally fresh,
++   as the legacy evaluator does; the telescope is then peeled as written. *)
++let split_constructor_type ty =
++  let rec hlp ty acc =
++    match ty with
++    | Prod (name, aty, body) -> hlp body ((name, aty) :: acc)
++    | Let (value, (name, _, body)) -> hlp (substvar name value body) acc
++    | Cast (tm, _) -> hlp tm acc
++    | _ -> (ty, List.rev acc)
+   in
++  hlp (refresh_bvars ty) []
++
++(* The constructor's result head, result arguments and field telescope, in the
++   shape [Coq_typing.destruct_type_app] returns them. *)
++let constructor_telescope cname =
++  let ty = coqdef_type (constructor_def cname) in
++  if not !opt_index_terms then
++    Coq_typing.destruct_type_app ty
++  else
++    let (target, cargs) = split_constructor_type ty in
++    let ctx = List.rev cargs in
++    match target with
++    | Equal (x, y) -> (Equal (x, expose_index ctx y), [], cargs)
++    | _ ->
++        begin match flatten_app target with
++        | (Const _ as hd), targs -> (hd, List.map (expose_index ctx) targs, cargs)
++        | _ -> Coq_typing.destruct_type_app ty
++        end
++
++(* The declared type of a constructor with its result indices read the same
++   way, for the constructor's own axiom. *)
++let expose_constructor_type ty =
++  let rec hlp ctx ty =
++    match ty with
++    | Prod (name, aty, body) -> Prod (name, aty, hlp ((name, aty) :: ctx) body)
++    | Equal (x, y) -> Equal (x, expose_index ctx y)
++    | _ ->
++        begin match flatten_app ty with
++        | (Const _ as hd), targs when targs <> [] ->
++            mk_long_app hd (List.map (expose_index ctx) targs)
++        | _ -> ty
++        end
++  in
++  hlp [] ty
++
++let constructor_index_data params params_num cname =
++  let (target, targs, cargs) = constructor_telescope cname in
+   let param_formals = Hhlib.take params_num cargs in
+   let instantiate_params tm = subst_params param_formals params tm in
+   let patterns =
+@@ -284,12 +409,6 @@ let ford_indices mask replacements args patterns =
+    answer a question about its head.  Running out is not an error: the term
+    comes back unreduced, and the caller reads the head it failed to expose as
+    the negative answer, which for every caller is the conservative one. *)
+-let budgeted_whnf tm =
+-  let unfold name =
+-    try Some (coqdef_value (Defhash.find name)) with Failure _ -> None
+-  in
+-  whnf_head ~budget:opt_whnf_budget ~unfold
+-    ~is_constructor:Coq_typing.is_constructor tm
+ 
+ (* The single notion of "exactly saturated occurrence" shared by the guard and
+    the case paths.  Both must agree: a family recognized on one side of the
+diff --git a/src/plugin/coq_erasure.mli b/src/plugin/coq_erasure.mli
+index ba092c2..075e9ee 100644
+--- a/src/plugin/coq_erasure.mli
++++ b/src/plugin/coq_erasure.mli
+@@ -161,7 +161,13 @@ val ford_indices :
+     expose its family passes no indices and an empty mask, and fords nothing.
+     A caller which requires the three to align must check that itself. *)
+ 
+-val budgeted_whnf : coqterm -> coqterm
++val budgeted_whnf : ?exhausted:bool ref -> coqterm -> coqterm
++
++(* PROTOTYPE of the shared index-term reader (PLAN.md 3.1). *)
++val expose_index : (string * coqterm) list -> coqterm -> coqterm
++val constructor_telescope :
++  string -> coqterm * coqterm list * (string * coqterm) list
++val expose_constructor_type : coqterm -> coqterm
+ (** [budgeted_whnf tm] head-normalizes [tm] under the [opt_whnf_budget] fuel,
+     resolving constants through [Defhash].  Only the head is exposed, and only
+     as far as the fuel reaches; a term whose head could not be exposed comes
+diff --git a/src/plugin/coq_transl.ml b/src/plugin/coq_transl.ml
+index d481a95..2ed06bc 100644
+--- a/src/plugin/coq_transl.ml
++++ b/src/plugin/coq_transl.ml
+@@ -755,7 +755,7 @@ let mk_inversion params indname constrs matched_term f =
+   let rec mk_disjs constrs acc =
+     match constrs with
+     | cname :: constrs2 ->
+-      let (_, targs, cargs) = Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
++      let (_, targs, cargs) = Coq_erasure.constructor_telescope cname
+       in
+       let params_num = List.length params
+       in
+@@ -788,9 +788,7 @@ let mk_prop_inversion params indname args constrs =
+   let rec mk_disjs constrs acc =
+     match constrs with
+     | cname :: constrs2 ->
+-      let ty = coqdef_type (Defhash.find cname)
+-      in
+-      let (_, targs, cargs) = Coq_typing.destruct_type_app ty
++      let (_, targs, cargs) = Coq_erasure.constructor_telescope cname
+       in
+       let params_num = List.length params
+       in
+@@ -3464,6 +3462,12 @@ and add_def_axioms ((name, value, ty, srt) as def) =
+           end
+       end
+   | _ ->
++     let ty =
++       if !opt_index_terms && Coq_typing.is_constructor name then
++         Coq_erasure.expose_constructor_type ty
++       else
++         ty
++     in
+      if srt = SortProp then
+        prop_to_formula [] ty >>= fun r ->
+        add_axiom (mk_axiom name r)
+diff --git a/src/plugin/coq_transl_opts.ml b/src/plugin/coq_transl_opts.ml
+index 55ec56f..1d90c0a 100644
+--- a/src/plugin/coq_transl_opts.ml
++++ b/src/plugin/coq_transl_opts.ml
+@@ -66,6 +66,9 @@ let opt_prop_def_term_eqs = true
+ (* Head-reduction step budget when exposing the inductive type of a case
+    scrutinee. *)
+ let opt_whnf_budget = 64
++(* PROTOTYPE (PLAN.md 3.1): read constructor result indices through the shared
++   index-term reader.  HAMMER_INDEX_TERMS=0 restores the legacy normalization. *)
++let opt_index_terms = ref (Sys.getenv_opt "HAMMER_INDEX_TERMS" <> Some "0")
+ 
+ (***************************************************************************************)
+ (* Debugging *)
+diff --git a/src/plugin/coqterms.ml b/src/plugin/coqterms.ml
+index 8531bd4..c660738 100644
+--- a/src/plugin/coqterms.ml
++++ b/src/plugin/coqterms.ml
+@@ -573,12 +573,15 @@ let simpl =
+    for the same guard on the full evaluator).  The shared fuel counter bounds
+    the reduction regardless, closed recursions included.  A `CoFix' has no
+    decreasing argument to guard on and is never unfolded. *)
+-let whnf_head ~budget ~unfold ~is_constructor tm =
++let whnf_head ?(refold = false) ?exhausted ~budget ~unfold ~is_constructor tm =
+   let fuel = ref budget
+   in
+   let step () =
+     if !fuel <= 0 then
+-      false
++      begin
++        (match exhausted with Some r -> r := true | None -> ());
++        false
++      end
+     else
+       begin
+         decr fuel;
+@@ -593,14 +596,24 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
+     in
+     hlp 0 constrs
+   in
+-  let rec whnf tm args =
++  (* PROTOTYPE (PLAN.md 3.1): [origin], when present, is a folded term
++     convertible to the current head -- the constant a delta step unfolded,
++     applied to the arguments beta has consumed since.  A stuck head is
++     returned folded, and a fixpoint unfolds with its own component bound to
++     that term instead of to the anonymous block. *)
++  let rec whnf origin tm args =
+     match tm with
+     | App(x, y) ->
+-      whnf x (y :: args)
++      whnf None x (y :: args)
+     | Lam(vname, _, body) when args <> [] && step () ->
+-      whnf (substvar vname (List.hd args) body) (List.tl args)
++      let origin =
++        match origin with
++        | Some o -> Some (App(o, List.hd args))
++        | None -> None
++      in
++      whnf origin (substvar vname (List.hd args) body) (List.tl args)
+     | Let(value, (vname, _, body)) when step () ->
+-      whnf (substvar vname value body) args
++      whnf origin (substvar vname value body) args
+     | Const(c) ->
+       begin
+         match unfold c with
+@@ -608,28 +621,37 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
+            the head we are trying to expose; self-referential entries (e.g. the
+            logical operators above) must not loop *)
+         | Some(IndType(_)) | None -> mk_long_app tm args
+-        | Some(value) when value <> tm && step () -> whnf value args
++        | Some(value) when value <> tm && step () ->
++          whnf (if refold then Some tm else None) value args
+         | Some(_) -> mk_long_app tm args
+       end
+     | Case(indname, matched, _, _, params_num, branches) ->
+       begin
+         match iota indname matched params_num branches with
+-        | Some(tm2) -> whnf tm2 args
+-        | None -> mk_long_app tm args
++        | Some(tm2) -> whnf None tm2 args
++        | None -> stuck origin tm args
+       end
+     | Fix(CoqFix, k, recargs, names, types, bodies) ->
+       begin
+-        match fix_iota k recargs names types bodies args with
+-        | Some(body, args2) -> whnf body args2
+-        | None -> mk_long_app tm args
++        match fix_iota origin k recargs names types bodies args with
++        | Some(body, args2) -> whnf None body args2
++        | None -> stuck origin tm args
+       end
++    | Lam(_) | Let(_) ->
++      (* an under-applied abstraction, or one the fuel did not reach *)
++      stuck origin tm args
+     | _ ->
++      (* a variable, a sort, a product: a head, not a stuck elimination *)
+       mk_long_app tm args
++  and stuck origin tm args =
++    match origin with
++    | Some o -> mk_long_app o args
++    | None -> mk_long_app tm args
+   and iota indname matched params_num branches =
+     match unfold indname with
+     | Some(IndType(_, constrs, _)) ->
+       begin
+-        match flatten_app (whnf matched []) with
++        match flatten_app (whnf None matched []) with
+         | (Const(cname), cargs) ->
+           begin
+             match find_branch constrs branches cname with
+@@ -646,11 +668,11 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
+      recursive argument is put back into the spine: the body is about to match
+      on it, and paying for the same normalization twice is what the fuel is
+      scarcest against. *)
+-  and fix_iota k recargs names types bodies args =
++  and fix_iota origin k recargs names types bodies args =
+     match List.nth_opt recargs k with
+     | Some(recarg) when recarg >= 0 && List.length args > recarg ->
+       begin
+-        let arg = whnf (List.nth args recarg) [] in
++        let arg = whnf None (List.nth args recarg) [] in
+         match flatten_app arg with
+         | (Const(cname), _) when is_constructor cname && step () ->
+           begin
+@@ -659,7 +681,10 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
+               let components =
+                 List.mapi
+                   (fun m name ->
+-                     (name, lazy (Fix(CoqFix, m, recargs, names, types, bodies))))
++                     match origin with
++                     | Some o when m = k -> (name, lazy o)
++                     | _ ->
++                        (name, lazy (Fix(CoqFix, m, recargs, names, types, bodies))))
+                   names
+               in
+               Some(dsubst components body,
+@@ -670,7 +695,7 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
+       end
+     | _ -> None
+   in
+-  whnf tm []
++  whnf None tm []
+ 
+ (***************************************************************************************)
+ (* Printing *)
