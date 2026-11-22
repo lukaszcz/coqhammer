@@ -107,21 +107,10 @@ singleton_premises.vo: singleton_premises.v check-singleton-premises.sh transl-a
 	fi; \
 	rm -f singleton_premises.out
 
-erasure_blacklist.vo: erasure_blacklist.v
+erasure_blacklist.vo: erasure_blacklist.v check-erasure-blacklist.sh transl-assert-lib.sh
 	@set -e; \
-	$(COQC) erasure_blacklist.v > erasure_blacklist.out 2>&1 || { \
+	$(COQC) erasure_blacklist.v > erasure_blacklist.out 2>&1 && bash ./check-erasure-blacklist.sh erasure_blacklist.out || { \
 	  cat erasure_blacklist.out; rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; }; \
-	grep -Eq '^\$$_def_erasure_blacklist\.blkt_id:' erasure_blacklist.out || { \
-	  echo "blacklisted constructor: definition axiom check FAILED"; cat erasure_blacklist.out; \
-	  rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; }; \
-	grep -Eq '^\$$_typeof_erasure_blacklist\.blkt_id:' erasure_blacklist.out || { \
-	  echo "blacklisted constructor: typing axiom check FAILED"; cat erasure_blacklist.out; \
-	  rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; }; \
-	if grep -Eq '\$$_inj_|\$$_discrim_|\$$_inversion_' erasure_blacklist.out; then \
-	  echo "blacklisted constructor: constructor-derived axioms must be skipped, but some were emitted"; \
-	  cat erasure_blacklist.out; \
-	  rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; \
-	fi; \
 	rm -f erasure_blacklist.out
 
 case_prop_transl.vo: case_prop_transl.v

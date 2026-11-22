@@ -228,16 +228,15 @@ and to_case_predicate tm =
          to_case_predicate body)
   | _ -> to_coqterm tm
 
-let to_coqdef (def : hhdef) (lst : hhdef list) =
-  let rec parse_constrs lst cacc =
-    match lst with
-    | (Comb(Comb(Id "$Construct", _), Id constrname), _, kind, ty, _) :: t ->
-       parse_constrs t (constrname :: cacc)
-    | _ -> List.rev cacc
-  in
+let to_coqdef (def : hhdef) =
   match def with
   | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, ty, _) ->
-      let constrs = parse_constrs lst []
+      (* Search filters apply to each global independently. Exhaustiveness and
+         case branch numbers both need the kernel's full constructor order. *)
+      let ind = Hhutils.get_inductive indname in
+      let constrs =
+        List.init (Inductiveops.nconstructors (Global.env ()) ind)
+          (fun i -> Hhutils.get_global_name (Names.GlobRef.ConstructRef (ind, i + 1)))
       in
       log 2 ("to_coqdef: " ^ indname);
       (indname, IndType(indname, constrs, int_of_string params_num),

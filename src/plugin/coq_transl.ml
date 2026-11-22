@@ -108,8 +108,8 @@ let clear_declaration_caches () =
 (* Initialization *)
 
 let reinit (lst : hhdef list) =
-  let conv h t =
-    let def = Coq_convert.to_coqdef h t in
+  let conv h =
+    let def = Coq_convert.to_coqdef h in
     let def = coqdef_map adjust_varnames def in
     let def = coqdef_map adjust_logops def in
     if opt_simpl then
@@ -122,7 +122,7 @@ let reinit (lst : hhdef list) =
     | h :: t ->
       let name = get_hhdef_name h in
       if not (Defhash.mem name) then
-        Defhash.add_lazy name (lazy (conv h t));
+        Defhash.add_lazy name (lazy (conv h));
       add_defs t
     | [] ->
         ()
@@ -1896,8 +1896,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                    raw_logic_head || Coq_typing.check_prop ctx target
               in
               if return_target_is_prop (List.rev vars) return_type then
-                if not opt_dependent_types then begin
-                  log 2 ("case-axiom-omitted: dependent-types " ^ axname);
+                if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
+                  (* Both propositional bounds quantify over all branches. *)
+                  log 2 ("case-axiom-omitted: propositional bounds unavailable " ^ axname);
                   return ()
                 end
                 else begin
@@ -1911,8 +1912,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                        return_type raw_return_type params_num branches indty true
                 end
               else if Coq_typing.check_type_target_is_prop indty then
-                if not opt_dependent_types then begin
-                  log 2 ("case-axiom-omitted: dependent-types " ^ axname);
+                if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
+                  log 2 ("case-axiom-omitted: proof elimination unavailable " ^ axname);
                   return ()
                 end
                 else begin
@@ -2059,10 +2060,11 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                        in
                        (branch_clashes patterns, lhs2, vars2, axname2, body2)
                      in
-                     (* Validate every constructor telescope and index scope
-                        before filtering any impossible branch or emitting the
-                        first equation. *)
-                     let prepared = List.map prepare_branch constrs in
+                     (* Individual data equations need only their own telescope.
+                        [prepare_branch] indexes the body in the full kernel order. *)
+                     let prepared = List.filter_map
+                         (fun c -> if Defhash.mem c then Some (prepare_branch c) else None)
+                         constrs in
                      let prepared =
                        List.filter
                          (fun (clashes, _, _, axname2, _) ->
