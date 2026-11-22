@@ -277,7 +277,7 @@ hypothesis to invert.
   candidates. Persist a row for every old KEEP (lemma ID, input hash, raw per-prover verdicts, KEEP/VACUOUS/NORESULT), including names of time-limited or missing cases. Review every departure from KEEP. NORESULT is outstanding coverage loss, not permission to remove a canary: keep the old entry and report the gap.
   Require a Rocq justification that the *original local context* entails
   False before excluding any new vacuity; preserve the core and document
-  every exclusion. New unexplained alarms block release; never hide one by regenerating the allowlist. Keep the known extensionality reproducer as a separate paired diagnostic on the same selected premises: the omission-off arm must retain its countermodel, and neither arm may reconstruct the false Rocq goal. Its known omission-on alarm is neither a win nor by itself a blocker. This exception does not excuse another canary because extensionality happens to be imported.
+  every exclusion. New unexplained alarms block release; never hide one by regenerating the allowlist. Run the [axiom-free sealed-record fixture](evidence/erased-eta/README.md) on the same selected premises with guard omission enabled and disabled. Both production arms must retain the abstract carrier guard and admit a countermodel. Keep forced omission and the earlier extensionality example as diagnostics. Exclude false conjectures from performance wins.
 
 ### S1.3 Tests
 

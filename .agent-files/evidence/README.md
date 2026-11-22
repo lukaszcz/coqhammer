@@ -1,19 +1,17 @@
 # Pre-implementation evidence and decision
 
-**Stage 2H has a confirmed extensionality-sensitive false positive and repeatable proof-search wins.** The refutation invalidates unrestricted model preservation, not the practical choice of default. Under the project's policy the heuristic is planned on by default, with a documented opt-out; see [the plan](../PLAN.md). The kernel has not accepted a false theorem. Retain the counterexample as a differential test and track unreconstructed ATP successes separately from gains.
+**Stage 2H stays on by default in the plan.** On natural-number indices two E gains replay inside Rocq. An opaque carrier exposes a failure of the original omission criterion even with axiom-free source proofs. The revised criterion retains that carrier guard. [Plan](../PLAN.md) · [Native replays](replacement/README.md)
 
-## Decisive differential
+## Countermodels for abstract index types
 
-`semantics/Sem.v` constructs a sealed singleton carrier, a predicate `marked` with sole constructor at `k`, and a global equality identifying it with `fun _ => True`. The equality is proved using Stdlib functional and propositional extensionality; it is not a new assumption asserting anything about ill-typed inputs. The actual selected dump includes that equality. Its unguarded lifted lambda and application bridges imply `marked(X)` throughout the untyped domain. The guarded inverse only says that a **carrier member** satisfying `marked` equals `k`. The heuristic appends `∀X. marked(X) → X=k`, forcing *all* FOL values equal, including the distinct truth and falsity representatives. A direct, retained, rigid monomorphic index slot passes the proposed test: slot stability alone cannot prevent this escape through function equality.
+In the [primitive-record fixture](erased-eta/README.md), Rocq proves the selected function equality by conversion. The [earlier singleton fixture](semantics/README.md) uses functional and propositional extensionality. In both, the lifted function makes `marked(X)` true throughout the FOL domain. The guarded inverse restricts only carrier members. Removing the guard forces every object to equal the single marked point, including the distinct representatives of truth and falsity. Both carriers appear abstract to the translator.
 
-| Test on the actual whole dump | Observed result |
-|---|---|
-| Baseline, conjecture `True = False` | Two-element countermodel (Vampire); interpretation independently validated with CVC4 |
-| Append only the proposed inverse | E: Theorem; delete the conjecture and E still reports Unsatisfiable |
-| Remove only the selected function equality from that arm | CounterSatisfiable |
-| Instead guard just the lifted lambda equation | CounterSatisfiable |
+| Experiment | Guarded input | Forced omission | Additional control |
+|---|---|---|---|
+| Primitive record, actual selected Hammer input | Vampire countermodel | E proves `True = False` with the in-place replacement and refutes its axioms alone | Guarding the input in the lifted lambda equations restores a countermodel |
+| Extensional singleton, whole dump | Vampire two-element countermodel independently checked by CVC4 | E proves the false goal and refutes the axioms alone with an appended inverse | Removing the selected equality or guarding the lifted lambda restores a countermodel |
 
-Reproduced twice, including from a fresh temporary directory; `rocq c Sem.v && rocq c Dump.v && python3 check.py` in `semantics/`. Rocq proves the *negation* of the tested goal. This counterexample is stronger than a hypothetical junk model of an isolated implication and outweighs bounded canary non-results. It establishes existence, not corpus prevalence. Rejecting just this predicate name, extensionality lemma name, or singleton type would not address the mechanism.
+The source files and commands reproduce both results. Neither experiment estimates the frequency of false positives.
 
 ## What the optimization buys and costs
 
@@ -34,4 +32,4 @@ Reproduced twice, including from a fresh temporary directory; `rocq c Sem.v && r
 
 Each subdirectory's README specifies the exact population, versions, commands, status and proof distinctions. Frozen historical and newly generated premises are labeled separately. Tests simulate changes to final FOF files; the product switch/checker does not exist. Several suites intentionally share goals: **do not pool them into an independent sample or one win rate**. Manual label mapping is not a working production replay. A finite timeout is not a countermodel. Practical development overhead, actual selected defaults, and held-out reconstructed-goal/time deltas are still unknown; corpus artifacts unavailable in this checkout are identified in `baseline/README.md`. Timing cannot establish logical soundness; the remaining default-policy question is practical performance and reconstruction behavior on the held-out workload.
 
-In a fresh checkout, unpack `../spec-preimplementation-evidence.tar.zst` with `tar --zstd -xf .agent-files/spec-preimplementation-evidence.tar.zst -C .agent-files/`. The archive contains the `evidence/` layout used by the reproduction scripts, with source fixtures, exact inputs or regeneration scripts, result tables, provenance, and logs. Generated Rocq compiler products are omitted; compile the supplied `.v` files when reproducing. `index-terms/` and `mutual-fixpoints/` are newer than the archive and are checked in directly. Solver results near cutoffs may vary.
+In a fresh checkout, unpack `../spec-preimplementation-evidence.tar.zst` with `tar --zstd -xf .agent-files/spec-preimplementation-evidence.tar.zst -C .agent-files/`. The archive contains the `evidence/` layout used by the reproduction scripts, with source fixtures, exact inputs or regeneration scripts, result tables, provenance, and logs. Generated Rocq compiler products are omitted; compile the supplied `.v` files when reproducing. `index-terms/`, `mutual-fixpoints/` and `erased-eta/` are newer than the archive and are checked in directly. Solver results near cutoffs may vary.
