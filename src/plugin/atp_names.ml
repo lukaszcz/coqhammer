@@ -48,6 +48,21 @@ let get_inversions lst = get_prefixed "$_inversion_" (fun s -> s) lst
 
 let get_injections lst = get_prefixed "$_inj_" (fun s -> s) lst
 
+let get_constructor_code_types lst =
+  let prefix = "$_ctor_code_" in
+  let start = String.length prefix in
+  List.filter_map
+    (fun s ->
+       if Hhlib.string_begins_with s prefix then
+         match String.index_from_opt s start '$' with
+         | Some stop when start < stop && stop + 1 < String.length s ->
+            (* Qualified Rocq names can start with a Unicode letter. *)
+            Some (String.sub s start (stop - start))
+         | _ -> None
+       else
+         None)
+    lst
+
 let get_discrims lst =
   List.filter (fun (x, y) -> is_good_dep x && is_good_dep y)
     (List.map

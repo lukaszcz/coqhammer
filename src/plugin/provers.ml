@@ -119,7 +119,7 @@ let axiom_name_of_line ln =
 
 let get_types lst =
   remove_duplicates
-    (List.filter is_good_dep
+    (get_constructor_code_types lst @ List.filter is_good_dep
        (List.map
           begin fun s ->
             try

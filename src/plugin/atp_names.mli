@@ -21,4 +21,5 @@ val get_typings : string list -> string list
 val get_cases : string list -> string list
 val get_inversions : string list -> string list
 val get_injections : string list -> string list
+val get_constructor_code_types : string list -> string list
 val get_discrims : string list -> (string * string) list

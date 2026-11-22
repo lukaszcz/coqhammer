@@ -2144,18 +2144,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
 and convert ctx tm =
   debug 3 (fun () -> print_header "convert" tm ctx);
   match tm with
-  | Quant(op, (name, ty, body)) ->
-     assert (ty <> type_any);
-     let mk = if op = "!" then mk_impl else mk_and
-     in
-     if Coq_typing.check_prop ctx ty then
-       (prop_to_formula ctx ty) >>= fun x1 ->
-       (prop_to_formula ctx (subst_proof name ty body)) >>= fun x2 ->
-       return (mk x1 x2)
-     else
-       (make_guard ((name, ty) :: ctx) ty (Var(name))) >>= fun x1 ->
-       (prop_to_formula ((name, ty) :: ctx) body) >>= fun x2 ->
-       return (Quant(op, (name, type_any, mk x1 x2)))
+  | Quant(op, binder) ->
+     convert_quant ctx op binder prop_to_formula
   | Equal(x, y) ->
      convert_term ctx x >>= fun x1 ->
      convert_term ctx y >>= fun x2 ->
@@ -2364,6 +2354,19 @@ and convert ctx tm =
       return tm
   | IndType(_) ->
       failwith "convert"
+
+and convert_quant ctx op (name, ty, body) convert_body =
+  assert (ty <> type_any);
+  let mk = if op = "!" then mk_impl else mk_and in
+  if Coq_typing.check_prop ctx ty then
+    prop_to_formula ctx ty >>= fun guard ->
+    convert_body ctx (subst_proof name ty body) >>= fun formula ->
+    return (mk guard formula)
+  else
+    let ctx = (name, ty) :: ctx in
+    make_guard ctx ty (Var name) >>= fun guard ->
+    convert_body ctx body >>= fun formula ->
+    return (Quant(op, (name, type_any, mk guard formula)))
 
 and convert_term ctx tm =
   debug 3 (fun () -> print_header "convert_term" tm ctx);
@@ -2620,7 +2623,7 @@ and type_to_guard ctx ty x =
   | _ ->
      guard_leaf ctx ty x
 
-and make_fol_forall ctx vars tm =
+and make_fol_forall ?(convert_body=prop_to_formula) ctx vars tm =
   let rec hlp ctx vars tm =
     match vars with
     | (name, ty) :: vars2 ->
@@ -2630,7 +2633,7 @@ and make_fol_forall ctx vars tm =
         hlp ((name, ty) :: ctx) vars2 tm >>= fun r ->
         return (mk_forall name type_any r)
     | [] ->
-      prop_to_formula ctx tm
+      convert_body ctx tm
   in
   hlp ctx vars tm
 
@@ -3226,11 +3229,6 @@ and skip_refinement_decl_axioms indname =
 
 and add_injection_axioms params_num constr =
   debug 2 (fun () -> print_endline ("add_injection_axioms: " ^ constr));
-  if not (Defhash.mem constr) then
-    (* Search filters can omit a constructor independently of its inductive;
-       without its telescope the optional injectivity axiom must be omitted. *)
-    return ()
-  else
   let ty = coqdef_type (Defhash.find constr)
   in
   (* Status quo structural axiom: constructor injectivity is pre-existing.  For
@@ -3316,68 +3314,64 @@ and add_injection_axioms params_num constr =
   | _ ->
      return ()
 
-and add_discrim_axioms constr1 constr2 =
-  debug 2 (fun () -> print_endline ("add_discrim_axioms: " ^ constr1 ^ ", " ^ constr2));
-  if not (Defhash.mem constr1 && Defhash.mem constr2) then
-    (* Search filters can omit constructors independently of their inductive;
-       without both telescopes the optional discrimination axiom is omitted. *)
+and add_constructor_discrimination indname num_constructors available =
+  let count = List.length available in
+  if count < 2 then
     return ()
   else
-  let ty1 = coqdef_type (Defhash.find constr1)
-  and ty2 = coqdef_type (Defhash.find constr2)
-  in
-  let rec hlp ty1 ty2 args1 args2 =
-    match ty1, ty2 with
-    | Prod(name1, lty1, value1), _ ->
-      let lname1 = refresh_varname name1
-      in
-      let lvalue1 = simple_subst name1 (Var(lname1)) value1
-      in
-      mk_forall lname1 lty1 (hlp lvalue1 ty2 (Var(lname1) :: args1) args2)
-    | _, Prod(name2, lty2, value2) ->
-      let lname2 = refresh_varname name2
-      in
-      let lvalue2 = simple_subst name2 (Var(lname2)) value2
-      in
-      mk_forall lname2 lty2 (hlp ty1 lvalue2 args1 (Var(lname2) :: args2))
-    | _ ->
-      mk_not
-        (mk_eq
-           (mk_long_app (Const(constr1)) (List.rev args1))
-           (mk_long_app (Const(constr2)) (List.rev args2)))
-  in
-  let rec hlp2 ctx ty1 ty2 args1 args2 =
-    match ty1, ty2 with
-    | Prod(name1, lty1, value1), _ ->
-       let lname1 = refresh_varname name1
-       in
-       let lvalue1 = simple_subst name1 (Var(lname1)) value1
-       in
-       (hlp2 ((lname1, lty1) :: ctx) lvalue1 ty2
-          (Var(lname1) :: args1) args2) >>= fun r ->
-       return (mk_forall lname1 type_any r)
-    | _, Prod(name2, lty2, value2) ->
-       let lname2 = refresh_varname name2
-       in
-       let lvalue2 = simple_subst name2 (Var(lname2)) value2
-       in
-       (hlp2 ((lname2, lty2) :: ctx) ty1 lvalue2
-          args1 (Var(lname2) :: args2)) >>= fun r ->
-       return (mk_forall lname2 type_any r)
-    | _ ->
-       prop_to_formula ctx
-         (mk_not
-            (mk_eq
-               (mk_long_app (Const(constr1)) (List.rev args1))
-               (mk_long_app (Const(constr2)) (List.rev args2))))
-  in
-  begin
-    if !opt_closure_guards || opt_discrimination_guards then
-      prop_to_formula [] (hlp ty1 ty2 [] [])
+    let constructors =
+      List.map
+        (fun (ordinal, name) ->
+           let vars = Coq_typing.get_type_args (coqdef_type (Defhash.find name)) in
+           (ordinal, name, vars, mk_long_app (Const name) (mk_vars vars)))
+        available
+    in
+    let quantify convert_body vars body =
+      if !opt_closure_guards || opt_discrimination_guards then
+        let rec guarded ctx = function
+          | Quant("!", binder) -> convert_quant ctx "!" binder guarded
+          | tm -> convert_body ctx tm
+        in
+        guarded [] (mk_long_forall vars body)
+      else
+        make_fol_forall ~convert_body [] vars body
+    in
+    (* Each pair needs one literal. Alternatively, one unary predicate per
+       bit of the kernel ordinal separates the constructor images. A model
+       of the pairwise disequalities can interpret each bit as the union of
+       the guarded images whose ordinal has that bit set. *)
+    let rec bit_width n = if n = 0 then 0 else 1 + bit_width (n lsr 1) in
+    let width = bit_width (num_constructors - 1) in
+    if count <= 2 * width + 1 then
+      List.fold_left
+        (fun acc ((_, c1, vars1, term1), (_, c2, vars2, term2)) ->
+           acc >>
+           (quantify prop_to_formula (vars1 @ vars2) (mk_not (mk_eq term1 term2))
+            >>= fun ax ->
+            add_axiom (mk_axiom ("$_discrim_" ^ c1 ^ "$" ^ c2) ax)))
+        (return ()) (Hhlib.mk_pairs constructors)
     else
-      hlp2 [] ty1 ty2 [] []
-  end >>= fun ax ->
-  add_axiom (mk_axiom ("$_discrim_" ^ constr1 ^ "$" ^ constr2) ax)
+      let bits =
+        List.init width
+          (fun bit -> Const ("$_ctor_bit_" ^ indname ^ "$" ^ string_of_int bit))
+      in
+      List.fold_left
+        (fun acc (ordinal, name, vars, term) ->
+           let code ctx term =
+             convert_term ctx term >>= fun term ->
+             let literals =
+               List.mapi
+                 (fun bit pred ->
+                    let atom = App(pred, term) in
+                    if ordinal land (1 lsl bit) = 0 then mk_not atom else atom)
+                 bits
+             in
+             return (join_left mk_and literals)
+           in
+           acc >>
+           (quantify code vars term >>= fun ax ->
+            add_axiom (mk_axiom ("$_ctor_code_" ^ indname ^ "$" ^ name) ax)))
+        (return ()) constructors
 
 and add_inversion_axioms is_prop indname constrs =
   debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
@@ -3447,13 +3441,19 @@ and add_def_axioms ((name, value, ty, srt) as def) =
         else
           begin
             let skip_refinement_decl = skip_refinement_decl_axioms name in
+            (* Structural equations need the telescopes of just their named
+               constructors. Exhaustiveness below needs the full inventory. *)
+            let available =
+              List.mapi (fun ordinal name -> (ordinal, name)) constrs
+              |> List.filter (fun (_, name) -> Defhash.mem name)
+            in
             (if skip_refinement_decl then
                return ()
              else
                List.fold_left
-                 (fun acc c -> add_injection_axioms params_num c >> acc)
-                 (return ()) constrs) >>
-            List.fold_left (fun acc (c1, c2) -> add_discrim_axioms c1 c2) (return ()) (Hhlib.mk_pairs constrs) >>
+                 (fun acc (_, c) -> add_injection_axioms params_num c >> acc)
+                 (return ()) available) >>
+            add_constructor_discrimination name (List.length constrs) available >>
             add_typing_axiom name ty >>
             if opt_inversion_axioms && not skip_refinement_decl then
               (* Status quo structural axiom: inversion remains the emitted

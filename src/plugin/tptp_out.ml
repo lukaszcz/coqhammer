@@ -10,6 +10,9 @@ let pred_hash = Hashtbl.create 100
 let mconst_hash = Hashtbl.create 100
 let tconst_hash = Hashtbl.create 100
 
+(* These reserved symbols are fresh FOL predicates, independent of [happ]. *)
+let is_constructor_bit_predicate c = String.starts_with ~prefix:"$_ctor_bit_" c
+
 (******************************************************************************)
 (* Constant hashes *)
 
@@ -25,7 +28,7 @@ let rec add_consts_to_hash tm =
         in
         begin
           match x with
-          | Const(c) ->
+          | Const(c) when not (is_constructor_bit_predicate c) ->
             let n = List.length args
             and m = try Hashtbl.find const_hash c with Not_found -> Stdlib.max_int
             in
@@ -90,7 +93,7 @@ let rec build_pred_hash tm =
     in
     begin
       match x with
-      | Const(c) when c <> "$HasType" ->
+      | Const(c) when c <> "$HasType" && not (is_constructor_bit_predicate c) ->
         let n = List.length args
         in
         assert (n > 0);
@@ -133,7 +136,8 @@ let rec build_mconst_hash tm =
         in
         begin
           match x with
-          | Const(c) when not (is_logop c) && c <> "$HasType" ->
+          | Const(c) when not (is_logop c) && c <> "$HasType" &&
+                          not (is_constructor_bit_predicate c) ->
             let n = List.length args
             in
             Hashtbl.replace mconst_hash (c ^ "_$a" ^ string_of_int n) (n, c)
@@ -367,6 +371,8 @@ let rec write_fol_formula out tm =
         write_fol_term out ty;
         out ")"
     end
+  | App(Const(c), x) when is_constructor_bit_predicate c ->
+      write_fol_appterm out c [x]
   | App(_) when opt_predicate_optimization ->
       let (x, args) = flatten_app tm
       in

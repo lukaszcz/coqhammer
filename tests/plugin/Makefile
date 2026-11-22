@@ -109,7 +109,10 @@ singleton_premises.vo: singleton_premises.v check-singleton-premises.sh transl-a
 
 erasure_blacklist.vo: erasure_blacklist.v check-erasure-blacklist.sh transl-assert-lib.sh
 	@set -e; \
-	$(COQC) erasure_blacklist.v > erasure_blacklist.out 2>&1 && bash ./check-erasure-blacklist.sh erasure_blacklist.out || { \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) erasure_blacklist.v > erasure_blacklist.out 2>&1 && \
+	bash ./check-erasure-blacklist.sh erasure_blacklist.out "$$tmp/constructor-codes.p" || { \
 	  cat erasure_blacklist.out; rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; }; \
 	rm -f erasure_blacklist.out
 

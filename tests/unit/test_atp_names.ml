@@ -76,6 +76,14 @@ let () =
     (Atp_names.get_inversions [ "$_inversion_Foo.tree"; "$_def_Foo.bar" ]);
   check_strings "injections" [ "Foo.N" ]
     (Atp_names.get_injections [ "$_inj_Foo.N"; "$_case_Foo.tree$2$L" ]);
+  check_strings "constructor code owners" [ "Foo.tree"; "Δ.tree" ]
+    (Atp_names.get_constructor_code_types
+       [ "$_ctor_code_Foo.tree$Foo.N"; "$_ctor_bit_Foo.tree$0";
+         "$_ctor_code_Δ.tree$Δ.node"; "$_def_Foo.bar" ]);
+  check_strings "malformed constructor code names" []
+    (Atp_names.get_constructor_code_types
+       [ "$_ctor_code_"; "$_ctor_code_$Foo.N"; "$_ctor_code_Foo.tree";
+         "$_ctor_code_Foo.tree$" ]);
   check_pairs "discrims" [ ("Foo.L", "Foo.N") ]
     (Atp_names.get_discrims [ "$_discrim_Foo.L$Foo.N"; "$_def_Foo.bar" ])
 
