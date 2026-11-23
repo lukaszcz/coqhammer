@@ -375,41 +375,59 @@ let mk_lst_str pref lst =
   | [] -> ""
   | h :: t -> pref ^ " " ^ List.fold_right (fun x a -> get_name x ^ ", " ^ a) t (get_name h)
 
-let get_tac_args env sigma info =
-  let deps = info.Provers.deps in
-  let defs = info.Provers.defs in
+(* Whether [s] names a hypothesis of the goal.  Decided against the named
+   context of [env], not through Nametab, where a global of the same short
+   name would shadow the hypothesis. *)
+let is_hyp_name env s =
+  Id.is_valid s &&
+  match Environ.lookup_named (Id.of_string s) env with
+  | _ -> true
+  | exception Not_found -> false
+
+(* Resolve the names of an ATP core that are not hypotheses of the goal to
+   globals.  Two policies:
+   - [~ignore_locals:true], for dependencies and definitions: a valid
+     identifier that names no global is a local the goal no longer has, and
+     a name resolving to a section variable is one that is not a hypothesis
+     of the goal; both contribute nothing and are dropped.
+   - [~ignore_locals:false], for inversion and case subjects: every name must
+     resolve; what it resolves to is checked by the caller.
+   Any other name that does not resolve was decoded wrongly, and dropping it
+   would hide the breakage, so it is an error. *)
+let locate_globals ~ignore_locals =
+  List.filter_map
+    begin fun s ->
+      match Nametab.locate (Libnames.qualid_of_string s) with
+      | Names.GlobRef.VarRef(_) when ignore_locals -> None
+      | r -> Some r
+      | exception Not_found ->
+         if ignore_locals && Id.is_valid s then None
+         else
+           raise (HammerError ("ATP premise " ^ s ^ " not found in the environment."))
+    end
+
+let get_tac_args env info =
+  let is_hyp = is_hyp_name env in
+  (* A name that is a hypothesis is local only, whatever OwnerRetention says:
+     it is neither resolved as a global dependency nor unfolded as a
+     definition.  A local definition the core unfolds but does not list as a
+     dependency is therefore kept through the owners, so only with
+     OwnerRetention on. *)
+  let (local_deps, deps) = List.partition is_hyp info.Provers.deps in
+  let defs = List.filter (fun s -> not (is_hyp s)) info.Provers.defs in
+  let owners =
+    if !Opt.owner_retention then List.filter is_hyp info.Provers.owners else []
+  in
   let inverts =
     Hhlib.sort_uniq Stdlib.compare (info.Provers.inversions @ info.Provers.cases)
-  in
-  let map_locate =
-    List.map
-      begin fun s ->
-        try
-          Nametab.locate (Libnames.qualid_of_string s)
-        with Not_found ->
-          Names.GlobRef.VarRef(Id.of_string s)
-      end
-  in
-  let (deps, defs, inverts) = (map_locate deps, map_locate defs, map_locate inverts) in
-  let filter_vars =
-    List.filter (fun r -> match r with Names.GlobRef.VarRef(_) -> true | _ -> false)
-  in
-  let filter_nonvars =
-    List.filter (fun r -> match r with Names.GlobRef.VarRef(_) -> false | _ -> true)
   in
   let filter_consts =
     List.filter (fun r -> match r with Names.GlobRef.ConstRef(_) -> true | _ -> false)
   in
-  let (vars, deps) = (filter_vars deps, filter_nonvars deps) in
-  let used_ids =
-    List.map (function Names.GlobRef.VarRef(v) -> v | _ -> assert false) vars
-  in
-  let (deps, defs, inverts) =
-    (List.map globref_to_econstr deps,
-     List.map globref_to_const (filter_consts defs),
-     List.map globref_to_inductive inverts)
-  in
-  (deps, defs, inverts, used_ids)
+  (List.map globref_to_econstr (locate_globals ~ignore_locals:true deps),
+   List.map globref_to_const (filter_consts (locate_globals ~ignore_locals:true defs)),
+   List.map globref_to_inductive (locate_globals ~ignore_locals:false inverts),
+   List.map Id.of_string (local_deps @ owners))
 
 (* Backward dependency closure: extend `s` with all the hypotheses that
    the hypotheses in `s` depend on (through their types and bodies). *)
@@ -790,6 +808,29 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
       hlp 1 tactics
     end
 
+(* What one reconstruction attempt runs with: the arguments the tactics take
+   from the ATP core and the hypotheses cleared before they run. *)
+type reconstruction_args = {
+  ra_deps : EConstr.t list;
+  ra_defs : Constant.t list;
+  ra_inverts : inductive list;
+  ra_clear : Id.t list;
+}
+
+(* One reconstruction attempt of the goal [gl] from the ATP output [info].
+   The interactive hammer and the evaluation replay both go through it, so
+   they cannot drift apart. [on_start] is called before the tactics run,
+   [on_success] with the winning tactic, [on_failure] when every batch
+   failed and [on_batch] before each numbered batch. *)
+let reconstruct env sigma gl info ~on_start ~on_success ~on_failure ~on_batch =
+  let (deps, defs, inverts, used_ids) = get_tac_args env info in
+  let args =
+    { ra_deps = deps; ra_defs = defs; ra_inverts = inverts;
+      ra_clear = hyps_to_clear env sigma gl used_ids }
+  in
+  on_start args;
+  run_tactics args.ra_clear deps defs inverts (on_success args) on_failure on_batch
+
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
    premises returned by its selection function. Each element of `seq`
    is: (index, (prover description, enabled, enabled option ref,
@@ -1057,28 +1098,26 @@ let hammer_main_tac env sigma gl mode =
         once @
       List.filter (fun idx -> not (List.mem idx once)) preempted
     in
-    let (deps, defs, inverts, used_ids) = get_tac_args env sigma info in
-    let clear_ids = hyps_to_clear env sigma gl used_ids in
-    let sdeps = List.map (Utils.constr_to_string sigma) deps
-    and sdefs = List.map Utils.constant_to_string defs
-    and sinverts = List.map Utils.inductive_to_string inverts
-    and sclear =
-      match clear_ids with
-      | [] -> ""
-      | _ -> "clear " ^ String.concat " " (List.map Id.to_string clear_ids) ^ ".\n\t"
-    in
-    Msg.info ("Reconstructing the proof...");
     let retry_exists = retry_available tried' in
     let can_retry = retry_exists && round < !Opt.reconstr_retries in
-    run_tactics clear_ids deps defs inverts
-      begin fun tac ->
+    reconstruct env sigma gl info
+      ~on_start:(fun _ -> Msg.info ("Reconstructing the proof..."))
+      ~on_success:begin fun args tac ->
+        let sdeps = List.map (Utils.constr_to_string sigma) args.ra_deps
+        and sdefs = List.map Utils.constant_to_string args.ra_defs
+        and sinverts = List.map Utils.inductive_to_string args.ra_inverts
+        and sclear =
+          match args.ra_clear with
+          | [] -> ""
+          | ids -> "clear " ^ String.concat " " (List.map Id.to_string ids) ^ ".\n\t"
+        in
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
                     tac ^ mk_lst_str " use:" sdeps ^
                       mk_lst_str " unfold:" sdefs ^
                         mk_lst_str " inv:" sinverts ^ ".")
       end
-      begin fun () ->
+      ~on_failure:begin fun () ->
         if can_retry then
           begin
             Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
@@ -1094,7 +1133,7 @@ let hammer_main_tac env sigma gl mode =
           in
           raise (HammerFailure msg)
       end
-      begin fun k ->
+      ~on_batch:begin fun k ->
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
@@ -1395,22 +1434,21 @@ let hammer_hook_tac prefix name =
                                begin fun () ->
                                  Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
                                  let info = extract fname in
-                                 let (deps, defs, inverts, used_ids) = get_tac_args env sigma info in
-                                 let clear_ids = hyps_to_clear env sigma gl used_ids in
-                                 run_tactics clear_ids deps defs inverts
-                                   begin fun tac ->
+                                 reconstruct env sigma gl info
+                                   ~on_start:(fun _ -> ())
+                                   ~on_success:begin fun _ tac ->
                                      let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
                                      ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
                                      Msg.info msg;
                                      Unix._exit 0
                                    end
-                                   begin fun () ->
+                                   ~on_failure:begin fun () ->
                                      let msg = "Failure " ^ name ^ " " ^ str in
                                      ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
                                      Msg.info msg;
                                      Unix._exit 1
                                    end
-                                   (fun _ -> ())
+                                   ~on_batch:(fun _ -> ())
                                end
                                (fun p -> Feedback.msg_notice p; Unix._exit 1)
                            with _ ->

@@ -524,6 +524,23 @@ let _ =
   in
   declare_bool_option gdopt
 
+(* Keep the hypotheses that the ATP core names as owners of its axioms when
+   clearing before reconstruction.  Off, the owners of the core's axioms are
+   not added to the hypotheses kept; a bare premise name that is a hypothesis
+   is still treated as local (kept, never resolved as a global).  The switch
+   exists for measurement. *)
+let owner_retention = ref true
+
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"OwnerRetention"];
+      optread=(fun () -> !owner_retention);
+      optwrite=(fun b -> owner_retention := b)}
+  in
+  declare_bool_option gdopt
+
 module FilterSet = Set.Make(Names.ModPath)
 
 module HammerFilter = struct
