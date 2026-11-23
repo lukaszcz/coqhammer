@@ -49,9 +49,13 @@ test-confirmation-option-probe:
 test-premise-summarizer:
 	python3 tests/test_summarize_premise_screening.py
 
+test-install-external-libs:
+	bash tests/test_install_external_libs.sh
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-      test-confirmation-option-probe test-premise-summarizer
+      test-confirmation-option-probe test-premise-summarizer \
+      test-install-external-libs
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -94,5 +98,5 @@ clean-problems: clean-vo
 .PHONY: clean clean-vo clean-problems test test-prepare-corpus test-grid-engine \
         test-rebuild-config test-compile-supervisor test-atp-makefile test-premise-grid-spec \
         test-confirmation-option-probe \
-        test-premise-summarizer \
+        test-premise-summarizer test-install-external-libs \
         check atp reconstr prove init all

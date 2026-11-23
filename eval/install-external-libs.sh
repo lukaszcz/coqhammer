@@ -17,6 +17,11 @@
 # (commit bf435563).  The script is idempotent: it skips a package already
 # installed at the pinned version and a checkout already at the pinned commit.
 #
+# It never changes the Rocq of the switch.  Every install names rocq-core,
+# rocq-runtime, rocq-stdlib and dune at their installed versions and is preceded
+# by a simulation of the same command; a plan that would upgrade, downgrade,
+# rebuild or remove one of them is refused before anything is installed.
+#
 # Usage: ./install-external-libs.sh [--dry-run]
 set -euo pipefail
 
@@ -33,7 +38,7 @@ dry_run=false
 case "${1:-}" in
   --dry-run) dry_run=true ;;
   -h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
     exit 0 ;;
   "" ) ;;
   * ) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -75,6 +80,87 @@ installed_version() {
   opam list --installed --short --columns=version "$1" 2>/dev/null | head -1
 }
 
+# --- the packages this script must not change -------------------------------
+# An `opam install` or `opam pin add` with no constraint lets the solver upgrade
+# whatever it likes.  With Rocq 9.3 and dune 3.25 in the default repository,
+# installing rocq-equations that way moved a 9.2 switch to both, and the pinned
+# Equations commit then failed to build: dune 3.24 dropped the `coq` extension
+# it uses.  So every install below names these packages at their installed
+# versions, which the solver has to keep, and is preceded by a simulation that
+# must not rebuild them either.
+HELD_PACKAGES="rocq-core rocq-runtime rocq-stdlib dune"
+
+held_specs=()
+for held_pkg in $HELD_PACKAGES; do
+  held_version=$(installed_version "$held_pkg")
+  if [ -z "$held_version" ]; then
+    echo "$held_pkg is not installed in $prefix; install Rocq before the external libraries." >&2
+    exit 1
+  fi
+  held_specs+=("$held_pkg.$held_version")
+done
+log "holding ${held_specs[*]}"
+
+# The action lines of a plan that touch a held package.  With OPAMUTF8=never an
+# action line reads "  - <action> <package> <version> ...".
+held_actions() {
+  awk -v held="$HELD_PACKAGES" '
+    BEGIN { n = split(held, names, " "); for (i = 1; i <= n; i++) is_held[names[i]] = 1 }
+    $1 == "-" && ($3 in is_held) { print }'
+}
+
+refuse_plan() {
+  local what="$1" plan="$2" reason="$3"
+  printf '%s\n' "$plan" >&2
+  echo "Refusing to install $what: $reason" >&2
+  echo "Nothing was installed.  Held: ${held_specs[*]}." >&2
+  exit 1
+}
+
+check_held_unchanged() {
+  local spec pkg now
+  for spec in "${held_specs[@]}"; do
+    pkg=${spec%%.*}
+    now=$(installed_version "$pkg")
+    if [ "$pkg.$now" != "$spec" ]; then
+      echo "$pkg changed from ${spec#*.} to ${now:-nothing} although its version was held." >&2
+      echo "Restore the switch from the state opam saved before the install:" >&2
+      echo "  opam switch import $prefix/.opam-switch/backup/<latest>.export" >&2
+      exit 1
+    fi
+  done
+}
+
+# Install the given packages with the held ones kept exactly as they are.
+guarded_install() {
+  local plan touched announced listed
+  if [ "$dry_run" = true ]; then
+    printf '[dry-run] opam install -y %s %s (after a simulation that must leave %s alone)\n' \
+      "$*" "${held_specs[*]}" "$HELD_PACKAGES"
+    return 0
+  fi
+  if ! plan=$(OPAMUTF8=never OPAMCOLOR=never \
+                opam install --show-actions "$@" "${held_specs[@]}" 2>&1); then
+    refuse_plan "$*" "$plan" "opam finds no way to install it with the held versions kept."
+  fi
+  touched=$(printf '%s\n' "$plan" | held_actions)
+  if [ -n "$touched" ]; then
+    refuse_plan "$*" "$plan" "the plan above would change a held package:
+$touched"
+  fi
+  # A section header announces how many actions follow it.  If they are not all
+  # recognised as action lines, the format is not the one read above, and a
+  # change to a held package could pass unseen.
+  announced=$(printf '%s\n' "$plan" |
+    awk '/^=== [a-z]+ [0-9]+ packages?$/ { n += $3 } END { print n + 0 }')
+  listed=$(printf '%s\n' "$plan" | awk '$1 == "-" && NF >= 4 { n++ } END { print n + 0 }')
+  if [ "$announced" != "$listed" ]; then
+    refuse_plan "$*" "$plan" "cannot read opam's plan ($announced actions announced, $listed read)."
+  fi
+  run opam install -y "$@" "${held_specs[@]}"
+  check_held_unchanged
+}
+
 install_pkg() {
   local pkg="$1" want="$2" have
   have=$(installed_version "$pkg")
@@ -82,19 +168,28 @@ install_pkg() {
     log "$pkg $want already installed; skipping"
   else
     [ -n "$have" ] && log "$pkg $have installed, want $want; reinstalling"
-    run opam install -y "$pkg.$want"
+    guarded_install "$pkg.$want"
   fi
 }
 
 # --- 1. released repo ------------------------------------------------------
+# It goes last in rank.  It has its own definition of rocq-stdlib, and ranked
+# before the default repository it makes opam plan a rebuild of the installed
+# one, which the simulation above then refuses.
 repo_url=$(opam repo list --all 2>/dev/null | awk -v name="$RELEASED_REPO_NAME" '$1 == name { print $2 }')
 if [ -z "$repo_url" ]; then
-  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
-elif [ "$repo_url" = "$RELEASED_REPO_URL" ]; then
-  log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
+  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --rank=-1
 else
-  log "$RELEASED_REPO_NAME repo attached at $repo_url, want $RELEASED_REPO_URL; updating"
-  run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
+  if [ "$repo_url" = "$RELEASED_REPO_URL" ]; then
+    log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
+  else
+    log "$RELEASED_REPO_NAME repo attached at $repo_url, want $RELEASED_REPO_URL; updating"
+    run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
+  fi
+  if [ "$(opam repo list --short 2>/dev/null | tail -1)" != "$RELEASED_REPO_NAME" ]; then
+    log "$RELEASED_REPO_NAME repo is ranked before another repository; moving it last"
+    run opam repo add "$RELEASED_REPO_NAME" --rank=-1
+  fi
 fi
 
 # --- 2. stdpp and CoLoR ----------------------------------------------------
@@ -122,7 +217,10 @@ if [ "$(installed_version rocq-equations)" = dev ] \
    && opam pin list 2>/dev/null | grep "rocq-equations.*$checkout" >/dev/null; then
   log "rocq-equations already pinned to the checkout and installed"
 else
-  run opam pin add -y rocq-equations "git+file://$checkout#HEAD"
+  # Register the pin without acting on it: `opam pin add -y` alone installs at
+  # once, with nothing held.
+  run opam pin add -n -y rocq-equations "git+file://$checkout#HEAD"
+  guarded_install rocq-equations
 fi
 
 # --- 5. build the examples the equations-examples corpus reads --------------

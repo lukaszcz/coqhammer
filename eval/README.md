@@ -31,7 +31,10 @@ The confirmation grid runs all seven full corpora (`stdlib-regression`,
 `dependent-stdlib`, `stdpp`, `color-vector`, `dependent-slice`,
 `equations-examples`, `external-equations`); run `./install-external-libs.sh`
 first to install the libraries and build the Coq-Equations checkout that some
-of them need.
+of them need. The script keeps the Rocq and dune of the switch as they are: it
+holds their installed versions in every install and refuses a plan that would
+upgrade or rebuild them. Do not install these libraries with a bare
+`opam install` or `opam pin add`, which may upgrade Rocq instead.
 
 The standard evaluation uses the prepared source files in `problems/`. The
 full extraction confirmation evaluates seven corpora:
