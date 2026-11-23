@@ -87,6 +87,103 @@ let () =
   check_pairs "discrims" [ ("Foo.L", "Foo.N") ]
     (Atp_names.get_discrims [ "$_discrim_Foo.L$Foo.N"; "$_def_Foo.bar" ])
 
+(* A pattern rule carries its leaf's ordinal after the family; both it and the
+   generic inverse name one inversion hint. *)
+let () =
+  check_strings "pattern rule inversions" [ "Foo.vec" ]
+    (Atp_names.get_inversions [ "$_inversion_Foo.vec"; "$_inversion_Foo.vec$3" ])
+
+let show_hinv h =
+  String.concat "$" (h.Atp_names.hinv_owner :: h.hinv_ind :: h.hinv_eqs)
+
+let check_hinvs label expected names =
+  check_strings label expected (List.map show_hinv (Atp_names.get_hinvs names))
+
+(* A local fact names the hypothesis it inverts, the family of its type and the
+   local equalities matching used.  Hypothesis names are not filtered by their
+   initial letter: a primed or Unicode-initial local is a valid owner. *)
+let () =
+  (match Atp_names.get_hinvs [ "$_hinv_h$Foo.vec" ] with
+   | [ { Atp_names.hinv_owner = "h"; hinv_ind = "Foo.vec"; hinv_eqs = [] } ] ->
+      ()
+   | l -> report "local fact" "h$Foo.vec" (String.concat "; " (List.map show_hinv l)));
+  (match Atp_names.get_hinvs [ "$_hinv_h$Foo.fam$e1$e2" ] with
+   | [ { Atp_names.hinv_owner = "h"; hinv_ind = "Foo.fam";
+         hinv_eqs = [ "e1"; "e2" ] } ] ->
+      ()
+   | l ->
+      report "local fact equalities" "h$Foo.fam$e1$e2"
+        (String.concat "; " (List.map show_hinv l)));
+  check_hinvs "primed owner" [ "h'$Foo.vec" ] [ "$_hinv_h'$Foo.vec" ];
+  check_hinvs "Unicode-initial owner" [ "δ$Foo.vec$ε" ] [ "$_hinv_δ$Foo.vec$ε" ];
+  check_hinvs "malformed local facts" []
+    [ "$_hinv_$Foo.vec"; "$_hinv_h$"; "$_hinv_h$Foo.vec$"; "$_hinv_h";
+      "$_hinv_h$Foo.vec$$e" ]
+
+(* The owners of a core: bare premises, the subjects of typings and
+   definitions, and the hypotheses and equalities of local facts.  The goal,
+   internal names and inverses own nothing. *)
+let mixed_core =
+  [ "Foo.lemma"; "$_typeof_x"; "$_def_d$1"; "$_hinv_h$Foo.fam$e1$e2";
+    "_HAMMER_GOAL"; "$_inversion_Foo.vec"; "$_inversion_Foo.fam$2" ]
+
+let () =
+  check_strings "owners" [ "Foo.lemma"; "d"; "e1"; "e2"; "h"; "x" ]
+    (Atp_names.get_owners mixed_core);
+  check_strings "mixed inversions" [ "Foo.fam"; "Foo.vec" ]
+    (Atp_names.get_inversions mixed_core);
+  check_strings "reserved names own nothing" []
+    (Atp_names.get_owners
+       [ "_HAMMER_GOAL"; "HAMMER_GOAL"; "_HAMMER_bogus"; "$anonymous";
+         "$_def_$_lam_1$Corelib.Init.Datatypes.O"; "$_typeof_" ]);
+  check_strings "primed and Unicode-initial owners" [ "h'"; "δ"; "ε" ]
+    (Atp_names.get_owners [ "δ"; "$_typeof_h'"; "$_typeof_ε$conj" ]);
+  (* A qualified global stays whole: it must never retain a local [h]. *)
+  check_strings "qualified global typing" [ "Top.M.h" ]
+    (Atp_names.get_owners [ "$_typeof_Top.M.h" ])
+
+(* A family named only by a local fact is a hint, not a premise to keep: the
+   fact travels with its hypothesis. *)
+let () =
+  let hinv_only = [ "$_hinv_h$Foo.vec" ] in
+  check_strings "local fact hint" [ "Foo.vec" ]
+    (Atp_names.get_inversions hinv_only);
+  check_strings "local fact premises" []
+    (Atp_names.get_inversion_premises hinv_only);
+  check_strings "pattern rule premises" [ "Foo.vec" ]
+    (Atp_names.get_inversion_premises ("$_inversion_Foo.vec$3" :: hinv_only))
+
+(* One rule for a family, whichever name carries it: a Unicode-initial family
+   is kept and a reserved one is dropped. *)
+let () =
+  let inverse = [ "$_inversion_Δ.tree" ] in
+  let both = "$_hinv_h$Δ.tree" :: inverse in
+  check_strings "Unicode-initial inversion" [ "Δ.tree" ]
+    (Atp_names.get_inversions inverse);
+  check_strings "Unicode-initial inversion premise" [ "Δ.tree" ]
+    (Atp_names.get_inversion_premises inverse);
+  check_strings "Unicode-initial hint from both sources" [ "Δ.tree" ]
+    (Atp_names.get_inversions both);
+  check_strings "Unicode-initial premise from both sources" [ "Δ.tree" ]
+    (Atp_names.get_inversion_premises both);
+  let reserved = [ "$_inversion_$_lam_1"; "$_inversion__HAMMER_x" ] in
+  check_strings "reserved inversions" [] (Atp_names.get_inversions reserved);
+  check_strings "reserved inversion premises" []
+    (Atp_names.get_inversion_premises reserved)
+
+(* A local fact's hypothesis and equalities own its axiom whatever their
+   initial letter; a malformed local fact gives neither an owner nor a hint. *)
+let () =
+  check_strings "primed local fact owner" [ "h'" ]
+    (Atp_names.get_owners [ "$_hinv_h'$Foo.vec" ]);
+  check_strings "Unicode-initial local fact owners" [ "δ"; "ε" ]
+    (Atp_names.get_owners [ "$_hinv_δ$Foo.vec$ε" ]);
+  let malformed = [ "$_hinv_$Foo.vec"; "$_hinv_h$"; "$_hinv_h$Foo.vec$" ] in
+  check_strings "malformed local fact owners" []
+    (Atp_names.get_owners malformed);
+  check_strings "malformed local fact hints" []
+    (Atp_names.get_inversions malformed)
+
 (* Internal names the translation invents are not premises to report. *)
 let () =
   check_strings "internal names dropped" []

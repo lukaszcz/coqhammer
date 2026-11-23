@@ -27,13 +27,23 @@ let case_name_subject s =
     if i > 0 then String.sub s 0 i else "$none"
   with Not_found -> "$none"
 
+(* Keep the names carrying [prefix], strip it, and recover what each one is
+   about with [subject], which may reject the name. *)
+let prefixed_subjects prefix subject lst =
+  let n = String.length prefix in
+  List.filter_map
+    (fun s ->
+       if Hhlib.string_begins_with s prefix then
+         subject (String.sub s n (String.length s - n))
+       else
+         None)
+    lst
+
 (* Keep the names carrying [prefix], strip it, and recover the constant behind
    each one with [subject]. *)
 let get_prefixed prefix subject lst =
-  let n = String.length prefix in
   List.filter is_good_dep
-    (List.map (fun s -> subject (String.sub s n (String.length s - n)))
-       (List.filter (fun s -> Hhlib.string_begins_with s prefix) lst))
+    (prefixed_subjects prefix (fun s -> Some (subject s)) lst)
 
 let get_defs lst =
   remove_duplicates (get_prefixed "$_def_" strip_dollar_suffix lst)
@@ -44,7 +54,48 @@ let get_typings lst =
 let get_cases lst =
   remove_duplicates (get_prefixed "$_case_" case_name_subject lst)
 
-let get_inversions lst = get_prefixed "$_inversion_" (fun s -> s) lst
+type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
+
+let get_hinvs lst =
+  Hhlib.sort_uniq Stdlib.compare
+    (prefixed_subjects "$_hinv_"
+       (fun s ->
+          (* Hypothesis and inductive names contain no '$'. *)
+          match String.split_on_char '$' s with
+          | owner :: ind :: eqs when not (List.mem "" (owner :: ind :: eqs)) ->
+             Some { hinv_owner = owner; hinv_ind = ind; hinv_eqs = eqs }
+          | _ ->
+             None)
+       lst)
+
+let is_reserved_name s =
+  s = "" || s.[0] = '$' || s = "HAMMER_GOAL"
+  || Hhlib.string_begins_with s "_HAMMER_"
+
+let drop_reserved lst = List.filter (fun s -> not (is_reserved_name s)) lst
+
+(* The subjects of the names carrying [prefix], with any split suffix
+   stripped.  No initial-letter filter applies: qualified Rocq names and
+   locals can start with a Unicode letter. *)
+let stripped_subjects prefix lst =
+  prefixed_subjects prefix (fun s -> Some (strip_dollar_suffix s)) lst
+
+let get_inversion_premises lst =
+  remove_duplicates (drop_reserved (stripped_subjects "$_inversion_" lst))
+
+let get_inversions lst =
+  remove_duplicates
+    (get_inversion_premises lst
+     @ drop_reserved (List.map (fun h -> h.hinv_ind) (get_hinvs lst)))
+
+let get_owners lst =
+  (* A bare premise name carries no "$_" prefix; every prefixed name begins
+     with '$' and is dropped as reserved. *)
+  remove_duplicates
+    (drop_reserved
+       (lst @ stripped_subjects "$_typeof_" lst @ stripped_subjects "$_def_" lst
+        @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
+            (get_hinvs lst)))
 
 let get_injections lst = get_prefixed "$_inj_" (fun s -> s) lst
 

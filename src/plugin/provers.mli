@@ -6,10 +6,13 @@ type atp_info = {
   defs : string list; (* definitions (non-propositional) *)
   typings : string list;
   cases : string list;
-  inversions : string list;
+  inversions : string list; (* inversion hints *)
   injections : string list;
   discrims : (string * string) list;
   types : string list; (* (co)inductive types *)
+  owners : string list; (* candidate owners: premises, hypotheses, locals *)
+  inversion_premises : string list; (* families of the $_inversion_ axioms *)
+  hinvs : Atp_names.hinv list; (* the hypotheses the local facts inverted *)
 }
 
 val prn_atp_info : atp_info -> string

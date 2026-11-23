@@ -9,10 +9,13 @@ type atp_info = {
   defs : string list; (* definitions (non-propositional) *)
   typings : string list;
   cases : string list;
-  inversions : string list;
+  inversions : string list; (* inversion hints *)
   injections : string list;
   discrims : (string * string) list;
   types : string list; (* (co)inductive types *)
+  owners : string list; (* candidate owners: premises, hypotheses, locals *)
+  inversion_premises : string list; (* families of the $_inversion_ axioms *)
+  hinvs : Atp_names.hinv list; (* the hypotheses the local facts inverted *)
 }
 
 (******************************************************************************)
@@ -125,7 +128,7 @@ let get_types lst =
             try
               let s =
                 if Hhlib.string_begins_with s "$_inversion_" then
-                  String.sub s 12 (String.length s - 12)
+                  strip_dollar_suffix (String.sub s 12 (String.length s - 12))
                 else if Hhlib.string_begins_with s "$_inj_" then
                   String.sub s 6 (String.length s - 6)
                 else if Hhlib.string_begins_with s "$_discrim_" then
@@ -152,7 +155,9 @@ let get_atp_info names =
   { deps = get_deps names; defs = get_defs names; typings = get_typings names;
     cases = get_cases names; inversions = get_inversions names;
     injections = get_injections names; discrims = get_discrims names;
-    types = get_types names }
+    types = get_types names; owners = get_owners names;
+    inversion_premises = get_inversion_premises names;
+    hinvs = get_hinvs names }
 
 let prn_atp_info info =
   let drop_prefixes x =
@@ -160,24 +165,30 @@ let prn_atp_info info =
       (Hhlib.drop_prefix (Hhlib.drop_prefix x "Top.") "Corelib.")
       "Stdlib."
   in
-  let prn_lst prompt lst =
+  (* Each section holds its elements as they are displayed. *)
+  let prn_section (label, lst) =
     match lst with
     | [] -> ""
     | h :: t ->
-       prompt ^
-       List.fold_right (fun x a -> drop_prefixes x ^ ", " ^ a) t
-         (drop_prefixes h)
+       "- " ^ label ^ ": " ^ List.fold_right (fun x a -> x ^ ", " ^ a) t h
   in
-  let nl b =
-    if b then "\n" else ""
+  let names lst = List.map drop_prefixes lst in
+  let prn_hinv h =
+    String.concat " "
+      ((h.hinv_owner ^ ":") :: drop_prefixes h.hinv_ind :: h.hinv_eqs)
   in
-  let b1 = info.deps <> [] in
-  let b2 = b1 || info.defs <> [] in
-  let b3 = b2 || info.inversions <> [] in
-  prn_lst "- dependencies: " info.deps ^
-    prn_lst (nl b1 ^ "- definitions: ") info.defs ^
-    prn_lst (nl b2 ^ "- inversions: ") info.inversions ^
-    prn_lst (nl b3 ^ "- cases: ") info.cases
+  let sections =
+    [ ("dependencies", names info.deps); ("definitions", names info.defs);
+      ("inversions", names info.inversions); ("cases", names info.cases) ] @
+    (if !Opt.debug_mode then
+       [ ("owners", names info.owners);
+         ("inversion premises", names info.inversion_premises);
+         ("local facts", List.map prn_hinv info.hinvs) ]
+     else
+       [])
+  in
+  String.concat "\n"
+    (List.filter (fun s -> s <> "") (List.map prn_section sections))
 
 module StringMap = Map.Make(String)
 
@@ -189,7 +200,8 @@ let get_atp_deps deps =
     List.map (fun x -> StringMap.find x deps_map)
       (List.sort_uniq Stdlib.compare
          (List.filter (fun x -> StringMap.mem x deps_map)
-            (info.deps @ info.defs @ info.typings @ info.types)))
+            (info.deps @ info.defs @ info.typings @ info.types
+             @ info.inversion_premises)))
 
 (******************************************************************************)
 
