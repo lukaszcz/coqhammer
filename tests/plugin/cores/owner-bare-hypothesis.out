@@ -1,0 +1,5 @@
+% A hand-written core, labelled synthetic in README.md: the bare proof
+% hypothesis shadowed, whose name is also the last segment of the global
+% lemma spec_replay.shadowed, and nothing else.
+% SZS status Theorem
+'shadowed'

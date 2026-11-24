@@ -17,6 +17,11 @@ type atp_info = {
 
 val prn_atp_info : atp_info -> string
 
+(* The accessible objects a minimized problem keeps for the ATP output
+   [info]: those it names as dependencies, definitions, typings, types or
+   families of its [$_inversion_] axioms.  [minimize] selects with it. *)
+val get_atp_deps : hhdef list (* all deps *) -> atp_info -> hhdef list
+
 (* Whether the ATP output file reports a proof: some line contains
    [SZS status Theorem].  A missing or unreadable file reports none.  This is
    the one gate between a prover's output and reconstruction, shared by the

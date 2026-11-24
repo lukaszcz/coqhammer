@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -13,7 +13,9 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # type_sharing_transl.vo and lambda_reuse_transl.vo also dump problems for
 # aborted goals, the rest only translate declarations.
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
-# hammer_replay, which runs no prover; spec_defs.vo only declares.
+# hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
+# problems of such outputs with hammer_replay_min, which runs none either;
+# spec_defs.vo only declares.
 # premise_isolation.vo dumps problems too and needs no prover either, but its
 # goal is an Equations-generated function, and coq-equations is not a test
 # dependency of coq-hammer; like extraction_deptypes.vo it is therefore reached
@@ -23,7 +25,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -121,14 +123,23 @@ erasure_blacklist.vo: erasure_blacklist.v check-erasure-blacklist.sh transl-asse
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v
 
-SPEC_REPLAY_CORES := $(wildcard cores/*.out)
+SPEC_CORES := $(wildcard cores/*.out)
 
-spec_replay.vo: spec_replay.v spec_defs.vo check-spec-replay.sh transl-assert-lib.sh $(SPEC_REPLAY_CORES)
+spec_replay.vo: spec_replay.v spec_defs.vo check-spec-replay.sh transl-assert-lib.sh $(SPEC_CORES)
 	@set -e; \
 	$(COQC) spec_replay.v > spec_replay.out 2>&1 && \
 	bash ./check-spec-replay.sh spec_replay.out || { \
 	  cat spec_replay.out; rm -f spec_replay.vo spec_replay.out; exit 1; }; \
 	rm -f spec_replay.out
+
+spec_minimize.vo: spec_minimize.v spec_defs.vo check-spec-minimize.sh transl-assert-lib.sh $(SPEC_CORES)
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) spec_minimize.v > spec_minimize.out 2>&1 && \
+	bash ./check-spec-minimize.sh "$$tmp" || { \
+	  cat spec_minimize.out; rm -f spec_minimize.vo spec_minimize.out; exit 1; }; \
+	rm -f spec_minimize.out
 
 case_prop_transl.vo: case_prop_transl.v
 	@set -e; \

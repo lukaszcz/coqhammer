@@ -99,6 +99,11 @@ TACTIC EXTEND Hammer_replay_tac
 | [ "hammer_replay" string(format) string(fname) ] -> { hammer_replay_tac format fname }
 END
 
+TACTIC EXTEND Hammer_replay_min_tac
+| [ "hammer_replay_min" string(format) string(fname) string(out) ] ->
+  { hammer_replay_min_tac format fname out }
+END
+
 TACTIC EXTEND Hammer_ptimeout_tac
 | [ "ptimeout" integer(n) tactic3(tac) ] ->
   { Timeout.ptimeout n (Tacinterp.tactic_of_value (Tacinterp.default_ist ()) tac) }

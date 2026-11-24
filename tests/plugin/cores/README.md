@@ -1,8 +1,12 @@
-# Fixed ATP outputs for `spec_replay.v`
+# Fixed ATP outputs for `spec_replay.v` and `spec_minimize.v`
 
 `spec_replay.v` replays these files with `hammer_replay "<format>" "<file>"`,
-which runs no prover. The axiom names refer to the declarations of
-`spec_defs.v` (module `spec_defs`); renaming a declaration there, or the
+and `spec_minimize.v` writes the minimized problems of some of them with
+`hammer_replay_min "<format>" "<file>" "<out.p>"`; neither runs a prover.
+The axiom names refer to the declarations of `spec_defs.v` (module
+`spec_defs`), and in `owner-qualified-global.out` to a lemma of
+`spec_replay.v`, whose short name is also that of the hypothesis
+`owner-bare-hypothesis.out` names; renaming a declaration there, or the
 names given by `intros`, invalidates the files.
 
 ## How the captures were made
@@ -51,9 +55,21 @@ conjecture included.
 | `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
 | `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |
 | `p01-vampire.out` | p01 (`n h`) | `vampire` | Vampire 5.0.1 | 296 | `Theorem`, real |
+| `owner-unicode.out` | `forall n (δ : n = 0) (u : bool), n = 0` (`n δ u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `δ`, encoded as `tptp_out` writes it (`'~ce~b4'`), only |
+| `owner-local-def.out` | `forall (k : nat) (u : bool), exists m : nat, m = m` (`k u`, then `pose (d := S k)`) | `cvc4` | none, hand-written | — | **synthetic**: `$_def_d` only |
+| `owner-qualified-global.out` | `forall n (shadowed : bool), n + 0 = n` (`n shadowed`) | `cvc4` | none, hand-written | — | **synthetic**: the lemma `spec_replay.shadowed` only |
+| `owner-bare-hypothesis.out` | `forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1` (`n shadowed u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `shadowed`, named like the lemma `spec_replay.shadowed`, only |
+| `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet` and `$_typeof_h` |
+| `inversion-ordinal.out` | g01, in `spec_replay.v` with an unrelated local (`n h u`) and in `spec_minimize.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet$1`, a split inversion name no translation emits yet, and `$_typeof_h` |
+| `hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, a local-fact name no translation emits yet, only |
+| `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
 
 Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
 capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E
 refutes the axioms without the conjecture (`ContradictoryAxioms`), while
 Vampire reports `Theorem` with the same five records, none of them the
 conjecture.
+
+`spec_replay.v` also replays `g01-vampire.out` against g01 with an
+unrelated local added (`forall n (h : packet n) (u : bool), P n`, intros
+`n h u`); the core names neither `u` nor anything about it.

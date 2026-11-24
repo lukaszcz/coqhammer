@@ -108,6 +108,95 @@ Proof.
   Fail hammer_replay "eprover" "cores/missing.out".
 Abort.
 
+(* Which hypotheses survive clearing, for every kind of owner name.  The
+   checker reads the named context the tactics run on (the context line of
+   hammer_replay), not a proposed clear.  Each goal has an unrelated local u,
+   which must be cleared. *)
+
+(* The g01 core (n h), replayed with an unrelated local added: the inverted
+   hypothesis h, named only as the subject of its typing, is kept. *)
+Lemma owner_inverted :
+  forall n (h : spec_defs.packet n) (u : bool), P n.
+Proof.
+  idtac "spec_replay: begin owner_inverted".
+  intros n h u.
+  hammer_replay "vampire" "cores/g01-vampire.out".
+Qed.
+Print Assumptions owner_inverted.
+
+(* A bare proof hypothesis with a Unicode initial, which the initial-letter
+   filter of the dependencies drops, so only its ownership keeps it. *)
+Lemma owner_unicode : forall n (δ : n = 0) (u : bool), n = 0.
+Proof.
+  idtac "spec_replay: begin owner_unicode".
+  intros n δ u.
+  hammer_replay "cvc4" "cores/owner-unicode.out".
+Qed.
+Print Assumptions owner_unicode.
+
+(* The definition axiom of a local definition: d is kept, and with it k, on
+   which its body depends; neither occurs in the goal. *)
+Lemma owner_local_def : forall (k : nat) (u : bool), exists m : nat, m = m.
+Proof.
+  idtac "spec_replay: begin owner_local_def".
+  intros k u.
+  pose (d := S k).
+  hammer_replay "cvc4" "cores/owner-local-def.out".
+Qed.
+Print Assumptions owner_local_def.
+
+(* A qualified global is never shortened to a local: the local named like
+   the last segment of spec_replay.shadowed is cleared, and the lemma itself
+   is used. *)
+Lemma shadowed : forall n, n + 0 = n.
+Proof.
+  induction n; simpl; congruence.
+Qed.
+
+Lemma owner_qualified_global : forall n (shadowed : bool), n + 0 = n.
+Proof.
+  idtac "spec_replay: begin owner_qualified_global".
+  intros n shadowed.
+  hammer_replay "cvc4" "cores/owner-qualified-global.out".
+Qed.
+Print Assumptions owner_qualified_global.
+
+(* Its positive twin: a bare name that is a hypothesis names the hypothesis
+   only, although the global spec_replay.shadowed has the same short name.
+   The local shadowed, which the goal needs and the lemma cannot replace, is
+   kept; resolving the name to the lemma would clear it. *)
+Lemma owner_bare_hypothesis :
+  forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1.
+Proof.
+  idtac "spec_replay: begin owner_bare_hypothesis".
+  intros n shadowed u.
+  hammer_replay "cvc4" "cores/owner-bare-hypothesis.out".
+Qed.
+Print Assumptions owner_bare_hypothesis.
+
+(* The inversion hints and owners of rule names no translation emits yet.
+   An ordinal inversion name gives the hint packet, and h is kept as the
+   subject of its typing. *)
+Lemma inversion_ordinal :
+  forall n (h : spec_defs.packet n) (u : bool), P n.
+Proof.
+  idtac "spec_replay: begin inversion_ordinal".
+  intros n h u.
+  hammer_replay "cvc4" "cores/inversion-ordinal.out".
+Qed.
+Print Assumptions inversion_ordinal.
+
+(* A local fact gives the hint packet and keeps both h and the equality e,
+   which occurs neither in the goal nor in the type of h. *)
+Lemma hinv_equality :
+  forall n m (h : spec_defs.packet n) (e : m = n) (u : bool), P n.
+Proof.
+  idtac "spec_replay: begin hinv_equality".
+  intros n m h e u.
+  hammer_replay "cvc4" "cores/hinv-equality.out".
+Qed.
+Print Assumptions hinv_equality.
+
 (* The negative controls: without the retention of owners the inverted
    hypothesis is cleared, and the replays above fail. *)
 Unset Hammer OwnerRetention.
@@ -154,4 +243,13 @@ Proof.
   idtac "spec_replay: begin g07_eprover_unretained".
   intros k h.
   Fail hammer_replay "eprover" "cores/g07-eprover.out".
+Abort.
+
+(* The bare proof hypothesis of owner_unicode is cleared, as before owners
+   were retained. *)
+Lemma owner_unicode_unretained : forall n (δ : n = 0) (u : bool), n = 0.
+Proof.
+  idtac "spec_replay: begin owner_unicode_unretained".
+  intros n δ u.
+  Fail hammer_replay "cvc4" "cores/owner-unicode.out".
 Abort.
