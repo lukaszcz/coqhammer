@@ -12,6 +12,7 @@ Lift_stats
 Coq_convert
 Tptp_out
 Coq_transl
+Goal_census
 Opt
 Parallel
 Features

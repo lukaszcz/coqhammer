@@ -151,7 +151,10 @@ the file. The line names the mode:
   `<prover>-<cell>`, to `out/<prover>-<cell>/<name>.out` unless that file
   exists;
 - `prove` tries `Tactics.fcrush` and writes `Success` or `Failure`, with the
-  name, to `out/<name>.out` unless that file exists.
+  name, to `out/<name>.out` unless that file exists;
+- `census` writes `census/<name>.tsv`, the header line and the goal's row of
+  counts (see "The goal census" below), replacing an earlier file of that
+  name; it selects no premise and translates no problem.
 
 Each replay and each proof attempt runs in a child process. A replay that
 stops on an error writes no `.out` file; `prove` writes `Failure` before it
@@ -170,7 +173,7 @@ other words, an empty first line or an empty `coqhammer.opt`, and a value of
 `COQHAMMER_HOOK_CELLS` with a name outside the ten, a repeated name or no
 name at all. A missing `coqhammer.opt` only warns, as above.
 
-The line `<mode> intros` selects the introduced mode, for any of the four
+The line `<mode> intros` selects the introduced mode, for any of the five
 modes. The hook then runs `intros` and the mode's action on the goal as a
 user sees it after `intros`, so that the lemma's hypotheses reach the
 problem as axioms of their own rather than inside the conjecture (a variable
@@ -184,6 +187,125 @@ of an output generated in this mode resolve when `reconstr intros` replays
 it, provided both runs compile the same files with the same preamble. The
 introduced mode writes to the same relative paths as the unintroduced one;
 keep the runs of the two in separate working directories.
+
+### The goal census
+
+The mode `census` counts, for each goal, what in its statement and context
+a rule about indexed families or a local fact about a hypothesis could act
+on. It populates the definitions as `gen-atp` does, with the goal, its
+hypotheses and the accessible definitions, and reads every term there: after
+the conversion, so an equation and the logical connectives and quantifiers
+are formers of first-order logic, never an inductive, and no field counts
+them. The declarations are read through the classification of the erasure
+(`src/plugin/coq_erasure.ml`), so the census and the translation agree on
+what an informative index, a saturated occurrence, a class and a head
+reduction are; `src/plugin/goal_census.ml` holds the definitions.
+
+The goal's hypotheses are every entry of its context, an assumption or a
+local definition, and every binder of the prefix of products of its
+statement, a variable or a premise, each at its type. The prefix is peeled
+syntactically, unfolding nothing. A hypothesis is in a family when its type,
+after the budgeted head reduction, is an exactly saturated application of
+the family; a type that mentions a family below its head, such as
+`P (ev n)` or `forall m, ev m`, puts it in none. A hypothesis counts at most
+once in a field.
+
+An occurrence is an application node `I a1 ... ak` (k may be 0) whose head
+is an inductive, anywhere in the statement, binder types included, in the
+type of a context entry or in the body of a local definition, read as it is,
+without reduction. Nested occurrences count each.
+
+An index position of a family is informative when the index there is a
+term: its type is neither a proposition nor a sort (the erasure's
+`term_index_mask`, a refinement of its informative-index mask, which also
+holds a sort-typed position informative). A term is constructor-headed when
+its budgeted head reduction is a saturated application of a constructor of
+an inductive that is not `Prop`-sorted; an index is read as that reduction
+leaves it, so a redex it does not reduce, such as a primitive projection of
+a record literal, is not constructor-headed. The constructor positions of a
+family are its informative positions at which the result index of some
+constructor is constructor-headed.
+
+| field | what it counts |
+|:---|:---|
+| `goal` | the hook's name of the goal |
+| `families` | the inductives with an occurrence or a hypothesis in them that have an informative index position |
+| `ctor_headed_families` | those of them with a constructor position |
+| `hyp_pred` | the hypotheses in a `Prop`-sorted family with a constructor position |
+| `hyp_data` | the hypotheses in a family with a constructor position that is not `Prop`-sorted, when the classification gives `CRegular` at the hypothesis's parameters |
+| `hyp_pred_at_ctor`, `hyp_data_at_ctor` | those of `hyp_pred` and `hyp_data` with a constructor-headed actual index at a constructor position |
+| `hyp_single_ctor` | the hypotheses in a family of `families` with exactly one constructor, under the condition of `hyp_data` for a data family |
+| `compound_params` | the occurrences with all parameters given of which one declared with a sort as its type is an application |
+| `expanded_in_term_position` | the arguments of an application not headed by a logical former that are a saturated occurrence classified as an enumeration, a subset or empty; a binder's type is no argument |
+| `poly_pred_tyvar` | the occurrences of a `Prop`-sorted inductive with all parameters given of which one declared with a sort as its type is a variable, bound or of the context |
+| `prop_as_type_param` | the occurrences with all parameters given of which one declared with `Type` or `Set` as its type is a proposition |
+| `errors` | the items that could not be read: the statement, a context entry, a hypothesis, an occurrence, an argument, the scan of a term, an inductive's declaration, once per goal, after which nothing of that inductive counts, and an inductive's constructors, once per goal, after which the inductive counts only in `families` |
+
+The strata overlap. An applied proposition as a type parameter, as in
+`list (ev 2)`, counts in both `compound_params` and `prop_as_type_param`,
+but an equation there, as in `list (a = a)`, only in `prop_as_type_param`,
+since an equation is not an application in the converted term (a lowered
+connective, as in `list (True /\ True)`, is one, and counts in both); and a
+parameter whose type is `Prop`, a sort, instantiated with an application, as
+in `pw (ev 2) 0` for `Inductive pw (P : Prop) : nat -> Prop`, counts in
+`compound_params` and not in `prop_as_type_param`.
+
+Each item that cannot be read counts as zero and adds one to `errors`, so
+every count of a row with errors is a lower bound, relative to the verdict
+of the classification: a data hypothesis counts when it reports `CRegular`,
+which is also its answer when the classification itself fails, the
+translator's own fallback. A goal whose context cannot be read at all gets
+a row with nothing counted and one error. The mode never fails the
+compilation.
+
+A goal gets no row when it is not a proposition, on which the hook reports
+`Goal not a proposition.` and does nothing, as in every mode, or when the
+hook did not run on it, because its file failed to compile or was not
+compiled. The two are told apart in the log of the `check` compilation of
+the goal's file `problems/<file>.v`, which the recipe below writes to
+`logs/check/<file>.log` in the result directory: the notice `Goal not a proposition.` follows the hook's
+`Processing theorem <goal>...` there, and a goal the hook did not reach has
+no `Processing theorem` line.
+
+The row is one line of TAB-separated fields, in the order of the table and
+of the header line. A list of families is their names, sorted in byte order
+and separated by commas, and empty when there is none; a name holds no
+blank, TAB or comma. The counts are natural numbers.
+
+`tools/goal-census.py` reads the rows. The rows of a list are those of a
+result directory named as the list, without `.txt`: the directory the
+corpus was compiled in, which holds `census/`. The script knows a directory
+by the last component of the path it is given, made absolute without
+resolving symbolic links, so `.`, `..` and a trailing slash name the
+directory they lead to, and a symbolic link named as a list stands for its
+target whatever the target's name.
+
+```bash
+work=DIR/tuning-dependent-slice   # an absolute path
+mkdir -p "$work"
+./prepare-corpus.sh dependent-slice --work-dir "$work"
+(cd "$work" && "$OLDPWD/tools/keep-hooks.py" "$OLDPWD/frozen/tuning-dependent-slice.txt")
+echo census > "$work/coqhammer.opt"
+make -C "$work" -f "$PWD/Makefile" COMPILE_SUPERVISOR="$PWD/tools/rocq-compile-supervisor.sh" -k check
+tools/goal-census.py --frozen frozen "$work" [RESULT_DIR...]
+tools/goal-census.py --collect "$work"
+```
+
+Run so in `eval/`, as the paired runner prepares and compiles an arm; the
+list's first line gives its arguments of `prepare-corpus.sh`.
+
+`--frozen` prints Markdown: for each list and for the groups `tuning-*` and
+`heldout-*` of the lists given, the number of goals listed and with a row,
+the number of distinct `families` and `ctor_headed_families`, and the number
+of goals with each count above 0; the populations `N_pred`
+(`hyp_pred_at_ctor > 0`), `N_data` (`hyp_data_at_ctor > 0`) and `N_local`
+(`hyp_pred_at_ctor + hyp_data_at_ctor + hyp_single_ctor > 0`); and the
+listed goals without a row, with the two causes above, and the rows with
+errors, which still count. A row of a goal the list does not name is
+ignored and counted apart.
+`--collect` prints the rows of one directory as one TSV, the header first
+and the rows in the byte order of the goals. The script's header gives the
+failures.
 
 ## The paired runner
 
@@ -912,6 +1034,8 @@ Python tools share that grammar through `tools/szs_status.py`.
   output for two current-tree configurations;
 - `atp/run-provers.sh` runs the configured external ATPs directly;
 - `tools/stat` computes ATP statistics from the generated output;
+- `tools/goal-census.py` aggregates the rows of the hook's mode `census`
+  (see "The goal census");
 - `tools/classify-contradictory.py --prover PROVER PROBLEM.p PROBLEM.prov
   OUTPUT` attributes the core of a `ContradictoryAxioms` output to the goal
   and hypotheses (`context-dependent`) or to global declarations only

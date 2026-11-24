@@ -15,6 +15,7 @@ let show_mode = function
   | Hook_config.Gen_atp -> "gen-atp"
   | Hook_config.Reconstr -> "reconstr"
   | Hook_config.Prove -> "prove"
+  | Hook_config.Census -> "census"
 
 let show_config { Hook_config.mode; introduced } =
   show_mode mode ^ (if introduced then " intros" else "")
@@ -53,15 +54,17 @@ let () =
   check_line "gen-atp" "gen-atp" "gen-atp";
   check_line "reconstr" "reconstr" "reconstr";
   check_line "prove" "prove" "prove";
+  check_line "census" "census" "census";
+  check_line "introduced census" "census intros" "census intros";
   check_line "introduced" "gen-atp intros" "gen-atp intros";
   check_line "introduced check" "check intros" "check intros";
   check_line "blanks" " reconstr\t intros \r" "reconstr intros";
   check_line "unknown mode" "gen"
-    "Unknown mode gen in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove.";
+    "Unknown mode gen in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove, census.";
   check_line "intros alone" "intros"
-    "Unknown mode intros in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove.";
+    "Unknown mode intros in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove, census.";
   check_line "unknown introduced mode" "Gen-atp intros"
-    "Unknown mode Gen-atp in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove.";
+    "Unknown mode Gen-atp in coqhammer.opt; expected one of: check, gen-atp, reconstr, prove, census.";
   check_line "extra word" "gen-atp intros now"
     "Malformed first line of coqhammer.opt: \"gen-atp intros now\"; expected \"<mode>\" or \"<mode> intros\".";
   check_line "second word not intros" "gen-atp intro"

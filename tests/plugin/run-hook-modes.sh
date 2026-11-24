@@ -2,10 +2,10 @@
 # shellcheck source-path=SCRIPTDIR
 # Compiles hook_modes.v once per run below, all runs at once, each in its own
 # directory <dir>/<run>/, which holds the run's coqhammer.opt, the ATP outputs
-# placed for it under atp/o/, what the hook writes (atp/problems/, out/),
-# rocq.log, the output of rocq c, and status, its exit status.  A run fails
-# only when it cannot be set up; what rocq c did is for check-hook-modes.sh
-# to judge.
+# placed for it under atp/o/, what the hook writes (atp/problems/, out/,
+# census/), rocq.log, the output of rocq c, and status, its exit status.  A
+# run fails only when it cannot be set up; what rocq c did is for
+# check-hook-modes.sh to judge.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=run-cases-lib.sh
@@ -66,6 +66,8 @@ run() {
     check_intros) hook check_intros "check intros" - ;;
     prove) hook prove prove - ;;
     prove_intros) hook prove_intros "prove intros" - ;;
+    census) hook census census - ;;
+    census_intros) hook census_intros "census intros" - ;;
     bad_cell) hook bad_cell gen-atp "knn-32 knn-33" ;;
     bad_line) hook bad_line "gen-atp intros now" - ;;
     empty_opt) hook empty_opt "" - ;;
@@ -75,4 +77,4 @@ run() {
 
 run_each_at_once "hook_modes run" run \
   none gen gen_intros reconstr reconstr_intros check check_intros prove prove_intros \
-  bad_cell bad_line empty_opt
+  census census_intros bad_cell bad_line empty_opt

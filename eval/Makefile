@@ -70,12 +70,15 @@ test-paired-eval:
 test-summarize-paired:
 	python3 -B tests/test_summarize_paired.py
 
+test-goal-census:
+	python3 -B tests/test_goal_census.py
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
       test-curate-consistency-lemmas test-classify-contradictory \
-      test-keep-hooks test-paired-eval test-summarize-paired
+      test-keep-hooks test-paired-eval test-summarize-paired test-goal-census
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -121,4 +124,5 @@ clean-problems: clean-vo
         test-premise-summarizer test-install-external-libs \
         test-replay-candidates test-curate-consistency-lemmas \
         test-classify-contradictory test-keep-hooks test-paired-eval test-summarize-paired \
+        test-goal-census \
         check atp reconstr prove init all

@@ -73,12 +73,50 @@ require_hook_error() {
     fail "$run (error: ${actual:-none}; expected: Hammer error: $message)"
 }
 
+# The goals hook_modes.v calls the hook on, and those of them that get a
+# problem: the context of cen_evar cannot be read, and a primitive array,
+# which cannot be translated, is in a hypothesis of cen_array and in a
+# constructor of the family of the hypothesis of cen_unread_ctors.
+goals=(p01 g05 cen_vec cen_bool cen_forall cen_forall_compound cen_proplist
+       cen_eq cen_ev_var cen_two cen_ev_add cen_noninformative cen_evar cen_array
+       cen_unread_ctors)
+translated=("${goals[@]:0:12}")
+
 # The entries under atp/problems of a gen-atp run at the cells <cell>...
 problem_entries() {
-  local cell
+  local cell goal
   for cell in "$@"; do
-    printf '%s\n' "$cell" "$cell/g05.meta" "$cell/g05.p" "$cell/g05.prov" \
-                  "$cell/p01.meta" "$cell/p01.p" "$cell/p01.prov"
+    printf '%s\n' "$cell"
+    for goal in "${translated[@]}"; do
+      printf '%s\n' "$cell/$goal.meta" "$cell/$goal.p" "$cell/$goal.prov"
+    done
+  done
+}
+
+census_header=$'goal\tfamilies\tctor_headed_families\thyp_pred\thyp_data\thyp_pred_at_ctor\thyp_data_at_ctor\thyp_single_ctor\tcompound_params\texpanded_in_term_position\tpoly_pred_tyvar\tprop_as_type_param\terrors'
+
+# The file census/<goal>.tsv of the run <run> is the census header and one
+# row for <goal>, whose fields are as given by each <field>=<value>.
+require_census() {
+  local run=$1
+  local goal=$2
+  shift 2
+  local lines fields names i pair
+  in_file "$run" "census/$goal.tsv"
+  mapfile -t lines < "$out"
+  [ "${#lines[@]}" = 2 ] && [ "${lines[0]}" = "$census_header" ] ||
+    fail "$run (census/$goal.tsv is not the header and one row)"
+  # A TAB is a blank to read, which would merge the empty fields.
+  mapfile -t -d $'\t' names < <(printf '%s\t' "${lines[0]}")
+  mapfile -t -d $'\t' fields < <(printf '%s\t' "${lines[1]}")
+  [ "${fields[0]}" = "$goal" ] || fail "$run (census/$goal.tsv: row of ${fields[0]})"
+  for pair in "$@"; do
+    for i in "${!names[@]}"; do
+      [ "${names[$i]}" != "${pair%%=*}" ] || break
+    done
+    [ "${names[$i]}" = "${pair%%=*}" ] || fail "$run (no census field ${pair%%=*})"
+    [ "${fields[$i]-}" = "${pair#*=}" ] ||
+      fail "$run (census of $goal: ${names[$i]}=${fields[$i]-}; expected ${pair#*=})"
   done
 }
 
@@ -102,8 +140,8 @@ atom_over_n='^fof\('"'"'_HAMMER_GOAL'"'"', conjecture, c[[:alnum:]_]*\(cn\)\)\.$
 
 # With no coqhammer.opt each call warns and does nothing.
 require_status none 0
-[ "$(grep -cxF 'Warning: coqhammer.opt: No such file or directory' "$dir/none/rocq.log")" = 2 ] ||
-  fail "none (expected two warnings about the missing coqhammer.opt)"
+[ "$(grep -cxF 'Warning: coqhammer.opt: No such file or directory' "$dir/none/rocq.log")" = "${#goals[@]}" ] ||
+  fail "none (expected a warning about the missing coqhammer.opt for each goal)"
 require_entries none atp
 require_entries none out
 
@@ -172,8 +210,54 @@ for run in check check_intros; do
 done
 for run in prove prove_intros; do
   require_status "$run" 0
-  require_entries "$run" out g05.out p01.out
+  mapfile -t entries < <(printf '%s.out\n' "${goals[@]}")
+  require_entries "$run" out "${entries[@]}"
   require_one_line "$run" out/p01.out "Success p01"
+done
+
+# census writes a row for every goal and nothing else, the same unintroduced
+# and introduced.  A hypothesis is in a family only at its head, after the
+# equations and the connectives are lowered; it counts at a constructor only
+# when its index is constructor-headed after head reduction; and a data
+# family that classify does not report as CRegular gives no data hypothesis.
+zero_hyps=(hyp_pred=0 hyp_data=0 hyp_pred_at_ctor=0 hyp_data_at_ctor=0 hyp_single_ctor=0)
+mapfile -t census_entries < <(printf '%s.tsv\n' "${goals[@]}")
+for run in census census_intros; do
+  require_status "$run" 0
+  require_entries "$run" atp
+  require_entries "$run" out
+  require_entries "$run" census "${census_entries[@]}"
+  require_census "$run" p01 families=spec_defs.ev ctor_headed_families=spec_defs.ev \
+    hyp_pred=1 hyp_pred_at_ctor=1 hyp_data=0 hyp_single_ctor=0 errors=0
+  require_census "$run" g05 families=spec_defs.fin hyp_data=1 hyp_data_at_ctor=1 errors=0
+  require_census "$run" cen_vec families=spec_defs.vec hyp_pred=0 hyp_data=1 \
+    hyp_data_at_ctor=1 compound_params=1 poly_pred_tyvar=0 errors=0
+  require_census "$run" cen_bool families= "${zero_hyps[@]}" expanded_in_term_position=1 \
+    poly_pred_tyvar=0 errors=0
+  require_census "$run" cen_forall families=Corelib.Lists.ListDef.Forall hyp_pred=1 \
+    hyp_pred_at_ctor=0 compound_params=0 poly_pred_tyvar=1 prop_as_type_param=0 errors=0
+  require_census "$run" cen_forall_compound hyp_pred=1 compound_params=2 poly_pred_tyvar=0 \
+    errors=0
+  require_census "$run" cen_proplist families= "${zero_hyps[@]}" prop_as_type_param=1 \
+    poly_pred_tyvar=0 compound_params=0 errors=0
+  require_census "$run" cen_eq families= ctor_headed_families= "${zero_hyps[@]}" \
+    compound_params=0 expanded_in_term_position=0 poly_pred_tyvar=0 prop_as_type_param=0 \
+    errors=0
+  require_census "$run" cen_ev_var families=spec_defs.ev hyp_pred=1 hyp_pred_at_ctor=0 \
+    errors=0
+  require_census "$run" cen_two families=hook_modes.two ctor_headed_families=hook_modes.two \
+    "${zero_hyps[@]}" errors=0
+  require_census "$run" cen_ev_add hyp_pred=1 hyp_pred_at_ctor=1 errors=0
+  require_census "$run" cen_noninformative families= ctor_headed_families= "${zero_hyps[@]}" \
+    errors=0
+  # A goal whose context cannot be read gets a row with an error and no
+  # count; an item that cannot be read is an error beside the other counts.
+  require_census "$run" cen_evar families= "${zero_hyps[@]}" errors=1
+  require_census "$run" cen_array families=spec_defs.ev hyp_pred=1 hyp_pred_at_ctor=1 errors=1
+  # A family whose constructors cannot be read is one error and is still a
+  # family, with no count that needs its constructors.
+  require_census "$run" cen_unread_ctors families=hook_modes.arrfam ctor_headed_families= \
+    "${zero_hyps[@]}" errors=1
 done
 
 # A configuration the hook rejects fails the first call, which writes

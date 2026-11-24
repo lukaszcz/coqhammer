@@ -92,6 +92,22 @@ type ind_class =
           constructor, inversion, and typing translation remains the sound
           fallback. *)
 
+val get_inductive : string -> (string list * int * coqterm * coqterm) option
+(** [get_inductive name] is the declaration of the inductive [name] in
+    [Defhash]: its constructors in declaration order, its number of
+    parameters, its arity and its sort; [None] when [name] is not an
+    inductive there. *)
+
+val telescope_length : coqterm -> int
+(** [telescope_length ty] is the number of products of [ty], read
+    syntactically through [let]s: the number of arguments that saturate a
+    head of type [ty]. *)
+
+val is_prop_inductive : coqterm -> coqterm -> bool
+(** [is_prop_inductive ind_sort ind_ty] is whether the inductive of sort
+    [ind_sort] and arity [ind_ty] (as [get_inductive] gives them) is
+    [Prop]-sorted, as the classification decides it. *)
+
 val instantiate : index_formals -> coqterm list -> coqterm -> coqterm
 (** [instantiate formals indices tm] substitutes the occurrence [indices]
     pointwise for the declared index [formals] in [tm].  The arities must agree. *)
@@ -119,6 +135,18 @@ val informative_index_mask : coqcontext -> index_formals -> bool list
     the extended context.  Kept fording patterns, emitted index equalities and
     rigid-clash branch pruning all key off the same positions, so they must all
     read this one mask. *)
+
+val is_sort : coqterm -> bool
+(** [is_sort ty] is whether [ty] is one of the sorts [Prop], [Set] and
+    [Type]. *)
+
+val term_index_mask : coqcontext -> index_formals -> bool list
+(** [term_index_mask ctx index_formals] is, for every position of an index
+    telescope, whether the index there is a term: its type is neither a
+    proposition nor a sort.  It refines [informative_index_mask], which holds
+    a position informative when its type is not a proposition, so that a
+    position whose type is a sort, an index that is a type, is informative
+    there and not here. *)
 
 type forded_index = {
   ford_arg : string;

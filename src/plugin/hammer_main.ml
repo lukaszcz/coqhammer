@@ -1684,17 +1684,20 @@ let hammer_replay_min_tac format fname out =
       Tacticals.tclIDTAC
     end
 
-(* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
-   each of [cells], in order, the problem atp/problems/<cell>/<name>.p with
-   its provenance sidecar and its selection metadata. *)
-let hook_gen_atp gl cells name =
-  let env = Proofview.Goal.env gl in
-  let sigma = Proofview.Goal.sigma gl in
+(* The goal [gl], its hypotheses and the accessible definitions, with the
+   search and filtering options of the evaluation hook. *)
+let hook_goal_context gl =
   Opt.search_blacklist := false;
   Opt.filter_program := true;
   Opt.filter_classes := true;
   Opt.filter_hurkens := true;
-  let (goal, hyps, defs) = get_goal_context env sigma gl in
+  get_goal_context (Proofview.Goal.env gl) (Proofview.Goal.sigma gl) gl
+
+(* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
+   each of [cells], in order, the problem atp/problems/<cell>/<name>.p with
+   its provenance sidecar and its selection metadata. *)
+let hook_gen_atp gl cells name =
+  let (goal, hyps, defs) = hook_goal_context gl in
   let ctx = make_extraction_ctx hyps defs goal in
   List.iter
     begin fun ((met, n) as cell) ->
@@ -1841,6 +1844,32 @@ let hook_prove name =
   else
     Tacticals.tclIDTAC
 
+(* The evaluation hook's action in the mode census on the goal [gl]: the
+   file census/<name>.tsv, holding the header of [Goal_census] and the row of
+   the goal, with [Defhash] populated as for the problems of gen-atp but
+   nothing selected or translated.  The file replaces an earlier one of that
+   name, as a problem of gen-atp does.  A goal whose census cannot be
+   computed at all, because the goal or its context cannot be read, gets the
+   row of [Goal_census.failed]. *)
+let hook_census gl name =
+  let counts =
+    try
+      let (goal, hyps, defs) = hook_goal_context gl in
+      Coq_transl.cleanup ();
+      Coq_transl.reinit (goal :: hyps @ defs);
+      Goal_census.census (Hh_term.get_hhdef_name goal) (List.map Hh_term.get_hhdef_name hyps)
+    with
+    | Sys.Break as e -> raise e
+    | _ -> Goal_census.failed
+  in
+  ignore (Sys.command "mkdir -p census");
+  let fname = "census/" ^ name ^ ".tsv" in
+  let tmp = fname ^ ".tmp" ^ string_of_int (Unix.getpid ()) in
+  Out_channel.with_open_text tmp
+    (fun oc -> output_string oc (Goal_census.header ^ "\n" ^ Goal_census.row name counts ^ "\n"));
+  Sys.rename tmp fname;
+  Tacticals.tclIDTAC
+
 (* [f ()], or, when it raises [Sys_error], a warning and no change: the hook
    carries on past a file it cannot read or write. *)
 let hook_warn_on_sys_error f =
@@ -1860,6 +1889,7 @@ let hook_action mode cells name =
       | Hook_config.Gen_atp -> hook_gen_atp gl cells name
       | Hook_config.Reconstr -> hook_reconstr gl cells name
       | Hook_config.Prove -> hook_prove name
+      | Hook_config.Census -> hook_census gl name
     end
   end
 

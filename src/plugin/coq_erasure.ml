@@ -173,6 +173,9 @@ let rec telescope_length = function
   | Let (_, (_, _, body)) -> telescope_length body
   | _ -> 0
 
+let is_prop_inductive ind_sort ind_ty =
+  ind_sort = SortProp || Coq_typing.check_type_target_is_prop ind_ty
+
 (* The index suffix of an inductive's declared telescope [type_args],
    instantiated at the occurrence [params].  [type_args] is taken rather than
    the arity itself because [Coq_typing.get_type_args] refreshes every binder,
@@ -197,6 +200,15 @@ let informative_index_mask ctx index_formals =
           (not (Coq_typing.check_prop formal_ctx ty) :: acc) formals
   in
   hlp ctx [] index_formals
+
+let is_sort = function
+  | SortProp | SortSet | SortType -> true
+  | _ -> false
+
+let term_index_mask ctx index_formals =
+  List.map2
+    (fun (_, ty) informative -> informative && not (is_sort ty))
+    index_formals (informative_index_mask ctx index_formals)
 
 type forded_index = {
   ford_arg : string;
@@ -427,10 +439,6 @@ let validate_subset indname ctor carrier_idx prop_indices =
            (fun prop_name -> prop_name = name || not (var_occurs prop_name ty))
            prop_names)
       prop_args
-  in
-  let is_sort = function
-    | SortProp | SortSet | SortType -> true
-    | _ -> false
   in
   (* Refinement collapse exposes the erased carrier itself in place of the
      carrier binder, so every remaining proof payload has to stay a proposition
@@ -757,10 +765,9 @@ let classify ctx indname params =
         | Some { memo_shape = MRegular; _ } -> CRegular
         | None ->
             let (has_indices, ctor_infos) = constructor_infos () in
-            let is_prop_ind =
-              ind_sort = SortProp || Coq_typing.check_type_target_is_prop ind_ty
+            let shape =
+              classify_shape (is_prop_inductive ind_sort ind_ty) has_indices ctor_infos
             in
-            let shape = classify_shape is_prop_ind has_indices ctor_infos in
             let cls = expand has_indices ctor_infos shape in
             Hashtbl.add memo key
               { memo_shape = shape; memo_erasable = is_erasable_class cls };
