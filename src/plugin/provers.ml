@@ -513,14 +513,64 @@ let prepare_atp deps1 hyps deps goal =
   Coq_transl.retranslate (name :: depnames);
   name, depnames
 
-let write_atp oc deps1 hyps deps goal =
-  let name, depnames = prepare_atp deps1 hyps deps goal in
-  Coq_transl.output_problem oc name depnames
+(* The origins of an axiom owned by [owners] in the problem of the
+   conjecture [name] and the hypotheses [hyp_names]. *)
+let provenance_origins name hyp_names owners =
+  let origin owner =
+    if owner = name then "goal"
+    else if List.mem owner hyp_names then "hyp:" ^ owner
+    else "global:" ^ owner
+  in
+  match owners with
+  | [] -> ["background"]
+  | _ -> List.sort_uniq String.compare (List.map origin owners)
 
-let write_atp_file fname deps1 hyps deps goal =
-  let name, depnames = prepare_atp deps1 hyps deps goal in
+(* [prepare_atp] for a problem to be written to the file [fname]. *)
+let prepare_atp_file fname deps1 hyps deps goal =
+  let names = prepare_atp deps1 hyps deps goal in
   if !Opt.debug_mode then
     Msg.info ("Writing translated problem to file '" ^ fname ^ "'...");
+  names
+
+(* The problem [write_atp_file] writes to [fname], as text, and its provenance
+   sidecar. *)
+let atp_problem_with_provenance fname deps1 hyps deps goal =
+  let name, depnames = prepare_atp_file fname deps1 hyps deps goal in
+  let buf = Buffer.create 65536 in
+  let added = Coq_transl.output_problem (Buffer.add_string buf) name depnames in
+  let problem = Buffer.contents buf in
+  let origins = provenance_origins name (List.map get_hhdef_name hyps) in
+  let line (axiom, owners) =
+    Tptp_out.formula_name axiom ^ "\t" ^
+      String.concat "," (origins owners) ^ "\n"
+  in
+  (* The axioms the writer adds are in no bundle, like the fixed background
+     axioms (see publish_atp in provers.mli). *)
+  let lines =
+    List.sort String.compare
+      (List.map line
+         (Coq_transl.problem_provenance name depnames @
+            List.map (fun axiom -> (axiom, [])) added))
+  in
+  let header = "# sha256 " ^ Sha256.hex_digest problem ^ "\n" in
+  problem, String.concat "" (header :: lines)
+
+let publish_atp ~problem ~provenance ~companions deps1 hyps deps goal =
+  Paired_output.write ~commit_path:problem
+    ~write_commit:begin fun oc ->
+      let text, sidecar =
+        atp_problem_with_provenance problem deps1 hyps deps goal
+      in
+      output_string oc text;
+      sidecar
+    end
+    ~companions:
+      ((provenance, fun sidecar oc -> output_string oc sidecar) ::
+         List.map (fun (path, write) -> (path, fun _ oc -> write oc))
+           companions)
+
+let write_atp_file fname deps1 hyps deps goal =
+  let name, depnames = prepare_atp_file fname deps1 hyps deps goal in
   Coq_transl.write_problem fname name depnames
 
 let minimize info hyps deps goal =

@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo fake_provers.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -15,6 +15,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
 # hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
 # problems of such outputs with hammer_replay_min, which runs none either;
+# provenance.vo dumps a problem and checks its provenance sidecar;
 # spec_defs.vo only declares.  fake_provers.vo runs hammer live, but with the
 # fakes of fakebin/ in place of the provers, serving fixed outputs from cores/.
 # premise_isolation.vo dumps problems too and needs no prover either, but its
@@ -26,7 +27,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo fake_provers.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -146,6 +147,15 @@ spec_minimize.vo: spec_minimize.v spec_defs.vo check-spec-minimize.sh transl-ass
 	bash ./check-spec-minimize.sh "$$tmp" || { \
 	  cat spec_minimize.out; rm -f spec_minimize.vo spec_minimize.out; exit 1; }; \
 	rm -f spec_minimize.out
+
+provenance.vo: provenance.v check-provenance.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) provenance.v > provenance.out 2>&1 && \
+	bash ./check-provenance.sh "$$tmp" || { \
+	  cat provenance.out; rm -f provenance.vo provenance.out; exit 1; }; \
+	rm -f provenance.out
 
 FAKE_CASES := $(wildcard fake_cases/*.v)
 

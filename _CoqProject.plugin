@@ -33,6 +33,8 @@ src/plugin/atp_names.mli
 src/plugin/atp_names.ml
 src/plugin/paired_output.mli
 src/plugin/paired_output.ml
+src/plugin/sha256.mli
+src/plugin/sha256.ml
 src/plugin/provers.mli
 src/plugin/provers.ml
 src/plugin/hammer_main.ml

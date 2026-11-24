@@ -58,11 +58,14 @@ test-replay-candidates:
 test-curate-consistency-lemmas:
 	bash tests/test_curate_consistency_lemmas.sh
 
+test-classify-contradictory:
+	python3 tests/test_classify_contradictory.py
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
-      test-curate-consistency-lemmas
+      test-curate-consistency-lemmas test-classify-contradictory
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -107,4 +110,5 @@ clean-problems: clean-vo
         test-confirmation-option-probe \
         test-premise-summarizer test-install-external-libs \
         test-replay-candidates test-curate-consistency-lemmas \
+        test-classify-contradictory \
         check atp reconstr prove init all

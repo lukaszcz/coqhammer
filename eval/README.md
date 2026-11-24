@@ -237,14 +237,36 @@ and the SZS successes once more in the columns `Theorem`,
 `ContradictoryAxioms` and `Unsatisfiable`; with `-r`, whose reconstruction
 outputs carry no SZS status, it has no such columns. All of them but
 `tools/stat` read a status from the first line of the form `SZS status STATUS`,
-optionally after a `#` or `%` in the first column, as the plugin does.
+optionally after a `#` or `%` in the first column, as the plugin does; the
+Python tools share that grammar through `tools/szs_status.py`.
 
 ## Other tools
 
 - `diff-transl-configs.sh CONFIG_A CONFIG_B [CONSTANT]` compares translation
   output for two current-tree configurations;
 - `atp/run-provers.sh` runs the configured external ATPs directly;
-- `tools/stat` computes ATP statistics from the generated output.
+- `tools/stat` computes ATP statistics from the generated output;
+- `tools/classify-contradictory.py --prover PROVER PROBLEM.p PROBLEM.prov
+  OUTPUT` attributes the core of a `ContradictoryAxioms` output to the goal
+  and hypotheses (`context-dependent`) or to global declarations only
+  (`global-only`, with a reproducer), or answers `unknown`. It reads the
+  provenance sidecar `<name>.prov` that ATP generation writes beside each
+  problem `<name>.p`, which names the bundles of every formula and records
+  the problem's SHA-256; the script's header documents both. The origin
+  `background` covers the fixed background axioms and the definitional
+  axioms the TPTP writer adds (`$adef_`, `$tdef_`), those about a symbol of a
+  hypothesis or of the goal included: such an axiom defines an arity variant
+  or the type predicate of a symbol in terms of it, and no global or
+  background axiom mentions a symbol of a hypothesis or of the goal or what
+  the writer defines from it, so the axiom extends them conservatively and a
+  contradiction among it and them is one of them alone. A global slice may
+  therefore mention a local symbol through such a definition. The
+  reproducer `<name>.global-slice.p` (and, with `--full-global-slice`,
+  `<name>.full-global-slice.p`) is written to `--slice-dir`, the current
+  directory by default, which is never to be the problem's directory: the
+  harness would take a `*.p` there for a problem. The slice's name does not
+  distinguish the provers or the cells of a goal, so the caller gives each
+  prover and each cell its own `--slice-dir`.
 
 External ATPs must be installed for screening, confirmation, and library runs.
 CVC4 is given its time limit in milliseconds (`--tlimit`), but CVC4 1.8 does

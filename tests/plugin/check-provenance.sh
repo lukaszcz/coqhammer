@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# The axiom names, with their dollar signs, are literal.
+# shellcheck disable=SC2016
+# Checks the problem `rocq c provenance.v` dumps to the directory given and
+# its provenance sidecar: the sidecar binds itself to the problem's bytes by
+# their SHA-256, lists every formula of the problem once, and names the
+# bundle of each formula of the goal's context.
+set -euo pipefail
+
+dir=$1
+assert_context="provenance"
+# shellcheck source=transl-assert-lib.sh
+. "$(dirname "$0")/transl-assert-lib.sh"
+
+problem=$dir/provenance.p
+out=$dir/provenance.p.prov
+[ -s "$problem" ] || fail "provenance.p (not written)"
+[ -s "$out" ] || fail "provenance.p.prov (not written)"
+tab=$'\t'
+
+expected_hash="# sha256 $(sha256sum "$problem" | cut -d' ' -f1)"
+recorded_hash=$(head -n 1 "$out")
+[ "$recorded_hash" = "$expected_hash" ] ||
+  fail "recorded hash ($recorded_hash; expected: $expected_hash)"
+
+# One line per formula of the problem, conjecture included, and every line
+# a name, a tab and a list of origins of the four kinds.
+make_scratch_dir
+grep -o "^fof('[^']*'" "$problem" | cut -d"'" -f2 | LC_ALL=C sort > "$scratch/formulas"
+tail -n +2 "$out" | cut -f1 > "$scratch/names"
+cmp -s "$scratch/formulas" "$scratch/names" ||
+  fail "the names of the sidecar are not those of the problem's formulas, in byte order: $(diff "$scratch/formulas" "$scratch/names" | head -n 5)"
+origin='(goal|hyp:[^,]+|global:[^,]+|background)'
+malformed=$(tail -n +2 "$out" | grep -Evc "^[^$tab]+$tab$origin(,$origin)*\$" || true)
+[ "$malformed" -eq 0 ] || fail "$malformed malformed sidecar lines"
+
+require_exact_line 'typing of the data hypothesis' "\$_typeof_h$tab" "\$_typeof_h${tab}hyp:h"
+require_exact_line 'the proof hypothesis' "p$tab" "p${tab}hyp:p"
+require_exact_line 'the local definition' "\$_def_d$tab" "\$_def_d${tab}hyp:d"
+require_exact_line 'the conjecture' "_HAMMER_GOAL$tab" "_HAMMER_GOAL${tab}goal"
+require_exact_line 'the selected lemma' "provenance.packet_step$tab" \
+  "provenance.packet_step${tab}global:provenance.packet_step"
+require_exact_line 'a fixed background axiom' "_HAMMER_COQ_TRUE$tab" \
+  "_HAMMER_COQ_TRUE${tab}background"
+
+# The axioms the TPTP writer adds itself are in no bundle either, those
+# about a symbol of a hypothesis included: here the definitions of the arity
+# variants of the function f.
+require_exact_line 'the arity variant of f at one argument' "\$adef_f_\$a1$tab" \
+  "\$adef_f_\$a1${tab}background"
+require_exact_line 'the arity variant of f at two arguments' "\$adef_f_\$a2$tab" \
+  "\$adef_f_\$a2${tab}background"
+written=$(grep -Ec "^\\\$[at]def_" "$out" || true)
+[ "$written" -ge 1 ] || fail "no axiom added by the TPTP writer (\$adef_, \$tdef_) to check"
+misattributed=$(grep -E "^\\\$[at]def_" "$out" | grep -Evc "$tab(background)\$" || true)
+[ "$misattributed" -eq 0 ] ||
+  fail "$misattributed axioms added by the TPTP writer are not exactly background"
+
+# An axiom in several bundles lists them all: the unfolding axiom of the
+# arrow type nat -> nat is in the bundle of g and in that of S.
+shared=$(grep -Ec "^\\\$_arrow_[0-9]+$tab([^$tab]*,)?global:Corelib\\.Init\\.Datatypes\\.S,([^$tab]*,)?hyp:g(,|\$)" "$out" || true)
+[ "$shared" -ge 1 ] ||
+  fail "no arrow unfolding axiom lists both global:Corelib.Init.Datatypes.S and hyp:g"

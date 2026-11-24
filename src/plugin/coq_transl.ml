@@ -3514,13 +3514,37 @@ let retranslate lst =
     end
     lst
 
-let get_axioms lst =
+(* The bundles a problem of the declarations [lst] composes, each with the
+   declaration that owns it: the fixed background axioms, which no
+   declaration owns, then the bundles of [lst] and of their structural
+   (case-dependency) declarations. *)
+let problem_bundles lst =
   let structural = List.concat (List.map Case_dependencies.find lst) in
   retranslate structural;
-  compose_axioms
-    (coq_axioms ::
-       List.map Axhash.find
-         (Hhlib.sort_uniq String.compare (lst @ structural)))
+  (None, coq_axioms) ::
+    List.map (fun name -> (Some name, Axhash.find name))
+      (Hhlib.sort_uniq String.compare (lst @ structural))
+
+let get_axioms lst = compose_axioms (List.map snd (problem_bundles lst))
+
+let problem_provenance name deps =
+  let owners = Hashtbl.create 1024 in
+  List.iter
+    begin fun (owner, bundle) ->
+      List.iter
+        begin fun (axiom, _) ->
+          let previous = try Hashtbl.find owners axiom with Not_found -> [] in
+          Hashtbl.replace owners axiom
+            (match owner with Some o -> o :: previous | None -> previous)
+        end
+        bundle
+    end
+    (problem_bundles (name :: deps));
+  List.sort (fun (x, _) (y, _) -> String.compare x y)
+    (Hashtbl.fold
+       (fun axiom owners acc ->
+          (axiom, Hhlib.sort_uniq String.compare owners) :: acc)
+       owners [])
 
 let remove_def name =
   Defhash.remove name;
@@ -3559,14 +3583,13 @@ let cleanup () =
 
 (******************************************************************************)
 
-let output_problem_axioms oc name axioms =
-  Tptp_out.write_fol_problem
-    (output_string oc)
+let output_problem_axioms out name axioms =
+  Tptp_out.write_fol_problem out
     (List.remove_assoc name axioms)
     (name, List.assoc name axioms)
 
-let output_problem oc name deps =
-  output_problem_axioms oc name (get_axioms (name :: deps))
+let output_problem out name deps =
+  output_problem_axioms out name (get_axioms (name :: deps))
 
 let write_problem fname name deps =
   let axioms = get_axioms (name :: deps) in
@@ -3574,4 +3597,6 @@ let write_problem fname name deps =
   (* [flush] inside the body so a write error still reaches the caller, which
      [close_out_noerr] in the finally would swallow. *)
   Fun.protect ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_problem_axioms oc name axioms; flush oc)
+    (fun () ->
+       ignore (output_problem_axioms (output_string oc) name axioms);
+       flush oc)

@@ -1494,10 +1494,11 @@ let hammer_dump_transl name0 fname =
     let oc = open_out (Opt.resolve_dump_path fname) in
     Fun.protect ~finally:(fun () -> close_out_noerr oc)
       begin fun () ->
-        Tptp_out.write_fol_problem (output_string oc)
-          (Coq_transl.get_axioms [name])
-          ("_HAMMER_DIAGNOSTIC",
-           Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
+        ignore
+          (Tptp_out.write_fol_problem (output_string oc)
+             (Coq_transl.get_axioms [name])
+             ("_HAMMER_DIAGNOSTIC",
+              Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True")));
         flush oc
       end
   with Not_found ->
@@ -1521,15 +1522,17 @@ let hammer_transl_tac () =
       Tacticals.tclIDTAC
     end
 
-(* Writes the ATP problem of the goal [gl] to the dump path [fname], with the
-   premises [select goal hyps defs] picks from the accessible objects [defs].
-   The goal is left unchanged. *)
-let dump_goal_problem gl fname select =
+(* Writes the ATP problem of the goal [gl] with [write] to the dump path
+   [fname], with the premises [select goal hyps defs] picks from the
+   accessible objects [defs].  The goal is left unchanged. *)
+let dump_goal_problem gl fname select write =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
   let (goal, hyps, defs) = get_goal_context env sigma gl in
-  Provers.write_atp_file (Opt.resolve_dump_path fname) (select goal hyps defs) hyps defs goal
+  write (Opt.resolve_dump_path fname) (select goal hyps defs) hyps defs goal
 
+(* The problem "f.p" comes with its provenance sidecar "f.p.prov"
+   (Provers.publish_atp). *)
 let hammer_dump_tac fname =
   try_goal_tactic
     begin fun gl ->
@@ -1537,7 +1540,9 @@ let hammer_dump_tac fname =
         begin fun goal hyps defs ->
           let ctx = make_extraction_ctx hyps defs goal in
           Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
-        end;
+        end
+        (fun path ->
+           Provers.publish_atp ~problem:path ~provenance:(path ^ ".prov") ~companions:[]);
       Tacticals.tclIDTAC
     end
 
@@ -1674,7 +1679,8 @@ let hammer_replay_min_tac format fname out =
   try_goal_tactic
     begin fun gl ->
       let info = read_atp_output format fname in
-      dump_goal_problem gl out (fun _ _ defs -> Provers.get_atp_deps defs info);
+      dump_goal_problem gl out (fun _ _ defs -> Provers.get_atp_deps defs info)
+        Provers.write_atp_file;
       Tacticals.tclIDTAC
     end
 
@@ -1722,20 +1728,19 @@ let hammer_hook_tac prefix name =
                     Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
                   in
                   let problem_base = dir ^ "/" ^ name in
-                  (* Stable format for the premise-screening summarizer. Only
-                     accessible, nontrivial seed constants are counted;
-                     [none] denotes an empty seed, and an even seed uses its
-                     lower middle occurrence count as the median. Per-goal
-                     paired publication avoids append races under [make -j]
-                     and makes [.p] the marker for a complete [.meta]/[.p]
-                     pair. *)
-                  Paired_output.write
-                    ~commit_path:(problem_base ^ ".p")
-                    ~write_commit:(fun oc ->
-                      Provers.write_atp oc defs1 hyps defs goal)
-                    ~companion_path:(problem_base ^ ".meta")
-                    ~write_companion:(fun oc ->
-                      write_selection_metadata oc metadata)
+                  (* The metadata is a stable format for the
+                     premise-screening summarizer. Only accessible, nontrivial
+                     seed constants are counted; [none] denotes an empty seed,
+                     and an even seed uses its lower middle occurrence count
+                     as the median. Per-goal publication avoids append races
+                     under [make -j] and makes [.p] the marker for a complete
+                     [.p] with its [.prov] and [.meta]. *)
+                  Provers.publish_atp
+                    ~problem:(problem_base ^ ".p")
+                    ~provenance:(problem_base ^ ".prov")
+                    ~companions:[(problem_base ^ ".meta",
+                                  fun oc -> write_selection_metadata oc metadata)]
+                    defs1 hyps defs goal
                 end
                 premises;
               Msg.info ("Done processing " ^ name ^ ".\n");

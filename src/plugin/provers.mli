@@ -71,8 +71,35 @@ val extract_vampire_data : Atp_names.szs_status -> string (* file name *) -> atp
 val extract_z3_data : Atp_names.szs_status -> string (* file name *) -> atp_info
 val extract_cvc4_data : Atp_names.szs_status -> string (* file name *) -> atp_info
 
-val write_atp : out_channel -> hhdef list (* filtered deps *) ->
-  hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit
+(* Publishes through Paired_output the problem [write_atp_file] writes, at
+   the path [problem], with its provenance sidecar at [provenance] and the
+   [companions] (path, writer); the problem is the commit file, and its bytes
+   are those [write_atp_file] writes.  The sidecar has the line
+   "# sha256 <the SHA-256 of the problem's bytes, in lowercase hex>", then
+   one line "<name>\t<origin>[,<origin>...]" per formula of the problem, the
+   conjecture included, where <name> is spelt as Tptp_out.formula_name spells
+   it and an origin names a bundle that holds the formula
+   (Coq_transl.problem_provenance):
+   - goal: the conjecture's;
+   - hyp:<id>: that of the hypothesis or local definition <id>;
+   - global:<name>: that of a declaration of the environment;
+   - background: none, for the fixed background axioms of every translation
+     and the definitional axioms the TPTP writer adds itself
+     (Tptp_out.write_fol_problem: $adef_, $tdef_), those about a symbol of a
+     hypothesis or of the goal included.  Such an axiom defines an arity
+     variant or the type predicate of one symbol in terms of that symbol, and
+     no global or background axiom mentions a symbol of a hypothesis or of
+     the goal or what the writer defines from it, so the axiom extends the
+     global and background axioms conservatively: a contradiction among it
+     and them is a contradiction of them alone.  A slice of the global and
+     background formulas may therefore mention a local symbol through such a
+     definition.
+   Each line's origins are sorted, without duplicates, and the lines are
+   sorted, both in byte order. *)
+val publish_atp : problem:string -> provenance:string ->
+  companions:(string * (out_channel -> unit)) list ->
+  hhdef list (* filtered deps *) -> hhdef list (* hyps *) ->
+  hhdef list (* all deps *) -> hhdef (* goal *) -> unit
 val write_atp_file : string (* file name *) -> hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit
 
