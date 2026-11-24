@@ -257,7 +257,7 @@ The result directory:
 DIR/manifest.json        settings, rounds, list, cells.env, arms, generations, invocations
 DIR/list.txt             a copy of the list
 DIR/runs.tsv             one row per cell of a round: a prover on a problem
-DIR/run.lock             held by the invocation working on DIR
+DIR/run.lock             held by the invocation working on DIR, shared by readers
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem
 DIR/<arm>/sources.tsv    one row per hooked source file; not for an external arm
@@ -370,12 +370,18 @@ SIGINT and SIGTERM stop the provers and the generation, process trees
 included, and leave no partial row.
 
 One invocation works on a result directory at a time: it holds an exclusive
-lock on `DIR/run.lock` for its whole life, and a second one exits with status
-2. On opening an existing directory the runner checks every problem of
-every generated arm, and its sidecar, against `problems.tsv`, and every
-hooked source against `sources.tsv` (hashing them all, at about a second per
-gigabyte), and refuses the directory when one is missing or differs, naming
-the first few. It refuses a command whose settings differ from the
+lock on `DIR/run.lock` for its whole life, and a second one, or one started
+while a reader such as `summarize-paired.py` holds a shared lock on it, exits
+with status 2. On opening an existing directory the runner checks every
+problem of every generated arm, and its sidecar, against `problems.tsv`, and
+every hooked source against `sources.tsv` (hashing them all, at about a
+second per gigabyte), and refuses the directory when one is missing or
+differs, naming the first few; it then refuses it, naming the first few,
+when the last row of an expected cell in `runs.tsv` records a
+`problem_sha256` other than the sha256 that `problems.tsv` records for its
+problem (`inconsistency` of `paired_layout.py`). A `manifest.json` that is
+not JSON or lacks a field its readers use is refused as well
+(`read_manifest`). It refuses a command whose settings differ from the
 recorded ones, a prover or `htimeout` binary included (one recorded as not
 found is recorded once found), whose `--rounds` is below the recorded
 number, or which defines an arm of the same name differently. An arm is
@@ -597,6 +603,173 @@ and every expected compilation is finished. With
 `--only-generate` it says `paired run generated: DIR` or names the arms not
 generated. A command line or a result directory the runner refuses exits
 with status 2 before anything runs.
+
+### Summarizing a paired run
+
+```bash
+tools/summarize-paired.py DIR [--control A --candidate B] [--strata FILE]
+```
+
+prints the summary of a result directory as GitHub-flavoured Markdown on
+standard output, in sections that can be pasted into a report as they are:
+`Run`, `Endpoint` (with `By premise count` and the diagnostic `By prover`),
+with the pair `Pair`, `Intermittent differences`, `Unpaired goals` and
+`Affected subset`, then `Extra goals`, with `--strata` `Strata`, then
+`Diagnostics` (`ATP statuses`, `Reconstruction attempts`, `Generation time`,
+`Problems`, `Aggregate capped time`) and `Proof assumptions`. The output is a
+function of the directory, the options and `eval/frozen/cells.env`: tables
+are in a fixed order, and it holds no time of day. `Run` prints `DIR`, and
+`Strata` the strata file, as the command line gives them, so that a relative
+path gives the same output on every machine. `Run` also gives, per arm, the
+start of the digest of the plugin that generated it (from the manifest),
+which identifies the build, and the runner's commit when it was generated.
+
+The summarizer reads the directory under a shared lock on `DIR/run.lock`,
+which it opens read-only (`reading` of `paired_layout.py`), so that no run
+changes it meanwhile; it writes nothing into `DIR` and creates nothing. A
+directory without `run.lock` was not written by the runner, and one whose
+lock a run holds is in use: both are refused. It reads `runs.tsv` and
+`replays.tsv` once, and judges and uses the same rows. It checks the
+directory as the runner does when it opens one (`inconsistency`): the
+problems and their sidecars against `problems.tsv`, the hooked sources
+against `sources.tsv`, and the last row of every expected cell against the
+sha256 of its problem in `problems.tsv`. It reads only a complete directory,
+one of which the runner's final line says `paired run complete`
+(`completeness`); an incomplete run is completed by rerunning the runner's
+command, not summarized. Any other directory, a directory without
+`manifest.json` or with one that is not JSON or lacks a field
+(`read_manifest`), a missing arm directory or table, a `list.txt` whose
+sha256 is not the manifest's, and a bad option or strata file are refused
+with status 2 and one line on standard error naming what is wrong: for an
+incomplete directory, the counts of unfinished cells and compilations and
+the first few of them by key; for an inconsistent one, the first few files
+or cells. `--control` and `--candidate` go together and name two different
+arms of `DIR`; without them the summary has no pair, whatever the number of
+arms. `tools/paired_summary.py` holds the reading and the terms below, for
+every tool that summarizes such a directory.
+
+Every number is read through the finished rows: the result of a cell of a
+round is the last row of its cell in `runs.tsv` (a tied cell's status and
+CPU time are those of the run it copied) and, for an output whose status the
+arm's plugin replays, the result file of the replay that the finished row of
+its compilation in `replays.tsv` accounts for: `Success`, `Failure`, or none,
+a replay without a result. The goals are those of the list recorded in `DIR`
+(`list.txt`), in its order; for a run made with a list of selected goals,
+those goals. A legacy arm is labelled `reference` in every table (`old
+(reference)`), and is in a pair only when `--control` or `--candidate` names
+it.
+
+- *Endpoint.* For each arm and round, the goals of the list with at least
+  one `Success` among the outputs of every cell and prover of that round,
+  over all goals of the list: goals without a problem (not propositions,
+  failed translations), timeouts, failed reconstructions and replays without
+  a result stay in the denominator. A goal with a problem in one arm only
+  counts in that arm's endpoint alone. Each round is scored on its own, and
+  no table holds a union of rounds. `By premise count` gives the same with
+  the outputs of one cell only. `By prover`, a diagnostic and not the
+  endpoint, gives it with the outputs of one prover only, over all cells,
+  and, when the run's provers include more than `PROVERS_LIGHT` of
+  `eval/frozen/cells.env`, with the outputs of those light provers only.
+- *Pair.* The comparisons count the *paired goals*: the goals of the list
+  with a problem in both arms, in some cell, or in neither; every goal of the
+  list but the unpaired ones. A *stable gain* is a goal reconstructed in
+  every round of the candidate and in no round of the control, a *stable
+  loss* the reverse, for any number of rounds; an *intermittent difference*
+  is any other goal whose rounds differ, listed with the round pattern of
+  each arm (`010`: in round 2 only). The comparison is given over all cells
+  and per cell. `Run` states this rule for the run's number of rounds beside
+  the decision rule, which takes three paired rounds (3/3 against 0/3) and
+  reruns its intermittent differences in one additional block of three: with
+  a number of rounds other than three, the stable differences of the summary
+  are not those of the decision rule. Below the stable gains and losses, a
+  sentence counts the unpaired goals reconstructed in every round of one arm
+  and in none of the other, each way, so that a goal lost because an arm
+  made no problem for it is seen beside the comparison.
+- *Unpaired goals.* A goal of the list with a problem, in any cell, in one
+  arm of the pair and in no cell in the other, listed with the cells that
+  have one and the round pattern of each arm; `stable in` names the arm, if
+  any, that reconstructs it in every round while the other reconstructs it in
+  none. It stays in the denominator of both arms' endpoint, where the arm
+  that has a problem may reconstruct it, and is left out of every comparison
+  of the pair: stable gains and losses, intermittent differences, the
+  affected subset and the comparison by stratum. A goal with a problem in
+  both arms but in different cells is paired; it is listed below the table
+  with the cells only one arm has, and is in the affected subset.
+- *Affected subset.* The paired goals with at least one cell whose problem
+  differs between the two arms, by the sha256 of `problems.tsv`, or that one
+  arm only has; its size, the endpoint of both arms on it in each round, its
+  stable gains and losses, and the number of byte-identical cells among the
+  cells of goals of the list that both arms have.
+- *Extra goals.* A goal that the list does not name but that has a problem
+  (`problems.tsv`) or a prover row (`runs.tsv`) in some arm, with those arms.
+  It is in no numerator, no denominator and no diagnostic. The runner itself
+  makes none: every problem's goal must have a hook in the sources, which
+  `keep-hooks.py` reduces to the list, and an external arm with a problem
+  of another goal is refused; such a goal comes only from a directory that
+  was edited.
+- *Strata.* `--strata FILE` is a text file with a line per goal: its name,
+  then one or more stratum labels, separated by TABs; blank lines and lines
+  beginning with `#` are skipped. A goal is in every stratum it is labelled
+  with; the goals of the list the file does not name form the stratum
+  `unlabelled`, which is not a label of the file. A name that is not a goal
+  of the list, a goal named twice, a line without a label and an empty or
+  repeated label are errors. The summary gives the endpoint on the goals of
+  each stratum per arm and round and, with a pair, its stable gains, losses
+  and intermittent differences on the stratum's paired goals.
+
+The diagnostics count the goals of the list only, and none is the endpoint:
+
+- *ATP statuses*: per arm, cell and prover, the outputs of each status in
+  each round, the first SZS status of the output or `none`, and the goals of
+  the list without a problem in the cell;
+- *Reconstruction attempts*: per arm and round, the replays (the outputs
+  whose status the arm's plugin replays, each attempted once by a finished
+  compilation: the `replays` column of `replays.tsv` when there is no extra
+  goal), their `Success` and `Failure` results, those without a result
+  (`no_result`), the rate of `Success` over the replays, and the
+  `ContradictoryAxioms` outputs a legacy plugin leaves unreplayed;
+- *Generation time*: the wall and CPU time of the whole compilation that
+  writes an arm's problems, as the manifest records it: Rocq checking the
+  files, premise selection and translation, for all cells together, and for
+  a legacy arm all the cells its hook writes. A "translation time" of an
+  arm is this number; no finer one is measured. An external arm has none;
+- *Problems*: per arm and cell, from `problems.tsv`, the number of problems,
+  their total bytes, the medians per problem of bytes, formulas, lifted
+  symbols and symbols (summed over the arities), and the symbols by arity
+  summed over the problems;
+- *Aggregate capped time*: per arm and round, in CPU seconds, the
+  generation's CPU time (the same in every round), plus the CPU time of
+  every scheduled prover run capped at the ATP limit `T` (scheduled: every
+  goal of the list, cell and prover of the run; a goal without a problem in
+  a cell is charged `T` for each prover, a tied cell the CPU time of the run
+  it copied, which its row holds), plus the CPU time of the round's
+  compilations in `reconstr` mode (`replays.tsv`, which covers Rocq's
+  checking of the files with the replays). The three parts and their sum are
+  shown. The decision rule's cost comparison reads this sum. The `note` of a
+  reference arm's rows says that its generation time covers every cell its
+  hook writes, not only the cells of the run; that of an external arm, which
+  has no generation of its own, that its sum is unknown. With a pair, the
+  candidate's sum minus the control's is given per round, the number the
+  cost rule compares, which asks for a reduction in every paired round; when
+  an arm of the pair is a reference or an external arm, a sentence says
+  instead that the sums are not comparable, and why.
+
+*Proof assumptions*: the column `dep-only` counts, per arm and round, the
+goals of the endpoint whose every `Success` of that round has a tactic with a
+marker of dependent elimination: `dep: on` among the options of a tactic of
+it, or a step `sdepinvert <h>`, which the batch of directed inversion writes
+before the tactic it runs (`sdepinvert x; hauto`). Such a proof may rest on
+`eq_rect_eq` or `JMeq_eq`. The column records the tactic text, not the axioms
+a proof uses: a marked proof may use no axiom, and an axiom that comes in
+through a cited lemma carries no marker. `Print Assumptions` on a closed
+proof is the check.
+
+Checking that a directory is consistent and complete hashes every problem,
+sidecar and hooked source, and every stored output, result and replay
+digest, each file once (`hashing_each_file_once` of `paired_layout.py`):
+about 60 µs per cell for the outputs, so a few seconds for a run of
+three cells, four provers and three rounds of several arms on a list of 320
+goals.
 
 ## Extraction configurations
 

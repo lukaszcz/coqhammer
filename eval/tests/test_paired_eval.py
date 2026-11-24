@@ -1142,6 +1142,24 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(self.calls("verified"), [])
         self.assertEqual(self.rocq_calls("verified"), [])
 
+    def test_rows_are_verified_against_problems_tsv_when_a_directory_is_opened(self):
+        out = self.copy_base("rows-verified")
+        # A problem and its row in problems.tsv changed together: the files
+        # agree with the table, the rows of runs.tsv run on the old problem
+        # do not.
+        problem = layout.problems_dir(out, "b", "knn-32") / "dep_cast_refl.p"
+        problem.write_text(problem.read_text() + "fof(more, axiom, p(cmore)).\n")
+        rows = [layout.problem_row(row["cell"], problem, row["prov_sha256"])
+                if (row["cell"], row["goal"]) == ("knn-32", "dep_cast_refl") else row
+                for row in layout.read_problems(out, "b")]
+        layout.write_tsv(layout.problems_tsv(out, "b"), layout.PROBLEMS_COLUMNS, rows)
+        result = self.run_runner(out, "rows-verified")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("have a last row in runs.tsv whose problem_sha256 is not the sha256 of their problem",
+                      result.stderr)
+        self.assertIn("b round 1 knn-32 eprover dep_cast_refl", result.stderr)
+        self.assertEqual(self.calls("rows-verified"), [])
+
     # -- resuming ------------------------------------------------------------
 
     def test_interrupted_run_resumes_with_the_missing_cells_only(self):

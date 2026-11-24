@@ -34,11 +34,10 @@ sys.path.insert(0, str(TOOLS))
 import paired_layout as layout  # noqa: E402
 from paired_layout import Arm, LayoutError  # noqa: E402
 from szs_status import SZS_STATUS_RE  # noqa: E402
-from tptp_stats import problem_stats  # noqa: E402
 
 MEASURE = TOOLS / "measure-cpu.py"
 PREPARE_CORPUS = EVAL / "prepare-corpus.sh"
-CELLS_ENV = EVAL / "frozen" / "cells.env"
+CELLS_ENV = layout.CELLS_ENV
 # The definitions of a complete prover output and of a crash in a prover log
 # that the grids apply (grid-engine.sh, _grid_validate_prover_run).
 GRID_LIB = EVAL / "grid-checkpoint-lib.sh"
@@ -73,9 +72,6 @@ REPLAY_SECONDS = 2 * (1 + 12 * 5)
 # early leave fewer running, so a compilation uses 2 to 4 cores: the replay
 # stage runs --jobs // REPLAY_CORES compilations at a time.
 REPLAY_CORES = 4
-# How many of the infrastructure-missing cells and compilations the verdict
-# names.
-NAMED_CELLS = 5
 
 
 class Interrupted(Exception):
@@ -281,18 +277,6 @@ def same_plugin(first: dict, second: dict) -> bool:
 # ---------------------------------------------------------------------------
 # The command line
 
-def load_cells_env(path: Path) -> dict[str, str]:
-    names = ("CELLS", "PROVERS", "PROVERS_LIGHT", "ATP_TIME", "ROUNDS")
-    script = '. "$1" && printf "%s\\n" ' + " ".join(f'"${name}"' for name in names)
-    result = subprocess.run(
-        ["bash", "-c", script, "_", str(path)], capture_output=True, text=True,
-    )
-    values = result.stdout.split("\n")[:len(names)]
-    if result.returncode != 0 or len(values) != len(names) or not all(values):
-        raise LayoutError(f"cannot read {' '.join(names)} from {path}: {result.stderr.strip()}")
-    return dict(zip(names, values))
-
-
 @dataclass
 class Config:
     argv: list[str]
@@ -339,7 +323,7 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--external-arm", action="append", default=[], metavar="NAME=DIR")
     args = parser.parse_args(argv)
 
-    env = load_cells_env(CELLS_ENV)
+    env = layout.load_cells_env(CELLS_ENV)
     cells = (args.cells if args.cells is not None else env["CELLS"]).split()
     if not cells:
         raise LayoutError("--cells: no cell")
@@ -402,7 +386,8 @@ def lock_directory(out: Path) -> tuple[int, bool]:
     except BlockingIOError:
         os.close(fd)
         raise LayoutError(
-            f"{out} is in use by another invocation of the runner (it holds {out / layout.LOCK})"
+            f"{out} is in use by another invocation of the runner or by a reader of its results "
+            f"(one of them holds {out / layout.LOCK})"
         ) from None
     return fd, created
 
@@ -554,23 +539,11 @@ class Run:
         """Refuse a result directory whose problems or hooked sources are not
         those its rows were run on and replayed with."""
         start = time.monotonic()
-        arms = layout.generated_arms(manifest)
-        external = {arm.name for arm in layout.manifest_arms(manifest) if arm.external}
-        offending = []
-        for name in arms:
-            tables = [(layout.problems_tsv(self.out, name), layout.problem_mismatches)]
-            if name not in external:
-                tables.append((layout.sources_tsv(self.out, name), layout.source_mismatches))
-            for table, mismatches in tables:
-                offending += mismatches(self.out, name) if table.is_file() else [str(table)]
-        if offending:
-            raise LayoutError(
-                f"{len(offending)} problem or source files of {self.out} are missing or differ from "
-                f"their problems.tsv or sources.tsv, so its results do not stand for them: "
-                f"{', '.join(offending[:NAMED_CELLS])}; use another --out"
-            )
-        print(f"verified the problems and sources of {len(arms)} arms in {time.monotonic() - start:.1f} s",
-              flush=True)
+        problem = layout.inconsistency(self.out, manifest, layout.last_runs(self.out))
+        if problem:
+            raise LayoutError(f"{problem}; use another --out")
+        print(f"verified the problems and sources of {len(layout.generated_arms(manifest))} arms in "
+              f"{time.monotonic() - start:.1f} s", flush=True)
 
     def _check_external_sources(self, manifest: dict) -> None:
         """An external arm's problems are its copy; a source that still
@@ -644,7 +617,7 @@ class Run:
                 raise LayoutError(
                     f"arm {arm.name}: {len(unhooked)} goals of its problems have no hook in the sources "
                     f"of arm {layout.replay_source(arm)}, so no compilation would replay their outputs: "
-                    f"{' '.join(unhooked[:NAMED_CELLS])}{' ...' if len(unhooked) > NAMED_CELLS else ''}"
+                    f"{' '.join(unhooked[:layout.NAMED_CELLS])}{' ...' if len(unhooked) > layout.NAMED_CELLS else ''}"
                 )
             record.update({
                 "commit": head_commit(), "worktree_modified": worktree_modified(),
@@ -762,7 +735,6 @@ class Run:
         rows = []
         for cell in self.config.cells:
             for path in sorted(layout.problems_dir(self.out, arm.name, cell).glob("*.p")):
-                data = path.read_bytes()
                 sidecar = path.with_suffix(".prov")
                 if sidecar.is_file():
                     prov = layout.sha256_file(sidecar)
@@ -770,14 +742,7 @@ class Run:
                     prov = layout.ABSENT
                 else:
                     raise LayoutError(f"arm {arm.name}: {path} has no provenance sidecar")
-                stats = problem_stats(data.decode("utf-8", "replace"))
-                rows.append({
-                    "goal": path.name[:-2], "cell": cell,
-                    "sha256": hashlib.sha256(data).hexdigest(), "prov_sha256": prov,
-                    "bytes": len(data), "formulas": stats.formulas,
-                    "lifted_symbols": stats.lifted_symbols,
-                    "symbols_by_arity": stats.symbols_by_arity_text(),
-                })
+                rows.append(layout.problem_row(cell, path, prov))
         return rows
 
     # -----------------------------------------------------------------------
@@ -1166,15 +1131,7 @@ class Run:
                       f"{len(self.all_names())} arms in {layout.manifest_rounds(self.manifest)} rounds, "
                       f"{state.replays_expected} replay compilations", flush=True)
                 return 0
-            details = [unfinished_detail("cells", state.expected, state.unfinished,
-                                         state.infrastructure_missing, "<arm>/round<r>/logs/")]
-            if state.replays_unfinished:
-                details.append(unfinished_detail(
-                    "replay compilations", state.replays_expected, state.replays_unfinished,
-                    state.replays_infrastructure_missing, "<arm>/round<r>/logs/reconstr/",
-                ))
-            if state.ungenerated:
-                details.append(f"arms not generated: {' '.join(state.ungenerated)}")
+            details = layout.completeness_details(state)
         if stop == "interrupted":
             details.append("interrupted; the same command resumes it")
         elif stop == "error":
@@ -1183,18 +1140,6 @@ class Run:
             details.append("the same command runs the unfinished cells and compilations again")
         print(f"paired run incomplete: {config.out}: {'; '.join(details)}", flush=True)
         return 1
-
-
-def unfinished_detail(what: str, expected: int, unfinished: list[tuple], infrastructure: list[tuple],
-                      logs: str) -> str:
-    """The part of the verdict on the unfinished cells or compilations, with
-    the first NAMED_CELLS of the infrastructure-missing ones (keys whose
-    second part is the round)."""
-    text = f"{len(unfinished)} of {expected} {what} not finished, {len(infrastructure)} infrastructure-missing"
-    if infrastructure:
-        names = ", ".join(" ".join((key[0], f"round {key[1]}", *key[2:])) for key in infrastructure[:NAMED_CELLS])
-        text += f" ({names}{', ...' if len(infrastructure) > NAMED_CELLS else ''}; their logs are in {logs})"
-    return text
 
 
 def keep_log(log: Path, text: str, complete: bool) -> None:
@@ -1247,17 +1192,11 @@ class Job:
     position: int
 
 
-def describe(error: Exception) -> str:
-    if isinstance(error, OSError) and error.filename is not None:
-        return f"{error.filename}: {error.strerror}"
-    return str(error)
-
-
 def main(argv: list[str]) -> int:
     try:
         config = parse_args(argv)
     except (LayoutError, OSError) as error:
-        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        print(f"run-paired-eval.sh: {layout.describe(error)}", file=sys.stderr)
         return 2
     created = False
     try:
@@ -1267,7 +1206,7 @@ def main(argv: list[str]) -> int:
         signal.signal(signal.SIGTERM, processes.stop)
         run = Run(config, processes)
     except (LayoutError, OSError) as error:
-        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        print(f"run-paired-eval.sh: {layout.describe(error)}", file=sys.stderr)
         if created:
             release_new_directory(config.out)
         return 2
@@ -1280,12 +1219,12 @@ def main(argv: list[str]) -> int:
     except Interrupted:
         stop = "interrupted"
     except (LayoutError, OSError) as error:
-        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        print(f"run-paired-eval.sh: {layout.describe(error)}", file=sys.stderr)
         stop = "error"
     try:
         return run.verdict(stop)
     except (LayoutError, OSError) as error:
-        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        print(f"run-paired-eval.sh: {layout.describe(error)}", file=sys.stderr)
         print(f"paired run incomplete: {config.out}: its results cannot be read", flush=True)
         return 1
 

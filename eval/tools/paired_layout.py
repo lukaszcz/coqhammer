@@ -6,7 +6,8 @@ DIR/manifest.json        the settings of the run, its number of rounds and its
                          arms, in arm order
 DIR/list.txt             a copy of the --list file
 DIR/runs.tsv             one row per prover run or tied cell (RUNS_COLUMNS)
-DIR/run.lock             held by the invocation working on DIR
+DIR/run.lock             held by the invocation of the runner working on DIR,
+                         and shared by a reader (reading)
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem file (PROBLEMS_COLUMNS)
 DIR/<arm>/generation.log the commands of the generation and their output
@@ -32,17 +33,21 @@ DIR/<arm>/round<r>/logs/reconstr/<file>.log
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import glob
 import hashlib
 import json
 import os
 import re
 import shlex
-from dataclasses import asdict, dataclass
+import subprocess
+from dataclasses import asdict, dataclass, fields as dataclass_fields
 from pathlib import Path
 
 import hook_calls
 from szs_status import REPLAY_STATUSES
+from tptp_stats import problem_stats
 
 MANIFEST = "manifest.json"
 LIST_COPY = "list.txt"
@@ -54,6 +59,12 @@ SOURCES = "sources.tsv"
 BASED_ON = "based-on"
 # The entries of DIR that are not arms, and so are no arm's name.
 RUN_FILES = frozenset((MANIFEST, LIST_COPY, RUNS, REPLAYS, LOCK))
+# The cells and budgets of the paired evaluation, in shell syntax.
+CELLS_ENV = Path(__file__).resolve().parents[1] / "frozen" / "cells.env"
+CELLS_ENV_NAMES = ("CELLS", "PROVERS", "PROVERS_LIGHT", "ATP_TIME", "ROUNDS")
+# How many of the offending files, rows, cells and compilations a message
+# names.
+NAMED_CELLS = 5
 
 # The provers of eval/atp/Makefile, by target name, with the binaries a run of
 # each needs on PATH.
@@ -125,6 +136,37 @@ class LayoutError(Exception):
     """A malformed input or result tree; the message says what and where."""
 
 
+def describe(error: Exception) -> str:
+    """The one line that reports ERROR, a LayoutError or an OSError."""
+    if isinstance(error, OSError) and error.filename is not None:
+        return f"{error.filename}: {error.strerror}"
+    return str(error)
+
+
+def read_text(path: Path) -> str:
+    """The text of the file PATH, which must be UTF-8; LayoutError, naming
+    the file, for one that cannot be read."""
+    try:
+        return path.read_text()
+    except OSError as error:
+        raise LayoutError(f"{path}: {error.strerror}") from None
+    except UnicodeDecodeError as error:
+        raise LayoutError(f"{path}: not UTF-8 ({error.reason} at byte {error.start})") from None
+
+
+def load_cells_env(path: Path) -> dict[str, str]:
+    """The values of CELLS_ENV_NAMES in the cells file PATH, sourced by
+    bash."""
+    script = '. "$1" && printf "%s\\n" ' + " ".join(f'"${name}"' for name in CELLS_ENV_NAMES)
+    result = subprocess.run(
+        ["bash", "-c", script, "_", str(path)], capture_output=True, text=True,
+    )
+    values = result.stdout.split("\n")[:len(CELLS_ENV_NAMES)]
+    if result.returncode != 0 or len(values) != len(CELLS_ENV_NAMES) or not all(values):
+        raise LayoutError(f"cannot read {' '.join(CELLS_ENV_NAMES)} from {path}: {result.stderr.strip()}")
+    return dict(zip(CELLS_ENV_NAMES, values))
+
+
 @dataclass(frozen=True)
 class Arm:
     """An arm: generated from the list with a preamble, by the workspace
@@ -166,7 +208,7 @@ def parse_arms_tsv(path: Path) -> list[Arm]:
     and trailing blanks, so that "Set Hammer X. " and "Set Hammer X." are one
     arm."""
     arms = []
-    for number, line in enumerate(path.read_text().splitlines(), 1):
+    for number, line in enumerate(read_text(path).splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         where = f"{path}:{number}"
@@ -215,7 +257,7 @@ def read_list(path: Path) -> tuple[list[str], list[str]]:
     """The preparation command of a goal list, as an argument vector, and its
     goals.  The first line is "# ./prepare-corpus.sh ARGS..."; other lines
     beginning with # are comments; every other non-blank line is a goal."""
-    lines = path.read_text().splitlines()
+    lines = read_text(path).splitlines()
     if not lines or not lines[0].startswith("#"):
         raise LayoutError(f"{path}: the first line is not the preparation command")
     command = shlex.split(lines[0][1:])
@@ -231,11 +273,37 @@ def read_list(path: Path) -> tuple[list[str], list[str]]:
     return command, goals
 
 
+# The digests sha256_file has computed, by absolute path, while
+# hashing_each_file_once is in effect; None otherwise.
+_digests: dict[str, str] | None = None
+
+
+@contextlib.contextmanager
+def hashing_each_file_once():
+    """Within the block, sha256_file hashes each file once and gives its
+    first digest again after: for a reader of a result directory that nothing
+    writes meanwhile, such as a summarizer, which checks every stored output
+    through completeness and row_is_finished, a tied cell's source and a
+    replay's inputs more than once.  The runner, which writes the files it
+    hashes, never uses it."""
+    global _digests
+    outer, _digests = _digests, {}
+    try:
+        yield
+    finally:
+        _digests = outer
+
+
 def sha256_file(path: Path) -> str:
+    key = os.path.abspath(path)
+    if _digests is not None and key in _digests:
+        return _digests[key]
     digest = hashlib.sha256()
     with open(path, "rb") as stream:
         for block in iter(lambda: stream.read(1 << 20), b""):
             digest.update(block)
+    if _digests is not None:
+        _digests[key] = digest.hexdigest()
     return digest.hexdigest()
 
 
@@ -313,7 +381,7 @@ def read_tsv(path: Path, columns: tuple[str, ...]) -> list[dict]:
     """The rows of a table written by write_tsv or appended by the runner.  A
     last line without its newline is the trace of an interrupted append and
     is not a row."""
-    text = path.read_text()
+    text = read_text(path)
     lines = text.split("\n")
     lines.pop()  # the empty string after the last newline, or a partial line
     if not lines or tuple(lines[0].split("\t")) != columns:
@@ -327,6 +395,20 @@ def read_tsv(path: Path, columns: tuple[str, ...]) -> list[dict]:
     return rows
 
 
+def problem_row(cell: str, path: Path, prov_sha256: str) -> dict:
+    """The row of problems.tsv of the problem file PATH of CELL, whose
+    sidecar has the hash PROV_SHA256 (ABSENT without one)."""
+    data = path.read_bytes()
+    stats = problem_stats(data.decode("utf-8", "replace"))
+    return {
+        "goal": path.name.removesuffix(".p"), "cell": cell,
+        "sha256": hashlib.sha256(data).hexdigest(), "prov_sha256": prov_sha256,
+        "bytes": len(data), "formulas": stats.formulas,
+        "lifted_symbols": stats.lifted_symbols,
+        "symbols_by_arity": stats.symbols_by_arity_text(),
+    }
+
+
 def read_problems(out: Path, arm: str) -> list[dict]:
     return read_tsv(problems_tsv(out, arm), PROBLEMS_COLUMNS)
 
@@ -336,23 +418,33 @@ def run_key(row: dict) -> tuple:
     return tuple(int(row[column]) if column == "round" else row[column] for column in RUN_KEY)
 
 
-def last_runs(out: Path) -> dict[tuple, dict]:
-    """The last row of runs.tsv for each cell of a round.  A cell is run again
-    when it is not finished, so a later row replaces an earlier one."""
+def run_rows(out: Path) -> list[dict]:
+    """The rows of runs.tsv, none before it exists."""
     path = out / RUNS
-    if not path.exists():
-        return {}
-    return {run_key(row): row for row in read_tsv(path, RUNS_COLUMNS)}
+    return read_tsv(path, RUNS_COLUMNS) if path.exists() else []
+
+
+def last_of(rows: list[dict]) -> dict[tuple, dict]:
+    """The last of ROWS, rows of runs.tsv, for each cell of a round.  A cell
+    is run again when it is not finished, so a later row replaces an earlier
+    one."""
+    return {run_key(row): row for row in rows}
+
+
+def lines_of(rows: list[dict]) -> dict[tuple, int]:
+    """The line of runs.tsv that holds the last of ROWS, all its rows, for
+    each cell of a round, the header being line 1.  Every run of a cell and
+    every tie appends a row, so the line names the run whose output the cell
+    holds."""
+    return {run_key(row): number for number, row in enumerate(rows, 2)}
+
+
+def last_runs(out: Path) -> dict[tuple, dict]:
+    return last_of(run_rows(out))
 
 
 def run_lines(out: Path) -> dict[tuple, int]:
-    """The line of runs.tsv that holds the last row of each cell of a round,
-    the header being line 1.  Every run of a cell and every tie appends a row,
-    so the line names the run whose output the cell holds."""
-    path = out / RUNS
-    if not path.exists():
-        return {}
-    return {run_key(row): number for number, row in enumerate(read_tsv(path, RUNS_COLUMNS), 2)}
+    return lines_of(run_rows(out))
 
 
 def stored_output(out: Path, row: dict) -> Path:
@@ -383,8 +475,82 @@ def row_is_finished(out: Path, row: dict, last: dict[tuple, dict]) -> bool:
     )
 
 
+# The fields of a manifest that its readers use, with their types: of the
+# manifest, of its settings, of an arm's entry, of every finished
+# generation, of that of an arm generated by a plugin, of the plugin's
+# record, and of the copy of an external arm.
+NUMBER = (int, float)
+MANIFEST_FIELDS = {"settings": dict, "rounds": int, "arms": list, "invocations": list}
+SETTINGS_FIELDS = {
+    "list_sha256": str, "cells_env_sha256": str, "cells": list, "provers": list,
+    "atp_time": int, "mode": str, "binaries": dict,
+}
+ENTRY_FIELDS = {"definition": dict, "generation": (dict, type(None))}
+GENERATION_FIELDS = {"commit": str, "worktree_modified": bool}
+GENERATED_FIELDS = {"wall_seconds": NUMBER, "cpu_seconds": NUMBER, "plugin": dict}
+PLUGIN_FIELDS = {"digest": str, "rocq_version": str}
+EXTERNAL_FIELDS = {"source_digest": str, "wall_seconds": type(None), "cpu_seconds": type(None)}
+
+
+def missing_field(record: dict, wanted: dict, where: str) -> str | None:
+    """The first field of WANTED that RECORD lacks or holds with another
+    type, as WHERE.<field>; None when it has them all."""
+    for name, kind in wanted.items():
+        if name not in record:
+            return f"no {where}{name}"
+        if not isinstance(record[name], kind):
+            return f"{where}{name} is {json.dumps(record[name])}"
+    return None
+
+
+def manifest_defect(manifest) -> str | None:
+    """What makes MANIFEST unusable by its readers: a field they use that
+    is missing or of another type, an arm definition with other fields than
+    Arm's, or no round; None for a usable one."""
+    if not isinstance(manifest, dict):
+        return "not a JSON object"
+    defect = missing_field(manifest, MANIFEST_FIELDS, "") or missing_field(
+        manifest["settings"], SETTINGS_FIELDS, "settings.")
+    if defect:
+        return defect
+    if manifest["rounds"] < 1:
+        return f"rounds is {manifest['rounds']}"
+    names = {field.name for field in dataclass_fields(Arm)}
+    for number, entry in enumerate(manifest["arms"]):
+        where = f"arms[{number}]."
+        if not isinstance(entry, dict):
+            return f"{where[:-1]} is not a JSON object"
+        defect = missing_field(entry, ENTRY_FIELDS, where)
+        if defect:
+            return defect
+        if set(entry["definition"]) != names:
+            return f"{where}definition has the fields {' '.join(sorted(entry['definition']))}"
+        generation = entry["generation"]
+        if generation is not None:
+            where += "generation."
+            defect = missing_field(generation, GENERATION_FIELDS, where) or (
+                missing_field(generation, EXTERNAL_FIELDS, where) if entry["definition"]["source"]
+                else missing_field(generation, GENERATED_FIELDS, where)
+                or missing_field(generation["plugin"], PLUGIN_FIELDS, f"{where}plugin."))
+            if defect:
+                return defect
+    return None
+
+
 def read_manifest(out: Path) -> dict:
-    return json.loads((out / MANIFEST).read_text())
+    """The manifest of OUT; LayoutError for one that cannot be read or is
+    not usable (manifest_defect)."""
+    path = out / MANIFEST
+    if not path.exists():
+        raise LayoutError(f"{out}: no {MANIFEST}: not a result directory of the paired runner")
+    try:
+        manifest = json.loads(read_text(path))
+    except ValueError as error:
+        raise LayoutError(f"{path}: not JSON: {error}") from None
+    defect = manifest_defect(manifest)
+    if defect:
+        raise LayoutError(f"{path}: {defect}: not a manifest the paired runner wrote")
+    return manifest
 
 
 def write_manifest(out: Path, manifest: dict) -> None:
@@ -407,6 +573,16 @@ def generated_arms(manifest: dict) -> list[str]:
     return [entry["definition"]["name"] for entry in manifest["arms"] if entry["generation"] is not None]
 
 
+def key_text(key: tuple) -> str:
+    """A RUN_KEY or a REPLAY_KEY, as a message names it."""
+    return " ".join((key[0], f"round {key[1]}", *key[2:]))
+
+
+def named(items: list[str]) -> str:
+    """The first NAMED_CELLS of ITEMS, as a message names them."""
+    return ", ".join(items[:NAMED_CELLS]) + (", ..." if len(items) > NAMED_CELLS else "")
+
+
 def problem_mismatches(out: Path, arm: str) -> list[str]:
     """The problem files of ARM that are missing or differ from their row in
     its problems.tsv, a sidecar included (a sidecar recorded absent must be
@@ -425,20 +601,27 @@ def problem_mismatches(out: Path, arm: str) -> list[str]:
     return found
 
 
-def expected_cells(out: Path, manifest: dict) -> list[tuple]:
-    """The keys (RUN_KEY) of the cells the run is expected to hold: for every
-    generated arm, every problem of its problems.tsv, every round of the run
-    and every prover of its settings.  An arm without a finished generation
-    has none; a goal of the list without a problem in an arm has none in it."""
+def expected_problems(out: Path, manifest: dict) -> list[tuple[tuple, dict]]:
+    """The cells the run is expected to hold, each with the row of
+    problems.tsv of its problem: for every generated arm, every problem of
+    its problems.tsv, every round of the run and every prover of its
+    settings.  An arm without a finished generation has none; a goal of the
+    list without a problem in an arm has none in it."""
     rounds = range(1, manifest_rounds(manifest) + 1)
     provers = manifest["settings"]["provers"]
     return [
-        (arm, round_number, row["cell"], prover, row["goal"])
+        ((arm, round_number, row["cell"], prover, row["goal"]), row)
         for arm in generated_arms(manifest)
         for row in read_problems(out, arm)
         for round_number in rounds
         for prover in provers
     ]
+
+
+def expected_cells(out: Path, manifest: dict) -> list[tuple]:
+    """The keys (RUN_KEY) of the cells the run is expected to hold
+    (expected_problems)."""
+    return [key for key, _ in expected_problems(out, manifest)]
 
 
 def replay_source(arm: Arm) -> str:
@@ -491,6 +674,36 @@ def source_mismatches(out: Path, arm: str) -> list[str]:
         str(problems / row["file"]) for row in read_sources(out, arm)
         if not (problems / row["file"]).is_file() or sha256_file(problems / row["file"]) != row["sha256"]
     ]
+
+
+def inconsistency(out: Path, manifest: dict, last: dict[tuple, dict]) -> str | None:
+    """Why the results of the result directory OUT do not stand for its
+    problems and sources, in one line naming the first offenders; None when
+    they do.  LAST is last_runs(OUT).  The problem files and sidecars of
+    every generated arm must be those of its problems.tsv
+    (problem_mismatches), the hooked sources of every generated arm but an
+    external one those of its sources.tsv (source_mismatches), a table that
+    is missing being an offender itself; and the last row of every expected
+    cell that has one must record the problem_sha256 of its problem in
+    problems.tsv."""
+    external = {arm.name for arm in manifest_arms(manifest) if arm.external}
+    files = []
+    for name in generated_arms(manifest):
+        tables = [(problems_tsv(out, name), problem_mismatches)]
+        if name not in external:
+            tables.append((sources_tsv(out, name), source_mismatches))
+        for table, mismatches in tables:
+            files += mismatches(out, name) if table.is_file() else [str(table)]
+    if files:
+        return (f"{len(files)} problem or source files of {out} are missing or differ from their "
+                f"problems.tsv or sources.tsv, so its results do not stand for them: {named(files)}")
+    rows = [key_text(key) for key, problem in expected_problems(out, manifest)
+            if key in last and last[key]["problem_sha256"] != problem["sha256"]]
+    if rows:
+        return (f"{len(rows)} cells of {out} have a last row in {RUNS} whose problem_sha256 is not the "
+                f"sha256 of their problem in problems.tsv, so their results do not stand for the "
+                f"problems: {named(rows)}")
+    return None
 
 
 def goal_files(out: Path, arm: str) -> dict[str, str]:
@@ -747,13 +960,32 @@ class Completeness:
         return not self.unfinished and not self.ungenerated and not self.replays_unfinished
 
 
-def completeness(out: Path, manifest: dict) -> Completeness:
-    last = last_runs(out)
-    lines = run_lines(out)
+@dataclass(frozen=True)
+class Tables:
+    """runs.tsv and replays.tsv, each read once: the last row of each cell
+    of a round (last_runs), the line that holds it (run_lines), and the last
+    row of each compilation (last_replays)."""
+
+    last: dict[tuple, dict]
+    lines: dict[tuple, int]
+    replays: dict[tuple, dict]
+
+
+def read_tables(out: Path) -> Tables:
+    rows = run_rows(out)
+    return Tables(last_of(rows), lines_of(rows), last_replays(out))
+
+
+def completeness(out: Path, manifest: dict, tables: Tables | None = None) -> Completeness:
+    """The state of the run of OUT, judged from TABLES, read_tables(OUT)
+    when it is not given: a reader that uses the rows of the tables passes
+    those it read, so that what it uses is what was judged."""
+    if tables is None:
+        tables = read_tables(out)
+    last, lines, done = tables.last, tables.lines, tables.replays
     expected = expected_cells(out, manifest)
     unfinished = [key for key in expected if key not in last or not row_is_finished(out, last[key], last)]
     generated = set(generated_arms(manifest))
-    done = last_replays(out)
     replays = expected_replays(out, manifest)
     replays_unfinished = [
         replay.key for replay in replays
@@ -766,6 +998,61 @@ def completeness(out: Path, manifest: dict) -> Completeness:
         len(replays), replays_unfinished,
         [key for key in replays_unfinished if key in done and done[key]["status"] == INFRASTRUCTURE_MISSING],
     )
+
+
+def unfinished_detail(what: str, expected: int, unfinished: list[tuple], infrastructure: list[tuple],
+                      logs: str, list_unfinished: bool = False) -> str:
+    """The part of a verdict on the unfinished cells or compilations, with
+    the first NAMED_CELLS of the infrastructure-missing ones (keys whose
+    second part is the round) and, with LIST_UNFINISHED, of the unfinished
+    ones."""
+    text = f"{len(unfinished)} of {expected} {what} not finished, {len(infrastructure)} infrastructure-missing"
+    if infrastructure:
+        text += f" ({named([key_text(key) for key in infrastructure])}; their logs are in {logs})"
+    if list_unfinished and unfinished:
+        text += f"; not finished: {named([key_text(key) for key in unfinished])}"
+    return text
+
+
+def completeness_details(state: Completeness, list_unfinished: bool = False) -> list[str]:
+    """What is unfinished in a run, part after part (unfinished_detail): the
+    cells, the compilations when one is unfinished, the arms not
+    generated."""
+    details = [unfinished_detail("cells", state.expected, state.unfinished, state.infrastructure_missing,
+                                 "<arm>/round<r>/logs/", list_unfinished)]
+    if state.replays_unfinished:
+        details.append(unfinished_detail(
+            "replay compilations", state.replays_expected, state.replays_unfinished,
+            state.replays_infrastructure_missing, "<arm>/round<r>/logs/reconstr/", list_unfinished,
+        ))
+    if state.ungenerated:
+        details.append(f"arms not generated: {' '.join(state.ungenerated)}")
+    return details
+
+
+@contextlib.contextmanager
+def reading(out: Path):
+    """Hold a shared lock on OUT's LOCK for the block, for a reader of the
+    result directory: the runner holds the lock exclusively while it works
+    on OUT, so nothing changes OUT while the block reads it.  The lock file
+    is opened read-only and nothing is written.  A directory without one was
+    not written by the runner, and one whose lock the runner holds is in
+    use: both are refused."""
+    path = out / LOCK
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise LayoutError(f"{out}: no {LOCK}: not a result directory of the paired runner") from None
+    except OSError as error:
+        raise LayoutError(f"{path}: {error.strerror}") from None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LayoutError(f"{out} is in use by a run: the runner holds {path}") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def rotated(names: list[str], round_number: int) -> list[str]:
