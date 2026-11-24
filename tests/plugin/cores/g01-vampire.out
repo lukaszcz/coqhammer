@@ -1,0 +1,7 @@
+% SZS status Theorem for g01
+% SZS output start Proof for g01
+  file('g01.p','$_inversion_spec_defs.packet')).
+  file('g01.p','$_typeof_h')).
+  file('g01.p','$_typeof_n')).
+  file('g01.p','_HAMMER_GOAL')).
+% SZS output end Proof for g01

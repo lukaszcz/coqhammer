@@ -1,0 +1,59 @@
+# Fixed ATP outputs for `spec_replay.v`
+
+`spec_replay.v` replays these files with `hammer_replay "<format>" "<file>"`,
+which runs no prover. The axiom names refer to the declarations of
+`spec_defs.v` (module `spec_defs`); renaming a declaration there, or the
+names given by `intros`, invalidates the files.
+
+## How the captures were made
+
+Revision: `9e09240` with the change that adds `hammer_replay` on top; that
+change does not touch the translation, so the problems are those of
+`9e09240`. Rocq 9.2.0, E 3.5.11 (Countess Grey), Vampire 5.0.1 (commit
+`1b13eaf`).
+
+Each goal was stated against `spec_defs.v` with the qualified family name,
+introduced with the names below and dumped at `Set Hammer Predictions 128`
+(all other options at their defaults), in a file that starts with
+`From Hammer Require Import Hammer.` and `Require Import spec_defs.`:
+
+```coq
+Goal forall n, spec_defs.packet n -> P n.
+Proof. intros n h. hammer_dump "g01.p". Abort.
+```
+
+The provers were run on the dump with the plugin's own command lines and
+output filters (`call_eprover` and `call_vampire` in `src/plugin/provers.ml`)
+at a time limit of 20 s:
+
+```sh
+htimeout 21 eprover -s --cpu-limit=20 --auto-schedule -R --print-statistics -p \
+  --tstp-format g01.p 2>/dev/null | grep "file[(]'\|[#%] SZS" > g01-eprover.out
+htimeout 21 vampire --mode casc -t 20 --proof tptp --output_axiom_names on \
+  g01.p 2>/dev/null | grep "file[(]'\|% SZS" > g01-vampire.out
+```
+
+The premise count is the number of formulas in the dumped problem, the
+conjecture included.
+
+## Files
+
+| file | goal (intros) | format | prover | premises | status |
+|---|---|---|---|---|---|
+| `g01-eprover.out` | g01 `forall n, packet n -> P n` (`n h`) | `eprover` | E 3.5.11 | 390 | `Theorem`, real |
+| `g01-vampire.out` | g01 (`n h`) | `vampire` | Vampire 5.0.1 | 390 | `Theorem`, real |
+| `g01-typing-only.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_h` and the conjecture only, no inverse |
+| `g03-eprover.out` | g03 `forall A n (v : vec A (S n)), exists x t, v = vcons A n x t` (`A n v`) | `eprover` | E 3.5.11 | 450 | `Theorem`, real |
+| `g05-vampire.out` | g05 `forall (x : fin 0), False` (`x`) | `vampire` | Vampire 5.0.1 | 293 | `Theorem`, real |
+| `g05-eprover.contradictory.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | `ContradictoryAxioms`, real, unedited |
+| `g05-eprover.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | **synthetic status**: `g05-eprover.contradictory.out` with its status line rewritten to `% SZS status Theorem`; the proof records are E's |
+| `g07-eprover.out` | g07 `forall k (h : appf k), exists n m, k = f n m` (`k h`) | `eprover` | E 3.5.11 | 394 | `Theorem`, real |
+| `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
+| `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |
+| `p01-vampire.out` | p01 (`n h`) | `vampire` | Vampire 5.0.1 | 296 | `Theorem`, real |
+
+Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
+capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E
+refutes the axioms without the conjecture (`ContradictoryAxioms`), while
+Vampire reports `Theorem` with the same five records, none of them the
+conjecture.

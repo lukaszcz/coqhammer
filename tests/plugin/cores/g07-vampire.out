@@ -1,0 +1,7 @@
+% SZS status Theorem for g07
+% SZS output start Proof for g07
+  file('g07.p','$_inversion_spec_defs.appf')).
+  file('g07.p','$_typeof_h')).
+  file('g07.p','$_typeof_k')).
+  file('g07.p','_HAMMER_GOAL')).
+% SZS output end Proof for g07

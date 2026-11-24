@@ -817,6 +817,15 @@ type reconstruction_args = {
   ra_clear : Id.t list;
 }
 
+(* The winning tactic [tac] with the arguments it ran with, as it is written
+   in a proof script: [tac[ use: ...][ unfold: ...][ inv: ...]], without the
+   clearing of [args.ra_clear] and without a final period. *)
+let tactic_with_args sigma args tac =
+  tac ^
+    mk_lst_str " use:" (List.map (Utils.constr_to_string sigma) args.ra_deps) ^
+      mk_lst_str " unfold:" (List.map Utils.constant_to_string args.ra_defs) ^
+        mk_lst_str " inv:" (List.map Utils.inductive_to_string args.ra_inverts)
+
 (* One reconstruction attempt of the goal [gl] from the ATP output [info].
    The interactive hammer and the evaluation replay both go through it, so
    they cannot drift apart. [on_start] is called before the tactics run,
@@ -1103,19 +1112,14 @@ let hammer_main_tac env sigma gl mode =
     reconstruct env sigma gl info
       ~on_start:(fun _ -> Msg.info ("Reconstructing the proof..."))
       ~on_success:begin fun args tac ->
-        let sdeps = List.map (Utils.constr_to_string sigma) args.ra_deps
-        and sdefs = List.map Utils.constant_to_string args.ra_defs
-        and sinverts = List.map Utils.inductive_to_string args.ra_inverts
-        and sclear =
+        let sclear =
           match args.ra_clear with
           | [] -> ""
           | ids -> "clear " ^ String.concat " " (List.map Id.to_string ids) ^ ".\n\t"
         in
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
-                    tac ^ mk_lst_str " use:" sdeps ^
-                      mk_lst_str " unfold:" sdefs ^
-                        mk_lst_str " inv:" sinverts ^ ".")
+                    tactic_with_args sigma args tac ^ ".")
       end
       ~on_failure:begin fun () ->
         if can_retry then
@@ -1341,13 +1345,62 @@ let write_selection_metadata oc (metadata : Features.selection_metadata) =
     (string_of_occurrence metadata.seed_median_occ)
     metadata.forced_slots
 
+(* The readers of ATP output files, by the name of the prover whose format
+   they read. *)
+let atp_output_formats =
+  [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
+   ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
+
+(* Reconstructs the current goal from the fixed ATP output file [fname] in
+   the format of the prover [format], without running any prover: the
+   prover-free diagnostic for replaying a pinned core.  It closes the goal or
+   fails.  The test checkers read three lines, each on its own:
+   - [hammer_replay: cleared <id> ... <id>], before the tactics run: the
+     prefix with its space, then the hypotheses cleared, separated by single
+     spaces; nothing follows the prefix when none is cleared;
+   - [hammer_replay: batch <k>], on success: the winning batch, 0 being the
+     pretactics;
+   - [hammer_replay: tactic <tactic>], on success: the winning tactic with its
+     arguments as [tactic_with_args] writes it, without [clear] and without a
+     final period, so that it can follow the clearing of the cleared line in
+     a proof script. *)
+let hammer_replay_tac format fname =
+  try_goal_tactic
+    begin fun gl ->
+      let extract =
+        match List.assoc_opt format atp_output_formats with
+        | Some extract -> extract
+        | None ->
+           raise (HammerError ("Unknown ATP output format " ^ format ^ "; expected one of: " ^
+                                 String.concat ", " (List.map fst atp_output_formats) ^ "."))
+      in
+      if not (Sys.file_exists fname) then
+        raise (HammerError ("ATP output file " ^ fname ^ " does not exist."));
+      if not (Provers.has_theorem_status fname) then
+        raise (HammerError ("No SZS status Theorem in " ^ fname ^ "."));
+      let env = Proofview.Goal.env gl in
+      let sigma = Proofview.Goal.sigma gl in
+      let batch = ref 0 in
+      reconstruct env sigma gl (extract fname)
+        ~on_start:begin fun args ->
+          Msg.info ("hammer_replay: cleared " ^
+                      String.concat " " (List.map Id.to_string args.ra_clear))
+        end
+        ~on_success:begin fun args tac ->
+          Msg.info ("hammer_replay: batch " ^ string_of_int !batch);
+          Msg.info ("hammer_replay: tactic " ^ tactic_with_args sigma args tac)
+        end
+        ~on_failure:begin fun () ->
+          Tacticals.tclZEROMSG (Pp.str ("hammer_replay: reconstruction from " ^ fname ^ " failed."))
+        end
+        ~on_batch:(fun k -> batch := k)
+    end
+
 let hammer_hook_tac prefix name =
   let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
                   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
-  and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
-                 ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
   in
-  let premise_prover_lst = Hhlib.mk_all_pairs premises provers
+  let premise_prover_lst = Hhlib.mk_all_pairs premises atp_output_formats
   in
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
@@ -1421,7 +1474,7 @@ let hammer_hook_tac prefix name =
                      and ofname =  odir ^ "/" ^ name ^ ".out"
                      in
                      ignore (Sys.command ("mkdir -p " ^ odir));
-                     if Sys.command ("grep -q -s \"SZS status Theorem\" \"" ^ fname ^ "\"") = 0 &&
+                     if Provers.has_theorem_status fname &&
                        not (Sys.file_exists ofname)
                      then
                        let pid = Unix.fork () in

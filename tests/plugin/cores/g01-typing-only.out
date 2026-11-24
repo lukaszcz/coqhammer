@@ -1,0 +1,5 @@
+% A hand-written core for g01 (intros n h), labelled synthetic in README.md:
+% only the typing of the hypothesis and the conjecture, no inverse.
+% SZS status Theorem
+$_typeof_h
+_HAMMER_GOAL

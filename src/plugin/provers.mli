@@ -17,6 +17,12 @@ type atp_info = {
 
 val prn_atp_info : atp_info -> string
 
+(* Whether the ATP output file reports a proof: some line contains
+   [SZS status Theorem].  A missing or unreadable file reports none.  This is
+   the one gate between a prover's output and reconstruction, shared by the
+   live path, the evaluation hook and hammer_replay. *)
+val has_theorem_status : string (* file name *) -> bool
+
 val extract_eprover_data : string (* file name *) -> atp_info
 val extract_vampire_data : string (* file name *) -> atp_info
 val extract_z3_data : string (* file name *) -> atp_info

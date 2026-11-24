@@ -95,6 +95,10 @@ TACTIC EXTEND Hammer_hook_tac
 | [ "hammer_hook" string(prefix) string(name) ] -> { hammer_hook_tac prefix name }
 END
 
+TACTIC EXTEND Hammer_replay_tac
+| [ "hammer_replay" string(format) string(fname) ] -> { hammer_replay_tac format fname }
+END
+
 TACTIC EXTEND Hammer_ptimeout_tac
 | [ "ptimeout" integer(n) tactic3(tac) ] ->
   { Timeout.ptimeout n (Tacinterp.tactic_of_value (Tacinterp.default_ist ()) tac) }

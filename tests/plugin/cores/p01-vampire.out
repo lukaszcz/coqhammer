@@ -1,0 +1,13 @@
+% SZS status Theorem for p01
+% SZS output start Proof for p01
+  file('p01.p','$_arrow_19')).
+  file('p01.p','$_def_Corelib.Init.Nat.pred$S')).
+  file('p01.p','$_discrim_Corelib.Init.Datatypes.O$Corelib.Init.Datatypes.S')).
+  file('p01.p','$_inversion_spec_defs.ev')).
+  file('p01.p','$_typeof_Corelib.Init.Datatypes.S')).
+  file('p01.p','$_typeof_n')).
+  file('p01.p',h)).
+  file('p01.p','$adef_Corelib.Init.Nat.pred_$a1')).
+  file('p01.p','$adef_Corelib.Init.Datatypes.S_$a1')).
+  file('p01.p','_HAMMER_GOAL')).
+% SZS output end Proof for p01
