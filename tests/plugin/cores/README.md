@@ -1,4 +1,4 @@
-# Fixed ATP outputs for `spec_replay.v`, `spec_minimize.v` and the fake-prover cases
+# Fixed ATP outputs for `spec_replay.v`, `spec_minimize.v`, the fake-prover cases and `hook_modes.v`
 
 `spec_replay.v` replays these files with `hammer_replay "<format>" "<file>"`,
 and `spec_minimize.v` writes the minimized problems of some of them with
@@ -7,6 +7,9 @@ The cases of `../fake_cases/` run `hammer` live with the fake provers of
 `../fakebin/`, which print some of these files in place of a prover's
 (filtered) output; each case names the files it uses in its `fake-env`
 lines.
+`../run-hook-modes.sh` places some of them as the outputs
+`atp/o/<prover>-<cell>/<lemma>.p` that the `reconstr` mode of
+`hammer_hook` replays in `hook_modes.v`.
 The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
@@ -107,6 +110,8 @@ On the dumps of g03 and g05, `z3_tptp` found no proof within that limit.
 | `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
 | `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |
 | `p01-vampire.out` | p01 (`n h`) | `vampire` | Vampire 5.0.1 | 296 | `Theorem`, real |
+| `p01-introduced.out` | p01, introduced by `hammer_hook` in the mode `reconstr intros` (`n H`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev`, `$_typeof_n`, the bare proof hypothesis `H` and the conjecture |
+| `p01-introduced-unnamed.out` | p01 (`n H`), as for `p01-introduced.out` | `cvc4` | none, hand-written | — | **synthetic**, a negative: `p01-introduced.out` without `H`, which reconstruction then clears |
 | `owner-unicode.out` | `forall n (δ : n = 0) (u : bool), n = 0` (`n δ u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `δ`, encoded as `tptp_out` writes it (`'~ce~b4'`), only |
 | `owner-local-def.out` | `forall (k : nat) (u : bool), exists m : nat, m = m` (`k u`, then `pose (d := S k)`) | `cvc4` | none, hand-written | — | **synthetic**: `$_def_d` only |
 | `owner-qualified-global.out` | `forall n (shadowed : bool), n + 0 = n` (`n shadowed`) | `cvc4` | none, hand-written | — | **synthetic**: the lemma `spec_replay.shadowed` only |

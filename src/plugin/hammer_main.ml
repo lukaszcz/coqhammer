@@ -1684,178 +1684,234 @@ let hammer_replay_min_tac format fname out =
       Tacticals.tclIDTAC
     end
 
+(* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
+   each of [cells], in order, the problem atp/problems/<cell>/<name>.p with
+   its provenance sidecar and its selection metadata. *)
+let hook_gen_atp gl cells name =
+  let env = Proofview.Goal.env gl in
+  let sigma = Proofview.Goal.sigma gl in
+  Opt.search_blacklist := false;
+  Opt.filter_program := true;
+  Opt.filter_classes := true;
+  Opt.filter_hurkens := true;
+  let (goal, hyps, defs) = get_goal_context env sigma gl in
+  let ctx = make_extraction_ctx hyps defs goal in
+  List.iter
+    begin fun ((met, n) as cell) ->
+      let str = Hook_config.cell_name cell in
+      Msg.info ("Parameters: " ^ str);
+      Opt.predictions_num := n;
+      Opt.predict_method := met;
+      let dir = "atp/problems/" ^ str in
+      ignore (Sys.command ("mkdir -p " ^ dir));
+      (* Before the dump, not after: the metadata ranks the
+         definitional candidates, and the dump releases the
+         converted trees that ranking reads, so taking it second
+         would convert every candidate whose size is not cached
+         yet a second time. *)
+      let metadata = Features.selection_metadata ctx n in
+      let defs1 =
+        Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
+      in
+      let problem_base = dir ^ "/" ^ name in
+      (* The metadata is a stable format for the
+         premise-screening summarizer. Only accessible, nontrivial
+         seed constants are counted; [none] denotes an empty seed,
+         and an even seed uses its lower middle occurrence count
+         as the median. Per-goal publication avoids append races
+         under [make -j] and makes [.p] the marker for a complete
+         [.p] with its [.prov] and [.meta]. *)
+      Provers.publish_atp
+        ~problem:(problem_base ^ ".p")
+        ~provenance:(problem_base ^ ".prov")
+        ~companions:[(problem_base ^ ".meta",
+                      fun oc -> write_selection_metadata oc metadata)]
+        defs1 hyps defs goal
+    end
+    cells;
+  Msg.info ("Done processing " ^ name ^ ".\n");
+  Tacticals.tclIDTAC
+
+(* The evaluation hook's action in the mode reconstr on the goal [gl]: for
+   each of [cells], from the last to the first, and each prover of
+   [atp_output_formats], from the last to the first, a reconstruction from
+   the ATP output atp/o/<prover>-<cell>/<name>.p, read in the prover's
+   format, when the output reports a status [Provers.read_status] accepts
+   and out/<prover>-<cell>/<name>.out, the result, does not exist yet.  Each
+   attempt runs in a child process, which writes the result. *)
+let hook_reconstr gl cells name =
+  let rec hlp lst =
+    match lst with
+    | (cell, (prover, extract)) :: lst2 ->
+       begin
+         let str = prover ^ "-" ^ Hook_config.cell_name cell
+         in
+         let dir = "atp/o/" ^ str
+         and odir = "out/" ^ str
+         in
+         let fname = dir ^ "/" ^ name ^ ".p"
+         and ofname =  odir ^ "/" ^ name ^ ".out"
+         in
+         ignore (Sys.command ("mkdir -p " ^ odir));
+         match Provers.read_status fname with
+         | Some status when not (Sys.file_exists ofname) ->
+           let pid = Unix.fork () in
+           if pid = 0 then
+             begin
+               let env = Proofview.Goal.env gl in
+               let sigma = Proofview.Goal.sigma gl in
+               try
+                 try_fun
+                   begin fun () ->
+                     Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
+                     let info = extract status fname in
+                     reconstruct env sigma gl info
+                       ~on_start:(fun _ -> ())
+                       ~on_cleared:ignore
+                       ~on_batches:ignore
+                       ~on_success:begin fun _ tac ->
+                         let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
+                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                         Msg.info msg;
+                         Unix._exit 0
+                       end
+                       ~on_failure:begin fun () ->
+                         let msg = "Failure " ^ name ^ " " ^ str in
+                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                         Msg.info msg;
+                         Unix._exit 1
+                       end
+                       ~on_batch:(fun _ -> ())
+                   end
+                   (fun p -> Feedback.msg_notice p; Unix._exit 1)
+               with _ ->
+                 Unix._exit 1
+             end
+           else
+             begin
+               ignore (Unix.waitpid [] pid);
+               hlp lst2
+             end
+         | _ ->
+           hlp lst2
+       end
+    | [] ->
+       Tacticals.tclIDTAC
+  in
+  hlp (Hhlib.mk_all_pairs cells atp_output_formats)
+
+(* The evaluation hook's action in the mode prove: a proof attempt with
+   [Tactics.fcrush] in a child process, which writes its result to
+   out/<name>.out unless that file exists. *)
+let hook_prove name =
+  let odir = "out/" in
+  let ofname =  odir ^ "/" ^ name ^ ".out" in
+  ignore (Sys.command ("mkdir -p " ^ odir));
+  if not (Sys.file_exists ofname) then
+    let pid = Unix.fork () in
+    if pid = 0 then
+      try
+        ignore (Sys.command ("echo \"Failure " ^ name ^ "\" > \"" ^ ofname ^ "\""));
+        try_fun
+          begin fun () ->
+            Msg.info ("Proving theorem " ^ name ^ "...");
+            Proofview.tclORELSE
+              (Proofview.tclBIND
+                 (ltac_timeout !Opt.reconstr_timelimit "Tactics.fcrush" [])
+                 (fun _ ->
+                   let msg = "Success " ^ name in
+                   ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                   Msg.info msg;
+                   Unix._exit 0))
+              begin fun _ ->
+                let msg = "Failure " ^ name in
+                ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                Msg.info msg;
+                Unix._exit 1
+              end
+          end
+          (fun p -> Feedback.msg_notice p; Unix._exit 1)
+      with _ ->
+        Unix._exit 1
+    else
+      begin
+        ignore (Unix.waitpid [] pid);
+        Tacticals.tclIDTAC
+      end
+  else
+    Tacticals.tclIDTAC
+
+(* [f ()], or, when it raises [Sys_error], a warning and no change: the hook
+   carries on past a file it cannot read or write. *)
+let hook_warn_on_sys_error f =
+  try
+    f ()
+  with Sys_error s ->
+    Msg.notice ("Warning: " ^ s);
+    Tacticals.tclIDTAC
+
+(* The evaluation hook's action in [mode] on each goal.  An error the action
+   raises is reported and leaves the goal unchanged. *)
+let hook_action mode cells name =
+  try_goal_tactic_nofail begin fun gl ->
+    hook_warn_on_sys_error begin fun () ->
+      match mode with
+      | Hook_config.Check -> Tacticals.tclIDTAC
+      | Hook_config.Gen_atp -> hook_gen_atp gl cells name
+      | Hook_config.Reconstr -> hook_reconstr gl cells name
+      | Hook_config.Prove -> hook_prove name
+    end
+  end
+
+exception Hook_rollback
+
+(* Runs [tac] on what [Tactics.intros] leaves of the focused goals, then
+   restores the proof state as it was before [intros]: the goals, their
+   names and the existential variables.  What [tac] does outside the proof
+   state, such as writing files or printing, stays.  The branch always ends
+   with [Hook_rollback], whose failure restores the state; a failure of
+   [intros] or of [tac] itself is passed on. *)
+let rolled_back_after_intros tac =
+  Proofview.tclORELSE
+    (Proofview.tclTHEN
+       (Proofview.tclONCE (Proofview.tclTHEN Tactics.intros tac))
+       (Proofview.tclZERO Hook_rollback))
+    begin function
+      | (Hook_rollback, _) -> Proofview.tclUNIT ()
+      | (e, info) -> Proofview.tclZERO ~info e
+    end
+
+(* The evaluation hook.  At every call it reads its mode from the first line
+   of coqhammer.opt in the current directory ([Hook_config.parse_mode_line])
+   and its cells from the environment ([Hook_config.parse_cells]); a line or
+   a value they reject fails the call.  In the introduced mode the action
+   runs on the goal after [intros], whose fresh names depend on the goal, its
+   context, the global environment up to the hook and options such as
+   Mangle Names, so that a problem generated in that mode and the replay of
+   an output for it see the same names of hypotheses when both runs compile
+   the same files with the same preamble; the goal is then restored, so that
+   the proof script after the hook sees the goal it would see without the
+   hook. *)
 let hammer_hook_tac prefix name =
-  let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
-                  ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
-  in
-  let premise_prover_lst = Hhlib.mk_all_pairs premises atp_output_formats
-  in
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
-    try
+    hook_warn_on_sys_error begin fun () ->
       if check_goal_prop gl then
-        begin
-          let fopt = open_in "coqhammer.opt" in
-          let str = input_line fopt in
-          close_in fopt;
-          if str = "check" then
-            Tacticals.tclIDTAC
-          else if str = "gen-atp" then
-            begin
-              let env = Proofview.Goal.env gl in
-              let sigma = Proofview.Goal.sigma gl in
-              Opt.search_blacklist := false;
-              Opt.filter_program := true;
-              Opt.filter_classes := true;
-              Opt.filter_hurkens := true;
-              let (goal, hyps, defs) = get_goal_context env sigma gl in
-              let ctx = make_extraction_ctx hyps defs goal in
-              List.iter
-                begin fun (met, n) ->
-                  let str = met ^ "-" ^ string_of_int n in
-                  Msg.info ("Parameters: " ^ str);
-                  Opt.predictions_num := n;
-                  Opt.predict_method := met;
-                  let dir = "atp/problems/" ^ str in
-                  ignore (Sys.command ("mkdir -p " ^ dir));
-                  (* Before the dump, not after: the metadata ranks the
-                     definitional candidates, and the dump releases the
-                     converted trees that ranking reads, so taking it second
-                     would convert every candidate whose size is not cached
-                     yet a second time. *)
-                  let metadata = Features.selection_metadata ctx n in
-                  let defs1 =
-                    Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
-                  in
-                  let problem_base = dir ^ "/" ^ name in
-                  (* The metadata is a stable format for the
-                     premise-screening summarizer. Only accessible, nontrivial
-                     seed constants are counted; [none] denotes an empty seed,
-                     and an even seed uses its lower middle occurrence count
-                     as the median. Per-goal publication avoids append races
-                     under [make -j] and makes [.p] the marker for a complete
-                     [.p] with its [.prov] and [.meta]. *)
-                  Provers.publish_atp
-                    ~problem:(problem_base ^ ".p")
-                    ~provenance:(problem_base ^ ".prov")
-                    ~companions:[(problem_base ^ ".meta",
-                                  fun oc -> write_selection_metadata oc metadata)]
-                    defs1 hyps defs goal
-                end
-                premises;
-              Msg.info ("Done processing " ^ name ^ ".\n");
-              Tacticals.tclIDTAC
-            end
-          else if str = "reconstr" then
-            begin
-              let rec hlp lst =
-                match lst with
-                | ((prem_sel, prem_num), (prover, extract)) :: lst2 ->
-                   begin
-                     let str = prover ^ "-" ^ prem_sel  ^ "-" ^ string_of_int prem_num
-                     in
-                     let dir = "atp/o/" ^ str
-                     and odir = "out/" ^ str
-                     in
-                     let fname = dir ^ "/" ^ name ^ ".p"
-                     and ofname =  odir ^ "/" ^ name ^ ".out"
-                     in
-                     ignore (Sys.command ("mkdir -p " ^ odir));
-                     match Provers.read_status fname with
-                     | Some status when not (Sys.file_exists ofname) ->
-                       let pid = Unix.fork () in
-                       if pid = 0 then
-                         begin
-                           let env = Proofview.Goal.env gl in
-                           let sigma = Proofview.Goal.sigma gl in
-                           try
-                             try_fun
-                               begin fun () ->
-                                 Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                                 let info = extract status fname in
-                                 reconstruct env sigma gl info
-                                   ~on_start:(fun _ -> ())
-                                   ~on_cleared:ignore
-                                   ~on_batches:ignore
-                                   ~on_success:begin fun _ tac ->
-                                     let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 0
-                                   end
-                                   ~on_failure:begin fun () ->
-                                     let msg = "Failure " ^ name ^ " " ^ str in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 1
-                                   end
-                                   ~on_batch:(fun _ -> ())
-                               end
-                               (fun p -> Feedback.msg_notice p; Unix._exit 1)
-                           with _ ->
-                             Unix._exit 1
-                         end
-                       else
-                         begin
-                           ignore (Unix.waitpid [] pid);
-                           hlp lst2
-                         end
-                     | _ ->
-                       hlp lst2
-                   end
-                | [] ->
-                   Tacticals.tclIDTAC
-              in
-              hlp premise_prover_lst
-            end
-          else if str = "prove" then
-            begin
-              let odir = "out/" in
-              let ofname =  odir ^ "/" ^ name ^ ".out" in
-              ignore (Sys.command ("mkdir -p " ^ odir));
-              if not (Sys.file_exists ofname) then
-                let pid = Unix.fork () in
-                if pid = 0 then
-                  try
-                    ignore (Sys.command ("echo \"Failure " ^ name ^ "\" > \"" ^ ofname ^ "\""));
-                    try_fun
-                      begin fun () ->
-                        Msg.info ("Proving theorem " ^ name ^ "...");
-                        Proofview.tclORELSE
-                          (Proofview.tclBIND
-                             (ltac_timeout !Opt.reconstr_timelimit "Tactics.fcrush" [])
-                             (fun _ ->
-                               let msg = "Success " ^ name in
-                               ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                               Msg.info msg;
-                               Unix._exit 0))
-                          begin fun _ ->
-                            let msg = "Failure " ^ name in
-                            ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                            Msg.info msg;
-                            Unix._exit 1
-                          end
-                      end
-                      (fun p -> Feedback.msg_notice p; Unix._exit 1)
-                  with _ ->
-                    Unix._exit 1
-                else
-                  begin
-                    ignore (Unix.waitpid [] pid);
-                    Tacticals.tclIDTAC
-                  end
-              else
-                Tacticals.tclIDTAC
-            end
-          else
-            failwith ("Unknown option in coqhammer.opt: " ^ str)
-        end
+        let line =
+          In_channel.with_open_text "coqhammer.opt"
+            (fun ic -> Option.default "" (In_channel.input_line ic))
+        in
+        try_tactic
+          begin fun () ->
+            let config = Hook_config.parse_mode_line line in
+            let cells = Hook_config.parse_cells (Sys.getenv_opt Hook_config.cells_variable) in
+            let action = hook_action config.Hook_config.mode cells name in
+            if config.Hook_config.introduced then rolled_back_after_intros action else action
+          end
       else
         begin
           Msg.info "Goal not a proposition.\n";
           Tacticals.tclIDTAC
         end
-    with Sys_error s ->
-      Msg.notice ("Warning: " ^ s);
-      Tacticals.tclIDTAC
+    end
   end

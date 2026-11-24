@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -18,6 +18,8 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # provenance.vo dumps a problem and checks its provenance sidecar;
 # spec_defs.vo only declares.  fake_provers.vo runs hammer live, but with the
 # fakes of fakebin/ in place of the provers, serving fixed outputs from cores/.
+# hook_modes.vo runs the evaluation hook, whose reconstruction mode replays
+# fixed outputs from cores/.
 # premise_isolation.vo dumps problems too and needs no prover either, but its
 # goal is an Equations-generated function, and coq-equations is not a test
 # dependency of coq-hammer; like extraction_deptypes.vo it is therefore reached
@@ -27,7 +29,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -162,7 +164,7 @@ FAKE_CASES := $(wildcard fake_cases/*.v)
 # Each case of fake_cases/ runs in its own rocq process, with the fakes of
 # fakebin/ first on PATH; the checker reads what the cases printed and what the
 # fakes recorded, all kept in a temporary directory.
-fake_provers.vo: fake_provers.v spec_defs.vo $(FAKE_CASES) $(wildcard fakebin/*) run-fake-cases.sh check-fake-provers.sh transl-assert-lib.sh $(SPEC_CORES)
+fake_provers.vo: fake_provers.v spec_defs.vo $(FAKE_CASES) $(wildcard fakebin/*) run-fake-cases.sh run-cases-lib.sh check-fake-provers.sh transl-assert-lib.sh $(SPEC_CORES)
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
@@ -171,6 +173,22 @@ fake_provers.vo: fake_provers.v spec_defs.vo $(FAKE_CASES) $(wildcard fakebin/*)
 	bash ./check-fake-provers.sh "$$tmp" || { \
 	  for out in "$$tmp"/*/out; do echo "== $$out"; cat "$$out"; done; \
 	  rm -f fake_provers.vo; exit 1; }
+
+# hook_modes.v is compiled once per configuration of the hook in
+# run-hook-modes.sh, each run in a directory of its own in a temporary
+# directory, where the hook reads its coqhammer.opt and writes its files;
+# check-hook-modes.sh checks the runs.  The target is the object of one run,
+# so that the hook never runs here, where it would read and write in this
+# directory.
+hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh run-cases-lib.sh check-hook-modes.sh transl-assert-lib.sh $(SPEC_CORES)
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQC="$(COQC)" bash ./run-hook-modes.sh "$$tmp" && \
+	bash ./check-hook-modes.sh "$$tmp" || { \
+	  for log in "$$tmp"/*/rocq.log; do echo "== $$log"; cat "$$log"; done; \
+	  rm -f hook_modes.vo; exit 1; }; \
+	cp "$$tmp/check_intros/hook_modes.vo" hook_modes.vo
 
 case_prop_transl.vo: case_prop_transl.v
 	@set -e; \

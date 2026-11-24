@@ -249,6 +249,7 @@ let () =
     "SZS status\tContradictoryAxioms";
   check_status "carriage return" (Some Atp_names.Theorem)
     "% SZS status Theorem\r";
+  check_status "newline not a blank" None "% SZS status\nTheorem";
   check_status "longer theorem token" None "% SZS status TheoremX";
   check_status "longer contradictory token" None
     "% SZS status ContradictoryAxiomsX for ca";

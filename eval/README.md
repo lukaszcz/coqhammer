@@ -119,6 +119,61 @@ If the library is not already prepared, use these steps before
 repeated. The lower-level commands used by `evaluate.sh library` are
 `gen-atp.sh`, `atp/run-provers.sh`, `run-reconstr.sh`, and `gen-stats.sh`.
 
+## The hook
+
+Each `hammer_hook "<prefix>" "<name>"` call on a goal that is a proposition
+reads, every time it runs, the first line of `coqhammer.opt` in the current
+directory, which the scripts write before compiling the corpus; on a goal
+that is not a proposition the hook does nothing and reads no file. When it
+cannot read `coqhammer.opt`, as when the file is missing, the call warns and
+does nothing; the step `init` of the harness compiles the corpus without
+the file. The line names the mode:
+
+- `check` does nothing;
+- `gen-atp` writes, for each cell, the problem
+  `atp/problems/<cell>/<name>.p` with its provenance sidecar `<name>.prov`
+  and its selection metadata `<name>.meta`;
+- `reconstr` replays, for each cell and each prover (`vampire`, `eprover`,
+  `z3`, `cvc4`), the output `atp/o/<prover>-<cell>/<name>.p` when it
+  reports `Theorem` or `ContradictoryAxioms`, reading it in the prover's
+  format, and writes `Success` or `Failure`, with the name and
+  `<prover>-<cell>`, to `out/<prover>-<cell>/<name>.out` unless that file
+  exists;
+- `prove` tries `Tactics.fcrush` and writes `Success` or `Failure`, with the
+  name, to `out/<name>.out` unless that file exists.
+
+Each replay and each proof attempt runs in a child process. A replay that
+stops on an error writes no `.out` file; `prove` writes `Failure` before it
+starts and replaces it on success.
+
+A cell is a premise selector with a number of premises, written
+`<selector>-<count>`: `knn` or `nbayes`, with 32, 64, 128, 256 or 1024. The
+hook uses all ten unless `COQHAMMER_HOOK_CELLS` is set to a blank-separated
+list of some of them, such as `knn-32 knn-128 knn-1024`; `gen-atp` and
+`reconstr` then use exactly those, `gen-atp` in the given order and
+`reconstr` in the reverse order.
+
+A configuration the hook rejects makes the call fail, and with it the
+compilation of the file, in every mode: an unknown mode, a first line of
+other words, an empty first line or an empty `coqhammer.opt`, and a value of
+`COQHAMMER_HOOK_CELLS` with a name outside the ten, a repeated name or no
+name at all. A missing `coqhammer.opt` only warns, as above.
+
+The line `<mode> intros` selects the introduced mode, for any of the four
+modes. The hook then runs `intros` and the mode's action on the goal as a
+user sees it after `intros`, so that the lemma's hypotheses reach the
+problem as axioms of their own rather than inside the conjecture (a variable
+`x` as `$_typeof_<x>`, a proof `h` as `<h>`, and a `let` of the goal as a
+local definition `$_def_<x>` with its `$_typeof_<x>`), and restores the goal
+afterwards: the proof script after the hook runs on the goal as stated.
+`intros` chooses the names of the hypotheses after the goal, its context,
+the global environment at the hook (a `Definition H` before the lemma makes
+it name a hypothesis `H0`) and options such as `Mangle Names`, so the names
+of an output generated in this mode resolve when `reconstr intros` replays
+it, provided both runs compile the same files with the same preamble. The
+introduced mode writes to the same relative paths as the unintroduced one;
+keep the runs of the two in separate working directories.
+
 ## Extraction configurations
 
 `rebuild-config.sh` is an implementation helper used by the grid commands.

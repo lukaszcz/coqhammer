@@ -18,6 +18,7 @@ Features
 Atp_names
 Paired_output
 Sha256
+Hook_config
 Provers
 Reconstr
 Hammer_main

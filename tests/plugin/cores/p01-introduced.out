@@ -1,0 +1,8 @@
+% A hand-written core, labelled synthetic in README.md: p01 as the
+% introduced mode of hammer_hook names its hypotheses (n H), the inverse
+% of ev, the typing of n, the hypothesis H and the conjecture.
+% SZS status Theorem
+'$_inversion_spec_defs.ev'
+'$_typeof_n'
+'H'
+_HAMMER_GOAL

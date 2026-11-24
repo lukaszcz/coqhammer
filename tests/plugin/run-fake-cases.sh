@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # Runs each given case of fake_cases/ in its own rocq process, all of them at
 # once, and keeps what each produced in <dir>/<case>/: out, the output of
 # rocq c -test-mode, under which each Fail prints the message the command
@@ -9,15 +10,17 @@
 #
 # A case names the canned output of each fake prover in header lines
 #   (* fake-env: FAKE_<PROVER>_OUTPUT=<file> *)
-# with <file> relative to the current directory; see fakebin/fake-prover for
-# the variables.  A case fails when rocq c fails, and the run fails, naming
-# the case, if any case does.
+# with <file> relative to the directory of this script; see
+# fakebin/fake-prover for the variables.  A case fails when rocq c fails, and
+# the run fails, naming the case, if any case does.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=run-cases-lib.sh
+. "$here/run-cases-lib.sh"
 
 dir=$1
 shift
 read -r -a coqc <<< "${COQC:-rocq c}"
-here=$(pwd -P)
 
 run_case() {
   local file=$1
@@ -42,17 +45,4 @@ run_case() {
     "${coqc[@]}" -test-mode -o "$case_dir/$name.vo" "$file" > "$case_dir/out" 2>&1
 }
 
-declare -A pids=()
-for file in "$@"; do
-  run_case "$file" &
-  pids[$file]=$!
-done
-
-failed=0
-for file in "$@"; do
-  if ! wait "${pids[$file]}"; then
-    echo "fake-prover case $file FAILED"
-    failed=1
-  fi
-done
-exit "$failed"
+run_each_at_once "fake-prover case" run_case "$@"

@@ -15,12 +15,7 @@ let szs_success_of_line ln =
     else
       ln
   in
-  let blank_to_space c = if c = '\t' || c = '\r' then ' ' else c in
-  let words =
-    List.filter (fun w -> w <> "")
-      (String.split_on_char ' ' (String.map blank_to_space body))
-  in
-  match words with
+  match Hhlib.words (function ' ' | '\t' | '\r' -> true | _ -> false) body with
   | "SZS" :: "status" :: token :: _ ->
      List.find_opt (fun st -> string_of_szs_status st = token)
        szs_success_statuses
