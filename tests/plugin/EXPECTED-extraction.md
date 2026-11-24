@@ -189,3 +189,62 @@ remains as an independent translation-quality gate in addition to the end-to-end
 `hammer` goal. Standard transports now use the generic definition path; no
 synthetic transport-definition axiom or definitional `$Proof = $Proof` equality
 remains.
+
+## spec_reconstr
+
+### Enforced now
+
+Passing end-to-end `hammer` goals in `spec_reconstr.v`, the fourteen probe
+goals of `spec_defs.v`, each with the reconstruction batch and tactic recorded
+on the development machine:
+
+Clearing (the hypothesis the inversion acts on is kept as the owner of its
+typing axiom although the core names no dependency on it):
+
+- `g01`: `forall n, packet n -> P n` -- batch 1, `hauto inv: packet`
+- `g05`: `forall (x : fin 0), False` -- batch 1, `hauto inv: fin`. The axioms
+  are refutable without the conjecture, and E answers `ContradictoryAxioms`;
+  CVC4 and Vampire each prove the goal with status `Theorem`, so it closes
+  whether or not that status is accepted.
+- `g07`: `forall k (h : appf k), exists n m, k = f n m` -- batch 1,
+  `hauto inv: appf`
+
+Routing (`dep: on` reconstruction of an indexed data family):
+
+- `g02`: `forall A (v : vec A 0), v = vnil A` -- batch 8,
+  `hauto lq: on dep: on`
+- `g03`: `forall A n (v : vec A (S n)), exists x t, v = vcons A n x t` --
+  batch 8, `hauto lq: on dep: on`
+- `g04`: `forall A n (v : vec A (S n)), v = vcons A n (vhd A n v) (vtl A n v)`
+  -- batch 8, `hauto lq: on dep: on`
+- `g08`: `forall n (x : fin (S n)), x = F1 n \/ exists y, x = FS n y` --
+  batch 8, `hauto lq: on dep: on`
+- `g09`: `forall A n (v w : vec A (S n)), vhd A n v = vhd A n w -> vtl A n v =
+  vtl A n w -> v = w` -- batch 8, `hauto lq: on dep: on` or `hauto dep: on`
+- `g10`: `forall A (v : vec A 2), exists x y, v = vcons A 1 x (vcons A 0 y
+  (vnil A))` -- batch 8, `hauto lq: on dep: on`
+
+Other data families:
+
+- `g06`: `forall k (h : app2 k), exists n m, k = n + m` -- needs no inversion
+  (`n := 0`); the reconstruction pretactics, `srun (eauto)`
+- `g11`: `forall (p : dpair nat fin), exists a b, p = dp nat fin a b` --
+  batch 1, `hauto inv: dpair`
+
+Predicates (inversion of `ev`):
+
+- `p01`: `forall n, ev (S (S n)) -> ev n` -- batch 1, `hauto inv: ev, nat`
+- `p02`: `ev 1 -> False` -- batch 1, `hauto inv: ev`
+- `p03`: `forall n, ev (S (S (S (S n)))) -> ev n` -- batch 1,
+  `hauto inv: ev, nat` or `hauto lq: on inv: ev, nat`
+
+Each goal is stated after `intros` with explicit names and run with
+`Set Hammer SAutoLimit 0`, so it goes to the ATPs and is reconstructed from the
+returned core. The file's own lemmas are on the search blacklist, so no probe
+is proved from one proved before it. The answering prover and the winning
+tactic within a batch vary between runs, and no batch number is asserted.
+Batch 8 is the batch of the `dep: on` tactics.
+
+### Documented deviations
+
+No probe goal is wrapped in `Fail`: all fourteen close.

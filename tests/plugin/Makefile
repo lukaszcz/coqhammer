@@ -1,6 +1,6 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
@@ -131,6 +131,9 @@ spec_replay.vo: spec_replay.v spec_defs.vo check-spec-replay.sh transl-assert-li
 	bash ./check-spec-replay.sh spec_replay.out || { \
 	  cat spec_replay.out; rm -f spec_replay.vo spec_replay.out; exit 1; }; \
 	rm -f spec_replay.out
+
+spec_reconstr.vo: spec_reconstr.v spec_defs.vo
+	$(COQC) spec_reconstr.v
 
 spec_minimize.vo: spec_minimize.v spec_defs.vo check-spec-minimize.sh transl-assert-lib.sh $(SPEC_CORES)
 	@set -e; \
