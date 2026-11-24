@@ -201,6 +201,7 @@ _grid_hash_sources() {
     cli-helper "$_grid_engine_dir/cli-lib.sh" \
     prefix-helper "$_grid_engine_dir/install-prefix-lib.sh" \
     eval-makefile "$_grid_engine_dir/Makefile" \
+    atp-makefile "$_grid_engine_dir/atp/Makefile" \
     compile-supervisor "$_grid_engine_dir/tools/rocq-compile-supervisor.sh" \
     summarizer "$summarizer"
 }
@@ -214,6 +215,7 @@ _grid_require_reviewable_worktree() {
     eval/cli-lib.sh
     eval/install-prefix-lib.sh
     eval/Makefile
+    eval/atp/Makefile
     eval/tools/rocq-compile-supervisor.sh
   )
   for path in "$spec_script" "$summarizer"; do
@@ -228,9 +230,10 @@ _grid_require_reviewable_worktree() {
   # Runtime harness files are allowed to differ from HEAD only because
   # _grid_hash_sources records their exact bytes in every checkpoint's
   # grid_script_sha256 and in final provenance. eval/Makefile is included in
-  # that digest because generation invokes it. eval/tests is non-runtime review
-  # material. Every other tracked change remains tied exclusively to
-  # repository_commit and must therefore block the run.
+  # that digest because generation invokes it, and eval/atp/Makefile because it
+  # holds the prover command lines. eval/tests is non-runtime review material.
+  # Every other tracked change remains tied exclusively to repository_commit
+  # and must therefore block the run.
   local -a pathspec=(.)
   for path in "${allowed[@]}"; do
     pathspec+=(":(top,exclude,literal)$path")
@@ -1040,7 +1043,7 @@ PY
     return 1
   fi
   mv -- "$candidate_list" "$output_list"
-  if grep -RE "SZS status (Theorem|Unsatisfiable|ContradictoryAxioms)|^unsat$" "$work/outputs" >/dev/null 2>&1; then
+  if grep -RE "$CONSISTENCY_HIT_RE" "$work/outputs" >/dev/null 2>&1; then
     echo consistency_exit=1 > "$outdir/consistency-$prover-$premise.status"
     echo "Inconsistency hit for $label/$corpus/$prover/$premise; see $work/outputs" >&2
     return "$_GRID_CONSISTENCY_HIT_STATUS"

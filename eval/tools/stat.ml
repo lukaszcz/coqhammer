@@ -78,30 +78,47 @@ let fsno = Array.length fs;;
 
 Printf.eprintf "e%!";;
 
-let reg1 = Str.regexp ".*\\(SZS status Theorem\\|SZS status Unsatisfiable\\| : Valid (\\|SPASS beiseite: Proof found.\\|^Success \\|^THEOREM PROVED$\\)";;
+(* The SZS statuses of a success (class 5), each also counted on its own. *)
+let success_statuses = ["Theorem"; "ContradictoryAxioms"; "Unsatisfiable"];;
+let szs_success status = "SZS status " ^ status;;
+let reg1 = Str.regexp (".*\\(" ^ String.concat "\\|"
+  (List.map szs_success success_statuses @
+   [" : Valid ("; "SPASS beiseite: Proof found."; "^Success "; "^THEOREM PROVED$"]) ^ "\\)");;
 let reg2 = Str.regexp ".*\\(SZS status CounterSatisfiable\\|Non-Theorem\\)";;
 let reg3 = Str.regexp ".*\\(SZS status Timeout\\|SZS status Unknown\\| : Unknown (\\|SZS status ResourceOut\\|^Failure \\|^SPASS beiseite: Ran out of time. SPASS was killed.$\\)";;
 let reg4 = Str.regexp ".*\\( [eE]rror\\| HighFailure\\|ExitFailure\\|PARSE ERROR\\)";;
+(* The status of success_statuses a line reports, by the rule of reg1; "" when
+   it reports none. *)
+let status_rxps =
+  List.map (fun s -> (s, Str.regexp (".*" ^ szs_success s))) success_statuses;;
+let success_status l =
+  match List.find_opt (fun (_, r) -> Str.string_match r l 0) status_rxps with
+  | Some (s, _) -> s
+  | None -> "";;
+(* The class of the output [fname], with the SZS status of a success ("" for
+   a success reported otherwise and for every other class). *)
 let evalf fname =
   try let inc = open_in fname in
   let rec ans () = try
     let l = input_line inc in
-    if Str.string_match reg1 l 0 then 5 else
-    if Str.string_match reg2 l 0 then 4 else
-    if Str.string_match reg3 l 0 then 3 else
-    if Str.string_match reg4 l 0 then 2 else
+    if Str.string_match reg1 l 0 then (5, success_status l) else
+    if Str.string_match reg2 l 0 then (4, "") else
+    if Str.string_match reg3 l 0 then (3, "") else
+    if Str.string_match reg4 l 0 then (2, "") else
     ans ()
-    with End_of_file -> close_in inc; 1 in
+    with End_of_file -> close_in inc; (1, "") in
   let ret = ans () in
   close_in inc; ret
-  with _ -> 0
+  with _ -> (0, "")
 ;;
 
 let ans = Array.init atpno (fun atp -> Array.make fsno 0);;
+let szs = Array.init atpno (fun atp -> Array.make fsno "");;
 for uatpno = 0 to Array.length unmerged_atps - 1 do
   let uatpn = unmerged_atps.(uatpno) in
   let matpno = Hashtbl.find replnoh uatpno in
   let fv = ans.(matpno) in
+  let sv = szs.(matpno) in
   for f = 0 to fsno - 1 do
     let oret = fv.(f) in
     if oret = 5 then () else
@@ -112,8 +129,8 @@ for uatpno = 0 to Array.length unmerged_atps - 1 do
             Filename.chop_extension name ^ ".out"
           else name
         in
-        let nret = evalf name in
-        if nret > oret then fv.(f) <- nret
+        let (nret, status) = evalf name in
+        if nret > oret then (fv.(f) <- nret; sv.(f) <- status)
       end
   done
 done;;
@@ -133,6 +150,8 @@ let maybe = Array.init atpno (fun atp ->
   Array.fold_left (fun o i -> o + (if i = 3 then 1 else 0)) 0 ans.(atp));;
 let error = Array.init atpno (fun atp ->
   Array.fold_left (fun o i -> o + (if i = 2 then 1 else 0)) 0 ans.(atp));;
+let status_yes status = Array.init atpno (fun atp ->
+  Array.fold_left (fun o s -> o + (if s = status then 1 else 0)) 0 szs.(atp));;
 
 let anyyes, anyno = ref 0, ref 0;;
 for f = 0 to fsno - 1 do
@@ -324,7 +343,7 @@ let print_table oc l =
   os oc "</tr>\n</table>\n"
 ;;
 
-print_table oc [
+print_table oc ([
   ("Str", ("", name_comp 2), "any");
   ("Predict", ("", name_comp 1), "any");
   ("PrArg", ("", name_comp 0), "");
@@ -333,13 +352,18 @@ print_table oc [
   ("Uniq", ("time", fun a -> string_of_int uniq.(a)), "");
   ("ST&#x2300;", ("time", fun a -> Printf.sprintf "%.3f" sotacavg.(a)), "");
   ("ST&#x3a3;", ("time", fun a -> Printf.sprintf "%.2f" sotac.(a)), "");
-  ("Thm", ("yes", fun a -> string_of_int yes.(a)), string_of_int !anyyes);
+  ("Thm", ("yes", fun a -> string_of_int yes.(a)), string_of_int !anyyes)] @
+  (* A reconstruction output reports no SZS status, so the -r table has no
+     column per status. *)
+  (if !reconstr_mode then [] else
+     List.map (fun status -> let counts = status_yes status in
+       (status, ("yes", fun a -> string_of_int counts.(a)), "")) success_statuses) @ [
   ("CoS", ("no", fun a -> string_of_int no.(a)), string_of_int !anyno);
   ("Maybe", ("maybe", fun a -> string_of_int maybe.(a)), "");
   ("Empty", ("timeout", fun a -> string_of_int (pps.(a) - yes.(a) - no.(a) - maybe.(a) - error.(a))),"");
   ("Err", ("error", fun a -> if error.(a) = 0 then "" else string_of_int error.(a)), "");
   ("Found", ("time", fun a -> string_of_int pps.(a)), string_of_int fsno)
-];;
+]);;
 os oc "</table>\n";;
 
 let greed = ref [];;

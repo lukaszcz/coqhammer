@@ -10,6 +10,9 @@ source "$eval_dir/confirmation-option-probe.sh"
 # shellcheck source=eval/grid-checkpoint-lib.sh
 # shellcheck disable=SC1091
 source "$eval_dir/grid-checkpoint-lib.sh"
+# shellcheck source=eval/tests/shell-test-lib.sh
+# shellcheck disable=SC1091
+source "$eval_dir/tests/shell-test-lib.sh"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -168,13 +171,6 @@ fi
 # its manifest.env into install_manifest_sha256, so recording the probed options
 # must leave that file byte-identical.  Exercise the production
 # probe_label_options against the fake install above rather than a copy of it.
-extract_shell_function() {
-  awk -v name="$2" '
-    $0 == name "() {" { inside = 1 }
-    inside { print }
-    inside && $0 == "}" { exit }
-  ' "$1"
-}
 eval "$(extract_shell_function "$eval_dir/run-confirmation-grid.sh" probe_label_options)"
 compile_supervisor="$tmp/probe-supervisor"
 option_probe_phase='option-probe'

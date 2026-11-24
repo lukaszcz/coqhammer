@@ -816,13 +816,14 @@ PY
 # hard failure, while unrelated untracked local files are irrelevant.
 (
   guard_repo="$tmp/guard-repo"
-  mkdir -p "$guard_repo/eval/tools" "$guard_repo/eval/tests" \
+  mkdir -p "$guard_repo/eval/tools" "$guard_repo/eval/tests" "$guard_repo/eval/atp" \
     "$guard_repo/eval/corpora/tiny" "$guard_repo/src/plugin"
   for file in grid-engine.sh grid-checkpoint-lib.sh rebuild-config.sh cli-lib.sh \
       install-prefix-lib.sh prepare-corpus.sh spec.sh; do
     printf 'original\n' > "$guard_repo/eval/$file"
   done
   printf 'original\n' > "$guard_repo/eval/Makefile"
+  printf 'original\n' > "$guard_repo/eval/atp/Makefile"
   printf 'original\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'original\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
   printf 'original\n' > "$guard_repo/eval/corpora/tiny/source.v"
@@ -842,6 +843,7 @@ PY
   printf 'reviewed summarizer\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'reviewed supervisor\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
   printf 'reviewed test registration\n' > "$guard_repo/eval/Makefile"
+  printf 'reviewed prover command\n' > "$guard_repo/eval/atp/Makefile"
   printf 'new test\n' > "$guard_repo/eval/tests/new-test.sh"
   printf 'unrelated\n' > "$guard_repo/local.notes"
   _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \

@@ -208,7 +208,36 @@ warning and left unchecked rather than reported as passing.
 from a corpus's generated problems. It runs both provers at a longer timeout
 than the check uses, so a lemma whose refutation is merely slow cannot pass
 curation and then fire during a run. Use it when adding a corpus or after a
-library update changes which goals exist.
+library update changes which goals exist. Besides `OUT` (the kept lemmas) and
+`OUT.vacuous` (the refuted ones), it writes `OUT.rows.tsv`, one row per
+candidate with the sha256 of its rewritten problem, each prover's raw verdict
+and the outcome: `KEEP`, `VACUOUS`, `NORESULT` or `MISSING`.
+`--against OLDLIST` rechecks an existing list instead: the candidates are
+exactly its entries, and an entry with no generated problem is reported as
+`MISSING`. The list itself is never modified; dropping an entry is left to
+whoever reads the rows. `--refuters "z3 cvc4"` adds the SMT solvers as
+refuters only: a refutation by one of them makes the lemma `VACUOUS`, while
+their failure to answer changes nothing. A candidate whose problem has other
+than one conjecture, and a prover target that left no output, stop the script
+with an error before it writes anything.
+
+The summarizers count `ContradictoryAxioms` as an ATP success alongside
+`Theorem` and `Unsatisfiable`, and keep the statuses apart: in
+`summarize-screening.py` and `summarize-confirmation.py` the `theorems` column
+is the total of the three and `atp_<Status>` counts each; in
+`summarize-premise-screening.py` the total is `solved_attempts` and the counts
+are `solved_attempts_<Status>`. Reconstruction replays the `Theorem` and
+`ContradictoryAxioms` outputs, as the plugin's hook does, and the confirmation
+summary counts its candidates and successes by status as well
+(`reconstructable_<Status>`, `recon_successes_<Status>`). `run-dry-sample.sh`
+counts only the replayed outputs: its `theorems` is the total of
+`theorems_Theorem` and `theorems_ContradictoryAxioms`. `tools/stat` counts in
+`Thm` every success, including those a prover reports without an SZS status,
+and the SZS successes once more in the columns `Theorem`,
+`ContradictoryAxioms` and `Unsatisfiable`; with `-r`, whose reconstruction
+outputs carry no SZS status, it has no such columns. All of them but
+`tools/stat` read a status from the first line of the form `SZS status STATUS`,
+optionally after a `#` or `%` in the first column, as the plugin does.
 
 ## Other tools
 

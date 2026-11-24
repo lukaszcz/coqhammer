@@ -159,6 +159,19 @@ mkdir -p "$result_dir"
 find "atp/problems/$premise" -name '*.p' | sort > "$result_dir/generated.lst"
 find "atp/o/$prover-$premise" -type f | sort > "$result_dir/prover-outputs.lst"
 find out -type f | sort > "$result_dir/reconstruction-outputs.lst"
+# The outputs reconstruction replays, by the raw status each reports;
+# "theorems" is their total.  An Unsatisfiable output is an ATP success that
+# is not replayed, so it is in none of these counts.
+declare -A status_counts=()
+while IFS= read -r output; do
+  status=$(szs_status "$output") || continue
+  status_counts[$status]=$(( ${status_counts[$status]:-0} + 1 ))
+done < "$result_dir/prover-outputs.lst"
+IFS='|' read -ra replay_statuses <<< "$SZS_REPLAY_STATUSES"
+theorems=0
+for status in "${replay_statuses[@]}"; do
+  theorems=$((theorems + ${status_counts[$status]:-0}))
+done
 {
   echo "label=$label"
   echo "corpus=$corpus"
@@ -170,7 +183,10 @@ find out -type f | sort > "$result_dir/reconstruction-outputs.lst"
   echo "compile_supervisor_sha256=$(hash_file "$compile_supervisor")"
   echo "generated=$(wc -l < "$result_dir/generated.lst")"
   echo "prover_outputs=$(wc -l < "$result_dir/prover-outputs.lst")"
-  echo "theorems=$( (grep -R "SZS status Theorem" "atp/o/$prover-$premise" 2>/dev/null || true) | wc -l )"
+  echo "theorems=$theorems"
+  for status in "${replay_statuses[@]}"; do
+    echo "theorems_$status=${status_counts[$status]:-0}"
+  done
   echo "reconstruction_outputs=$(wc -l < "$result_dir/reconstruction-outputs.lst")"
   echo "reconstruction_successes=$( (grep -R "^Success" out 2>/dev/null || true) | wc -l )"
 } | tee "$result_dir/summary.txt"

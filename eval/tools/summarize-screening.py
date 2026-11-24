@@ -12,14 +12,33 @@ import csv
 import re
 import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 PREMISES = ("knn-64", "knn-256", "knn-1024")
 PROVERS = ("eprover", "vampire")
 CORPORA = ("stdlib-regression", "dependent-slice", "external-equations")
-ATP_SUCCESS_RE = re.compile(r"\bSZS status (?:Theorem|Unsatisfiable)\b")
-CONSISTENCY_HIT_RE = re.compile(r"\bSZS status (?:Theorem|Unsatisfiable|ContradictoryAxioms)\b|^unsat$", re.M)
+# The statuses of an ATP success, as the word after "SZS status" names them.
+# "theorems" counts every one of them; the counts by status keep them apart.
+ATP_SUCCESS_STATUSES = ("Theorem", "ContradictoryAxioms", "Unsatisfiable")
+ATP_STATUS_COLUMNS = tuple(f"atp_{status}" for status in ATP_SUCCESS_STATUSES)
+
+
+def szs_status_line_re(status: str) -> str:
+    """A status line naming STATUS (a regex), in the grammar of
+    SZS_STATUS_LINE_RE in grid-checkpoint-lib.sh, which is that of the plugin's
+    reader: an optional "#" or "%" in the first column, then the blank-separated
+    words "SZS status STATUS"."""
+    return rf"^[#%]?[ \t\r]*SZS[ \t\r]+status[ \t\r]+({status})(?:[ \t\r]|$)"
+
+
+# The status of an output is that of its first status line.  The plugin takes
+# the first line naming a replay status instead, the same line on a complete
+# output (see szs_status in grid-checkpoint-lib.sh).
+SZS_STATUS_RE = re.compile(szs_status_line_re("[A-Za-z]+"), re.M)
+CONSISTENCY_HIT_RE = re.compile(
+    szs_status_line_re("|".join(ATP_SUCCESS_STATUSES)) + "|^unsat$", re.M
+)
 
 
 def read_list(path: Path) -> list[Path]:
@@ -41,24 +60,25 @@ def generation_status(corpus_dir: Path) -> None:
         raise ValueError(f"incomplete generation status: {path}")
 
 
-def status_count(files: list[Path], status_re: re.Pattern[str]) -> int:
-    count = 0
+def read_texts(files: list[Path]) -> list[str]:
+    texts = []
     for path in files:
         try:
-            text = path.read_text(errors="replace")
+            texts.append(path.read_text(errors="replace"))
         except FileNotFoundError:
             continue
-        if status_re.search(text):
-            count += 1
-    return count
+    return texts
 
 
-def status_theorem_count(files: list[Path]) -> int:
-    return status_count(files, ATP_SUCCESS_RE)
+def atp_status_counts(files: list[Path]) -> dict[str, int]:
+    statuses = Counter(
+        match.group(1) for match in map(SZS_STATUS_RE.search, read_texts(files)) if match
+    )
+    return {f"atp_{status}": statuses[status] for status in ATP_SUCCESS_STATUSES}
 
 
 def consistency_hit_count(files: list[Path]) -> int:
-    return status_count(files, CONSISTENCY_HIT_RE)
+    return sum(1 for text in read_texts(files) if CONSISTENCY_HIT_RE.search(text))
 
 
 def def_base(name: str) -> str | None:
@@ -121,7 +141,8 @@ def load_rows(root: Path, labels: list[str]) -> list[dict[str, object]]:
                         )
                     else:
                         consistency_outputs = []
-                    theorems = status_theorem_count(prover_outputs)
+                    status_counts = atp_status_counts(prover_outputs)
+                    theorems = sum(status_counts.values())
                     consistency_hits = consistency_hit_count(consistency_outputs)
                     generated_n = len(generated)
                     rows.append(
@@ -142,6 +163,7 @@ def load_rows(root: Path, labels: list[str]) -> list[dict[str, object]]:
                             "max_lines": max_lines,
                             "consistency_outputs": len(consistency_outputs),
                             "consistency_hits": consistency_hits,
+                            **status_counts,
                         }
                     )
     return rows
@@ -166,6 +188,7 @@ def write_tsv(rows: list[dict[str, object]], out: Path) -> None:
         "max_lines",
         "consistency_outputs",
         "consistency_hits",
+        *ATP_STATUS_COLUMNS,
     ]
     with out.open("w", newline="") as f:
         writer = csv.DictWriter(f, delimiter="\t", fieldnames=fieldnames, lineterminator="\n")
@@ -195,6 +218,7 @@ def aggregate(rows: list[dict[str, object]], *keys: str) -> list[dict[str, objec
                 "def_constants_mean": statistics.mean(float(r["def_constants"]) for r in rs),
                 "avg_bytes_mean": statistics.mean(float(r["avg_bytes"]) for r in rs),
                 "consistency_hits": sum(int(r["consistency_hits"]) for r in rs),
+                **{column: sum(int(r[column]) for r in rs) for column in ATP_STATUS_COLUMNS},
             }
         )
     return out
@@ -254,6 +278,12 @@ def write_analysis(rows: list[dict[str, object]], out: Path) -> None:
         "## Per-prover rates",
         "",
         md_table(by_prover, ["label", "prover", "generated", "theorems", "success_rate", "consistency_hits"]),
+        "",
+        "## Statuses of ATP successes",
+        "",
+        "`theorems` counts every ATP success; here they are by the SZS status the prover reported.",
+        "",
+        md_table(by_prover, ["label", "prover", "theorems", *ATP_STATUS_COLUMNS]),
         "",
         "## Current configuration",
         "",

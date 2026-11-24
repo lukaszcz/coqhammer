@@ -52,10 +52,17 @@ test-premise-summarizer:
 test-install-external-libs:
 	bash tests/test_install_external_libs.sh
 
+test-replay-candidates:
+	bash tests/test_replay_candidates.sh
+
+test-curate-consistency-lemmas:
+	bash tests/test_curate_consistency_lemmas.sh
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
-      test-install-external-libs
+      test-install-external-libs test-replay-candidates \
+      test-curate-consistency-lemmas
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -99,4 +106,5 @@ clean-problems: clean-vo
         test-rebuild-config test-compile-supervisor test-atp-makefile test-premise-grid-spec \
         test-confirmation-option-probe \
         test-premise-summarizer test-install-external-libs \
+        test-replay-candidates test-curate-consistency-lemmas \
         check atp reconstr prove init all
