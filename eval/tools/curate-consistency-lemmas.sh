@@ -7,11 +7,15 @@
 # lemmas those are, replace each conjecture with $false, run the provers, and
 # keep only the lemmas that survive.
 #
-# Curation deliberately uses a longer timeout than the check itself: a lemma
-# whose refutation needs more time than the check allows would pass here and
-# fire later, so the margin is what makes the resulting list stable.
+# Curation uses a longer limit than the check it curates for: a lemma whose
+# refutation needs more time than the check allows would pass here and fire
+# later, so the margin is what makes the resulting list stable.  The default
+# CURATE_TIM, 10 s, is five times the 2 s of the consistency check of
+# run-confirmation-grid.sh; a caller that checks at 10 s, as the consistency
+# runs on the lists of eval/frozen do, passes a larger CURATE_TIM.
 #
 # Usage: curate-consistency-lemmas.sh [--against OLDLIST] [--refuters "z3 cvc4"]
+#                                     [--keep DIR]
 #                                     PROBLEM_DIR OUT_FILE [CURATE_TIM] [LIMIT]
 #
 # Every prover runs on the rewritten problems with the command line of
@@ -31,6 +35,12 @@
 #                    refuter: its refutation makes a lemma VACUOUS, while its
 #                    failure to answer changes nothing, since KEEP rests on E
 #                    prover and Vampire alone.
+# --keep DIR         also keeps what the rows were read from: the rewritten
+#                    problems as DIR/i/f/<lemma>.p and the output of each
+#                    prover as DIR/o/<prover>/<lemma>.p, the layout of
+#                    eval/atp/Makefile.  DIR must not exist yet; its parent
+#                    must.  It is created before any prover runs, and a run
+#                    that fails removes it again.
 #
 # Writes OUT_FILE (the KEEP names), OUT_FILE.vacuous (the VACUOUS names) and
 # OUT_FILE.rows.tsv, with a header and one row per candidate: the lemma, the
@@ -44,7 +54,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n 's/^# \{0,1\}//; 14,15p' "${BASH_SOURCE[0]}"
+  sed -n 's/^# \{0,1\}//; 17,19p' "${BASH_SOURCE[0]}"
 }
 
 eval_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -56,12 +66,14 @@ source "$eval_dir/cli-lib.sh"
 source "$eval_dir/grid-checkpoint-lib.sh"
 
 against=
+keep_dir=
 requested_refuters=()
 positional=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --against) need_value "$@"; against="$2"; shift 2 ;;
     --refuters) need_value "$@"; read -ra requested_refuters <<< "$2"; shift 2 ;;
+    --keep) need_value "$@"; keep_dir="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; positional+=("$@"); break ;;
     -*) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -128,8 +140,28 @@ for refuter in "${requested_refuters[@]}"; do
   array_contains "$refuter" "${provers[@]}" || provers+=("$refuter")
 done
 
+# DIR is created before any work, so that a DIR that cannot be created stops
+# the run before a prover runs, and removed again by a run that fails.
+work=
+keep_made=false
+cleanup() {
+  local status=$?
+  if [ -n "$work" ]; then
+    rm -rf "$work"
+  fi
+  if [ "$status" -ne 0 ] && [ "$keep_made" = true ]; then
+    rm -rf "$keep_dir"
+  fi
+}
+trap cleanup EXIT
+if [ -n "$keep_dir" ]; then
+  if ! mkdir -- "$keep_dir"; then
+    echo "Cannot create the directory given to --keep, which must not exist yet and whose parent must: $keep_dir" >&2
+    exit 2
+  fi
+  keep_made=true
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/curate-lemmas.XXXXXX")
-trap 'rm -rf "$work"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -239,7 +271,13 @@ if [ -n "$against" ]; then
   echo "missing:  $(names_with_verdict MISSING | wc -l)"
 fi
 
+if [ -n "$keep_dir" ]; then
+  cp -R "$work/i" "$work/o" "$keep_dir/"
+fi
 names_with_verdict KEEP > "$out_file"
 names_with_verdict VACUOUS > "$out_file.vacuous"
 cp "$work/rows.tsv" "$out_file.rows.tsv"
 echo "wrote $out_file, $out_file.vacuous and $out_file.rows.tsv"
+if [ -n "$keep_dir" ]; then
+  echo "kept the rewritten problems and the prover outputs in $keep_dir"
+fi

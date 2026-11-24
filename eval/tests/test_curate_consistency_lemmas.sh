@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # curate-consistency-lemmas.sh with stub provers: the rows it reports for
-# satisfiable, refutable, unanswered and absent lemmas, --against and
-# --refuters, and its errors for refuters it cannot run, for problems it cannot
+# satisfiable, refutable, unanswered and absent lemmas, --against, --refuters
+# and --keep, and its errors for refuters it cannot run, for problems it cannot
 # rewrite and for prover targets that left no output.
 set -euo pipefail
 
@@ -18,13 +18,16 @@ fail() {
 # Stub provers on a PATH of their own, so that no installed prover answers.
 # Each answers what the problem's comment "% PROVER: ANSWER" says, E prover and
 # Vampire as an SZS status, the SMT refuters as a bare word, and prints no
-# answer when the problem has no such comment.
+# answer when the problem has no such comment.  Each call is logged in
+# $prover_calls.
 bin="$tmp/bin"
 mkdir -p "$bin"
+prover_calls="$tmp/prover-calls"
 stub_prover() {
   local prover="$1" format="$2"
   cat > "$bin/$prover" <<EOF
 #!/usr/bin/env bash
+echo $prover >> "$prover_calls"
 problem=\${*: -1}
 problem=\${problem#-file:}
 echo "% noise"
@@ -139,6 +142,32 @@ curate "$problems" "$tmp/limited" 5 2
 expect_file "$tmp/limited" "sat"
 [ "$(wc -l < "$tmp/limited.rows.tsv")" -eq 3 ] || fail "LIMIT 2 reported other than two rows"
 
+# --keep keeps the rewritten problems and the outputs the rows were read
+# from, in the layout of eval/atp/Makefile.  It refuses a directory that
+# exists already, which it leaves as it is, and one whose parent does not
+# exist, before any prover runs or anything is written.
+curate --keep "$tmp/kept" --refuters cvc4 "$problems" "$tmp/kept-run" 5
+[ "$(sha256sum < "$tmp/kept/i/f/vacuous.p" | awk '{ print $1 }')" = "$(rewritten_hash vacuous)" ] ||
+  fail "--keep did not keep the rewritten problem of a row"
+candidates=$(cd "$problems" && ls)
+for prover in eprover vampire cvc4; do
+  [ "$(cd "$tmp/kept/o/$prover" && ls)" = "$candidates" ] ||
+    fail "--keep did not keep an output of $prover for every candidate"
+done
+grep -Fqx "% SZS status ContradictoryAxioms" "$tmp/kept/o/eprover/vacuous.p" ||
+  fail "--keep did not keep the output E prover's verdict was read from"
+grep -Fqx "unknown" "$tmp/kept/o/cvc4/vacuous.p" ||
+  fail "--keep did not keep the output of a refuter"
+keep_error="Cannot create the directory given to --keep, which must not exist yet and whose parent must"
+rm -f "$prover_calls"
+expect_error "$keep_error: $tmp/kept" --keep "$tmp/kept" "$problems" "$tmp/bad" 5
+[ -f "$tmp/kept/i/f/vacuous.p" ] || fail "a refused --keep directory that existed was changed"
+expect_error "$keep_error: $tmp/none/kept" --keep "$tmp/none/kept" "$problems" "$tmp/bad" 5
+if [ -e "$tmp/bad" ] || [ -e "$tmp/none" ]; then
+  fail "a refused --keep directory let the script write something"
+fi
+[ ! -e "$prover_calls" ] || fail "a refused --keep directory let a prover run"
+
 # --against reports exactly the listed lemmas, the absent one as MISSING, and
 # leaves the list alone.  A refuter that does not answer changes nothing.
 curate --against "$old_list" --refuters cvc4 "$problems" "$tmp/against" 5
@@ -198,6 +227,10 @@ expect_error "The vampire target of eval/atp/Makefile left no output for e_silen
   "$problems" "$tmp/bad" 5
 grep -Fq "cannot create directory 'o/vampire'" "$tmp/curate.log" ||
   fail "the error did not print the make log:"$'\n'"$(cat "$tmp/curate.log")"
+# A run that fails removes the directory given to --keep.
+expect_error "The vampire target of eval/atp/Makefile left no output" \
+  --keep "$tmp/kept-failed" "$problems" "$tmp/bad" 5
+[ ! -e "$tmp/kept-failed" ] || fail "a failed run left the directory given to --keep"
 rm "$bin/mkdir"
 
 expect_error "Unknown refuter: spass" --refuters "z3 spass" "$problems" "$tmp/bad"

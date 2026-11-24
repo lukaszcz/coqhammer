@@ -1,9 +1,10 @@
 # Frozen goal lists and cells
 
-The goals and the cells of the paired evaluation of translation changes. They
-were fixed before any such change was measured, and they do not change: a
-list or a cell edited after a run would make that run incomparable with the
-next. A new list or cell is a new file beside these, never an edit.
+The goals, the consistency lists (in `consistency/`) and the cells of the
+paired evaluation of translation changes. They were fixed before any such
+change was measured, and they do not change: a list or a cell edited after a
+run would make that run incomparable with the next. A new list or cell is a
+new file beside these, never an edit.
 
 ## The lists
 
@@ -89,6 +90,38 @@ listed name with no hook makes it fail, which shows that the corpus was not
 prepared from the libraries the list was made from; `tools/keep-hooks.py
 --help` gives every case in which it fails and its exit status.
 
+## Generating a list's problems
+
+From `eval/`, after preparing the list as above, the hook of every listed
+goal writes its problems at the frozen cells:
+
+```bash
+. frozen/cells.env                       # sets CELLS
+echo gen-atp > coqhammer.opt
+rm -rf logs/atp atp/problems
+COQHAMMER_HOOK_CELLS="$CELLS" make -k -j 12 atp COMPILE_TIMEOUT=5400
+rm coqhammer.opt
+```
+
+`coqhammer.opt` puts the hook in its `gen-atp` mode, and
+`COQHAMMER_HOOK_CELLS` limits it to the cells of `cells.env`. For each goal
+that is a proposition and each cell, it writes `atp/problems/<cell>/<name>.p`
+with its companions `<name>.prov`, the provenance sidecar, and `<name>.meta`.
+A goal without a problem leaves a notice in its log in `logs/atp/`. In these
+lists every such goal is one that is not a proposition, whose notice is
+`Goal not a proposition.`; a goal with existential variables, of which they
+have none, writes no problem either, with the notice
+`CoqHammer bug: please report: "Anomaly: grounding a non evar-free term"`.
+
+Two generations of a list at one commit, with the library versions below,
+give the same problems and companions byte for byte, whatever the `-j`, when
+both set `COQHAMMER_HOOK_CELLS` to the `CELLS` of `cells.env`, all of them,
+in that order. Only such a generation reproduces these problems: with a
+subset of the cells or another order, problems can hold their formulas in
+another order, and their companions `.prov` then carry the hash of those
+problems, so their hashes match neither a recorded manifest nor the
+`input_sha256` of the rows files below.
+
 ## The draws
 
 `tools/keep-hooks.py --sample N --cap C --seed S`, run on a prepared corpus,
@@ -147,3 +180,138 @@ checkout's examples.
 
 Reconstruction runs at the plugin's defaults; the last comment of
 `cells.env` says which limits those are.
+
+## The consistency lists
+
+`consistency/<list>.txt` is the consistency list of the frozen list
+`<list>.txt`: the goals whose problem, with its conjecture replaced by
+`$false`, the consistency runs on that list expect no prover to refute.
+Below, the baseline is the translation the lists were frozen with.
+
+| List | Source | Entries |
+|---|---|---|
+| `tuning-stdlib-lists.txt` | curated, below | 308 |
+| `tuning-stdlib-sets.txt` | curated, below | 307 |
+| `tuning-dependent-slice.txt` | `corpora/dependent-slice/consistency-lemmas.txt` | 13 |
+| `heldout-stdpp.txt` | `corpora/stdpp/consistency-lemmas.txt` | 89 |
+| `heldout-color-vector.txt` | `corpora/color-vector/consistency-lemmas.txt` | 312 |
+| `heldout-equations-examples.txt` | `corpora/equations-examples/consistency-lemmas.txt` | 71 |
+| `heldout-external-equations.txt` | `corpora/external-equations/consistency-lemmas.txt` | 49 |
+
+Every list is laid out as the frozen lists are: its first line is the first
+line of its frozen list, the command that prepares the corpus; every other
+comment line begins with `#` and says where the entries come from; then
+comes one name per line, each once. The curated lists are in byte order, as
+the frozen lists are; a list with a corpus source keeps the order of its
+source, which need not be byte order (`heldout-external-equations.txt` is
+not sorted). `tools/keep-hooks.py frozen/consistency/<list>.txt`, run after
+that command, keeps the hooks of a list's entries, so their problems are
+generated as above. Like the frozen lists, the consistency lists and their
+rows do not change.
+
+### The lists with a corpus source
+
+The five lists with a corpus source hold the entries of that corpus's
+`consistency-lemmas.txt` unchanged and in its order, without its comments.
+They are drawn from the whole corpus, not from the goals of the frozen list,
+but only for stdpp does that leave entries outside it: 76 of the 89 entries
+of `consistency/heldout-stdpp.txt` are not goals of `heldout-stdpp.txt`,
+while every entry of the other four is a goal of its frozen list
+(`heldout-color-vector` 312 of 312, `heldout-equations-examples` 71 of 71,
+`heldout-external-equations` 49 of 49, `tuning-dependent-slice` 13 of 13).
+Generating a frozen list's problems therefore gives the problems of every
+entry of its consistency list, except for stdpp, whose consistency list is
+generated on its own. Every entry has a hook in the corpus its list's first
+line prepares, so none was dropped. The entry `stdpp.pmap.Pmap_fold` has
+three hooks; as for a goal of a frozen list, its goal is the first one (see
+"Goal names").
+
+The entries were chosen when each source was made, with the translation of
+that time, as the header of the source says; that choice is not
+re-established at the baseline, and these lists have no rows. On the
+problems of `tuning-dependent-slice` generated as above at the baseline,
+its 13 entries, checked with `--against` as below at the script's default
+of 10 s at `knn-32` and at `knn-128`, all come out `NORESULT`: E prover
+gives up and Vampire times out on each, so `KEEP` is not reached within
+that limit, and no prover refutes any.
+
+### The curated lists
+
+The two stdlib tuning lists were curated from the problems of their frozen
+list at the cell `knn-128`, generated as above, by running in `eval/`
+
+```bash
+tools/curate-consistency-lemmas.sh --refuters "z3 cvc4" atp/problems/knn-128 OUT 30
+```
+
+The script replaces each conjecture by `$false` and runs E prover and
+Vampire on the rewritten problems, and with `--refuters` Z3 and CVC4 as
+well, with the command lines of `atp/Makefile`, here at 30 s per prover.
+Z3 and CVC4 take part because the consistency runs on these lists use all
+four provers: a goal that one of them refutes at the baseline cannot serve
+as a canary. The limit is three times the 10 s of `ATP_TIME`, at which the
+consistency runs check, so that a goal whose refutation is merely slower
+than the check is found here and kept off the list rather than firing as an
+alarm later.
+
+`consistency/<list>.rows.tsv` is the script's `OUT.rows.tsv`: a header and
+a row per candidate, with the lemma, the sha256 of its rewritten problem,
+the raw verdict of each of the four provers (`none` for an empty output,
+from a prover killed by the backstop of `atp/Makefile`) and the outcome:
+`VACUOUS` when a prover refuted the problem, `KEEP` when E prover and
+Vampire both reported its axioms satisfiable, `NORESULT` otherwise. The
+rows hold no path.
+
+An entry of a curated list is a candidate that no prover refuted at the
+baseline: a row whose outcome is `KEEP` or `NORESULT`. The entries follow
+from the rows, in the order of the rows file, which is byte order, by
+running in `eval/frozen/`
+
+```bash
+awk -F'\t' 'NR > 1 && ($NF == "KEEP" || $NF == "NORESULT") { print $1 }' consistency/<list>.rows.tsv
+```
+
+They are not the script's `OUT`, which holds the `KEEP` names only. An entry
+is unrefuted by E prover, Vampire, Z3 and CVC4 at 30 s; it is not shown
+satisfiable. No row of either list is `KEEP`, and none is `VACUOUS`: all
+308 rows of `tuning-stdlib-lists` and all 307 of `tuning-stdlib-sets` are
+`NORESULT`, so each list holds every goal of its frozen list that has a
+problem. On every candidate E prover gave up and Vampire timed out, and Z3
+and CVC4 gave up or left no output. `KEEP` needs E prover and Vampire to
+report the axioms satisfiable, and all 308 rewritten problems of
+`tuning-stdlib-lists` and 306 of the 307 of `tuning-stdlib-sets` contain
+both a constructor discrimination axiom (`$_discrim_`) and an injectivity
+axiom (`$_inj_`), 307 and 275 of them both for one infinite type, `nat`,
+`list` or `positive`, such as `O` distinct from every `S x` with `S`
+injective. Such axioms have only infinite models, so finite model building
+cannot find one, and a satisfiable verdict needs a saturation, which neither
+prover reached within 30 s. The lists therefore check that a translation
+keeps these problems unrefuted, not that they are consistent: a refutation
+of an entry detects a regression, and a timeout proves no consistency.
+
+### Reading a run against the lists
+
+On a variant's problems of a list's entries, generated as above for a cell
+into `PROBLEM_DIR` (`atp/problems/<cell>`), running in `eval/`
+
+```bash
+tools/curate-consistency-lemmas.sh --against frozen/consistency/<list>.txt \
+  --refuters "z3 cvc4" PROBLEM_DIR OUT 10
+```
+
+reports each entry with every prover's verdict in `OUT.rows.tsv`; an entry
+with no problem is `MISSING`, and an entry that a prover refutes is
+`VACUOUS`. What a refutation is read against depends on the list:
+
+* The two curated lists have rows at the baseline,
+  `consistency/<list>.rows.tsv`, at 30 s, in which no prover refuted any
+  entry. A refutation of one of their entries by any of the four provers is
+  a change from its row, and an alarm.
+* The lists with a corpus source have no rows at the baseline. A refutation
+  of one of their entries under a variant is read against the same entry
+  under the control arm of the same run, at the same commit and cells with
+  the variant's switch off: it is an alarm when the control does not refute
+  it.
+
+An entry that no prover refutes is not shown consistent: a timeout proves
+no consistency.

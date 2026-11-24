@@ -262,27 +262,41 @@ replaces each conjecture with `$false` and expects no refutation. Those axioms
 include the goal's own hypotheses, so a vacuously true lemma is refutable no
 matter how faithful the translation is — stdlib's `Nat.testbit_neg_r`, proved
 by `inversion H` from `n < 0`, is one. The check therefore runs against the
-curated list in `corpora/<corpus>/consistency-lemmas.txt`, whose entries are
-known to have satisfiable hypotheses; the list is a sample across the corpus
-modules, not an enumeration of it. A corpus with no such file is skipped with a
-warning and left unchecked rather than reported as passing.
+curated list in `corpora/<corpus>/consistency-lemmas.txt`, whose entries no
+prover refuted when the list was made, with the translation of that time; the
+header of each list says how it was made, most by keeping the lemmas that E
+prover and Vampire both judged satisfiable. That verdict is not re-established
+for a later translation, and where it was looked for with the translation the
+lists of `frozen/` were frozen with, on the 13 `dependent-slice` entries at 10 s
+and on the problems of the two stdlib tuning lists of `frozen/` at 30 s,
+neither prover reached it (`frozen/README.md`). The list is a sample across the
+corpus modules, not an enumeration of it. A corpus with no such file is skipped
+with a warning and left unchecked rather than reported as passing.
 
-`tools/curate-consistency-lemmas.sh PROBLEM_DIR OUT` regenerates such a list
-from a corpus's generated problems. It runs both provers at a longer timeout
-than the check uses, so a lemma whose refutation is merely slow cannot pass
-curation and then fire during a run. Use it when adding a corpus or after a
-library update changes which goals exist. Besides `OUT` (the kept lemmas) and
-`OUT.vacuous` (the refuted ones), it writes `OUT.rows.tsv`, one row per
-candidate with the sha256 of its rewritten problem, each prover's raw verdict
-and the outcome: `KEEP`, `VACUOUS`, `NORESULT` or `MISSING`.
+`tools/curate-consistency-lemmas.sh PROBLEM_DIR OUT [CURATE_TIM]` regenerates
+such a list from a corpus's generated problems. It runs E prover and Vampire at
+`CURATE_TIM` seconds, 10 by default, five times the 2 s at which the
+confirmation run checks (`--consistency-tim`), so a lemma whose refutation is
+merely slow cannot pass curation and then fire during a run. The lists of
+`frozen/` are checked at `ATP_TIME`, 10 s, and were curated at 30 s
+(`frozen/README.md`). Use it when adding a corpus or after a library update
+changes which goals exist. Besides `OUT` (the kept lemmas) and `OUT.vacuous`
+(the refuted ones), it writes `OUT.rows.tsv`, one row per candidate with the
+sha256 of its rewritten problem, each prover's raw verdict and the outcome:
+`KEEP`, `VACUOUS`, `NORESULT` or `MISSING`.
 `--against OLDLIST` rechecks an existing list instead: the candidates are
 exactly its entries, and an entry with no generated problem is reported as
 `MISSING`. The list itself is never modified; dropping an entry is left to
 whoever reads the rows. `--refuters "z3 cvc4"` adds the SMT solvers as
 refuters only: a refutation by one of them makes the lemma `VACUOUS`, while
-their failure to answer changes nothing. A candidate whose problem has other
-than one conjecture, and a prover target that left no output, stop the script
-with an error before it writes anything.
+their failure to answer changes nothing. `--keep DIR` also keeps what the
+rows were read from, the rewritten problems in `DIR/i/f/` and each prover's
+outputs in `DIR/o/<prover>/`, which the script otherwise deletes with its
+working directory; `DIR` must not exist yet, and its parent must. The
+script creates `DIR` before any prover runs and removes it again when it
+fails. A candidate whose problem has other than one conjecture, and a prover
+target that left no output, stop the script with an error before it writes
+anything.
 
 The summarizers count `ContradictoryAxioms` as an ATP success alongside
 `Theorem` and `Unsatisfiable`, and keep the statuses apart: in
