@@ -801,6 +801,9 @@ import importlib.util
 import pathlib
 import sys
 
+# The summarizer imports its sibling szs_status, which only a direct run
+# finds on sys.path by itself.
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 spec = importlib.util.spec_from_file_location("premise_summary_hash", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
@@ -826,6 +829,7 @@ PY
   printf 'original\n' > "$guard_repo/eval/atp/Makefile"
   printf 'original\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'original\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
+  printf 'original\n' > "$guard_repo/eval/tools/szs_status.py"
   printf 'original\n' > "$guard_repo/eval/corpora/tiny/source.v"
   printf 'original\n' > "$guard_repo/src/plugin/runtime.ml"
   git -C "$guard_repo" init -q
@@ -842,28 +846,39 @@ PY
   printf 'reviewed spec\n' > "$guard_repo/eval/spec.sh"
   printf 'reviewed summarizer\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'reviewed supervisor\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
+  printf 'reviewed status grammar\n' > "$guard_repo/eval/tools/szs_status.py"
   printf 'reviewed test registration\n' > "$guard_repo/eval/Makefile"
   printf 'reviewed prover command\n' > "$guard_repo/eval/atp/Makefile"
   printf 'new test\n' > "$guard_repo/eval/tests/new-test.sh"
   printf 'unrelated\n' > "$guard_repo/local.notes"
+  # The subshell is the left side of ||, where set -e does not apply, so
+  # every check exits on its own.
   _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py"
+    "$guard_repo/eval/tools/summarizer.py" || exit 1
+
+  # The status grammar the summarizers import is hashed with them.
+  _grid_engine_dir="$guard_repo/eval"
+  reviewed_digest=$(_grid_hash_sources "$guard_repo/eval/spec.sh" \
+    "$guard_repo/eval/tools/summarizer.py")
+  printf 'changed status grammar\n' > "$guard_repo/eval/tools/szs_status.py"
+  [ "$(_grid_hash_sources "$guard_repo/eval/spec.sh" \
+    "$guard_repo/eval/tools/summarizer.py")" != "$reviewed_digest" ] || exit 1
 
   printf 'dirty plugin\n' > "$guard_repo/src/plugin/runtime.ml"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
   git -C "$guard_repo" checkout -q -- src/plugin/runtime.ml
   printf 'dirty corpus\n' > "$guard_repo/eval/corpora/tiny/source.v"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
   git -C "$guard_repo" checkout -q -- eval/corpora/tiny/source.v
   printf 'dirty corpus builder\n' > "$guard_repo/eval/prepare-corpus.sh"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
   git -C "$guard_repo" checkout -q -- eval/prepare-corpus.sh
   printf 'new plugin\n' > "$guard_repo/src/plugin/untracked.ml"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
 ) || fail "reviewable-worktree allowed/blocked policy drifted"
 
 # A relative external source is canonicalized once in the invocation directory.

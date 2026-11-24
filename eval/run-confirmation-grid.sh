@@ -133,7 +133,8 @@ grid_script_digest=$(hash_harness_sources \
   eval-makefile "$eval_dir/Makefile" \
   atp-makefile "$eval_dir/atp/Makefile" \
   compile-supervisor "$compile_supervisor" \
-  summarizer "$eval_dir/tools/summarize-confirmation.py")
+  summarizer "$eval_dir/tools/summarize-confirmation.py" \
+  szs-status "$eval_dir/tools/szs_status.py")
 results_root="$eval_dir/results/confirmation"
 artifacts_dir="$eval_dir/artifacts/extraction-confirmation"
 mkdir -p "$results_root" "$artifacts_dir"

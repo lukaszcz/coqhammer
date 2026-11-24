@@ -203,7 +203,8 @@ _grid_hash_sources() {
     eval-makefile "$_grid_engine_dir/Makefile" \
     atp-makefile "$_grid_engine_dir/atp/Makefile" \
     compile-supervisor "$_grid_engine_dir/tools/rocq-compile-supervisor.sh" \
-    summarizer "$summarizer"
+    summarizer "$summarizer" \
+    szs-status "$_grid_engine_dir/tools/szs_status.py"
 }
 
 _grid_require_reviewable_worktree() {
@@ -217,6 +218,7 @@ _grid_require_reviewable_worktree() {
     eval/Makefile
     eval/atp/Makefile
     eval/tools/rocq-compile-supervisor.sh
+    eval/tools/szs_status.py
   )
   for path in "$spec_script" "$summarizer"; do
     relative=${path#"$worktree"/}

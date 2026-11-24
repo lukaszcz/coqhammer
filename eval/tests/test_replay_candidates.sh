@@ -116,6 +116,11 @@ from pathlib import Path
 
 table, replay, success, terminal, *paths = sys.argv[1:]
 replay, success, terminal = (set(statuses.split("|")) for statuses in (replay, success, terminal))
+# The summarizers import their sibling szs_status, which only a direct run
+# finds on sys.path by itself.
+sys.path.insert(0, str(Path(paths[0]).parent))
+import szs_status
+
 tools = {Path(path).name: runpy.run_path(path) for path in paths}
 confirmation = tools["summarize-confirmation.py"]
 screening = tools["summarize-screening.py"]
@@ -131,12 +136,10 @@ for row in Path(table).read_text().splitlines():
         if actual != wanted:
             errors.append(f"{what} for the line {line}: {actual!r}, expected {wanted!r}")
 
-    for name, tool in tools.items():
-        match = tool["SZS_STATUS_RE"].search(text)
-        check(f"{name} SZS_STATUS_RE", match.group(1) if match else "-", expected)
-    for name in ("summarize-confirmation.py", "summarize-screening.py"):
-        hit = tools[name]["CONSISTENCY_HIT_RE"].search(text) is not None
-        check(f"{name} CONSISTENCY_HIT_RE", hit, expected in success)
+    match = szs_status.SZS_STATUS_RE.search(text)
+    check("szs_status.py SZS_STATUS_RE", match.group(1) if match else "-", expected)
+    check("szs_status.py CONSISTENCY_HIT_RE",
+          szs_status.CONSISTENCY_HIT_RE.search(text) is not None, expected in success)
     check("summarize-confirmation.py candidacy",
           confirmation["szs_status"](path) in confirmation["RECONSTRUCTABLE_STATUSES"],
           expected in replay)
@@ -155,7 +158,9 @@ PY
 
 # The grid's dimensions, as the summarizer requires them.
 grid_dimension() {
-  python3 -c 'import runpy, sys; print(*runpy.run_path(sys.argv[1])[sys.argv[2]])' \
+  python3 -c 'import os, runpy, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+print(*runpy.run_path(sys.argv[1])[sys.argv[2]])' \
     "$summarizer" "$1"
 }
 read -ra corpora <<< "$(grid_dimension CORPORA)"

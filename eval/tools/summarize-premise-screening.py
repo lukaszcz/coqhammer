@@ -19,6 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
+# terminal_status requires a non-empty output to have exactly one status line
+# (SZS_STATUS_RE), as szs_terminal_status in grid-checkpoint-lib.sh does.
+# An attempt keeps the status it reported, and the solved attempts are also
+# counted by each of the ATP_SUCCESS_STATUSES.
+from szs_status import ATP_SUCCESS_STATUSES, SZS_STATUS_RE
+
 BASELINE = "ds0-df0"
 BUCKETS = ("<=1", "<=4", "rest")
 # Premise count guarded by the goal-level regression guard. The emitted TSV
@@ -47,11 +53,7 @@ META_RE = re.compile(
     r"k=(0|[1-9][0-9]*)\n?"
 )
 STATUS_RE = re.compile(r"prover_exit=(0|[1-9][0-9]*)\n")
-# The terminal statuses of an ATP success.  Each is also a refutation of a
-# false-conjecture consistency problem.  An attempt keeps the status it
-# reported, and the solved attempts are also counted by status.
-ATP_SUCCESS = ("Theorem", "ContradictoryAxioms", "Unsatisfiable")
-STATUS_COLUMNS = tuple(f"solved_attempts_{status}" for status in ATP_SUCCESS)
+STATUS_COLUMNS = tuple(f"solved_attempts_{status}" for status in ATP_SUCCESS_STATUSES)
 TERMINAL_SZS = frozenset(
     (
         "Theorem", "CounterTheorem", "Unsatisfiable", "Satisfiable",
@@ -60,18 +62,6 @@ TERMINAL_SZS = frozenset(
     )
 )
 
-
-def szs_status_line_re(status: str) -> str:
-    """A status line naming STATUS (a regex), in the grammar of
-    SZS_STATUS_LINE_RE in grid-checkpoint-lib.sh, which is that of the plugin's
-    reader: an optional "#" or "%" in the first column, then the blank-separated
-    words "SZS status STATUS"."""
-    return rf"^[#%]?[ \t\r]*SZS[ \t\r]+status[ \t\r]+({status})(?:[ \t\r]|$)"
-
-
-# terminal_status requires a non-empty output to have exactly one status line,
-# as szs_terminal_status in grid-checkpoint-lib.sh does.
-SZS_STATUS_RE = re.compile(szs_status_line_re("[A-Za-z]+"), re.M)
 CRASH_RE = re.compile(
     r"(segmentation fault|segfault|core dumped|bus error|floating point exception|"
     r"aborted|anomaly|assertion[^\r\n]*failed|uncaught exception|traceback|"
@@ -155,7 +145,7 @@ class Attempt:
 
     @property
     def success(self) -> bool:
-        return self.status in ATP_SUCCESS
+        return self.status in ATP_SUCCESS_STATUSES
 
 
 @dataclass(frozen=True)
@@ -172,7 +162,7 @@ class Stats:
     goal_losses: int
     guard_goal_gains: int
     guard_goal_losses: int
-    # Solved attempts by status, in the order of ATP_SUCCESS.
+    # Solved attempts by status, in the order of ATP_SUCCESS_STATUSES.
     solved_attempt_statuses: tuple[int, ...]
 
     @property
@@ -636,7 +626,7 @@ def validate_consistency(
             raise ValueError(f"consistency raw log records a crash or error: {raw}")
         validate_integer_status(work / "status" / f"{name}.status", "command_exit")
         status = terminal_status(output)
-        if status in ATP_SUCCESS:
+        if status in ATP_SUCCESS_STATUSES:
             raise ValueError(f"consistency result reports inconsistent premises: {output}")
 
 
@@ -838,7 +828,7 @@ def collect_stats(
         guard_goal_losses=len(baseline_guard_solved - guard_solved),
         solved_attempt_statuses=tuple(
             sum(1 for key in solved_attempts if attempts[key].status == status)
-            for status in ATP_SUCCESS
+            for status in ATP_SUCCESS_STATUSES
         ),
     )
 
@@ -1079,7 +1069,7 @@ def write_analysis(grid: LoadedGrid, labels: list[str], out: Path) -> None:
         "Solved attempts by the SZS status the prover reported:",
         "",
         md_table(
-            ["label", "solved attempts", *ATP_SUCCESS],
+            ["label", "solved attempts", *ATP_SUCCESS_STATUSES],
             (
                 (label, overall[label].solved_attempts, *overall[label].solved_attempt_statuses)
                 for label in labels

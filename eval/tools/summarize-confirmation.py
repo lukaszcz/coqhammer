@@ -11,6 +11,12 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+# The status of an output is that of its first status line (SZS_STATUS_RE
+# searched).  The plugin takes the first line naming a replay status instead,
+# the same line on a complete output (see szs_status in
+# grid-checkpoint-lib.sh).
+from szs_status import ATP_SUCCESS_STATUSES, CONSISTENCY_HIT_RE, SZS_STATUS_RE
+
 PREMISES = (
     "knn-32",
     "knn-64",
@@ -38,33 +44,16 @@ CURRENT = "current"
 # Prover statuses, as the word after "SZS status" names them.  The plugin's
 # hook replays the outputs reporting one of RECONSTRUCTABLE_STATUSES
 # (Provers.read_status; validate_reconstruction_run in run-confirmation-grid.sh
-# expects a reconstruction output for each).  "Unsatisfiable" is a legitimate
+# expects a reconstruction output for each), which are the
+# ATP_SUCCESS_STATUSES but "Unsatisfiable".  "Unsatisfiable" is a legitimate
 # ATP success but is never handed to reconstruction, so it must not drive
 # reconstruction file selection or the reconstruction denominator.  The counts
 # keep each status apart; no status stands for another.
 RECONSTRUCTABLE_STATUSES = ("Theorem", "ContradictoryAxioms")
-ATP_SUCCESS_STATUSES = RECONSTRUCTABLE_STATUSES + ("Unsatisfiable",)
 ATP_STATUS_COLUMNS = tuple(f"atp_{status}" for status in ATP_SUCCESS_STATUSES)
 RECONSTRUCTABLE_COLUMNS = tuple(f"reconstructable_{status}" for status in RECONSTRUCTABLE_STATUSES)
 RECON_SUCCESS_COLUMNS = tuple(f"recon_successes_{status}" for status in RECONSTRUCTABLE_STATUSES)
 STATUS_COLUMNS = ATP_STATUS_COLUMNS + RECONSTRUCTABLE_COLUMNS + RECON_SUCCESS_COLUMNS
-
-
-def szs_status_line_re(status: str) -> str:
-    """A status line naming STATUS (a regex), in the grammar of
-    SZS_STATUS_LINE_RE in grid-checkpoint-lib.sh, which is that of the plugin's
-    reader: an optional "#" or "%" in the first column, then the blank-separated
-    words "SZS status STATUS"."""
-    return rf"^[#%]?[ \t\r]*SZS[ \t\r]+status[ \t\r]+({status})(?:[ \t\r]|$)"
-
-
-# The status of an output is that of its first status line.  The plugin takes
-# the first line naming a replay status instead, the same line on a complete
-# output (see szs_status in grid-checkpoint-lib.sh).
-SZS_STATUS_RE = re.compile(szs_status_line_re("[A-Za-z]+"), re.M)
-CONSISTENCY_HIT_RE = re.compile(
-    szs_status_line_re("|".join(ATP_SUCCESS_STATUSES)) + "|^unsat$", re.M
-)
 
 
 def read_list(path: Path) -> list[Path]:
