@@ -362,11 +362,6 @@ let globref_to_const r =
   | Names.GlobRef.ConstRef(c) -> c
   | _ -> failwith "globref: not a constant"
 
-let globref_to_inductive r =
-  match r with
-  | Names.GlobRef.IndRef(i) -> i
-  | _ -> failwith "globref: not an inductive type"
-
 let mk_lst_str pref lst =
   let get_name x =
     Hhlib.drop_prefix x "Top."
@@ -384,27 +379,56 @@ let is_hyp_name env s =
   | _ -> true
   | exception Not_found -> false
 
-(* Resolve the names of an ATP core that are not hypotheses of the goal to
-   globals.  Two policies:
-   - [~ignore_locals:true], for dependencies and definitions: a valid
-     identifier that names no global is a local the goal no longer has, and
-     a name resolving to a section variable is one that is not a hypothesis
-     of the goal; both contribute nothing and are dropped.
-   - [~ignore_locals:false], for inversion and case subjects: every name must
-     resolve; what it resolves to is checked by the caller.
-   Any other name that does not resolve was decoded wrongly, and dropping it
-   would hide the breakage, so it is an error. *)
-let locate_globals ~ignore_locals =
+(* The names of an ATP core are resolved by [locate_globals] and
+   [locate_inductives].  A name that does not resolve where it must was
+   decoded wrongly, or translated so, and dropping it would hide the
+   breakage, so it is a [HammerError] naming the premise.  [get_tac_args]
+   resolves the names before any tactic runs, so the error is not taken for
+   a failed reconstruction. *)
+
+let premise_not_found s =
+  HammerError ("ATP premise " ^ s ^ " not found in the environment.")
+
+(* The global the name [s] of an ATP core resolves to, if any.  A name that
+   is not a well-formed qualified identifier, such as one containing '$',
+   resolves to none, like one that names no global. *)
+let locate_premise s =
+  match Libnames.qualid_of_string s with
+  | exception CErrors.UserError _ -> None
+  | qid ->
+     match Nametab.locate qid with
+     | r -> Some r
+     | exception Not_found -> None
+
+(* The globals the dependencies or definitions [names] of an ATP core, none
+   of them a hypothesis of the goal, resolve to.  A valid identifier that
+   names no global is a local the goal no longer has, and a name resolving
+   to a section variable is one that is not a hypothesis of the goal; both
+   contribute nothing and are dropped.  Any other name must resolve. *)
+let locate_globals names =
   List.filter_map
     begin fun s ->
-      match Nametab.locate (Libnames.qualid_of_string s) with
-      | Names.GlobRef.VarRef(_) when ignore_locals -> None
-      | r -> Some r
-      | exception Not_found ->
-         if ignore_locals && Id.is_valid s then None
-         else
-           raise (HammerError ("ATP premise " ^ s ^ " not found in the environment."))
+      match locate_premise s with
+      | Some (Names.GlobRef.VarRef(_)) -> None
+      | Some r -> Some r
+      | None ->
+         if Id.is_valid s then None
+         else raise (premise_not_found s)
     end
+    names
+
+(* The inductive types the inversion or case subjects [names] of an ATP core
+   resolve to: every name must resolve to one. *)
+let locate_inductives names =
+  List.map
+    begin fun s ->
+      match locate_premise s with
+      | Some (Names.GlobRef.IndRef(i)) -> i
+      | Some _ ->
+         raise (HammerError ("ATP premise " ^ s ^ " is not an inductive type."))
+      | None -> raise (premise_not_found s)
+    end
+    names
 
 let get_tac_args env info =
   let is_hyp = is_hyp_name env in
@@ -424,9 +448,9 @@ let get_tac_args env info =
   let filter_consts =
     List.filter (fun r -> match r with Names.GlobRef.ConstRef(_) -> true | _ -> false)
   in
-  (List.map globref_to_econstr (locate_globals ~ignore_locals:true deps),
-   List.map globref_to_const (filter_consts (locate_globals ~ignore_locals:true defs)),
-   List.map globref_to_inductive (locate_globals ~ignore_locals:false inverts),
+  (List.map globref_to_econstr (locate_globals deps),
+   List.map globref_to_const (filter_consts (locate_globals defs)),
+   locate_inductives inverts,
    List.map Id.of_string (local_deps @ owners))
 
 (* Backward dependency closure: extend `s` with all the hypotheses that
@@ -557,10 +581,9 @@ let head_inductive env sigma ty =
 let directed_hyps info gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
-  let families =
-    List.map globref_to_inductive
-      (locate_globals ~ignore_locals:false info.Provers.inversion_premises)
-  in
+  (* Among the inversion hints [get_tac_args] has resolved already, so
+     resolving them cannot fail here, inside the tactics. *)
+  let families = locate_inductives info.Provers.inversion_premises in
   let inverted s = List.exists (fun h -> h.Atp_names.hinv_owner = s) info.Provers.hinvs in
   let typed s = List.mem s info.Provers.typed_names in
   List.filter_map
@@ -611,14 +634,29 @@ let directed_batch hyps batch =
 
 (***************************************************************************************)
 
-(* Runs the reconstruction tactics on the goal after clearing [clear_ids]:
-   the pretactics, then the numbered batches, each under
-   [Opt.reconstr_timelimit], until a tactic succeeds.  [directed] gives the
-   hypotheses of the cleared goal to invert in the batch of
-   [Opt.directed_inversion] (see [directed_hyps]); it is not called with the
-   option off.  The callbacks are those of [reconstruct], [msg_batches]
-   receiving the number of numbered batches. *)
-let run_tactics clear_ids deps defs inverts directed msg_cleared msg_batches msg_success msg_fail msg_batch =
+(* What one reconstruction attempt runs with: the arguments the tactics take
+   from the ATP core and the hypotheses cleared before they run. *)
+type reconstruction_args = {
+  ra_deps : EConstr.t list;
+  ra_defs : Constant.t list;
+  ra_inverts : inductive list;
+  ra_clear : Id.t list;
+}
+
+(* The reconstruction tactics, each with its name as it is written in a proof
+   script, without its arguments, in the groups that [run_tactics] orders
+   into batches. *)
+type reconstruction_tactics = {
+  rt_pretactics : (unit Proofview.tactic * string) list;
+  rt_first : (unit Proofview.tactic * string) list;
+  rt_general : (unit Proofview.tactic * string) list list;
+  rt_dep_batch : (unit Proofview.tactic * string) list;
+  rt_legacy : (unit Proofview.tactic * string) list list;
+}
+
+(* The reconstruction tactics for [args]: each uses the dependencies and is
+   given the definitions to unfold and the inversion hints. *)
+let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = inverts; _ } =
   let mkopts opts =
     let opts =
       if defs <> [] then { opts with s_unfolding = SSome defs } else opts
@@ -914,14 +952,27 @@ let run_tactics clear_ids deps defs inverts directed msg_cleared msg_batches msg
       end
       (fun _ -> [])
   in
+  { rt_pretactics = pretactics; rt_first = first; rt_general = general;
+    rt_dep_batch = dep_batch; rt_legacy = legacy }
+
+(* Runs the reconstruction tactics for [args] on the goal after clearing
+   [args.ra_clear]: the pretactics, then the numbered batches, each under
+   [Opt.reconstr_timelimit], until a tactic succeeds.  [directed] gives the
+   hypotheses of the cleared goal to invert in the batch of
+   [Opt.directed_inversion] (see [directed_hyps]); it is not called with the
+   option off.  The callbacks are those of [reconstruct], except that
+   [on_success] receives the winning tactic only. *)
+let run_tactics args directed ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
+  let table = reconstruction_tactics args in
   (* The batches between the first and the legacy ones: the general batches,
-     then [dep_batch], which [Opt.dep_routing] moves to the front when an
-     inversion hint needs dependent elimination. *)
+     then the batch of the "dep: on" tactics, which [Opt.dep_routing] moves
+     to the front when an inversion hint needs dependent elimination. *)
   let middle =
-    if !Opt.dep_routing && List.exists (needs_dep_elim (Global.env ())) inverts then
-      dep_batch :: general
+    if !Opt.dep_routing &&
+         List.exists (needs_dep_elim (Global.env ())) args.ra_inverts then
+      table.rt_dep_batch :: table.rt_general
     else
-      general @ [dep_batch]
+      table.rt_general @ [table.rt_dep_batch]
   in
   (* The batch of [Opt.directed_inversion], placed right after the first
      batch: the first batch after the directed steps, when there are one to
@@ -931,7 +982,7 @@ let run_tactics clear_ids deps defs inverts directed msg_cleared msg_batches msg
       match directed gl with
       | [] -> []
       | hyps when List.length hyps > 3 -> []
-      | hyps -> [directed_batch hyps first]
+      | hyps -> [directed_batch hyps table.rt_first]
     else
       []
   in
@@ -959,38 +1010,31 @@ let run_tactics clear_ids deps defs inverts directed msg_cleared msg_batches msg
     match lst with
     | [] -> Tacticals.tclZEROMSG (Pp.str "Every reconstruction batch failed.")
     | tacs :: ts ->
-       msg_batch k;
-       run !Opt.reconstr_timelimit tacs msg_success
+       on_batch k;
+       run !Opt.reconstr_timelimit tacs on_success
          begin fun () ->
            hlp (k + 1) ts
          end
   in
   (* The hypotheses are cleared once, before the first batch, so the workers
      of every batch start from the cleared goal.  When the clearing or every
-     batch fails, [msg_fail] runs on the goal as it was before clearing. *)
+     batch fails, [on_failure] runs on the goal as it was before clearing. *)
   Proofview.tclORELSE
-    ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) <*>
+    ((if args.ra_clear = [] then Tacticals.tclIDTAC else Tactics.clear args.ra_clear) <*>
        Proofview.Goal.enter
          begin fun gl ->
-           msg_cleared
+           on_cleared
              (List.rev_map Named.Declaration.get_id (Proofview.Goal.hyps gl));
-           let tactics = first :: directed_batches gl @ middle @ legacy in
-           msg_batches (List.length tactics);
-           run 1 pretactics msg_success
+           let tactics =
+             table.rt_first :: directed_batches gl @ middle @ table.rt_legacy
+           in
+           on_batches (List.length tactics);
+           run 1 table.rt_pretactics on_success
              begin fun () ->
                hlp 1 tactics
              end
          end)
-    (fun _ -> try_tactic msg_fail)
-
-(* What one reconstruction attempt runs with: the arguments the tactics take
-   from the ATP core and the hypotheses cleared before they run. *)
-type reconstruction_args = {
-  ra_deps : EConstr.t list;
-  ra_defs : Constant.t list;
-  ra_inverts : inductive list;
-  ra_clear : Id.t list;
-}
+    (fun _ -> try_tactic on_failure)
 
 (* The winning tactic [tac] with the arguments it ran with, as it is written
    in a proof script: [tac[ use: ...][ unfold: ...][ inv: ...]], without the
@@ -1017,8 +1061,8 @@ let reconstruct env sigma gl info ~on_start ~on_cleared ~on_batches ~on_success 
       ra_clear = hyps_to_clear env sigma gl used_ids }
   in
   on_start args;
-  run_tactics args.ra_clear deps defs inverts (directed_hyps info)
-    on_cleared on_batches (on_success args) on_failure on_batch
+  run_tactics args (directed_hyps info)
+    ~on_cleared ~on_batches ~on_success:(on_success args) ~on_failure ~on_batch
 
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
    premises returned by its selection function. Each element of `seq`
