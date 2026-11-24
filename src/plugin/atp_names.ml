@@ -1,5 +1,31 @@
 open Hammer_lib
 
+type szs_status = Theorem | ContradictoryAxioms
+
+let string_of_szs_status = function
+  | Theorem -> "Theorem"
+  | ContradictoryAxioms -> "ContradictoryAxioms"
+
+let szs_success_statuses = [Theorem; ContradictoryAxioms]
+
+let szs_success_of_line ln =
+  let body =
+    if ln <> "" && (ln.[0] = '#' || ln.[0] = '%') then
+      String.sub ln 1 (String.length ln - 1)
+    else
+      ln
+  in
+  let blank_to_space c = if c = '\t' || c = '\r' then ' ' else c in
+  let words =
+    List.filter (fun w -> w <> "")
+      (String.split_on_char ' ' (String.map blank_to_space body))
+  in
+  match words with
+  | "SZS" :: "status" :: token :: _ ->
+     List.find_opt (fun st -> string_of_szs_status st = token)
+       szs_success_statuses
+  | _ -> None
+
 let is_alpha = function 'A'..'Z'|'a'..'z'|'_' -> true | _ -> false
 
 let is_good_dep s = String.length s > 0 && is_alpha (String.get s 0) && not (Hhlib.string_begins_with s "_HAMMER_")

@@ -195,17 +195,23 @@ remains.
 ### Enforced now
 
 Passing end-to-end `hammer` goals in `spec_reconstr.v`, the fourteen probe
-goals of `spec_defs.v`, each with the reconstruction batch and tactic recorded
-on the development machine:
+goals of `spec_defs.v` and `g05` once more with Vampire alone, each with the
+reconstruction batch and tactic recorded on the development machine:
 
 Clearing (the hypothesis the inversion acts on is kept as the owner of its
 typing axiom although the core names no dependency on it):
 
 - `g01`: `forall n, packet n -> P n` -- batch 1, `hauto inv: packet`
 - `g05`: `forall (x : fin 0), False` -- batch 1, `hauto inv: fin`. The axioms
-  are refutable without the conjecture, and E answers `ContradictoryAxioms`;
-  CVC4 and Vampire each prove the goal with status `Theorem`, so it closes
-  whether or not that status is accepted.
+  are refutable without the conjecture: E answers `ContradictoryAxioms`, CVC4
+  `Theorem`, and Vampire either, depending on the premises. Either status
+  leads to a reconstruction attempt.
+- `g05_vampire`: `g05` with Vampire as the only prover -- batch 1,
+  `hauto inv: fin`. The run on the slice of 64 premises answers `Theorem`
+  first. On the problem of 1024 premises Vampire answers `ContradictoryAxioms`,
+  too close to its time limit for a live test; `spec_replay.v` replays that
+  answer from a fixed output. Only the reconstruction is required, not a
+  particular status.
 - `g07`: `forall k (h : appf k), exists n m, k = f n m` -- batch 1,
   `hauto inv: appf`
 
@@ -247,4 +253,4 @@ Batch 8 is the batch of the `dep: on` tactics.
 
 ### Documented deviations
 
-No probe goal is wrapped in `Fail`: all fourteen close.
+No probe goal is wrapped in `Fail`: all fifteen lemmas close.

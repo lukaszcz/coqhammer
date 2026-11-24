@@ -1374,7 +1374,8 @@ let atp_output_formats =
    ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
 
 (* What the fixed ATP output file [fname] in the format of the prover
-   [format] says the proof used.  The file must exist and report a proof. *)
+   [format] says the proof used, with the status it reports.  The file must
+   exist and report a status [Provers.read_status] accepts. *)
 let read_atp_output format fname =
   let extract =
     match List.assoc_opt format atp_output_formats with
@@ -1385,17 +1386,24 @@ let read_atp_output format fname =
   in
   if not (Sys.file_exists fname) then
     raise (HammerError ("ATP output file " ^ fname ^ " does not exist."));
-  if not (Provers.has_theorem_status fname) then
-    raise (HammerError ("No SZS status Theorem in " ^ fname ^ "."));
-  extract fname
+  match Provers.read_status fname with
+  | Some status -> extract status fname
+  | None ->
+     let accepted =
+       List.map Atp_names.string_of_szs_status Atp_names.szs_success_statuses
+     in
+     raise (HammerError ("No accepted SZS status (" ^
+                           String.concat " or " accepted ^ ") in " ^ fname ^ "."))
 
 (* Reconstructs the current goal from the fixed ATP output file [fname] in
    the format of the prover [format], without running any prover: the
    prover-free diagnostic for replaying a pinned core.  It closes the goal or
-   fails.  The test checkers read five lines, each on its own and each
+   fails.  The test checkers read six lines, each on its own and each
    beginning with its prefix, space included, followed by its items
    separated by single spaces (nothing follows the prefix when there is no
    item):
+   - [hammer_replay: status <status>], once the file is read: the SZS status
+     the file reports, [Theorem] or [ContradictoryAxioms];
    - [hammer_replay: cleared <id> ... <id>], before the tactics run: the
      hypotheses cleared;
    - [hammer_replay: inversions <ind> ... <ind>], before the tactics run: the
@@ -1420,6 +1428,7 @@ let hammer_replay_tac format fname =
       let print_line prefix items =
         Msg.info ("hammer_replay: " ^ prefix ^ " " ^ String.concat " " items)
       in
+      print_line "status" [Atp_names.string_of_szs_status info.Provers.status];
       reconstruct env sigma gl info
         ~on_start:begin fun args ->
           print_line "cleared" (List.map Id.to_string args.ra_clear);
@@ -1528,9 +1537,8 @@ let hammer_hook_tac prefix name =
                      and ofname =  odir ^ "/" ^ name ^ ".out"
                      in
                      ignore (Sys.command ("mkdir -p " ^ odir));
-                     if Provers.has_theorem_status fname &&
-                       not (Sys.file_exists ofname)
-                     then
+                     match Provers.read_status fname with
+                     | Some status when not (Sys.file_exists ofname) ->
                        let pid = Unix.fork () in
                        if pid = 0 then
                          begin
@@ -1540,7 +1548,7 @@ let hammer_hook_tac prefix name =
                              try_fun
                                begin fun () ->
                                  Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                                 let info = extract fname in
+                                 let info = extract status fname in
                                  reconstruct env sigma gl info
                                    ~on_start:(fun _ -> ())
                                    ~on_cleared:ignore
@@ -1567,7 +1575,7 @@ let hammer_hook_tac prefix name =
                            ignore (Unix.waitpid [] pid);
                            hlp lst2
                          end
-                     else
+                     | _ ->
                        hlp lst2
                    end
                 | [] ->

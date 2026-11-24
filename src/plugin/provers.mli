@@ -2,6 +2,7 @@ open Hh_term
 
 (* info about what the ATP used in the proof *)
 type atp_info = {
+  status : Atp_names.szs_status; (* the accepted status of the output the rest is read from *)
   deps : string list; (* dependencies: lemmas, theorems *)
   defs : string list; (* definitions (non-propositional) *)
   typings : string list;
@@ -22,16 +23,18 @@ val prn_atp_info : atp_info -> string
    families of its [$_inversion_] axioms.  [minimize] selects with it. *)
 val get_atp_deps : hhdef list (* all deps *) -> atp_info -> hhdef list
 
-(* Whether the ATP output file reports a proof: some line contains
-   [SZS status Theorem].  A missing or unreadable file reports none.  This is
-   the one gate between a prover's output and reconstruction, shared by the
-   live path, the evaluation hook and hammer_replay. *)
-val has_theorem_status : string (* file name *) -> bool
+(* The first status of the ATP output file that [Atp_names.szs_success_of_line]
+   accepts, if any.  A missing or unreadable file reports none.  This is the
+   one gate between a prover's output and reconstruction, shared by the live
+   path, the evaluation hook and hammer_replay. *)
+val read_status : string (* file name *) -> Atp_names.szs_status option
 
-val extract_eprover_data : string (* file name *) -> atp_info
-val extract_vampire_data : string (* file name *) -> atp_info
-val extract_z3_data : string (* file name *) -> atp_info
-val extract_cvc4_data : string (* file name *) -> atp_info
+(* What the proof in the output file used, recorded with the status the gate
+   accepted for that file. *)
+val extract_eprover_data : Atp_names.szs_status -> string (* file name *) -> atp_info
+val extract_vampire_data : Atp_names.szs_status -> string (* file name *) -> atp_info
+val extract_z3_data : Atp_names.szs_status -> string (* file name *) -> atp_info
+val extract_cvc4_data : Atp_names.szs_status -> string (* file name *) -> atp_info
 
 val write_atp : out_channel -> hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit

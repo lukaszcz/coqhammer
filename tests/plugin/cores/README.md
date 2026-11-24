@@ -13,13 +13,16 @@ names given by `intros`, invalidates the files.
 
 Revision: `9e09240` with the change that adds `hammer_replay` on top; that
 change does not touch the translation, so the problems are those of
-`9e09240`. Rocq 9.2.0, E 3.5.11 (Countess Grey), Vampire 5.0.1 (commit
-`1b13eaf`).
+`9e09240`. `g05-vampire.contradictory.out` was captured later, at
+`6838b76`, whose translation is still that of `9e09240`. Rocq 9.2.0,
+E 3.5.11 (Countess Grey), Vampire 5.0.1 (commit `1b13eaf`).
 
 Each goal was stated against `spec_defs.v` with the qualified family name,
 introduced with the names below and dumped at `Set Hammer Predictions 128`
-(all other options at their defaults), in a file that starts with
-`From Hammer Require Import Hammer.` and `Require Import spec_defs.`:
+(all other options at their defaults; `g05-vampire.contradictory.out` alone
+comes from a dump at the default of 1024 predictions, see below), in a file
+that starts with `From Hammer Require Import Hammer.` and
+`Require Import spec_defs.`:
 
 ```coq
 Goal forall n, spec_defs.packet n -> P n.
@@ -49,8 +52,9 @@ conjecture included.
 | `g01-typing-only.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_h` and the conjecture only, no inverse |
 | `g03-eprover.out` | g03 `forall A n (v : vec A (S n)), exists x t, v = vcons A n x t` (`A n v`) | `eprover` | E 3.5.11 | 450 | `Theorem`, real |
 | `g05-vampire.out` | g05 `forall (x : fin 0), False` (`x`) | `vampire` | Vampire 5.0.1 | 293 | `Theorem`, real |
-| `g05-eprover.contradictory.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | `ContradictoryAxioms`, real, unedited |
-| `g05-eprover.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | **synthetic status**: `g05-eprover.contradictory.out` with its status line rewritten to `% SZS status Theorem`; the proof records are E's |
+| `g05-vampire.contradictory.out` | g05 (`x`) | `vampire` | Vampire 5.0.1 | 2707 | `ContradictoryAxioms`, real |
+| `g05-eprover.contradictory.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | `ContradictoryAxioms`, real |
+| `g05-eprover.timeout.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | **synthetic status**, a negative: `g05-eprover.contradictory.out` with its status line rewritten to `% SZS status Timeout`; the proof records are E's |
 | `g07-eprover.out` | g07 `forall k (h : appf k), exists n m, k = f n m` (`k h`) | `eprover` | E 3.5.11 | 394 | `Theorem`, real |
 | `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
 | `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |
@@ -68,7 +72,12 @@ Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
 capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E
 refutes the axioms without the conjecture (`ContradictoryAxioms`), while
 Vampire reports `Theorem` with the same five records, none of them the
-conjecture.
+conjecture. On the dump of g05 at the default `Hammer Predictions` (1024),
+2707 formulas, Vampire with the same command line reports
+`ContradictoryAxioms`, with a core of sixteen records that adds library
+arithmetic to the inverse of `fin` and the typing of `x`; that output is
+`g05-vampire.contradictory.out`. Both `ContradictoryAxioms` files are
+replayed as they were captured.
 
 `spec_replay.v` also replays `g01-vampire.out` against g01 with an
 unrelated local added (`forall n (h : packet n) (u : bool), P n`, intros

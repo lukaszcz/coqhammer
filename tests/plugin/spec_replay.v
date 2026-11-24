@@ -8,7 +8,11 @@
    Hammer ClearUnused keeps its default (on) throughout.  g01, g05 and g07
    close only because the hypothesis the inversion acts on is kept as the
    owner of its typing axiom; under Unset Hammer OwnerRetention, at the end,
-   it is cleared and the same replays fail. *)
+   it is cleared and the same replays fail.
+
+   A status of ContradictoryAxioms, a refutation of the axioms that needs no
+   conjecture, leads to a reconstruction attempt as Theorem does; the goal
+   still closes only if the reconstructed proof checks. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -46,13 +50,23 @@ Proof.
 Qed.
 Print Assumptions g05_vampire.
 
-Lemma g05_eprover : forall (x : spec_defs.fin 0), False.
+(* The refutations of the axioms alone that Vampire and E found for g05,
+   replayed with the status they report. *)
+Lemma g05_vampire_contradictory : forall (x : spec_defs.fin 0), False.
 Proof.
-  idtac "spec_replay: begin g05_eprover".
+  idtac "spec_replay: begin g05_vampire_contradictory".
   intros x.
-  hammer_replay "eprover" "cores/g05-eprover.out".
+  hammer_replay "vampire" "cores/g05-vampire.contradictory.out".
 Qed.
-Print Assumptions g05_eprover.
+Print Assumptions g05_vampire_contradictory.
+
+Lemma g05_eprover_contradictory : forall (x : spec_defs.fin 0), False.
+Proof.
+  idtac "spec_replay: begin g05_eprover_contradictory".
+  intros x.
+  hammer_replay "eprover" "cores/g05-eprover.contradictory.out".
+Qed.
+Print Assumptions g05_eprover_contradictory.
 
 Lemma g07_vampire : forall k (h : spec_defs.appf k), exists n m, k = f n m.
 Proof.
@@ -96,15 +110,15 @@ Proof.
 Qed.
 Print Assumptions p01_vampire.
 
-(* The status gate accepts only Theorem: the unedited E output for g05
-   (ContradictoryAxioms) is refused before any reconstruction.  An unknown
-   format and a missing file are errors too. *)
+(* The status gate accepts only Theorem and ContradictoryAxioms: E's proof
+   records for g05 under the status Timeout are refused before any
+   reconstruction.  An unknown format and a missing file are errors too. *)
 Lemma replay_errors : forall (x : spec_defs.fin 0), False.
 Proof.
   idtac "spec_replay: begin replay_errors".
   intros x.
-  Fail hammer_replay "eprover" "cores/g05-eprover.contradictory.out".
-  Fail hammer_replay "spass" "cores/g05-eprover.out".
+  Fail hammer_replay "eprover" "cores/g05-eprover.timeout.out".
+  Fail hammer_replay "spass" "cores/g05-eprover.contradictory.out".
   Fail hammer_replay "eprover" "cores/missing.out".
 Abort.
 
@@ -222,11 +236,18 @@ Proof.
   Fail hammer_replay "vampire" "cores/g05-vampire.out".
 Abort.
 
-Lemma g05_eprover_unretained : forall (x : spec_defs.fin 0), False.
+Lemma g05_vampire_contradictory_unretained : forall (x : spec_defs.fin 0), False.
 Proof.
-  idtac "spec_replay: begin g05_eprover_unretained".
+  idtac "spec_replay: begin g05_vampire_contradictory_unretained".
   intros x.
-  Fail hammer_replay "eprover" "cores/g05-eprover.out".
+  Fail hammer_replay "vampire" "cores/g05-vampire.contradictory.out".
+Abort.
+
+Lemma g05_eprover_contradictory_unretained : forall (x : spec_defs.fin 0), False.
+Proof.
+  idtac "spec_replay: begin g05_eprover_contradictory_unretained".
+  intros x.
+  Fail hammer_replay "eprover" "cores/g05-eprover.contradictory.out".
 Abort.
 
 Lemma g07_vampire_unretained :

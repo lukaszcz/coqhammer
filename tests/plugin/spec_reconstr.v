@@ -1,8 +1,9 @@
 (* The fourteen probe goals of spec_defs.v (g01-g11 and p01-p03) through live
    hammer, with the ATPs and SAutoLimit 0, so that every goal goes to the
-   provers and is reconstructed from their core.  Each is stated after
-   [intros] with explicit names; spec_replay.v replays fixed cores of some of
-   them without a prover.
+   provers and is reconstructed from their core, and g05 once more with
+   Vampire alone, at the end.  Each is stated after [intros] with explicit
+   names; spec_replay.v replays fixed cores of some of them without a
+   prover.
 
    The comment before each lemma says what the goal exercises and records
    the reconstruction batch and tactic it closed with on the development
@@ -54,10 +55,10 @@ Proof.
 Qed.
 
 (* Clearing: x : fin 0 lies in an empty fiber, so the axioms are refutable
-   without the conjecture.  E answers ContradictoryAxioms; the goal does not
-   depend on that status being accepted: CVC4 and Vampire each answer
-   Theorem, and either one alone closes it.  x is kept as the owner of
-   $_typeof_x.  Batch 1, hauto inv: fin. *)
+   without the conjecture.  E answers ContradictoryAxioms, CVC4 Theorem, and
+   Vampire either, depending on the premises; either status leads to a
+   reconstruction attempt.  x is kept as the owner of $_typeof_x.  Batch 1,
+   hauto inv: fin. *)
 Lemma g05 : forall (x : fin 0), False.
 Proof.
   intros x.
@@ -127,5 +128,23 @@ Qed.
 Lemma p03 : forall n, ev (S (S (S (S n)))) -> ev n.
 Proof.
   intros n h.
+  hammer.
+Qed.
+
+(* g05 with Vampire alone.  The run on the slice of 64 premises answers
+   Theorem first.  On the problem of 1024 premises Vampire's refutation does
+   not use the conjecture and it answers ContradictoryAxioms, but it needs
+   about half of the time limit for that, too close to the limit for a live
+   test; spec_replay.v replays that answer from a fixed output.  Only the
+   reconstruction is required here, not a particular status.  Batch 1,
+   hauto inv: fin. *)
+Unset Hammer Eprover.
+Unset Hammer CVC4.
+Unset Hammer Z3.
+Set Hammer Vampire.
+
+Lemma g05_vampire : forall (x : fin 0), False.
+Proof.
+  intros x.
   hammer.
 Qed.

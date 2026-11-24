@@ -3,7 +3,9 @@
    prefix and suffix surgery on hardcoded offsets, so a change to the emitted
    naming scheme silently mis-attributes premises rather than failing loudly.
    Checking it end-to-end would need the external provers installed; these cases
-   pin the decoding itself, offline and per prover-independent. *)
+   pin the decoding itself, offline and per prover-independent, together with
+   the reading of the SZS status lines that decide whether a reconstruction is
+   attempted at all. *)
 
 let failures = ref 0
 
@@ -190,6 +192,60 @@ let () =
     (Atp_names.get_defs [ "$_def__HAMMER_bogus"; "$_def_$anonymous" ]);
   check_strings "duplicates collapsed" [ "Foo.bar" ]
     (Atp_names.get_defs [ "$_def_Foo.bar$conj"; "$_def_Foo.bar$S" ])
+
+let show_status = function
+  | None -> "none"
+  | Some s -> Atp_names.string_of_szs_status s
+
+let check_status label expected ln =
+  let actual = Atp_names.szs_success_of_line ln in
+  if expected <> actual then
+    report (label ^ " (" ^ ln ^ ")") (show_status expected) (show_status actual)
+
+(* The status lines of E 3.5.11, Vampire 5.0.1, CVC4 1.8 and z3_tptp 4.16, as
+   each prints them when run with the plugin's command line on small TPTP
+   problems: one whose conjecture follows from an axiom, one with
+   contradictory axioms and an unrelated conjecture, one with a conjecture
+   that does not follow, one without a conjecture whose axioms are
+   contradictory, and two on which the provers do not finish.  CVC4 and
+   z3_tptp answer Theorem for the contradictory axioms. *)
+let () =
+  let theorem = Some Atp_names.Theorem
+  and contradictory = Some Atp_names.ContradictoryAxioms in
+  check_status "E theorem" theorem "% SZS status Theorem";
+  check_status "E contradictory" contradictory "% SZS status ContradictoryAxioms";
+  check_status "Vampire theorem" theorem "% SZS status Theorem for thm";
+  check_status "Vampire contradictory" contradictory
+    "% SZS status ContradictoryAxioms for ca";
+  check_status "CVC4 theorem" theorem "% SZS status Theorem for thm";
+  check_status "z3_tptp theorem" theorem "% SZS status Theorem";
+  check_status "Vampire timeout" None "% SZS status Timeout for grp";
+  check_status "CVC4 gave up" None "% SZS status GaveUp for inf";
+  check_status "z3_tptp gave up" None "% SZS status GaveUp";
+  check_status "E countersatisfiable" None "% SZS status CounterSatisfiable";
+  check_status "Vampire countersatisfiable" None
+    "% SZS status CounterSatisfiable for csat";
+  check_status "E unsatisfiable" None "% SZS status Unsatisfiable";
+  check_status "CVC4 unsatisfiable" None "% SZS status Unsatisfiable for unsat";
+  check_status "E proof start" None "% SZS output start CNFRefutation";
+  check_status "E proof record" None
+    "fof(c, conjecture, p, file('thm.p', c)).";
+  check_status "z3_tptp core" None "% SZS core a c "
+
+(* The prefix and the blanks around the words are optional, the tokens are
+   exact, and the words must open the line. *)
+let () =
+  check_status "old E prefix" (Some Atp_names.Theorem) "# SZS status Theorem";
+  check_status "no prefix, tab" (Some Atp_names.ContradictoryAxioms)
+    "SZS status\tContradictoryAxioms";
+  check_status "carriage return" (Some Atp_names.Theorem)
+    "% SZS status Theorem\r";
+  check_status "longer theorem token" None "% SZS status TheoremX";
+  check_status "longer contradictory token" None
+    "% SZS status ContradictoryAxiomsX for ca";
+  check_status "words elsewhere" None "% Proof found: SZS status Theorem";
+  check_status "no status words" None "% Theorem";
+  check_status "empty line" None ""
 
 let () =
   if !failures > 0 then

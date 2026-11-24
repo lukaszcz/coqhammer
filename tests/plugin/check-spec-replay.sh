@@ -25,10 +25,10 @@ section() {
   out=$section_file
 }
 
-# The items of the lemma's one "hammer_replay: <kind> " line (kind cleared,
-# inversions or context), into the array items.  The line is read in this
-# shell, not in a command substitution, so that a missing or repeated line
-# fails the check.
+# The items of the lemma's one "hammer_replay: <kind> " line (kind status,
+# cleared, inversions or context), into the array items.  The line is read in
+# this shell, not in a command substitution, so that a missing or repeated
+# line fails the check.
 read_items() {
   local lemma=$1
   local kind=$2
@@ -89,11 +89,23 @@ require_inversions() {
     fail "$lemma (inversion hints: ${items[*]}; expected: $*)"
 }
 
-# The replay closed the goal: a winning batch and tactic, and Print
+# The replay accepted the given SZS status of its file.
+require_status() {
+  local lemma=$1
+  local status=$2
+  section "$lemma"
+  read_items "$lemma" status
+  [ "${items[*]}" = "$status" ] ||
+    fail "$lemma (status: ${items[*]}; expected: $status)"
+}
+
+# The replay closed the goal: it accepted the SZS status of its file, the
+# given one or else Theorem, it printed a winning batch and tactic, and Print
 # Assumptions after Qed found the lemma.
 require_closed() {
   local lemma=$1
-  section "$lemma"
+  local status=${2:-Theorem}
+  require_status "$lemma" "$status"
   get_unique_line "$lemma winning batch" 'hammer_replay: batch ' > /dev/null
   get_unique_line "$lemma winning tactic" 'hammer_replay: tactic ' > /dev/null
   if ! grep -Eqx 'Axioms:|Closed under the global context' "$out"; then
@@ -101,11 +113,12 @@ require_closed() {
   fi
 }
 
-# The lemma closed and the inverted hypothesis was kept.
+# The lemma closed, with the given status or else Theorem, and the inverted
+# hypothesis was kept.
 require_kept() {
   local lemma=$1
   local hyp=$2
-  require_closed "$lemma"
+  require_closed "$lemma" "${3:-}"
   require_context "$lemma" keeps "$hyp"
 }
 
@@ -125,7 +138,8 @@ require_kept g01_vampire h
 require_kept g01_eprover h
 require_kept g01_typing_only h
 require_kept g05_vampire x
-require_kept g05_eprover x
+require_kept g05_vampire_contradictory x ContradictoryAxioms
+require_kept g05_eprover_contradictory x ContradictoryAxioms
 require_kept g07_vampire h
 require_kept g07_eprover h
 require_closed g03_eprover
@@ -159,7 +173,8 @@ forbid_line "replay_errors reconstruction" 'hammer_replay: '
 require_unretained g01_vampire_unretained h
 require_unretained g01_eprover_unretained h
 require_unretained g05_vampire_unretained x
-require_unretained g05_eprover_unretained x
+require_unretained g05_vampire_contradictory_unretained x
+require_unretained g05_eprover_contradictory_unretained x
 require_unretained g07_vampire_unretained h
 require_unretained g07_eprover_unretained h
 require_unretained owner_unicode_unretained δ

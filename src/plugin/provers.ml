@@ -5,6 +5,7 @@ open Atp_names
 
 (* info about what the ATP used in the proof *)
 type atp_info = {
+  status : szs_status; (* the accepted status of the output the rest is read from *)
   deps : string list; (* dependencies: lemmas, theorems *)
   defs : string list; (* definitions (non-propositional) *)
   typings : string list;
@@ -151,8 +152,8 @@ let get_types lst =
           end
           lst))
 
-let get_atp_info names =
-  { deps = get_deps names; defs = get_defs names; typings = get_typings names;
+let get_atp_info status names =
+  { status; deps = get_deps names; defs = get_defs names; typings = get_typings names;
     cases = get_cases names; inversions = get_inversions names;
     injections = get_injections names; discrims = get_discrims names;
     types = get_types names; owners = get_owners names;
@@ -181,7 +182,8 @@ let prn_atp_info info =
     [ ("dependencies", names info.deps); ("definitions", names info.defs);
       ("inversions", names info.inversions); ("cases", names info.cases) ] @
     (if !Opt.debug_mode then
-       [ ("owners", names info.owners);
+       [ ("status", [string_of_szs_status info.status]);
+         ("owners", names info.owners);
          ("inversion premises", names info.inversion_premises);
          ("local facts", List.map prn_hinv info.hinvs) ]
      else
@@ -205,16 +207,20 @@ let get_atp_deps deps =
 
 (******************************************************************************)
 
-let has_theorem_status outfile =
+let read_status outfile =
   match open_in outfile with
-  | exception Sys_error _ -> false
+  | exception Sys_error _ -> None
   | ic ->
      Fun.protect ~finally:(fun () -> close_in_noerr ic)
        begin fun () ->
          let rec scan () =
            match input_line ic with
-           | ln -> Hhlib.string_contains ln "SZS status Theorem" || scan ()
-           | exception (End_of_file | Sys_error _) -> false
+           | ln ->
+              begin match szs_success_of_line ln with
+              | Some _ as status -> status
+              | None -> scan ()
+              end
+           | exception (End_of_file | Sys_error _) -> None
          in
          scan ()
        end
@@ -227,7 +233,7 @@ let invoke_prover prover_name cmd outfile =
   let ret = Sys.command cmd
   in
   if ret = 0 then
-    has_theorem_status outfile
+    read_status outfile
   else if ret <> 137 && Unix.gettimeofday () -. tm <= 1. then (* the second branch is a hack *)
     begin
       Msg.error ("Error running " ^ prover_name ^ ".");
@@ -236,10 +242,10 @@ let invoke_prover prover_name cmd outfile =
           Msg.info ("Return code: " ^ string_of_int ret);
           Msg.info ("See '" ^ Opt.error_log_file () ^ "' for the error output.")
         end;
-      false
+      None
     end
   else
-    false
+    None
 
 let call_eprover infile outfile =
   let tmt = string_of_int !Opt.atp_timelimit in
@@ -249,7 +255,7 @@ let call_eprover infile outfile =
   in
   invoke_prover "eprover" cmd outfile
 
-let extract_eprover_data outfile =
+let extract_eprover_data status outfile =
   try
     let ic = open_in outfile
     in
@@ -276,7 +282,7 @@ let extract_eprover_data outfile =
           pom []
         end
     in
-    get_atp_info names
+    get_atp_info status names
   with
   | Parse_error ln ->
      raise (HammerError
@@ -309,7 +315,7 @@ let call_z3 infile outfile =
   in
   invoke_prover (z3_name bin) cmd outfile
 
-let extract_z3_data outfile =
+let extract_z3_data status outfile =
   try
     let ic = open_in outfile
     in
@@ -322,7 +328,7 @@ let extract_z3_data outfile =
           List.map decode_thm_name (Str.split (Str.regexp "'| |'") s)
         end
     in
-    get_atp_info names
+    get_atp_info status names
   with
   | Parse_error ln ->
      raise (HammerError
@@ -338,7 +344,7 @@ let call_vampire infile outfile =
   in
   invoke_prover "vampire" cmd outfile
 
-let extract_vampire_data outfile =
+let extract_vampire_data status outfile =
   try
     let ic = open_in outfile
     in
@@ -365,7 +371,7 @@ let extract_vampire_data outfile =
           pom []
         end
     in
-    get_atp_info names
+    get_atp_info status names
   with
   | Parse_error ln ->
      raise (HammerError
@@ -381,7 +387,7 @@ let call_cvc4 infile outfile =
   in
   invoke_prover "cvc4" cmd outfile
 
-let extract_cvc4_data outfile =
+let extract_cvc4_data status outfile =
   try
     let ic = open_in outfile in
     let names =
@@ -407,7 +413,7 @@ let extract_cvc4_data outfile =
           pom []
         end
     in
-    get_atp_info names
+    get_atp_info status names
   with
   | Parse_error ln ->
      raise (HammerError
@@ -432,19 +438,16 @@ let call_prover (enabled, pname, call, extract) fname ofname cont =
       begin
         if !Opt.debug_mode || !Opt.gs_mode = 0 then
           Msg.info ("Running " ^ pname ^ "...");
-        if call fname ofname then
-          begin
-            let info = extract ofname in
-            clean ();
-            (pname, info)
-          end
-        else
-          begin
-            if !Opt.debug_mode || !Opt.gs_mode = 0 then
-              Msg.info (pname ^ " failed");
-            clean ();
-            cont ()
-          end
+        match call fname ofname with
+        | Some status ->
+           let info = extract status ofname in
+           clean ();
+           (pname, info)
+        | None ->
+           if !Opt.debug_mode || !Opt.gs_mode = 0 then
+             Msg.info (pname ^ " failed");
+           clean ();
+           cont ()
       end
     with e ->
       clean ();
