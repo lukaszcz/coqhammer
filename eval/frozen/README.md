@@ -4,7 +4,9 @@ The goals, the consistency lists (in `consistency/`) and the cells of the
 paired evaluation of translation changes. They were fixed before any such
 change was measured, and they do not change: a list or a cell edited after a
 run would make that run incomparable with the next. A new list or cell is a
-new file beside these, never an edit.
+new file beside these, never an edit. The last section says how the
+historical reference build is made and selected; that build is not kept in
+this directory.
 
 ## The lists
 
@@ -315,3 +317,96 @@ with no problem is `MISSING`, and an entry that a prover refutes is
 
 An entry that no prover refutes is not shown consistent: a timeout proves
 no consistency.
+
+## The historical reference
+
+The historical reference is CoqHammer at commit
+`ba29cd02abd5395cb223b2c474f581ecd90f5af1`, built in an install prefix of
+its own. It is a separate reference arm, run on the frozen lists beside
+the arms of the current revision, which all run on one installed plugin. It
+enters no decision: every comparison that decides a default is between arms
+of the current revision.
+
+Relative to `eval/`, its checkout is `_worktrees/ref-ba29cd0`, a detached
+git worktree at that commit, and its prefix is `_installs/ref-ba29cd0`.
+`eval/.gitignore` ignores both `/_worktrees/` and `/_installs/`, so neither
+is part of a clone: a fresh clone builds them again. From the root of the
+repository, with the workspace's opam switch active (Rocq 9.2.0 and the
+libraries of "Library versions"):
+
+```bash
+root=$(git rev-parse --show-toplevel)
+git worktree add --detach eval/_worktrees/ref-ba29cd0 ba29cd02abd5395cb223b2c474f581ecd90f5af1
+(cd eval/_worktrees/ref-ba29cd0 &&
+  eval/rebuild-config.sh current --label ref-ba29cd0 \
+    --prefix "$root/eval/_installs/ref-ba29cd0")
+```
+
+The last command runs that commit's own `rebuild-config.sh`, which builds
+the checkout it lives in with the switch's Rocq and installs into the prefix
+only: the `.vo` files of `Hammer` under `coq/user-contrib/Hammer`, the
+findlib packages `coq-hammer` and `coq-hammer-tactics` (the plugin is built
+against the tactics package it has just installed there), and `predict` and
+`htimeout` under `bin/`. The installed CoqHammer of the switch is left as
+it is. The prefix borrows the rest by symbolic links into the switch:
+`coq/theories`, every library of the switch's `user-contrib` other than
+`Hammer` (`Stdlib`, `Ltac2`, `stdpp`, `CoLoR`, `Bignums`, `Equations`), and
+the files of `rocq-runtime`. The prefix holds about 3.4 MB.
+
+The marker `_installs/ref-ba29cd0/.coqhammer-eval-prefix` holds the line
+`coqhammer-eval-prefix-v1` and the line `prefix=` followed by the absolute
+path of the prefix; `rebuild-config.sh` erases and rebuilds only a prefix
+whose marker names that very path. A rebuild in place is therefore the
+`rebuild-config.sh` command alone, since `git worktree add` fails once the
+worktree exists. Beside the marker, `manifest.env` records the label,
+`kind=current`, `config=current`, `commit=` with the full hash above, the
+prefix and `built_at`.
+
+A compilation selects the reference with `-coqlib`, which the runners pass
+as `COQFLAGS="-coqlib <prefix>/coq"`, together with the prefix's `bin/` in
+front of `PATH`, as `evaluate.sh` does for its prefix:
+
+```bash
+prefix=$root/eval/_installs/ref-ba29cd0
+PATH="$prefix/bin:$PATH" rocq c -coqlib "$prefix/coq" FILE.v
+```
+
+* `-coqlib` alone selects both the `.vo` files and the plugin: Rocq loads
+  `Hammer` from `<prefix>/coq/user-contrib/Hammer` and the plugin's
+  `.cmxs` files from the findlib packages of the prefix, which it finds
+  beside `<prefix>/rocq-runtime`. No `OCAMLPATH` is needed for that. The
+  `.vo` files of the standard library and of the external libraries the
+  corpora need resolve through the links: `From stdpp Require Import
+  base.`, `From CoLoR Require Import VecUtil.` and `From Equations Require
+  Import Equations.` compile under `-coqlib <prefix>/coq`. The OCaml plugin
+  of such a library, Equations' for one, is not linked into the prefix;
+  Rocq loads it from the switch's findlib path.
+* The plugin runs `predict` and `htimeout` by name, so `PATH`, not
+  `-coqlib`, selects the prefix's copies.
+* Its hook knows the same four modes of `coqhammer.opt` (`check`,
+  `gen-atp`, `reconstr`, `prove`) and is imported as
+  `From Hammer Require Import HammerHook.`, as the prepared corpora do. It
+  does not read `COQHAMMER_HOOK_CELLS`: `gen-atp` writes every one of its
+  ten cells, `knn` and `nbayes` at 32, 64, 128, 256 and 1024 premises,
+  whatever the variable says, the frozen cells among them. It writes
+  `atp/problems/<cell>/<name>.p` and `<name>.meta` under the working
+  directory of the compilation, the layout of the current hook, and no
+  provenance sidecar `<name>.prov`; so the arm runs from this checkout's
+  `eval/` with only the library path and `PATH` switched.
+* Its `reconstr` differs from the current hook's, as its source reads
+  (`hammer_hook_tac` in `src/plugin/hammer_main.ml` of that commit). It
+  walks the ten cells and the four provers `vampire`, `eprover`, `z3` and
+  `cvc4`, reading `atp/o/<prover>-<cell>/<name>.p`, but it replays an output
+  only when it contains `SZS status Theorem`; the current hook also replays
+  one that reports `ContradictoryAxioms`. For a `Theorem` output with no
+  result yet it writes `out/<prover>-<cell>/<name>.out`, holding
+  `Success <name> <prover>-<cell> <tactic>` when a tactic reconstructs the
+  goal and `Failure <name> <prover>-<cell>` when none does. For an output
+  with any other status, `ContradictoryAxioms` included, it writes no
+  `.out` at all.
+
+The links make the prefix depend on the switch: the `Hammer` files of the
+prefix are compiled against the switch's libraries, so after a change of
+those libraries the reference is rebuilt. Reinstalling this checkout's own
+CoqHammer into the switch (`make install`, `just check`) needs no rebuild:
+`Hammer` and its findlib packages are installed in the prefix, not linked.
