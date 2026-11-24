@@ -10,6 +10,8 @@ DIR/run.lock             held by the invocation working on DIR
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem file (PROBLEMS_COLUMNS)
 DIR/<arm>/generation.log the commands of the generation and their output
+DIR/<arm>/sources.tsv    one row per hooked source file (SOURCES_COLUMNS);
+                         absent for an external arm
 DIR/<arm>/work/          the arm's eval working copy: problems/ (the hooked
                          sources) and logs/atp/; absent for an external arm
 DIR/<arm>/based-on       an external arm only: the arm whose sources replay it
@@ -19,10 +21,18 @@ DIR/<arm>/round<r>/atp/o/<prover>-<cell>/<goal>.p
 DIR/<arm>/round<r>/logs/<prover>-<cell>/<goal>.log
                          what each run of the cell printed, for a run that
                          printed anything or did not finish
+DIR/replays.tsv          one row per compilation of a source file in reconstr
+                         mode (REPLAYS_COLUMNS)
+DIR/<arm>/round<r>/out/<prover>-<cell>/<goal>.out
+                         the hook's result of the replay of that output
+DIR/<arm>/round<r>/logs/reconstr/<file>.log
+                         what each compilation of the file printed (<file>
+                         without its .v)
 """
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -31,14 +41,19 @@ import shlex
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import hook_calls
+from szs_status import REPLAY_STATUSES
+
 MANIFEST = "manifest.json"
 LIST_COPY = "list.txt"
 RUNS = "runs.tsv"
+REPLAYS = "replays.tsv"
 LOCK = "run.lock"
 PROBLEMS = "problems.tsv"
+SOURCES = "sources.tsv"
 BASED_ON = "based-on"
 # The entries of DIR that are not arms, and so are no arm's name.
-RUN_FILES = frozenset((MANIFEST, LIST_COPY, RUNS, LOCK))
+RUN_FILES = frozenset((MANIFEST, LIST_COPY, RUNS, REPLAYS, LOCK))
 
 # The provers of eval/atp/Makefile, by target name, with the binaries a run of
 # each needs on PATH.
@@ -73,6 +88,35 @@ NONE = "-"
 INFRASTRUCTURE_MISSING = "infrastructure-missing"
 # The status of an output without a status line.
 NO_STATUS = "none"
+SOURCES_COLUMNS = ("file", "sha256", "goals")
+REPLAYS_COLUMNS = (
+    "arm", "round", "file", "inputs_sha256", "outputs_sha256", "status",
+    "cpu_seconds", "wall_seconds", "replays", "no_result",
+    "unreplayed_contradictory",
+)
+# The key of the compilation of a source file in a round: a row of
+# replays.tsv is its record.
+REPLAY_KEY = ("arm", "round", "file")
+# The status of a replay row whose compilation ended normally with every
+# replay accounted for (count_replays); any other is infrastructure-missing.
+COMPILED = "compiled"
+CONTRADICTORY_AXIOMS = "ContradictoryAxioms"
+# The line the hook prints at the start of each replay, in the child process
+# of the attempt, before it reads the output: hook_reconstr in
+# src/plugin/hammer_main.ml, "Reconstructing theorem <goal>
+# (<prover>-<cell>)...".  The hook of a legacy plugin prints the same line.
+ATTEMPT_RE = re.compile(
+    rf"Reconstructing theorem (\S+) \(({'|'.join(PROVER_BINARIES)})-(\S+)\)\.\.\."
+)
+# The line the hook prints for a goal before its attempts (hammer_hook_tac).
+GOAL_LINE = "Processing theorem "
+# The beginnings of the notice the child of an attempt prints when the replay
+# raises, just before it exits without writing a result: the messages
+# try_bind_fun (src/lib/hammer_errors.ml) gives a HammerError, a
+# HammerFailure and an exception other than a Rocq user error.  The notices
+# of a HammerTacticError and of a Rocq user error are their bare message,
+# which cannot be told apart from other output.
+ERROR_NOTICES = ("Hammer error: ", "Hammer failed: ", "CoqHammer bug: please report: ")
 
 ARM_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 
@@ -211,6 +255,10 @@ def problems_tsv(out: Path, arm: str) -> Path:
     return out / arm / PROBLEMS
 
 
+def sources_tsv(out: Path, arm: str) -> Path:
+    return out / arm / SOURCES
+
+
 def round_dir(out: Path, arm: str, round_number: int) -> Path:
     return out / arm / f"round{round_number}"
 
@@ -221,6 +269,22 @@ def output_path(out: Path, arm: str, round_number: int, prover: str, cell: str, 
 
 def run_log_path(out: Path, arm: str, round_number: int, prover: str, cell: str, goal: str) -> Path:
     return round_dir(out, arm, round_number) / "logs" / f"{prover}-{cell}" / f"{goal}.log"
+
+
+def result_path(out: Path, arm: str, round_number: int, prover: str, cell: str, goal: str) -> Path:
+    """The hook's result of the replay of an output, where reconstr mode
+    writes it."""
+    return round_dir(out, arm, round_number) / "out" / f"{prover}-{cell}" / f"{goal}.out"
+
+
+def replay_log_path(out: Path, arm: str, round_number: int, file: str) -> Path:
+    return round_dir(out, arm, round_number) / "logs" / "reconstr" / f"{file.removesuffix('.v')}.log"
+
+
+def replay_work_dir(out: Path, arm: str, round_number: int) -> Path:
+    """The working directory of the round's compilations in reconstr mode,
+    while they run."""
+    return round_dir(out, arm, round_number) / "replay-work"
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -279,6 +343,16 @@ def last_runs(out: Path) -> dict[tuple, dict]:
     if not path.exists():
         return {}
     return {run_key(row): row for row in read_tsv(path, RUNS_COLUMNS)}
+
+
+def run_lines(out: Path) -> dict[tuple, int]:
+    """The line of runs.tsv that holds the last row of each cell of a round,
+    the header being line 1.  Every run of a cell and every tie appends a row,
+    so the line names the run whose output the cell holds."""
+    path = out / RUNS
+    if not path.exists():
+        return {}
+    return {run_key(row): number for number, row in enumerate(read_tsv(path, RUNS_COLUMNS), 2)}
 
 
 def stored_output(out: Path, row: dict) -> Path:
@@ -367,31 +441,330 @@ def expected_cells(out: Path, manifest: dict) -> list[tuple]:
     ]
 
 
+def replay_source(arm: Arm) -> str:
+    """The arm whose hooked sources replay ARM: the arm an external arm is
+    based on, and every other arm itself."""
+    return arm.based_on or arm.name
+
+
+def source_rows(work: Path) -> list[dict]:
+    """The rows of sources.tsv for the eval working copy WORK: one per source
+    file of problems/**/*.v with a hook, by its path under problems/, in the
+    byte order of the paths, with its sha256 and the names of its hooks in
+    the order of the file, separated by single blanks.  The hooks are those
+    keep-hooks.py reads; after its reduction a name is a goal of the list,
+    which has no blank, and the goal of its only hook."""
+    files = sorted(glob.glob("problems/**/*.v", recursive=True, root_dir=work))
+    try:
+        hooks = hook_calls.read_hooks([str(work / file) for file in files])
+    except hook_calls.HookError as error:
+        raise LayoutError(f"{work}: {error}") from None
+    goals: dict[str, list[str]] = {}
+    for path, match in hooks:
+        name = hook_calls.name_of(match)
+        if not name or re.search(r"\s", name):
+            raise LayoutError(f"{path}: a hook named {name!r}: a goal name is not empty and has no blank")
+        goals.setdefault(path, []).append(name)
+    return [
+        {"file": file.removeprefix("problems/"), "sha256": sha256_file(work / file),
+         "goals": " ".join(goals[str(work / file)])}
+        for file in files if str(work / file) in goals
+    ]
+
+
+def read_sources(out: Path, arm: str) -> list[dict]:
+    return read_tsv(sources_tsv(out, arm), SOURCES_COLUMNS)
+
+
+def source_goals(out: Path, arm: str) -> dict[str, list[str]]:
+    """The hooked source files of ARM's working copy as its sources.tsv
+    records them, by their path under work/problems/, each with its goals in
+    the order of the file."""
+    return {row["file"]: row["goals"].split(" ") for row in read_sources(out, arm)}
+
+
+def source_mismatches(out: Path, arm: str) -> list[str]:
+    """The source files of ARM's sources.tsv that are missing or differ from
+    their row."""
+    problems = work_dir(out, arm) / "problems"
+    return [
+        str(problems / row["file"]) for row in read_sources(out, arm)
+        if not (problems / row["file"]).is_file() or sha256_file(problems / row["file"]) != row["sha256"]
+    ]
+
+
+def goal_files(out: Path, arm: str) -> dict[str, str]:
+    """The source file of each goal of ARM's sources.tsv.  A goal hooked in
+    two files would be replayed by two compilations, and is an error."""
+    files: dict[str, str] = {}
+    for file, goals in source_goals(out, arm).items():
+        for goal in goals:
+            if goal in files:
+                raise LayoutError(f"{sources_tsv(out, arm)}: goal {goal} is hooked in {files[goal]} and in {file}")
+            files[goal] = file
+    return files
+
+
+def unhooked_goals(out: Path, arm: str, source: str) -> list[str]:
+    """The goals of ARM's problems without a hook in the sources of the arm
+    SOURCE, sorted: no compilation would replay their outputs."""
+    hooked = goal_files(out, source)
+    return sorted({row["goal"] for row in read_problems(out, arm)} - hooked.keys())
+
+
+def replayed_statuses(arm: Arm) -> tuple[str, ...]:
+    """The statuses of the outputs the plugin of ARM, a generated arm,
+    replays: a legacy plugin's hook replays an output that reports Theorem
+    (it greps for "SZS status Theorem"), every other the REPLAY_STATUSES
+    (Provers.read_status)."""
+    return ("Theorem",) if arm.legacy else REPLAY_STATUSES
+
+
+@dataclass(frozen=True)
+class Replay:
+    """The compilation of a hooked source file in reconstr mode for an arm
+    and a round.  Its goals are those of the file in sources.tsv; its inputs
+    are the keys (RUN_KEY) of the expected cells of the arm and round whose
+    goal is one of them, whose stored outputs the compilation replays when
+    their status is one of STATUSES, those the plugin replays."""
+
+    arm: str
+    round: int
+    file: str
+    goals: tuple[str, ...]
+    inputs: tuple[tuple, ...]
+    statuses: tuple[str, ...]
+
+    @property
+    def key(self) -> tuple:
+        return (self.arm, self.round, self.file)
+
+
+def replay_key(row: dict) -> tuple:
+    """The REPLAY_KEY of a row, with the round as a number."""
+    return (row["arm"], int(row["round"]), row["file"])
+
+
+def expected_replays(out: Path, manifest: dict) -> list[Replay]:
+    """The compilations the run is expected to hold: for every generated
+    arm, every round of the run, and every source file of the sources.tsv of
+    the arm's replay_source with an input.  A file whose goals have no
+    problem in the arm has nothing to replay and is not compiled; a problem
+    whose goal has no file is an error."""
+    by_file: dict[tuple, list[tuple]] = {}
+    arms = {arm.name: arm for arm in manifest_arms(manifest)}
+    files = {name: goal_files(out, replay_source(arms[name])) for name in generated_arms(manifest)}
+    for key in expected_cells(out, manifest):
+        file = files[key[0]].get(key[4])
+        if file is None:
+            raise LayoutError(f"arm {key[0]}: goal {key[4]} has no hook in the sources of "
+                              f"arm {replay_source(arms[key[0]])}")
+        by_file.setdefault((key[0], key[1], file), []).append(key)
+    replays = []
+    for name in generated_arms(manifest):
+        source = arms[replay_source(arms[name])]
+        for round_number in range(1, manifest_rounds(manifest) + 1):
+            for file, goals in source_goals(out, source.name).items():
+                inputs = by_file.get((name, round_number, file))
+                if inputs:
+                    replays.append(Replay(name, round_number, file, tuple(goals), tuple(inputs),
+                                          replayed_statuses(source)))
+    return replays
+
+
+def last_replays(out: Path) -> dict[tuple, dict]:
+    """The last row of replays.tsv for each compilation; as in runs.tsv, a
+    later row replaces an earlier one."""
+    path = out / REPLAYS
+    if not path.exists():
+        return {}
+    return {replay_key(row): row for row in read_tsv(path, REPLAYS_COLUMNS)}
+
+
+def replay_inputs_digest(replay: Replay, last: dict[tuple, dict], lines: dict[tuple, int]) -> str | None:
+    """What a compilation read: the sha256 of one line per input, in the byte
+    order of the keys, "<cell> TAB <prover> TAB <goal> TAB <line> TAB
+    <output_sha256> LF", with the line of runs.tsv that holds the input's
+    last row (run_lines) and its output hash.  A rerun or a new tie of an
+    input changes its line, so the digest changes with it even when the new
+    output has the same bytes.  None when an input has no row."""
+    if any(key not in last for key in replay.inputs):
+        return None
+    text = "".join(
+        f"{key[2]}\t{key[3]}\t{key[4]}\t{lines[key]}\t{last[key]['output_sha256']}\n"
+        for key in sorted(replay.inputs)
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def replay_results(out: Path, replay: Replay) -> list[Path]:
+    """The results (.out files) of the goals of the file in the arm's round,
+    of every prover and cell: what the compilation wrote."""
+    base = round_dir(out, replay.arm, replay.round) / "out"
+    return sorted(path for goal in replay.goals for path in base.glob(f"*/{glob.escape(goal)}.out"))
+
+
+def replay_outputs_digest(out: Path, replay: Replay) -> str:
+    """What a compilation wrote: the sha256 of one line per result of
+    replay_results, in their byte order, "<prover>-<cell>/<goal>.out TAB
+    <sha256> LF"; a result lost or added changes it."""
+    base = round_dir(out, replay.arm, replay.round) / "out"
+    text = "".join(f"{path.relative_to(base)}\t{sha256_file(path)}\n" for path in replay_results(out, replay))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def replay_is_finished(out: Path, row: dict, replay: Replay, last: dict[tuple, dict],
+                       lines: dict[tuple, int]) -> bool:
+    """Whether ROW, the last row of REPLAY, records a finished compilation;
+    LAST and LINES are last_runs(OUT) and run_lines(OUT).  The row's
+    compilation ended normally with every replay accounted for (status
+    compiled, count_replays), every input is a finished cell, and the two digests of the row are those of the inputs and of the
+    results as they are now: a replay never outlives the outputs it read nor
+    the results it wrote."""
+    return (
+        row["status"] == COMPILED
+        and all(key in last and row_is_finished(out, last[key], last) for key in replay.inputs)
+        and row["inputs_sha256"] == replay_inputs_digest(replay, last, lines)
+        and row["outputs_sha256"] == replay_outputs_digest(out, replay)
+    )
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """A replay the hook began, as the output of a compilation shows it:
+    the cell, prover and goal of the output it read, and whether the hook's
+    error notice (ERROR_NOTICES) is in the attempt's part of the output."""
+
+    cell: str
+    prover: str
+    goal: str
+    notice: bool
+
+
+def replay_attempts(text: str) -> list[Attempt]:
+    """The attempts in TEXT, the output of a compilation in reconstr mode, in
+    order.  The part of the output of an attempt runs from its line
+    (ATTEMPT_RE) to the next attempt line, goal line (GOAL_LINE) or the end:
+    the hook runs the attempts of a goal one after another, each in a child
+    process that it waits for, and Rocq checks the goals of a file one after
+    another, so what is printed between two such lines comes from the child
+    of the attempt or from the processes it starts."""
+    attempts: list[Attempt] = []
+    current: list | None = None
+    for line in text.splitlines():
+        match = ATTEMPT_RE.fullmatch(line)
+        if match or line.startswith(GOAL_LINE):
+            if current is not None:
+                attempts.append(Attempt(*current))
+            current = [match.group(3), match.group(2), match.group(1), False] if match else None
+        elif current is not None and line.startswith(ERROR_NOTICES):
+            current[3] = True
+    if current is not None:
+        attempts.append(Attempt(*current))
+    return attempts
+
+
+@dataclass
+class ReplayCount:
+    """What the output of a compilation in reconstr mode and the results it
+    left say about its replays (count_replays).  replays, no_result and
+    unreplayed_contradictory are the columns of replays.tsv; the lists hold
+    the (prover, cell, goal) of the replays the hook did not account for,
+    each of which leaves the compilation unfinished."""
+
+    replays: int
+    no_result: int
+    unreplayed_contradictory: int
+    # Replayable inputs without an attempt line: a replay skipped or never
+    # reached.
+    missing: list[tuple]
+    # Attempts without a result and without the hook's error notice: a
+    # replay that was killed.
+    unexplained: list[tuple]
+    # Attempt lines of no replayable input of the compilation, or a second
+    # one of an input: the hook read an output the run did not give it.
+    unexpected: list[tuple]
+
+    @property
+    def finished(self) -> bool:
+        return not self.missing and not self.unexplained and not self.unexpected
+
+
+def count_replays(out: Path, replay: Replay, last: dict[tuple, dict], text: str) -> ReplayCount:
+    """The replays of REPLAY, from TEXT, the output of its compilation, and
+    the results on disk; LAST is last_runs(OUT).  Every input whose status
+    the plugin replays (replay.statuses) must have one attempt line, and no
+    other output may have one.  An attempt with a result is a replay; one
+    without a result but with the hook's error notice is a replay that
+    raised, a result of no reconstruction (no_result); one with neither was
+    killed.  unreplayed_contradictory counts the ContradictoryAxioms inputs
+    without an attempt line: the outputs a legacy plugin leaves unreplayed;
+    for any other arm it is 0 in a finished compilation, such an input being
+    replayable."""
+    replayable = {
+        (key[3], key[2], key[4]) for key in replay.inputs if last[key]["status"] in replay.statuses
+    }
+    attempts = replay_attempts(text)
+    seen: set[tuple] = set()
+    unexpected, unexplained, no_result = [], [], 0
+    for attempt in attempts:
+        name = (attempt.prover, attempt.cell, attempt.goal)
+        if name not in replayable or name in seen:
+            unexpected.append(name)
+            continue
+        seen.add(name)
+        if result_path(out, replay.arm, replay.round, *name).exists():
+            continue
+        if attempt.notice:
+            no_result += 1
+        else:
+            unexplained.append(name)
+    return ReplayCount(
+        len(attempts), no_result,
+        sum(last[key]["status"] == CONTRADICTORY_AXIOMS and (key[3], key[2], key[4]) not in seen
+            for key in replay.inputs),
+        sorted(replayable - seen), unexplained, unexpected,
+    )
+
+
 @dataclass
 class Completeness:
-    """The state of the expected cells of a run: those not finished, and
-    among them those whose last row is infrastructure-missing, as keys in
-    the order of expected_cells; and the arms without a finished generation."""
+    """The state of the expected cells and compilations of a run: those not
+    finished, and among them those whose last row is infrastructure-missing,
+    as keys in the order of expected_cells and expected_replays; and the arms
+    without a finished generation."""
 
     expected: int
     unfinished: list[tuple]
     infrastructure_missing: list[tuple]
     ungenerated: list[str]
+    replays_expected: int
+    replays_unfinished: list[tuple]
+    replays_infrastructure_missing: list[tuple]
 
     @property
     def complete(self) -> bool:
-        return not self.unfinished and not self.ungenerated
+        return not self.unfinished and not self.ungenerated and not self.replays_unfinished
 
 
 def completeness(out: Path, manifest: dict) -> Completeness:
     last = last_runs(out)
+    lines = run_lines(out)
     expected = expected_cells(out, manifest)
     unfinished = [key for key in expected if key not in last or not row_is_finished(out, last[key], last)]
     generated = set(generated_arms(manifest))
+    done = last_replays(out)
+    replays = expected_replays(out, manifest)
+    replays_unfinished = [
+        replay.key for replay in replays
+        if replay.key not in done or not replay_is_finished(out, done[replay.key], replay, last, lines)
+    ]
     return Completeness(
         len(expected), unfinished,
         [key for key in unfinished if key in last and last[key]["status"] == INFRASTRUCTURE_MISSING],
         [arm.name for arm in manifest_arms(manifest) if arm.name not in generated],
+        len(replays), replays_unfinished,
+        [key for key in replays_unfinished if key in done and done[key]["status"] == INFRASTRUCTURE_MISSING],
     )
 
 

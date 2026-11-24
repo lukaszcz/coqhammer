@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The paired runner, run-paired-eval.sh, with stubs on PATH: a stub rocq
-that plays the hook of the workspace plugin, or that of a legacy plugin when
-it is given the -coqlib of a prefix marked legacy, and reports the library
-directory of a stub installation; stub provers under all four names that log
-their calls and answer in their own format, or crash, linger or misreport
-when the problem asks them to; and a stub htimeout that, like the real one,
-kills its process group, itself included, when its time is up.  No prover
-and no installed plugin is needed."""
+that plays the hook of the workspace plugin in gen-atp and reconstr mode, or
+that of a legacy plugin when it is given the -coqlib of a prefix marked
+legacy, and reports the library directory of a stub installation; stub
+provers under all four names that log their calls and answer in their own
+format, or crash, linger or misreport when the problem asks them to; and a
+stub htimeout that, like the real one, kills its process group, itself
+included, when its time is up.  No prover and no installed plugin is
+needed."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -37,8 +39,26 @@ from tptp_stats import problem_stats  # noqa: E402
 
 HEX = re.compile(r"[0-9a-f]{64}")
 
+# In reconstr mode the stub replays, as the hook does, each output of
+# atp/o/<prover>-<cell>/<name>.p relative to its working directory that
+# reports a status its plugin replays (a legacy one: Theorem only), unless
+# out/<prover>-<cell>/<name>.out exists: Failure for CVC4, Success otherwise,
+# with the tactic stub-tactic, followed by the first 12 digits of the sha256
+# of the output when STUB_TACTIC_DIGEST is set.  It prints the hook's lines:
+# "Processing theorem" for each goal, "Reconstructing theorem" for each
+# attempt and its result line.  Regular expressions select other behaviours:
+# on the working directory, STUB_REPLAY_FAIL fails, STUB_REPLAY_HANG hangs,
+# STUB_REPLAY_SLOW sleeps 0.6 s and burns 0.3 s of CPU time; on a goal,
+# STUB_REPLAY_SKIP makes no attempt and STUB_REPLAY_EXTRA prints an attempt
+# of an output of nbayes-1024 too; on "<goal> <prover>-<cell>",
+# STUB_REPLAY_RAISE prints the hook's error notice instead of a result and
+# STUB_REPLAY_KILL prints nothing more, as a killed child would.  With
+# STUB_REPLAY_PEAK, a file, it counts the compilations running at once there
+# ("<running> <peak>").  In gen-atp mode, a preamble "(* stub-orphan <name>
+# *)" makes it write the problems of a goal without a hook.  Like rocq c, it
+# writes a .vo beside the file it compiles.
 STUB_ROCQ = r'''#!/usr/bin/env python3
-import hashlib, json, os, re, sys
+import fcntl, hashlib, json, os, re, sys, time
 args = sys.argv[1:]
 coqlib = args[args.index("-coqlib") + 1] if "-coqlib" in args else None
 if args == ["--version"]:
@@ -55,17 +75,82 @@ mode = open("coqhammer.opt").read().split()
 cells_variable = os.environ.get("COQHAMMER_HOOK_CELLS")
 with open(os.environ["STUB_ROCQ_LOG"], "a") as log:
     log.write(json.dumps({"coqlib": coqlib, "cells": cells_variable, "mode": mode,
-                          "path0": os.environ["PATH"].split(":")[0]}) + "\n")
+                          "path0": os.environ["PATH"].split(":")[0],
+                          "rocq": os.path.abspath(sys.argv[0]), "cwd": os.getcwd(),
+                          "source": os.path.realpath(args[-1]), "pid": os.getpid()}) + "\n")
+with open(args[-1][:-2] + ".vo", "w") as vo:
+    vo.write(" ".join(mode) + "\n")
 ten = [f"{s}-{n}" for s in ("knn", "nbayes") for n in (32, 64, 128, 256, 1024)]
 cells = ten if legacy or cells_variable is None else cells_variable.split()
+names = re.findall(r'hammer_hook "[^"]*" "([^"]+)"\.', text)
+if mode[0] == "reconstr":
+    if re.search(os.environ.get("STUB_REPLAY_FAIL", "^$"), os.getcwd()):
+        print("Error: the stub fails here")
+        sys.exit(1)
+    if re.search(os.environ.get("STUB_REPLAY_HANG", "^$"), os.getcwd()):
+        time.sleep(1000)
+    def matches(variable, text):
+        return re.search(os.environ.get(variable, "^$"), text)
+    def count(delta):
+        with open(os.environ["STUB_REPLAY_PEAK"], "a+") as counter:
+            fcntl.flock(counter, fcntl.LOCK_EX)
+            counter.seek(0)
+            running, peak = map(int, counter.read().split() or (0, 0))
+            counter.seek(0)
+            counter.truncate()
+            counter.write(f"{running + delta} {max(peak, running + delta)}")
+    if "STUB_REPLAY_PEAK" in os.environ:
+        count(1)
+        time.sleep(0.3)
+        count(-1)
+    if matches("STUB_REPLAY_SLOW", os.getcwd()):
+        time.sleep(0.6)
+        while time.process_time() < 0.3:
+            pass
+    replayed = ("Theorem",) if legacy else ("Theorem", "ContradictoryAxioms")
+    for name in names:
+        print(f"Processing theorem {name}...")
+        if matches("STUB_REPLAY_SKIP", name):
+            continue
+        if matches("STUB_REPLAY_EXTRA", name):
+            print(f"Reconstructing theorem {name} (vampire-nbayes-1024)...")
+        for cell in reversed(cells):
+            for prover in ("cvc4", "z3", "eprover", "vampire"):
+                where = f"{prover}-{cell}"
+                os.makedirs(os.path.join("out", where), exist_ok=True)
+                result = os.path.join("out", where, name + ".out")
+                try:
+                    output = open(os.path.join("atp", "o", where, name + ".p")).read()
+                except OSError:
+                    continue
+                status = re.search(r"^[#%]? *SZS status (\w+)", output, re.M)
+                if status and status.group(1) in replayed and not os.path.exists(result):
+                    print(f"Reconstructing theorem {name} ({where})...")
+                    if matches("STUB_REPLAY_RAISE", f"{name} {where}"):
+                        print("Hammer error: ATP premise stub_missing not found in the environment.")
+                        continue
+                    if matches("STUB_REPLAY_KILL", f"{name} {where}"):
+                        continue
+                    tactic = "stub-tactic"
+                    if "STUB_TACTIC_DIGEST" in os.environ:
+                        tactic += " " + hashlib.sha256(output.encode()).hexdigest()[:12]
+                    line = f"Failure {name} {where}" if prover == "cvc4" else f"Success {name} {where} {tactic}"
+                    with open(result, "w") as out:
+                        out.write(line + "\n")
+                    print(line)
+    sys.exit(0)
 differ = set(re.findall(r"\(\* stub-differ (\S+) \*\)", text))
+contra = set(re.findall(r"\(\* stub-contra (\S+) \*\)", text))
+names += re.findall(r"\(\* stub-orphan (\S+) \*\)", text)
 preamble = hashlib.sha256("".join(re.findall(r"\(\*.*?\*\)", text)).encode()).hexdigest()
-for name in re.findall(r'hammer_hook "[^"]*" "([^"]+)"\.', text):
+for name in names:
     for cell in cells:
         lines = ["fof('$_lam_1', axiom, ![V]:(happ(c_24__lam__1, V) = cf(V))).",
                  "fof(cell, axiom, p(c" + cell.replace("-", "_2d") + "))."]
         if name in differ:
             lines.append("fof(extra, axiom, p(cextra)).")
+        if name in contra:
+            lines.append("fof(contra, axiom, p(ccontra)).")
         if legacy:
             lines.append("fof(legacy, axiom, p(clegacy)).")
         if mode[1:] == ["intros"]:
@@ -88,8 +173,9 @@ for name in re.findall(r'hammer_hook "[^"]*" "([^"]+)"\.', text):
 # The words of a problem select the behaviour: cburn uses 0.4 s of CPU time,
 # cspin runs until the limit, ccrash crashes with nothing on standard
 # output, clinger leaves a process of its own session running, ctwo prints
-# a second status line, cstarted a status that is not terminal, and cextra
-# makes the answer Timeout.  STUB_VARY adds a line that differs at each call.
+# a second status line, cstarted a status that is not terminal, cextra
+# makes the answer Timeout and ccontra ContradictoryAxioms.  STUB_VARY adds a
+# line that differs at each call.
 STUB_PROVER = r'''#!/usr/bin/env bash
 name=$(basename "$0")
 problem=${!#}
@@ -123,6 +209,7 @@ fi
 status=Theorem
 if grep -q cextra "$problem"; then status=Timeout; fi
 if grep -q cstarted "$problem"; then status=Started; fi
+if grep -q ccontra "$problem"; then status=ContradictoryAxioms; fi
 case $name in
   eprover)
     echo "# Preprocessing class: FSMSSMSSSSSNFFN."
@@ -175,7 +262,22 @@ for name, value in json.loads(sys.argv[2]).items():
 sys.exit(paired_eval.main(sys.argv[3:]))
 '''
 
+# prepare-corpus.sh for a corpus of one file per goal of STUB_GOALS (default:
+# the two goals of LIST), f1.v, f2.v, ..., one goal in each.
+STUB_PREPARE = r'''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+problems = Path(sys.argv[sys.argv.index("--work-dir") + 1]) / "problems"
+problems.mkdir()
+goals = os.environ.get("STUB_GOALS", "dep_cast_compose dep_cast_refl").split()
+for number, goal in enumerate(goals, 1):
+    (problems / f"f{number}.v").write_text(
+        f'Lemma {goal} : True.\nProof.\n  hammer_hook "test" "{goal}".\n  exact I.\nQed.\n')
+'''
+
 LIST = "# ./prepare-corpus.sh dependent-slice\n# names: two goals\ndep_cast_compose\ndep_cast_refl\n"
+# The source file of the two goals in the committed dependent-slice sample.
+SAMPLE = "sample/dependent_slice_smoke.v"
 CELLS = "knn-32 knn-128"
 ROUNDS = 2
 PROVERS = ("eprover", "vampire", "z3", "cvc4")
@@ -213,6 +315,7 @@ class PairedRunnerTest(unittest.TestCase):
         cls.prefix = cls.tmp / "prefix"
         (cls.prefix / "coq").mkdir(parents=True)
         (cls.prefix / "bin").mkdir()
+        write_executable(cls.prefix / "bin" / "rocq", STUB_ROCQ)
         (cls.prefix / "coq" / "legacy").touch()
         cls.list = cls.tmp / "list.txt"
         cls.list.write_text(LIST)
@@ -220,7 +323,7 @@ class PairedRunnerTest(unittest.TestCase):
         cls.arms.write_text(
             "a\t\t\t\n"
             "b\t(* stub-differ dep_cast_refl *)\t\t\n"
-            f"ref\t\t{cls.prefix}\tlegacy\n"
+            f"ref\t(* stub-contra dep_cast_compose *)\t{cls.prefix}\tlegacy\n"
         )
         cls.arms_one = cls.tmp / "arms-one.tsv"
         cls.arms_one.write_text("a\t\t\t\n")
@@ -238,6 +341,7 @@ class PairedRunnerTest(unittest.TestCase):
         write_executable(directory / "stub-prover", STUB_PROVER)
         write_executable(directory / "htimeout", STUB_HTIMEOUT)
         write_executable(directory / "predict", "#!/bin/sh\n")
+        write_executable(directory / "stub-prepare", STUB_PREPARE)
         for name in BINARY.values():
             (directory / name).symlink_to("stub-prover")
 
@@ -255,10 +359,12 @@ class PairedRunnerTest(unittest.TestCase):
     @classmethod
     def start_runner(cls, out: Path, tag: str, *extra: str, arms: Path | None = None,
                      env: dict | None = None, path: Path | None = None,
-                     patch: dict | None = None, defaults: bool = True) -> subprocess.Popen:
+                     patch: dict | None = None, defaults: bool = True,
+                     goal_list: Path | None = None) -> subprocess.Popen:
         """The runner on OUT, with the stubs of PATH (default: the class's)
         and the settings of the base run unless DEFAULTS is false; PATCH
-        replaces constants of paired_eval."""
+        replaces constants of paired_eval; GOAL_LIST is the --list (default:
+        the class's)."""
         environment = {
             "PATH": f"{path or cls.bin}:/usr/bin:/bin",
             "HOME": os.environ.get("HOME", "/tmp"),
@@ -270,7 +376,7 @@ class PairedRunnerTest(unittest.TestCase):
         }
         settings = ["--rounds", str(ROUNDS), "--cells", CELLS, "--provers", " ".join(PROVERS),
                     "--atp-time", "1"] if defaults else []
-        args = ["--list", str(cls.list), "--arms", str(arms or cls.arms), "--out", str(out),
+        args = ["--list", str(goal_list or cls.list), "--arms", str(arms or cls.arms), "--out", str(out),
                 *settings, "--jobs", "4", *extra]
         if patch is None:
             argv = [str(RUNNER), *args]
@@ -288,9 +394,21 @@ class PairedRunnerTest(unittest.TestCase):
         path = self.tmp / f"provers-{tag}.log"
         return [line.split() for line in path.read_text().splitlines()] if path.exists() else []
 
-    def rocq_calls(self, tag: str) -> list[dict]:
+    def rocq_calls(self, tag: str, mode: str | None = None) -> list[dict]:
+        """The stub rocq's compilations under TAG, in MODE only if given."""
         path = self.tmp / f"rocq-{tag}.log"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [call for call in calls if mode is None or call["mode"][0] == mode]
+
+    def replayed(self, tag: str) -> list[tuple]:
+        """The (arm, round) of each compilation in reconstr mode under TAG,
+        from its working directory DIR/<arm>/round<r>/replay-work, with the
+        source file it compiled."""
+        return sorted((Path(call["cwd"]).parts[-3], int(Path(call["cwd"]).parts[-2][len("round"):]),
+                       Path(call["source"]).name) for call in self.rocq_calls(tag, "reconstr"))
+
+    def replay_rows(self, out: Path) -> list[dict]:
+        return layout.read_tsv(out / layout.REPLAYS, layout.REPLAYS_COLUMNS)
 
     def rows(self, out: Path) -> list[dict]:
         return layout.read_tsv(out / layout.RUNS, layout.RUNS_COLUMNS)
@@ -342,15 +460,21 @@ class PairedRunnerTest(unittest.TestCase):
         (source / layout.BASED_ON).write_text(based_on + "\n")
         return source
 
-    def run_external(self, name: str, problems: dict[str, str], *extra: str, **options):
-        """Arm a and an external arm NAME with PROBLEMS, in one round of
-        knn-32: the result, the output directory and the rows of NAME."""
+    def run_external(self, name: str, problems: dict[str, str], *extra: str, env: dict | None = None,
+                     **options):
+        """Arm a, on a corpus of one file per goal of PROBLEMS, and an
+        external arm NAME with PROBLEMS, in one round of knn-32: the result,
+        the output directory and the rows of NAME."""
         source = self.tmp / f"{name}-source"
+        goal_list = self.tmp / f"{name}-list.txt"
         if not source.exists():
             self.external_source(source.name, problems, cells="knn-32")
+            goal_list.write_text("# ./prepare-corpus.sh dependent-slice\n" + "".join(f"{goal}\n" for goal in problems))
         out = self.tmp / name
         result = self.run_runner(out, name, "--external-arm", f"{name}={source}", "--rounds", "1",
-                                 "--cells", "knn-32", *extra, arms=self.arms_one, **options)
+                                 "--cells", "knn-32", *extra, arms=self.arms_one, goal_list=goal_list,
+                                 env={"STUB_GOALS": " ".join(problems), **(env or {})},
+                                 patch={"PREPARE_CORPUS": str(self.bin / "stub-prepare")}, **options)
         return result, out, [row for row in self.rows(out) if row["arm"] == name]
 
     # -- the base run --------------------------------------------------------
@@ -382,8 +506,8 @@ class PairedRunnerTest(unittest.TestCase):
 
     def test_each_row_has_the_status_its_prover_printed(self):
         for row in self.rows(self.base):
-            expected = "Timeout" if (row["arm"], row["goal"]) == ("b", "dep_cast_refl") else "Theorem"
-            self.assertEqual(row["status"], expected, row)
+            expected = {("b", "dep_cast_refl"): "Timeout", ("ref", "dep_cast_compose"): "ContradictoryAxioms"}
+            self.assertEqual(row["status"], expected.get((row["arm"], row["goal"]), "Theorem"), row)
             # The status line of E and Vampire is not the first line of the
             # stored output.
             first = layout.stored_output(self.base, row).read_text().splitlines()[0]
@@ -420,7 +544,7 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertIn("round 2: order b ref a;", self.base_stdout)
 
     def test_generation_passes_the_cells_and_selects_the_plugin(self):
-        calls = self.rocq_calls("base")
+        calls = self.rocq_calls("base", "gen-atp")
         self.assertEqual(len(calls), 3)
         workspace = [call for call in calls if call["coqlib"] is None]
         self.assertEqual([call["cells"] for call in workspace], [CELLS, CELLS])
@@ -429,6 +553,7 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(legacy["coqlib"], str(self.prefix / "coq"))
         self.assertIsNone(legacy["cells"])
         self.assertEqual(legacy["path0"], str(self.prefix / "bin"))
+        self.assertEqual(legacy["rocq"], str(self.prefix / "bin" / "rocq"))
         self.assertEqual(self.problems_state(), self.eval_problems)
         self.assertTrue((self.base / "a" / "work" / "problems").is_dir())
         self.assertEqual((self.base / layout.LIST_COPY).read_text(), LIST)
@@ -489,7 +614,15 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[-1], f"paired run generated: {out}")
         self.assertEqual([call["mode"] for call in self.rocq_calls("intros")], [["gen-atp", "intros"]])
         self.assertFalse((out / layout.RUNS).exists())
+        self.assertFalse((out / layout.REPLAYS).exists())
         self.assertEqual(self.calls("intros"), [])
+        # The rounds and the replays of a generated directory, by the
+        # command without --only-generate.
+        result = self.run_runner(out, "intros-rounds", "--mode", "intros", arms=self.arms_one)
+        self.assert_complete(result, out)
+        self.assertEqual([call["mode"] for call in self.rocq_calls("intros-rounds")],
+                         [["reconstr", "intros"]] * ROUNDS)
+        self.assertEqual(len(self.replay_rows(out)), ROUNDS)
 
     def test_workspace_arm_without_sidecars_fails_its_generation(self):
         out = self.tmp / "no-prov"
@@ -498,6 +631,338 @@ class PairedRunnerTest(unittest.TestCase):
         self.assert_incomplete(result, "stopped by the error above")
         self.assertIn("has no provenance sidecar", result.stderr)
         self.assertIsNone(layout.read_manifest(out)["arms"][0]["generation"])
+
+    # -- reconstruction ------------------------------------------------------
+
+    def test_each_arm_and_round_is_replayed_into_its_own_out(self):
+        rows = self.replay_rows(self.base)
+        self.assertEqual(sorted((row["arm"], int(row["round"])) for row in rows),
+                         [(arm, r) for arm in ("a", "b", "ref") for r in range(1, ROUNDS + 1)])
+        # a replays all 16 outputs; b's dep_cast_refl outputs report Timeout,
+        # which is not replayed; ref's plugin leaves the ContradictoryAxioms
+        # outputs of dep_cast_compose.
+        counts = {"a": (16, 0), "b": (8, 0), "ref": (8, 8)}
+        for row in rows:
+            arm, round_number = row["arm"], int(row["round"])
+            self.assertEqual((row["file"], row["status"]), (SAMPLE, layout.COMPILED), row)
+            self.assertRegex(row["inputs_sha256"], HEX)
+            self.assertRegex(row["outputs_sha256"], HEX)
+            self.assertGreater(float(row["cpu_seconds"]), 0, row)
+            self.assertGreaterEqual(float(row["wall_seconds"]), float(row["cpu_seconds"]) / 4, row)
+            self.assertEqual((int(row["replays"]), int(row["unreplayed_contradictory"])), counts[arm], row)
+            results = list((layout.round_dir(self.base, arm, round_number) / "out").glob("*/*.out"))
+            self.assertEqual(len(results), counts[arm][0])
+            log = layout.replay_log_path(self.base, arm, round_number, SAMPLE).read_text()
+            self.assertTrue(log.startswith("== ") and "finished" in log.splitlines()[0], log)
+            # The compilation's limit: the per-file limit of a generation and
+            # 122 s for each of the file's 16 outputs.
+            self.assertIn(f'--timeout "{5400 + 16 * 122}"', log)
+            self.assertFalse(layout.replay_work_dir(self.base, arm, round_number).exists())
+        for round_number in range(1, ROUNDS + 1):
+            def result(arm, prover, goal):
+                path = layout.result_path(self.base, arm, round_number, prover, "knn-32", goal)
+                return path.read_text() if path.exists() else None
+            self.assertEqual(result("a", "eprover", "dep_cast_compose"),
+                             "Success dep_cast_compose eprover-knn-32 stub-tactic\n")
+            self.assertEqual(result("b", "cvc4", "dep_cast_compose"), "Failure dep_cast_compose cvc4-knn-32\n")
+            self.assertIsNone(result("b", "vampire", "dep_cast_refl"))
+            self.assertIsNone(result("ref", "vampire", "dep_cast_compose"))
+            self.assertEqual(result("ref", "vampire", "dep_cast_refl"),
+                             "Success dep_cast_refl vampire-knn-32 stub-tactic\n")
+        state = layout.completeness(self.base, layout.read_manifest(self.base))
+        self.assertTrue(state.complete)
+        self.assertEqual(state.replays_expected, 3 * ROUNDS)
+        self.assertIn(f"cells of 3 arms in {ROUNDS} rounds, {3 * ROUNDS} replay compilations", self.base_stdout)
+
+    def test_each_arm_is_replayed_in_its_own_configuration(self):
+        calls = self.rocq_calls("base", "reconstr")
+        self.assertEqual(len(calls), 3 * ROUNDS)
+        for call in calls:
+            arm, round_name = Path(call["cwd"]).parts[-3:-1]
+            self.assertEqual(call["cwd"], str(layout.replay_work_dir(self.base, arm, int(round_name[5:]))))
+            self.assertEqual(call["source"], str(layout.work_dir(self.base, arm) / "problems" / SAMPLE))
+            self.assertEqual(call["mode"], ["reconstr"])
+            if arm == "ref":
+                self.assertEqual((call["coqlib"], call["cells"], call["rocq"]),
+                                 (str(self.prefix / "coq"), None, str(self.prefix / "bin" / "rocq")))
+            else:
+                self.assertEqual((call["coqlib"], call["cells"], call["rocq"]), (None, CELLS, str(self.bin / "rocq")))
+        # The compiled files of a replay are not written beside the sources.
+        for arm in ("a", "b", "ref"):
+            self.assertEqual((layout.work_dir(self.base, arm) / "problems" / SAMPLE).with_suffix(".vo").read_text(),
+                             "gen-atp\n")
+
+    def test_external_arms_are_replayed_with_the_sources_of_their_based_on_arm(self):
+        problems = {"dep_cast_compose": "fof(a, axiom, p(ccontra)).\n", "dep_cast_refl": "fof(a, axiom, p(cb)).\n"}
+        x = self.external_source("x-source", problems, cells="knn-32")
+        y = self.external_source("y-source", problems, based_on="ref", cells="knn-32")
+        out = self.tmp / "external-replays"
+        arms = self.write_arms("arms-external.tsv", f"a\t\t\t\nref\t\t{self.prefix}\tlegacy\n")
+        result = self.run_runner(out, "external-replays", "--external-arm", f"x={x}", "--external-arm", f"y={y}",
+                                 "--rounds", "1", "--cells", "knn-32", arms=arms)
+        self.assert_complete(result, out)
+        rows = {row["arm"]: row for row in self.replay_rows(out)}
+        # The workspace plugin replays the ContradictoryAxioms outputs, the
+        # legacy one does not.
+        self.assertEqual((rows["x"]["replays"], rows["x"]["unreplayed_contradictory"]), ("8", "0"))
+        self.assertEqual((rows["y"]["replays"], rows["y"]["unreplayed_contradictory"]), ("4", "4"))
+        calls = {Path(call["cwd"]).parts[-3]: call for call in self.rocq_calls("external-replays", "reconstr")}
+        self.assertEqual(sorted(calls), ["a", "ref", "x", "y"])
+        for arm, based_on in (("x", "a"), ("y", "ref")):
+            self.assertEqual(calls[arm]["source"], str(layout.work_dir(out, based_on) / "problems" / SAMPLE))
+            for column in ("coqlib", "cells", "rocq", "path0"):
+                self.assertEqual(calls[arm][column], calls[based_on][column], (arm, column))
+            self.assertFalse(layout.work_dir(out, arm).exists())
+            self.assertEqual(layout.result_path(out, arm, 1, "z3", "knn-32", "dep_cast_refl").read_text(),
+                             "Success dep_cast_refl z3-knn-32 stub-tactic\n")
+        self.assertEqual(calls["y"]["coqlib"], str(self.prefix / "coq"))
+
+    def test_a_rerun_cell_replays_its_file_again_in_every_arm_tied_to_it(self):
+        out = self.tmp / "two-files"
+        arms = self.write_arms("arms-two.tsv", "a\t\t\t\nd\t\t\t\n")
+        options = ("--rounds", "1", "--cells", "knn-32", "--provers", "eprover vampire")
+        patch = {"PREPARE_CORPUS": str(self.bin / "stub-prepare")}
+        result = self.run_runner(out, "two-files", *options, arms=arms, patch=patch)
+        self.assert_complete(result, out)
+        self.assertEqual(self.replayed("two-files"), [(arm, 1, f"{f}.v") for arm in ("a", "d") for f in ("f1", "f2")])
+        # The source of d's tie for dep_cast_compose (in f1.v) is run again,
+        # with the same output: f1.v is replayed again in both arms.
+        source = layout.last_runs(out)[("a", 1, "knn-32", "eprover", "dep_cast_compose")]
+        layout.stored_output(out, source).unlink()
+        result = self.run_runner(out, "two-files-rerun", *options, arms=arms, patch=patch)
+        self.assert_complete(result, out)
+        self.assertEqual(len(self.calls("two-files-rerun")), 1)
+        self.assertEqual(self.replayed("two-files-rerun"), [("a", 1, "f1.v"), ("d", 1, "f1.v")])
+        # An edited result, a lost one and a stray one of the file's goal in
+        # a directory of no expected cell are each noticed, and the file is
+        # replayed again; a stale result is not kept.
+        edited = layout.result_path(out, "a", 1, "eprover", "knn-32", "dep_cast_refl")
+        lost = layout.result_path(out, "a", 1, "vampire", "knn-32", "dep_cast_refl")
+        stray = layout.result_path(out, "d", 1, "vampire", "nbayes-1024", "dep_cast_compose")
+        for tag, change, replayed in (
+            ("edited", lambda: edited.write_text("Failure stale\n"), ("a", 1, "f2.v")),
+            ("lost", lost.unlink, ("a", 1, "f2.v")),
+            ("stray", lambda: (stray.parent.mkdir(), stray.write_text("Failure stray\n")), ("d", 1, "f1.v")),
+        ):
+            change()
+            result = self.run_runner(out, f"two-files-{tag}", *options, arms=arms, patch=patch)
+            self.assert_complete(result, out)
+            self.assertEqual(self.replayed(f"two-files-{tag}"), [replayed], tag)
+            self.assertEqual(self.calls(f"two-files-{tag}"), [])
+        self.assertEqual(edited.read_text(), "Success dep_cast_refl eprover-knn-32 stub-tactic\n")
+        self.assertEqual(lost.read_text(), "Success dep_cast_refl vampire-knn-32 stub-tactic\n")
+        self.assertFalse(stray.exists())
+
+    def test_a_directory_of_the_rounds_alone_is_replayed(self):
+        out = self.copy_base("unreplayed")
+        (out / layout.REPLAYS).unlink()
+        for path in [*out.glob("*/round*/out"), *out.glob("*/round*/logs/reconstr")]:
+            shutil.rmtree(path)
+        runs = (out / layout.RUNS).read_bytes()
+        result = self.run_runner(out, "unreplayed")
+        self.assert_complete(result, out)
+        self.assertEqual((out / layout.RUNS).read_bytes(), runs)
+        self.assertEqual(self.calls("unreplayed"), [])
+        self.assertEqual(len(self.rocq_calls("unreplayed", "reconstr")), 3 * ROUNDS)
+        results = sorted(path.relative_to(out) for path in out.glob("*/round*/out/*/*.out"))
+        self.assertEqual(results, sorted(path.relative_to(self.base) for path in self.base.glob("*/round*/out/*/*.out")))
+
+    def test_a_failed_compilation_is_not_a_result(self):
+        out = self.copy_base("replay-failed")
+        (out / layout.REPLAYS).unlink()
+        result = self.run_runner(out, "replay-failed",
+                                 env={"STUB_REPLAY_FAIL": "/replay-failed/(b/round1|ref/round2)/"})
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
+        self.assertIn(f"0 of {3 * ROUNDS * 2 * 2 * 4} cells not finished, 0 infrastructure-missing; "
+                      f"2 of {3 * ROUNDS} replay compilations not finished, 2 infrastructure-missing "
+                      f"(b round 1 {SAMPLE}, ref round 2 {SAMPLE}; "
+                      "their logs are in <arm>/round<r>/logs/reconstr/)", result.stdout)
+        failed = {(row["arm"], row["round"]): row for row in self.replay_rows(out)
+                  if row["status"] == layout.INFRASTRUCTURE_MISSING}
+        self.assertEqual(sorted(failed), [("b", "1"), ("ref", "2")])
+        for row in failed.values():
+            self.assertEqual({row[c] for c in ("outputs_sha256", "cpu_seconds", "replays")}, {layout.NONE})
+        for arm, round_number in (("b", 1), ("ref", 2)):
+            log = layout.replay_log_path(out, arm, round_number, SAMPLE).read_text()
+            attempt = log[log.rindex("\n== ") + 1:]
+            self.assertIn(layout.INFRASTRUCTURE_MISSING, attempt.splitlines()[0])
+            self.assertIn("make status 2", attempt)
+            self.assertIn("Error: the stub fails here", attempt)
+        result = self.run_runner(out, "replay-retried")
+        self.assert_complete(result, out)
+        self.assertEqual(self.replayed("replay-retried"), [("b", 1, Path(SAMPLE).name), ("ref", 2, Path(SAMPLE).name)])
+        self.assertEqual(layout.replay_log_path(out, "b", 1, SAMPLE).read_text().count("== "), 3)
+
+    def test_an_interrupted_replay_stage_resumes_with_the_missing_compilations(self):
+        out = self.copy_base("replay-interrupted")
+        (out / layout.REPLAYS).unlink()
+        # --jobs 12: the three compilations of round 1 at once.
+        process = self.start_runner(out, "replay-interrupted", "--jobs", "12",
+                                    env={"STUB_REPLAY_HANG": "/replay-interrupted/b/round1/"})
+        deadline = time.monotonic() + 60
+        hung = None
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+            hung = next((call for call in self.rocq_calls("replay-interrupted", "reconstr")
+                         if "/b/round1/" in call["cwd"]), None)
+            if hung is not None and len((out / layout.REPLAYS).read_text().splitlines()) == 3:
+                break
+        self.assertIsNotNone(hung)
+        process.send_signal(signal.SIGTERM)
+        stdout, stderr = process.communicate(timeout=30)
+        self.assert_incomplete(subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr),
+                               "interrupted; the same command resumes it")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(hung["pid"], 0)
+        self.assertEqual(list(out.glob("*/round*/replay-work")), [])
+        self.assertEqual(sorted((row["arm"], row["round"]) for row in self.replay_rows(out)),
+                         [("a", "1"), ("ref", "1")])
+        result = self.run_runner(out, "replay-resumed")
+        self.assert_complete(result, out)
+        name = Path(SAMPLE).name
+        self.assertEqual(self.replayed("replay-resumed"), [("a", 2, name), ("b", 1, name), ("b", 2, name),
+                                                           ("ref", 2, name)])
+
+    def test_replays_run_file_major_and_read_their_rounds_outputs(self):
+        out = self.tmp / "file-major"
+        arms = self.write_arms("arms-file-major.tsv", "a\t\t\t\nd\t\t\t\n")
+        result = self.run_runner(out, "file-major", "--cells", "knn-32", "--provers", "eprover vampire",
+                                 arms=arms, env={"STUB_VARY": "1", "STUB_TACTIC_DIGEST": "1"},
+                                 patch={"PREPARE_CORPUS": str(self.bin / "stub-prepare")})
+        self.assert_complete(result, out)
+        # --jobs 4: one compilation at a time, in the order they are queued:
+        # by file, the arms of a file in the order of the round.
+        self.assertEqual(
+            [(Path(call["cwd"]).parts[-2], Path(call["source"]).name, Path(call["cwd"]).parts[-3])
+             for call in self.rocq_calls("file-major", "reconstr")],
+            [("round1", "f1.v", "a"), ("round1", "f1.v", "d"), ("round1", "f2.v", "a"), ("round1", "f2.v", "d"),
+             ("round2", "f1.v", "d"), ("round2", "f1.v", "a"), ("round2", "f2.v", "d"), ("round2", "f2.v", "a")])
+        self.assertIn("round 1: 4 replay compilations, 1 at a time", result.stdout)
+        # Each file replays the two outputs of its own goal.
+        self.assertEqual(sorted((row["arm"], row["round"], row["file"], row["replays"])
+                                for row in self.replay_rows(out)),
+                         [(arm, r, f"{f}.v", "2") for arm in ("a", "d") for r in ("1", "2") for f in ("f1", "f2")])
+        # STUB_VARY makes each output differ by round: each round's results
+        # carry the digest of that round's outputs.
+        for row in layout.last_runs(out).values():
+            output = layout.stored_output(out, row).read_bytes()
+            result_text = layout.result_path(out, row["arm"], int(row["round"]), row["prover"], row["cell"],
+                                             row["goal"]).read_text()
+            self.assertTrue(result_text.endswith(f" stub-tactic {hashlib.sha256(output).hexdigest()[:12]}\n"),
+                            (row, result_text))
+        self.assertNotEqual(layout.stored_output(out, layout.last_runs(out)[("a", 1, "knn-32", "eprover", "dep_cast_refl")]).read_bytes(),
+                            layout.stored_output(out, layout.last_runs(out)[("a", 2, "knn-32", "eprover", "dep_cast_refl")]).read_bytes())
+
+    def test_replay_concurrency_and_times(self):
+        out = self.copy_base("replay-load")
+        (out / layout.REPLAYS).unlink()
+        peak = self.tmp / "replay-peak"
+        result = self.run_runner(out, "replay-load", "--jobs", "8",
+                                 env={"STUB_REPLAY_PEAK": str(peak), "STUB_REPLAY_SLOW": "/replay-load/a/round1/"})
+        self.assert_complete(result, out)
+        # --jobs 8 loads 8 cores, REPLAY_CORES (4) per compilation: two of
+        # the three compilations of a round at a time.
+        self.assertEqual(peak.read_text(), "0 2")
+        self.assertIn("round 1: 3 replay compilations, 2 at a time", result.stdout)
+        row = next(row for row in self.replay_rows(out) if (row["arm"], row["round"]) == ("a", "1"))
+        # The stub sleeps 0.3 s and 0.6 s and burns 0.3 s of CPU time.
+        self.assertGreaterEqual(float(row["wall_seconds"]), 1.1, row)
+        self.assertGreaterEqual(float(row["cpu_seconds"]), 0.3, row)
+        self.assertLess(float(row["cpu_seconds"]), 0.75, row)
+
+    def test_a_replay_that_raises_is_a_result_without_reconstruction(self):
+        out = self.copy_base("replay-raises")
+        (out / layout.REPLAYS).unlink()
+        result = self.run_runner(out, "replay-raises", "--jobs", "12",
+                                 env={"STUB_REPLAY_RAISE": "^dep_cast_refl vampire-knn-32$"})
+        self.assert_complete(result, out)
+        # b's dep_cast_refl outputs report Timeout and are not replayed.
+        counts = {"a": ("16", "1"), "b": ("8", "0"), "ref": ("8", "1")}
+        for row in self.replay_rows(out):
+            self.assertEqual((row["status"], row["replays"], row["no_result"]),
+                             (layout.COMPILED, *counts[row["arm"]]), row)
+            self.assertFalse(layout.result_path(out, row["arm"], int(row["round"]), "vampire", "knn-32",
+                                                "dep_cast_refl").exists())
+        result = self.run_runner(out, "replay-raises-again")
+        self.assert_complete(result, out)
+        self.assertEqual(self.rocq_calls("replay-raises-again"), [])
+
+    def test_a_replay_not_accounted_for_leaves_its_file_unfinished(self):
+        out = self.copy_base("replay-unaccounted")
+        name = Path(SAMPLE).name
+        for env, unfinished, message in (
+            # A killed replay: an attempt line, no result, no notice.
+            ({"STUB_REPLAY_KILL": "^dep_cast_refl vampire-knn-32$"}, ("a", "ref"),
+             "replay vampire-knn-32/dep_cast_refl: attempted, with neither a result nor the hook's error notice"),
+            # Skipped replays: ref's plugin replays none of the outputs of
+            # dep_cast_compose, which report ContradictoryAxioms there.
+            ({"STUB_REPLAY_SKIP": "^dep_cast_compose$"}, ("a", "b"),
+             "replay cvc4-knn-128/dep_cast_compose: not attempted, though its status is one the plugin replays"),
+            ({"STUB_REPLAY_EXTRA": "^dep_cast_refl$"}, ("a", "b", "ref"),
+             "replay vampire-nbayes-1024/dep_cast_refl: attempted, but not an output of the file"),
+        ):
+            (out / layout.REPLAYS).unlink()
+            tag = f"replay-unaccounted-{next(iter(env))}"
+            result = self.run_runner(out, tag, "--jobs", "12", env=env)
+            self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
+            self.assertIn(f"{2 * len(unfinished)} of {3 * ROUNDS} replay compilations not finished, "
+                          f"{2 * len(unfinished)} infrastructure-missing", result.stdout)
+            rows = {(row["arm"], int(row["round"])): row for row in self.replay_rows(out)}
+            for arm in ("a", "b", "ref"):
+                for round_number in range(1, ROUNDS + 1):
+                    status = rows[(arm, round_number)]["status"]
+                    self.assertEqual(status, layout.INFRASTRUCTURE_MISSING if arm in unfinished else layout.COMPILED)
+                    log = layout.replay_log_path(out, arm, round_number, SAMPLE).read_text()
+                    attempt = log[log.rindex("== "):]
+                    self.assertEqual(message in attempt, arm in unfinished, (env, arm, attempt))
+            result = self.run_runner(out, f"{tag}-again")
+            self.assert_complete(result, out)
+            self.assertEqual(self.replayed(f"{tag}-again"),
+                             sorted((arm, r, name) for arm in unfinished for r in range(1, ROUNDS + 1)))
+
+    def test_the_sources_table_binds_the_hooked_files(self):
+        manifest = layout.read_manifest(self.base)
+        for arm in ("a", "b", "ref"):
+            work = layout.work_dir(self.base, arm)
+            self.assertEqual(layout.read_sources(self.base, arm), [{
+                "file": SAMPLE, "sha256": layout.sha256_file(work / "problems" / SAMPLE),
+                "goals": "dep_cast_refl dep_cast_compose",
+            }])
+            self.assertEqual(layout.read_sources(self.base, arm), layout.source_rows(work))
+        # The compilations of a run are those of its sources.tsv, whatever
+        # the working copy holds now.
+        out = self.copy_base("sources-table")
+        (layout.work_dir(out, "a") / "problems" / SAMPLE).unlink()
+        (layout.work_dir(out, "b") / "problems" / "added.v").write_text(
+            'Lemma added : True.\nProof.\n  hammer_hook "test" "added".\nQed.\n')
+        self.assertEqual([(replay.key, replay.goals) for replay in layout.expected_replays(out, manifest)],
+                         [((arm, r, SAMPLE), ("dep_cast_refl", "dep_cast_compose"))
+                          for arm in ("a", "b", "ref") for r in range(1, ROUNDS + 1)])
+
+    def test_a_goal_without_a_hook_is_refused_at_generation(self):
+        out = self.tmp / "orphan"
+        arms = self.write_arms("arms-orphan.tsv", "o\t(* stub-orphan dep_orphan *)\t\t\n")
+        result = self.run_runner(out, "orphan", "--only-generate", arms=arms)
+        self.assert_incomplete(result, "stopped by the error above")
+        self.assertIn("arm o: 1 goals of its problems have no hook in the sources of arm o, so no "
+                      "compilation would replay their outputs: dep_orphan", result.stderr)
+        source = self.external_source("unhooked-source", {"dep_cast_refl": "fof(a, axiom, p(cb)).\n",
+                                                          "unhooked": "fof(a, axiom, p(cb)).\n"})
+        out = self.copy_base("unhooked")
+        result = self.run_runner(out, "unhooked", "--external-arm", f"x={source}")
+        self.assert_incomplete(result, "stopped by the error above")
+        self.assertIn("arm x: 1 goals of its problems have no hook in the sources of arm a, so no "
+                      "compilation would replay their outputs: unhooked", result.stderr)
+        self.assertEqual(self.calls("unhooked"), [])
+
+    def test_a_replay_with_another_plugin_is_refused(self):
+        out = self.copy_base("replay-plugin")
+        (out / layout.REPLAYS).unlink()
+        coqlib = make_installation(self.tmp / "install-other", "another build\n")
+        result = self.run_runner(out, "replay-plugin", env={"STUB_COQLIB": str(coqlib)})
+        self.assert_incomplete(result, "stopped by the error above")
+        self.assertIn("arm a: the plugin that would replay it", result.stderr)
+        self.assertEqual(self.rocq_calls("replay-plugin", "reconstr"), [])
 
     # -- settings ------------------------------------------------------------
 
@@ -627,15 +1092,15 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(stats.symbols_by_arity_text(), "0:5 1:2 2:4")
 
     def test_external_arm_problems_and_its_source(self):
-        source = self.external_source("hand-made", {"hand": self.HAND_MADE})
+        source = self.external_source("hand-made", {"dep_cast_refl": self.HAND_MADE})
         out = self.copy_base("external")
         result = self.run_runner(out, "external", "--external-arm", f"x={source}")
         self.assert_complete(result, out)
         rows = layout.read_problems(out, "x")
         self.assertEqual(len(rows), 2)
         for row in rows:
-            self.assertEqual(row["goal"], "hand")
-            self.assertEqual(row["sha256"], layout.sha256_file(source / row["cell"] / "hand.p"))
+            self.assertEqual(row["goal"], "dep_cast_refl")
+            self.assertEqual(row["sha256"], layout.sha256_file(source / row["cell"] / "dep_cast_refl.p"))
             self.assertEqual(row["prov_sha256"], layout.ABSENT)
             self.assertEqual(int(row["bytes"]), len(self.HAND_MADE.encode()))
             self.assertEqual((row["formulas"], row["lifted_symbols"], row["symbols_by_arity"]),
@@ -645,7 +1110,7 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(self.rows(out)[:len(self.rows(self.base))], self.rows(self.base))
         # A changed source is a changed definition; a source that is gone
         # was needed only for the copy.
-        (source / "knn-32" / "hand.p").write_text(self.HAND_MADE + "fof(more, axiom, p(cmore)).\n")
+        (source / "knn-32" / "dep_cast_refl.p").write_text(self.HAND_MADE + "fof(more, axiom, p(cmore)).\n")
         result = self.run_runner(out, "external", "--external-arm", f"x={source}")
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn(f"external arm x: the problems of {source} changed", result.stderr)
@@ -658,18 +1123,24 @@ class PairedRunnerTest(unittest.TestCase):
         out = self.copy_base("verified")
         result = self.run_runner(out, "verified")
         self.assert_complete(result, out)
-        self.assertIn("verified the problems of 3 arms in", result.stdout)
+        self.assertIn("verified the problems and sources of 3 arms in", result.stdout)
         problem = layout.problems_dir(out, "b", "knn-32") / "dep_cast_refl.p"
         problem.write_text(problem.read_text() + "fof(more, axiom, p(cmore)).\n")
         (layout.problems_dir(out, "a", "knn-128") / "dep_cast_compose.prov").unlink()
         (layout.problems_dir(out, "ref", "knn-128") / "dep_cast_compose.prov").write_text("new\n")
+        # A hooked source edited, and one deleted.
+        edited = layout.work_dir(out, "b") / "problems" / SAMPLE
+        edited.write_text(edited.read_text() + "\n")
+        deleted = layout.work_dir(out, "ref") / "problems" / SAMPLE
+        deleted.unlink()
         result = self.run_runner(out, "verified")
         self.assertEqual(result.returncode, 2, result.stdout)
-        self.assertIn("3 problem files", result.stderr)
+        self.assertIn("5 problem or source files", result.stderr)
         for path in (problem, layout.problems_dir(out, "a", "knn-128") / "dep_cast_compose.prov",
-                     layout.problems_dir(out, "ref", "knn-128") / "dep_cast_compose.prov"):
+                     layout.problems_dir(out, "ref", "knn-128") / "dep_cast_compose.prov", edited, deleted):
             self.assertIn(str(path), result.stderr)
         self.assertEqual(self.calls("verified"), [])
+        self.assertEqual(self.rocq_calls("verified"), [])
 
     # -- resuming ------------------------------------------------------------
 
@@ -714,7 +1185,9 @@ class PairedRunnerTest(unittest.TestCase):
         result = self.run_runner(out, "resume-again")
         self.assert_complete(result, out)
         self.assertEqual(self.calls("resume-again"), [])
+        self.assertEqual(self.rocq_calls("resume-again"), [])
         self.assertEqual(self.rows(out), self.rows(self.base))
+        self.assertEqual(self.replay_rows(out), self.replay_rows(self.base))
         rows = self.rows(out)
         # A stored output that was lost, an output whose row was never
         # appended, and a partial last line: each such cell is run again.
@@ -731,6 +1204,9 @@ class PairedRunnerTest(unittest.TestCase):
         rerun = self.rows(out)[len(rows) - 1:]
         self.assertEqual({layout.run_key(row) for row in rerun}, {layout.run_key(lost), layout.run_key(unrecorded)})
         self.assertEqual(len(self.calls("repaired")), 2)
+        # The replays of the rounds of the two cells, and no other.
+        self.assertEqual(self.replayed("repaired"), sorted({(row["arm"], int(row["round"]), Path(SAMPLE).name)
+                                                            for row in (lost, unrecorded)}))
 
     def test_a_tied_row_follows_its_source_when_the_source_is_run_again(self):
         out = self.copy_base("retied")
@@ -776,7 +1252,9 @@ class PairedRunnerTest(unittest.TestCase):
             if row["kind"] == "tied":
                 self.assertEqual(row["source_arm"], "a")
         self.assertEqual(len(self.calls("added")), ROUNDS * 2 * 4)
-        self.assertEqual(len(self.rocq_calls("added")), 1)
+        self.assertEqual(len(self.rocq_calls("added", "gen-atp")), 1)
+        self.assertEqual(self.replayed("added"), [("c", r, Path(SAMPLE).name) for r in range(1, ROUNDS + 1)])
+        self.assertEqual(self.replay_rows(out)[:len(self.replay_rows(self.base))], self.replay_rows(self.base))
         self.assertEqual(layout.read_manifest(out)["arms"][-1]["definition"]["name"], "c")
 
     def test_added_arm_equal_to_a_finished_arm_runs_no_prover(self):
@@ -806,7 +1284,8 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual({row["round"] for row in new}, {"3"})
         self.assertEqual(len(new), 3 * 2 * 2 * 4)
         self.assertIn("paired run complete: ", result.stdout)
-        self.assertIn(f"{3 * 3 * 2 * 2 * 4} cells of 3 arms in 3 rounds", result.stdout)
+        self.assertIn(f"{3 * 3 * 2 * 2 * 4} cells of 3 arms in 3 rounds, 9 replay compilations", result.stdout)
+        self.assertEqual(self.replayed("extended"), [(arm, 3, Path(SAMPLE).name) for arm in ("a", "b", "ref")])
 
     def test_an_unfinished_generation_does_not_bind_its_arm(self):
         out = self.tmp / "unbound"
@@ -835,7 +1314,7 @@ class PairedRunnerTest(unittest.TestCase):
                 (partial / path.name).symlink_to(path.resolve())
         out = self.tmp / "missing"
         result = self.run_runner(out, "missing", arms=self.arms_one, path=partial)
-        self.assert_incomplete(result, "the same command runs the unfinished cells again")
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
         self.assertIn("8 of 32 cells not finished, 8 infrastructure-missing (a round 1 knn-32 vampire "
                       "dep_cast_compose, ", result.stdout)
         rows = self.rows(out)
@@ -843,8 +1322,12 @@ class PairedRunnerTest(unittest.TestCase):
                          {layout.INFRASTRUCTURE_MISSING})
         self.assertNotIn("vampire", {call[0] for call in self.calls("missing")})
         self.assertIsNone(layout.read_manifest(out)["settings"]["binaries"]["vampire"])
+        # A round is replayed only once all its cells are finished.
+        self.assertIn("; 2 of 2 replay compilations not finished, 0 infrastructure-missing;", result.stdout)
+        self.assertEqual(self.rocq_calls("missing", "reconstr"), [])
         result = self.run_runner(out, "missing-rerun", arms=self.arms_one)
         self.assert_complete(result, out)
+        self.assertEqual(len(self.rocq_calls("missing-rerun", "reconstr")), ROUNDS)
         self.assertEqual({call[0] for call in self.calls("missing-rerun")}, {"vampire"})
         self.assertEqual(len(self.calls("missing-rerun")), ROUNDS * 2 * 2)
         self.assertEqual(layout.read_manifest(out)["settings"]["binaries"]["vampire"]["path"],
@@ -852,14 +1335,14 @@ class PairedRunnerTest(unittest.TestCase):
 
     def test_a_broken_prover_run_is_infrastructure_missing(self):
         problems = {
-            "crash": "fof(a, axiom, p(ccrash)).\n",
-            "two": "fof(a, axiom, p(ctwo)).\n",
-            "started": "fof(a, axiom, p(cstarted)).\n",
+            "on_crash": "fof(a, axiom, p(ccrash)).\n",
+            "on_two": "fof(a, axiom, p(ctwo)).\n",
+            "on_started": "fof(a, axiom, p(cstarted)).\n",
         }
         result, out, rows = self.run_external("broken", problems)
-        self.assert_incomplete(result, "the same command runs the unfinished cells again")
-        self.assertIn("12 of 20 cells not finished, 12 infrastructure-missing (broken round 1 knn-32 "
-                      "eprover crash, ", result.stdout)
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
+        self.assertIn("12 of 24 cells not finished, 12 infrastructure-missing (broken round 1 knn-32 "
+                      "eprover on_crash, ", result.stdout)
         self.assertEqual(len(rows), 3 * 4)
         for row in rows:
             self.assertEqual(row["status"], layout.INFRASTRUCTURE_MISSING, row)
@@ -867,21 +1350,21 @@ class PairedRunnerTest(unittest.TestCase):
             log = layout.run_log_path(out, "broken", 1, row["prover"], "knn-32", row["goal"]).read_text()
             self.assertTrue(log.startswith("== "), log)
             self.assertIn(layout.INFRASTRUCTURE_MISSING, log.splitlines()[0])
-            if row["goal"] == "crash":
+            if row["goal"] == "on_crash":
                 self.assertIn("Segmentation fault", log)
             else:
                 self.assertIn("-- the output of the run:", log)
         # A prover that breaks on a problem every time keeps the run
         # incomplete, and its logs keep every attempt.
         result, out, rows = self.run_external("broken", problems)
-        self.assert_incomplete(result, "the same command runs the unfinished cells again")
-        log = layout.run_log_path(out, "broken", 1, "vampire", "knn-32", "crash").read_text()
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
+        log = layout.run_log_path(out, "broken", 1, "vampire", "knn-32", "on_crash").read_text()
         self.assertEqual(log.count("Segmentation fault"), 2)
 
     def test_a_lingering_process_is_killed_and_the_run_finishes(self):
         sleepers = self.tmp / "sleepers"
         start = time.monotonic()
-        result, out, rows = self.run_external("linger", {"linger": "fof(a, axiom, p(clinger)).\n"},
+        result, out, rows = self.run_external("linger", {"on_linger": "fof(a, axiom, p(clinger)).\n"},
                                               env={"STUB_SLEEPERS": str(sleepers)})
         self.assertLess(time.monotonic() - start, 20)
         self.assert_complete(result, out)
@@ -892,7 +1375,7 @@ class PairedRunnerTest(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
         for row in rows:
-            log = layout.run_log_path(out, "linger", 1, row["prover"], "knn-32", "linger").read_text()
+            log = layout.run_log_path(out, "linger", 1, row["prover"], "knn-32", "on_linger").read_text()
             self.assertIn("-- measure-cpu.py: 1 processes were still running", log)
 
     def test_a_hung_run_is_stopped_by_the_backstop(self):
@@ -901,7 +1384,7 @@ class PairedRunnerTest(unittest.TestCase):
                                  "eprover vampire", arms=self.arms_one,
                                  env={"STUB_HANG_GOAL": "dep_cast_refl"},
                                  patch={"BACKSTOP_MIN_SECONDS": 0, "BACKSTOP_FACTOR": 2})
-        self.assert_incomplete(result, "the same command runs the unfinished cells again")
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
         last = layout.last_runs(out)
         self.assertEqual(last[("a", 1, "knn-32", "eprover", "dep_cast_refl")]["status"],
                          layout.INFRASTRUCTURE_MISSING)
@@ -921,14 +1404,14 @@ class PairedRunnerTest(unittest.TestCase):
 
     def test_cpu_time_covers_the_process_tree_and_killed_provers(self):
         result, out, rows = self.run_external("burners", {
-            "burn": "fof(a, axiom, p(cburn)).\n",
-            "spin": "fof(a, axiom, p(cspin)).\n",
+            "on_burn": "fof(a, axiom, p(cburn)).\n",
+            "on_spin": "fof(a, axiom, p(cspin)).\n",
         }, env={"STUB_HTIMEOUT_SCALE": str(1 / 6)})
         self.assert_complete(result, out)
         self.assertEqual(len(rows), 2 * 4)
         for row in rows:
             cpu = float(row["cpu_seconds"])
-            if row["goal"] == "burn":
+            if row["goal"] == "on_burn":
                 # 0.4 s of the burner, plus the start of the stubs and make.
                 self.assertGreaterEqual(cpu, 0.4, row)
                 self.assertLess(cpu, 0.8, row)

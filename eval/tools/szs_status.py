@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import re
 
-# The statuses of an ATP success, as the word after "SZS status" names them.
-# Each is also a refutation of a false-conjecture consistency problem.
-ATP_SUCCESS_STATUSES = ("Theorem", "ContradictoryAxioms", "Unsatisfiable")
+# The statuses of an output the plugin replays, as the word after "SZS
+# status" names them: szs_success_statuses of src/plugin/atp_names.ml, and
+# SZS_REPLAY_STATUSES of grid-checkpoint-lib.sh.
+REPLAY_STATUSES = ("Theorem", "ContradictoryAxioms")
+# The statuses of an ATP success.  Each is also a refutation of a
+# false-conjecture consistency problem.
+ATP_SUCCESS_STATUSES = (*REPLAY_STATUSES, "Unsatisfiable")
 
 
 def szs_status_line_re(status: str) -> str:

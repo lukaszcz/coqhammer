@@ -15,7 +15,7 @@ from pathlib import Path
 # searched).  The plugin takes the first line naming a replay status instead,
 # the same line on a complete output (see szs_status in
 # grid-checkpoint-lib.sh).
-from szs_status import ATP_SUCCESS_STATUSES, CONSISTENCY_HIT_RE, SZS_STATUS_RE
+from szs_status import ATP_SUCCESS_STATUSES, CONSISTENCY_HIT_RE, REPLAY_STATUSES, SZS_STATUS_RE
 
 PREMISES = (
     "knn-32",
@@ -49,7 +49,7 @@ CURRENT = "current"
 # ATP success but is never handed to reconstruction, so it must not drive
 # reconstruction file selection or the reconstruction denominator.  The counts
 # keep each status apart; no status stands for another.
-RECONSTRUCTABLE_STATUSES = ("Theorem", "ContradictoryAxioms")
+RECONSTRUCTABLE_STATUSES = REPLAY_STATUSES
 ATP_STATUS_COLUMNS = tuple(f"atp_{status}" for status in ATP_SUCCESS_STATUSES)
 RECONSTRUCTABLE_COLUMNS = tuple(f"reconstructable_{status}" for status in RECONSTRUCTABLE_STATUSES)
 RECON_SUCCESS_COLUMNS = tuple(f"recon_successes_{status}" for status in RECONSTRUCTABLE_STATUSES)

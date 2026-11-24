@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The paired runner: generate the problems of a set of arms over a goal list
-and run the provers on them in paired rounds.  run-paired-eval.sh is its entry
-point and eval/README.md ("The paired runner") its documentation; the layout
-of its results is in paired_layout.py."""
+"""The paired runner: generate the problems of a set of arms over a goal list,
+run the provers on them in paired rounds, and replay the outputs of each round
+through the hook.  run-paired-eval.sh is its entry point and eval/README.md
+("The paired runner") its documentation; the layout of its results is in
+paired_layout.py."""
 
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from szs_status import SZS_STATUS_RE  # noqa: E402
 from tptp_stats import problem_stats  # noqa: E402
 
 MEASURE = TOOLS / "measure-cpu.py"
+PREPARE_CORPUS = EVAL / "prepare-corpus.sh"
 CELLS_ENV = EVAL / "frozen" / "cells.env"
 # The definitions of a complete prover output and of a crash in a prover log
 # that the grids apply (grid-engine.sh, _grid_validate_prover_run).
@@ -53,7 +55,26 @@ COMPILE_TIMEOUT = 5400
 # is small.  A run that reaches it is broken.
 BACKSTOP_MIN_SECONDS = 60
 BACKSTOP_FACTOR = 6
-# How many of the infrastructure-missing cells the verdict names.
+# The wall-clock backstop of the compilation of one source file in reconstr
+# mode: REPLAY_BASE_SECONDS, the per-file limit of a generation, which bounds
+# Rocq's checking of a healthy file, plus REPLAY_SECONDS for each prover
+# output of the file's goals.  The hook bounds one replay by its pretactics,
+# 1 s, and ReconstrLimit, 5 s by default, for each of its at most twelve
+# batches: 61 s.  Twice that allows a preamble that doubles ReconstrLimit and
+# the replay of the winning tactic in the compilation itself.  A compilation
+# that reaches it is broken.  The parent's replay of the winning tactic, which
+# makes the proof term, is not bounded by the hook at all.
+REPLAY_BASE_SECONDS = COMPILE_TIMEOUT
+REPLAY_SECONDS = 2 * (1 + 12 * 5)
+# The cores one compilation in reconstr mode loads: the hook runs the tactics
+# of a batch at once, one process each (Hhpartac.partac, called by
+# run_tactics in src/plugin/hammer_main.ml), and each batch, the pretactics
+# included, holds four tactics (reconstruction_tactics).  Workers that end
+# early leave fewer running, so a compilation uses 2 to 4 cores: the replay
+# stage runs --jobs // REPLAY_CORES compilations at a time.
+REPLAY_CORES = 4
+# How many of the infrastructure-missing cells and compilations the verdict
+# names.
 NAMED_CELLS = 5
 
 
@@ -63,6 +84,10 @@ class Interrupted(Exception):
 
 def backstop_seconds(atp_time: int) -> int:
     return max(BACKSTOP_MIN_SECONDS, BACKSTOP_FACTOR * atp_time)
+
+
+def replay_backstop_seconds(outputs: int) -> int:
+    return REPLAY_BASE_SECONDS + outputs * REPLAY_SECONDS
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +425,8 @@ class Run:
         self.out = config.out
         self.processes = processes
         self.dropped: list[str] = []
+        # The arms whose plugin was checked for the replays of this command.
+        self.replay_plugins: set[str] = set()
         self.manifest = self._open()
         self.names = [arm.name for arm in config.arms]
         for name in self.dropped:
@@ -524,23 +551,26 @@ class Run:
                 self.dropped.append(name)
 
     def _verify_problems(self, manifest: dict) -> None:
-        """Refuse a result directory whose problems are not those its rows
-        were run on."""
+        """Refuse a result directory whose problems or hooked sources are not
+        those its rows were run on and replayed with."""
         start = time.monotonic()
         arms = layout.generated_arms(manifest)
+        external = {arm.name for arm in layout.manifest_arms(manifest) if arm.external}
         offending = []
         for name in arms:
-            if layout.problems_tsv(self.out, name).is_file():
-                offending += layout.problem_mismatches(self.out, name)
-            else:
-                offending.append(str(layout.problems_tsv(self.out, name)))
+            tables = [(layout.problems_tsv(self.out, name), layout.problem_mismatches)]
+            if name not in external:
+                tables.append((layout.sources_tsv(self.out, name), layout.source_mismatches))
+            for table, mismatches in tables:
+                offending += mismatches(self.out, name) if table.is_file() else [str(table)]
         if offending:
             raise LayoutError(
-                f"{len(offending)} problem files of {self.out} are missing or differ from their "
-                f"problems.tsv, so its results do not stand for them: "
+                f"{len(offending)} problem or source files of {self.out} are missing or differ from "
+                f"their problems.tsv or sources.tsv, so its results do not stand for them: "
                 f"{', '.join(offending[:NAMED_CELLS])}; use another --out"
             )
-        print(f"verified the problems of {len(arms)} arms in {time.monotonic() - start:.1f} s", flush=True)
+        print(f"verified the problems and sources of {len(arms)} arms in {time.monotonic() - start:.1f} s",
+              flush=True)
 
     def _check_external_sources(self, manifest: dict) -> None:
         """An external arm's problems are its copy; a source that still
@@ -606,6 +636,16 @@ class Run:
             record = self._copy_external(arm) if arm.external else self._generate(arm)
             rows = self._problem_rows(arm)
             layout.write_tsv(layout.problems_tsv(self.out, arm.name), layout.PROBLEMS_COLUMNS, rows)
+            if not arm.external:
+                layout.write_tsv(layout.sources_tsv(self.out, arm.name), layout.SOURCES_COLUMNS,
+                                 layout.source_rows(layout.work_dir(self.out, arm.name)))
+            unhooked = layout.unhooked_goals(self.out, arm.name, layout.replay_source(arm))
+            if unhooked:
+                raise LayoutError(
+                    f"arm {arm.name}: {len(unhooked)} goals of its problems have no hook in the sources "
+                    f"of arm {layout.replay_source(arm)}, so no compilation would replay their outputs: "
+                    f"{' '.join(unhooked[:NAMED_CELLS])}{' ...' if len(unhooked) > NAMED_CELLS else ''}"
+                )
             record.update({
                 "commit": head_commit(), "worktree_modified": worktree_modified(),
                 "finished": now(), "problems": len(rows),
@@ -628,6 +668,10 @@ class Run:
             env["COQHAMMER_HOOK_CELLS"] = " ".join(self.config.cells)
         return env
 
+    def _hook_mode(self, mode: str) -> str:
+        """The line of coqhammer.opt for MODE in the run's mode."""
+        return f"{mode} intros" if self.config.mode == "intros" else mode
+
     def _logged(self, log: Path, argv: list[str], **kwargs) -> None:
         with open(log, "a") as stream:
             stream.write(f"$ {' '.join(argv)}\n")
@@ -645,20 +689,16 @@ class Run:
         env = self._environment(arm)
         plugin = plugin_identity(env)
         self._logged(
-            log, [str(EVAL / "prepare-corpus.sh"), *config.prepare[1:], "--work-dir", str(work)],
+            log, [str(PREPARE_CORPUS), *config.prepare[1:], "--work-dir", str(work)],
             cwd=EVAL, env=env,
         )
         self._logged(
             log, [sys.executable, "-B", str(TOOLS / "keep-hooks.py"), str(config.list_path)],
             cwd=work, env=env,
         )
-        opt = "gen-atp intros" if config.mode == "intros" else "gen-atp"
+        opt = self._hook_mode("gen-atp")
         (work / "coqhammer.opt").write_text(opt + "\n")
-        argv = [
-            "make", "--no-print-directory", "-C", str(work), "-f", str(EVAL / "Makefile"),
-            "-k", "-j", str(config.jobs), "atp", f"COMPILE_TIMEOUT={COMPILE_TIMEOUT}",
-            f"COMPILE_SUPERVISOR={TOOLS / 'rocq-compile-supervisor.sh'}",
-        ]
+        argv = compile_command(work, COMPILE_TIMEOUT, "-k", "-j", str(config.jobs), "atp")
         start = time.monotonic()
         measured = self.processes.run_measured(argv, env=env)
         wall = time.monotonic() - start
@@ -743,21 +783,33 @@ class Run:
     # -----------------------------------------------------------------------
     # Prover rounds
 
-    def rounds(self) -> None:
-        path = self.out / layout.RUNS
+    def _open_table(self, name: str, columns: tuple[str, ...]) -> int:
+        """A descriptor that appends to the table NAME of the directory,
+        created with its header if needed and without the partial last line
+        an interrupted append may have left."""
+        path = self.out / name
         if not path.exists():
-            layout.write_atomic(path, ("\t".join(layout.RUNS_COLUMNS) + "\n").encode())
+            layout.write_atomic(path, ("\t".join(columns) + "\n").encode())
         data = path.read_bytes()
         if not data.endswith(b"\n"):
             keep = data.rfind(b"\n") + 1
             print(f"dropping the partial last line of {path}: {data[keep:]!r}", flush=True)
             with open(path, "r+b") as stream:
                 stream.truncate(keep)
+        return os.open(path, os.O_WRONLY | os.O_APPEND)
+
+    @staticmethod
+    def _append(fd: int, columns: tuple[str, ...], row: dict) -> None:
+        """Append ROW in one write, and make it durable before going on."""
+        os.write(fd, layout.tsv_line(columns, row).encode())
+        os.fsync(fd)
+
+    def rounds(self) -> None:
         self.problems = {
             name: {(row["cell"], row["goal"]): row for row in layout.read_problems(self.out, name)}
             for name in layout.generated_arms(self.manifest)
         }
-        self.runs_fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+        self.runs_fd = self._open_table(layout.RUNS, layout.RUNS_COLUMNS)
         try:
             for round_number in range(1, layout.manifest_rounds(self.manifest) + 1):
                 self.round(round_number)
@@ -765,8 +817,7 @@ class Run:
             os.close(self.runs_fd)
 
     def append(self, row: dict) -> None:
-        os.write(self.runs_fd, layout.tsv_line(layout.RUNS_COLUMNS, row).encode())
-        os.fsync(self.runs_fd)
+        self._append(self.runs_fd, layout.RUNS_COLUMNS, row)
 
     def round(self, round_number: int) -> None:
         if self.processes.stopping.is_set():
@@ -817,7 +868,7 @@ class Run:
             self.tie(name, source)
         for job in jobs:
             self._prepare_work(job.arm, round_number, job.cell)
-        self._execute(jobs)
+        self._execute(jobs, self.run_job, self._record_run, config.jobs)
         for name in scheduled & set(order):
             shutil.rmtree(layout.round_dir(self.out, name, round_number) / "prover-work", ignore_errors=True)
 
@@ -829,9 +880,13 @@ class Run:
             link.symlink_to(os.path.relpath(layout.problems_dir(self.out, arm, cell), link.parent))
         (work / "logs").mkdir(exist_ok=True)
 
-    def _execute(self, jobs: list[Job]) -> None:
-        with cf.ThreadPoolExecutor(self.config.jobs) as pool:
-            futures = {pool.submit(self.run_job, job): job for job in jobs}
+    def _execute(self, jobs: list, work, record, workers: int) -> None:
+        """WORK(job) for each of JOBS, WORKERS of them at a time, started in
+        the order of JOBS, and RECORD(job, result) for each result, in the
+        order they end.  A job that SIGINT or SIGTERM stopped has no result;
+        an error stops the others and is raised once they have ended."""
+        with cf.ThreadPoolExecutor(workers) as pool:
+            futures = {pool.submit(work, job): job for job in jobs}
             error: BaseException | None = None
             while futures:
                 done, _ = cf.wait(futures, timeout=1, return_when=cf.FIRST_COMPLETED)
@@ -843,20 +898,23 @@ class Run:
                     if future.cancelled():
                         continue
                     try:
-                        row = future.result()
+                        result = future.result()
                     except Interrupted:
                         continue
-                    except BaseException as exception:  # stop the other runs, then report it
+                    except BaseException as exception:  # stop the other jobs, then report it
                         error = error or exception
                         self.processes.stop(None, None)
                         continue
-                    self.append(row)
-                    for name in job.ties:
-                        self.tie(name, row)
+                    record(job, result)
             if error is not None:
                 raise error
         if self.processes.stopping.is_set():
             raise Interrupted
+
+    def _record_run(self, job: Job, row: dict) -> None:
+        self.append(row)
+        for name in job.ties:
+            self.tie(name, row)
 
     def run_job(self, job: Job) -> dict:
         """Run one prover on one problem with the command line of
@@ -878,7 +936,8 @@ class Run:
         stored.unlink(missing_ok=True)
         missing = [binary for binary in ("make", *layout.PROVER_BINARIES[job.prover]) if shutil.which(binary) is None]
         if missing:
-            self._keep_log(job, f"not on PATH: {' '.join(missing)}\n", False)
+            log = layout.run_log_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
+            keep_log(log, f"not on PATH: {' '.join(missing)}\n", False)
             return row
         work = layout.round_dir(self.out, job.arm, job.round) / "prover-work" / job.cell
         produced = work / "o" / job.prover / f"{job.goal}.p"
@@ -894,7 +953,8 @@ class Run:
         text = f"make status {measured.code}\n{measured.output}{measured.notes(limit)}"
         if not complete and produced.is_file():
             text += f"-- the output of the run:\n{produced.read_text(errors='replace')}"
-        self._keep_log(job, text, complete)
+        log = layout.run_log_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
+        keep_log(log, text, complete)
         if not complete:
             return row
         stored.parent.mkdir(parents=True, exist_ok=True)
@@ -906,15 +966,6 @@ class Run:
             "cpu_seconds": f"{measured.cpu:.3f}",
         })
         return row
-
-    def _keep_log(self, job: Job, text: str, complete: bool) -> None:
-        if complete and text == "make status 0\n":
-            return
-        log = layout.run_log_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
-        log.parent.mkdir(parents=True, exist_ok=True)
-        verdict = "finished" if complete else layout.INFRASTRUCTURE_MISSING
-        with open(log, "a") as stream:
-            stream.write(f"== {now()}: {verdict}\n{text}")
 
     def tie(self, name: str, source: dict) -> None:
         """Record NAME's cell as tied to the run SOURCE, with a copy of its
@@ -935,6 +986,166 @@ class Run:
         self.append(dict(source, arm=name, prov_sha256=own["prov_sha256"], kind="tied", source_arm=source["arm"]))
 
     # -----------------------------------------------------------------------
+    # Reconstruction
+
+    def replays(self) -> None:
+        """Replay the stored outputs of every round through the hook, round
+        after round, in the compilations of expected_replays that are not
+        finished; an arm is replayed in a round once all its cells of the
+        round are finished."""
+        expected = layout.expected_replays(self.out, self.manifest)
+        cells: dict[tuple, list[tuple]] = {}
+        for key in layout.expected_cells(self.out, self.manifest):
+            cells.setdefault(key[:2], []).append(key)
+        self.replays_fd = self._open_table(layout.REPLAYS, layout.REPLAYS_COLUMNS)
+        try:
+            for round_number in range(1, layout.manifest_rounds(self.manifest) + 1):
+                self.replay_round(round_number, [replay for replay in expected if replay.round == round_number],
+                                  cells)
+        finally:
+            os.close(self.replays_fd)
+
+    def replay_round(self, round_number: int, expected: list[layout.Replay], cells: dict[tuple, list[tuple]]) -> None:
+        if self.processes.stopping.is_set():
+            raise Interrupted
+        last = layout.last_runs(self.out)
+        lines = layout.run_lines(self.out)
+        done = layout.last_replays(self.out)
+        ready = {
+            name for name in self.names
+            if all(key in last and layout.row_is_finished(self.out, last[key], last)
+                   for key in cells.get((name, round_number), ()))
+        }
+        order = layout.rotated(self.all_names(), round_number)
+        unfinished = [
+            replay for replay in expected if replay.arm in self.names and not (
+                replay.key in done
+                and layout.replay_is_finished(self.out, done[replay.key], replay, last, lines))
+        ]
+        # File-major, the arms of a file in the order of the round, so that
+        # the compilations of a file in the different arms run side by side.
+        pending = sorted((replay for replay in unfinished if replay.arm in ready),
+                         key=lambda replay: (replay.file, order.index(replay.arm)))
+        waiting = len(unfinished) - len(pending)
+        workers = max(1, self.config.jobs // REPLAY_CORES)
+        print(f"round {round_number}: {len(pending)} replay compilations, {workers} at a time"
+              f"{f', {waiting} waiting for unfinished cells' if waiting else ''}", flush=True)
+        try:
+            for name in sorted({replay.arm for replay in pending}):
+                self._check_replay_plugin(name)
+                self._prepare_replay(name, round_number)
+            self._execute(
+                pending, lambda replay: self.replay_file(replay, last, lines),
+                lambda replay, row: self._append(self.replays_fd, layout.REPLAYS_COLUMNS, row),
+                workers,
+            )
+        finally:
+            for name in self.names:
+                shutil.rmtree(layout.replay_work_dir(self.out, name, round_number), ignore_errors=True)
+
+    def arm(self, name: str) -> Arm:
+        return Arm(**self.entry(name)["definition"])
+
+    def _replay_environment(self, name: str) -> dict[str, str]:
+        """The environment that replays arm NAME: that of its replay_source,
+        whose sources it compiles."""
+        return self._environment(self.arm(layout.replay_source(self.arm(name))))
+
+    def _check_replay_plugin(self, name: str) -> None:
+        """Refuse to replay arm NAME with a plugin other than the one that
+        generated its replay_source."""
+        source = layout.replay_source(self.arm(name))
+        if source in self.replay_plugins:
+            return
+        identity = plugin_identity(self._replay_environment(name))
+        recorded = self.entry(source)["generation"]["plugin"]
+        if not same_plugin(identity, recorded):
+            raise LayoutError(
+                f"arm {name}: the plugin that would replay it (digest {identity['digest']}, "
+                f"{identity['rocq_version'].splitlines()[0]}) is not the one that generated arm "
+                f"{source} (digest {recorded['digest']}, {recorded['rocq_version'].splitlines()[0]}); "
+                "replay it with that plugin installed"
+            )
+        self.replay_plugins.add(source)
+
+    def _prepare_replay(self, name: str, round_number: int) -> None:
+        """The working directory of the compilations of arm NAME in a round,
+        made afresh: a problems/ tree of symbolic links to the .v and .conf
+        files of the arm's replay_source, what eval/Makefile reads, so that
+        the compiled files are written beside the links and not beside the
+        sources; atp/ and out/, links to the round's own; and the hook's
+        coqhammer.opt."""
+        work = layout.replay_work_dir(self.out, name, round_number)
+        shutil.rmtree(work, ignore_errors=True)
+        sources = layout.work_dir(self.out, layout.replay_source(self.arm(name))) / "problems"
+        for path in sorted(sources.rglob("*")):
+            if path.suffix in (".v", ".conf") and path.is_file():
+                link = work / "problems" / path.relative_to(sources)
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(os.path.relpath(path, link.parent))
+        (layout.round_dir(self.out, name, round_number) / "out").mkdir(parents=True, exist_ok=True)
+        for entry in ("atp", "out"):
+            (work / entry).symlink_to(Path("..") / entry)
+        (work / "coqhammer.opt").write_text(self._hook_mode("reconstr") + "\n")
+
+    def replay_file(self, replay: layout.Replay, last: dict[tuple, dict], lines: dict[tuple, int]) -> dict:
+        """Compile the file of REPLAY in reconstr mode with the rule of
+        eval/Makefile, and judge the compilation: the row of the replay.  The
+        results of the file's goals from an earlier attempt are removed
+        first.  What make and the compilation printed is appended to the
+        file's log, with the replays the hook did not account for."""
+        work = layout.replay_work_dir(self.out, replay.arm, replay.round)
+        log = layout.replay_log_path(self.out, replay.arm, replay.round, replay.file)
+        # eval/Makefile writes the output of the compilation to the target,
+        # which has the path under the working directory that the kept log
+        # has under the round's directory.
+        target = work / log.relative_to(layout.round_dir(self.out, replay.arm, replay.round))
+        for path in layout.replay_results(self.out, replay):
+            path.unlink()
+        limit = replay_backstop_seconds(len(replay.inputs))
+        # The supervisor of eval/Makefile stops the compilation at LIMIT and
+        # says so in its output; measure-cpu.py's backstop, a minute later,
+        # only if the supervisor itself hangs.
+        wall_limit = limit + BACKSTOP_MIN_SECONDS
+        start = time.monotonic()
+        measured = self.processes.run_measured(
+            compile_command(work, limit, "FFILES=", str(target.relative_to(work))),
+            wall_limit=wall_limit, env=self._replay_environment(replay.arm),
+        )
+        wall = time.monotonic() - start
+        output = target.read_text(errors="replace") if target.is_file() else ""
+        count = layout.count_replays(self.out, replay, last, output)
+        compiled = measured.code == 0 and not measured.backstop and count.finished
+        text = f"make status {measured.code}\n{measured.output}{measured.notes(wall_limit)}"
+        if output:
+            text += f"-- the output of the compilation:\n{output}"
+        if measured.code == 0 and not measured.backstop:
+            for what, names in (
+                ("not attempted, though its status is one the plugin replays", count.missing),
+                ("attempted, with neither a result nor the hook's error notice", count.unexplained),
+                ("attempted, but not an output of the file the run gives the plugin, or attempted twice",
+                 count.unexpected),
+            ):
+                text += "".join(f"-- replay {prover}-{cell}/{goal}: {what}\n" for prover, cell, goal in names)
+        keep_log(log, text, compiled)
+        row = {
+            "arm": replay.arm, "round": replay.round, "file": replay.file,
+            "inputs_sha256": layout.replay_inputs_digest(replay, last, lines),
+            "outputs_sha256": layout.NONE, "status": layout.INFRASTRUCTURE_MISSING,
+            "cpu_seconds": layout.NONE, "wall_seconds": layout.NONE,
+            "replays": layout.NONE, "no_result": layout.NONE, "unreplayed_contradictory": layout.NONE,
+        }
+        if compiled:
+            row.update({
+                "outputs_sha256": layout.replay_outputs_digest(self.out, replay),
+                "status": layout.COMPILED,
+                "cpu_seconds": f"{measured.cpu:.3f}", "wall_seconds": f"{wall:.3f}",
+                "replays": count.replays, "no_result": count.no_result,
+                "unreplayed_contradictory": count.unreplayed_contradictory,
+            })
+        return row
+
+    # -----------------------------------------------------------------------
     # The verdict
 
     def verdict(self, stop: str | None) -> int:
@@ -952,17 +1163,16 @@ class Run:
             state = layout.completeness(self.out, self.manifest)
             if state.complete and stop is None:
                 print(f"paired run complete: {config.out}: {state.expected} cells of "
-                      f"{len(self.all_names())} arms in {layout.manifest_rounds(self.manifest)} rounds",
-                      flush=True)
+                      f"{len(self.all_names())} arms in {layout.manifest_rounds(self.manifest)} rounds, "
+                      f"{state.replays_expected} replay compilations", flush=True)
                 return 0
-            infrastructure = state.infrastructure_missing
-            details = [f"{len(state.unfinished)} of {state.expected} cells not finished, "
-                       f"{len(infrastructure)} infrastructure-missing"]
-            if infrastructure:
-                named = ", ".join(f"{arm} round {r} {cell} {prover} {goal}"
-                                  for arm, r, cell, prover, goal in infrastructure[:NAMED_CELLS])
-                details[0] += f" ({named}{', ...' if len(infrastructure) > NAMED_CELLS else ''}; "
-                details[0] += "their logs are in <arm>/round<r>/logs/)"
+            details = [unfinished_detail("cells", state.expected, state.unfinished,
+                                         state.infrastructure_missing, "<arm>/round<r>/logs/")]
+            if state.replays_unfinished:
+                details.append(unfinished_detail(
+                    "replay compilations", state.replays_expected, state.replays_unfinished,
+                    state.replays_infrastructure_missing, "<arm>/round<r>/logs/reconstr/",
+                ))
             if state.ungenerated:
                 details.append(f"arms not generated: {' '.join(state.ungenerated)}")
         if stop == "interrupted":
@@ -970,9 +1180,44 @@ class Run:
         elif stop == "error":
             details.append("stopped by the error above")
         else:
-            details.append("the same command runs the unfinished cells again")
+            details.append("the same command runs the unfinished cells and compilations again")
         print(f"paired run incomplete: {config.out}: {'; '.join(details)}", flush=True)
         return 1
+
+
+def unfinished_detail(what: str, expected: int, unfinished: list[tuple], infrastructure: list[tuple],
+                      logs: str) -> str:
+    """The part of the verdict on the unfinished cells or compilations, with
+    the first NAMED_CELLS of the infrastructure-missing ones (keys whose
+    second part is the round)."""
+    text = f"{len(unfinished)} of {expected} {what} not finished, {len(infrastructure)} infrastructure-missing"
+    if infrastructure:
+        names = ", ".join(" ".join((key[0], f"round {key[1]}", *key[2:])) for key in infrastructure[:NAMED_CELLS])
+        text += f" ({names}{', ...' if len(infrastructure) > NAMED_CELLS else ''}; their logs are in {logs})"
+    return text
+
+
+def keep_log(log: Path, text: str, complete: bool) -> None:
+    """Append to LOG, which keeps every attempt of a cell or of a
+    compilation, the TEXT of one attempt under a line with its time and
+    whether it finished; nothing for a finished attempt that printed
+    nothing but make's status 0."""
+    if complete and text == "make status 0\n":
+        return
+    log.parent.mkdir(parents=True, exist_ok=True)
+    verdict = "finished" if complete else layout.INFRASTRUCTURE_MISSING
+    with open(log, "a") as stream:
+        stream.write(f"== {now()}: {verdict}\n{text}")
+
+
+def compile_command(directory: Path, timeout: int, *targets: str) -> list[str]:
+    """make with eval/Makefile in DIRECTORY, a working copy of the harness,
+    for TARGETS, each compilation supervised with TIMEOUT seconds."""
+    return [
+        "make", "--no-print-directory", "-C", str(directory), "-f", str(EVAL / "Makefile"),
+        f"COMPILE_TIMEOUT={timeout}", f"COMPILE_SUPERVISOR={TOOLS / 'rocq-compile-supervisor.sh'}",
+        *targets,
+    ]
 
 
 def run_is_complete(prover: str, log: Path, output: Path) -> bool:
@@ -1031,6 +1276,7 @@ def main(argv: list[str]) -> int:
         run.generate()
         if not config.only_generate:
             run.rounds()
+            run.replays()
     except Interrupted:
         stop = "interrupted"
     except (LayoutError, OSError) as error:

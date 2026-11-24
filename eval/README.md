@@ -190,7 +190,9 @@ keep the runs of the two in separate working directories.
 `run-paired-eval.sh` compares arms, versions of the translation, on the goals
 of a frozen list: it generates the problems of every arm and runs every
 prover on every problem, in rounds, recording what each run answered and the
-CPU time it took.
+CPU time it took; then it replays every output of every round through the
+hook, in each arm's own configuration, recording what was reconstructed and
+what the compilations cost.
 
 ```bash
 ./run-paired-eval.sh --list frozen/LIST.txt --arms ARMS.tsv --out DIR \
@@ -201,18 +203,23 @@ CPU time it took.
 
 The cells, the provers, the time limit `T` in seconds and the number of
 rounds default to `CELLS`, `PROVERS`, `ATP_TIME` and `ROUNDS` of
-`frozen/cells.env`; `--provers light` takes `PROVERS_LIGHT`. `--jobs`
-defaults to the number of cores and bounds both the compilation jobs of a
-generation and the provers run at once. `--mode intros` generates the
-problems with `gen-atp intros` (see "The hook"). `--only-generate` stops after
-the generation.
+`frozen/cells.env`; `--provers light` takes `PROVERS_LIGHT`. `--jobs N`,
+by default the number of cores, is the number of cores the run may load: it
+bounds the compilation jobs of a generation and the provers run at once, and
+the replay stage, whose compilations load several cores each, compiles
+`N / 4` files at once, rounded down, at least one (see "Reconstruction").
+`--mode intros` generates the problems with `gen-atp intros` and replays them
+with `reconstr intros` (see "The hook"); the mode is bound to the result
+directory by the manifest, so a `plain` and an `intros` run never share a
+directory and their `out/` trees never mix. `--only-generate` stops after the
+generation.
 
 `ARMS.tsv` has one arm per line, four TAB-separated fields, the last three
 possibly empty; blank lines and lines beginning with `#` are skipped:
 
 - the name: letters, digits and `._+-`, and none of the names of the
   runner's own files in `DIR` (`manifest.json`, `list.txt`, `runs.tsv`,
-  `run.lock`);
+  `replays.tsv`, `run.lock`);
 - the preamble, vernacular that `prepare-corpus.sh` inserts after the Hammer
   import as `COQHAMMER_HOOK_PREAMBLE`, such as an option of the translation;
   it is taken without its leading and trailing blanks;
@@ -228,7 +235,9 @@ preamble: in its own working copy `DIR/<arm>/work`, the list's first line
 (`./prepare-corpus.sh ...`) prepares the corpus with `--work-dir`,
 `tools/keep-hooks.py` keeps the hooks of the list, and `make atp` compiles it
 with `gen-atp` and `COQHAMMER_HOOK_CELLS` set to the cells. The problems are
-then moved to `DIR/<arm>/problems/`. Every arm but a `legacy` or external one
+then moved to `DIR/<arm>/problems/`, and the hooked sources that replay them
+are recorded in `DIR/<arm>/sources.tsv`; a problem whose goal has no hook in
+the sources fails the generation. Every arm but a `legacy` or external one
 must write a sidecar `.prov` beside each problem, or its generation fails.
 The generation time recorded in the manifest is the wall and CPU time of the
 whole compilation that writes the problems: Rocq's checking of the files,
@@ -251,11 +260,16 @@ DIR/runs.tsv             one row per cell of a round: a prover on a problem
 DIR/run.lock             held by the invocation working on DIR
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem
+DIR/<arm>/sources.tsv    one row per hooked source file; not for an external arm
 DIR/<arm>/generation.log the commands of the generation and their output
 DIR/<arm>/work/          the arm's working copy: problems/ and logs/atp/
 DIR/<arm>/based-on       an external arm only
 DIR/<arm>/round<r>/atp/o/<prover>-<cell>/<goal>.p   the prover's output
 DIR/<arm>/round<r>/logs/<prover>-<cell>/<goal>.log  the log of the cell's runs
+DIR/replays.tsv          one row per compilation of a source file in reconstr mode
+DIR/<arm>/round<r>/out/<prover>-<cell>/<goal>.out   the result of the output's replay
+DIR/<arm>/round<r>/logs/reconstr/<file>.log         the log of the file's compilations
+DIR/<arm>/round<r>/replay-work/                     the compilations' working directory
 ```
 
 `manifest.json` records:
@@ -295,6 +309,13 @@ names without their arity and type-predicate suffixes) and
 `symbols_by_arity` (`<arity>:<count>` for each arity, blank-separated: the
 distinct functors and constants of the formulas' bodies used at that arity,
 or `-`). `tools/tptp_stats.py` says exactly what is counted.
+
+`sources.tsv` has the columns `file` (a source file with a hook, under
+`work/problems/`), `sha256` (of the file) and `goals` (the names of its
+hooks, in the order of the file, separated by single blanks; a goal of a list
+has no blank). Its files are those `tools/keep-hooks.py` reads,
+`problems/**/*.v`, after the reduction to the list, when every hook is the
+only hook of a goal of the list; each goal is in one file only.
 
 `runs.tsv` has the columns `arm`, `round`, `cell`, `prover`, `goal`,
 `problem_sha256`, `prov_sha256`, `output_sha256`, `status`, `cpu_seconds`,
@@ -351,9 +372,10 @@ included, and leave no partial row.
 One invocation works on a result directory at a time: it holds an exclusive
 lock on `DIR/run.lock` for its whole life, and a second one exits with status
 2. On opening an existing directory the runner checks every problem of
-every generated arm, and its sidecar, against `problems.tsv` (hashing them
-all, at about a second per gigabyte), and refuses the directory when one is
-missing or differs. It refuses a command whose settings differ from the
+every generated arm, and its sidecar, against `problems.tsv`, and every
+hooked source against `sources.tsv` (hashing them all, at about a second per
+gigabyte), and refuses the directory when one is missing or differs, naming
+the first few. It refuses a command whose settings differ from the
 recorded ones, a prover or `htimeout` binary included (one recorded as not
 found is recorded once found), whose `--rounds` is below the recorded
 number, or which defines an arm of the same name differently. An arm is
@@ -379,11 +401,12 @@ own plugin.
 `--external-arm NAME=SRC` adds an arm whose problems were made elsewhere:
 `SRC/<cell>/<goal>.p`, with `.prov` and `.meta` where they exist, for each
 requested cell. `SRC/based-on` names a generated arm of the run whose sources
-in `DIR/<arm>/work` the problems stand for, and is copied to `DIR/NAME/`. The
-problems are copied when the arm is added, and `SRC` is needed only then: a
-later command checks the copy like any arm's problems, refuses to resume
-when `SRC` still exists and its problems changed, and goes on when `SRC` is
-gone.
+in `DIR/<arm>/work` the problems stand for, and is copied to `DIR/NAME/`; a
+problem whose goal has no hook in that arm's `sources.tsv` is a definition
+error, and the arm is refused, its goals named. The problems are copied when
+the arm is added, and `SRC` is needed only then: a later command checks the
+copy like any arm's problems, refuses to resume when `SRC` still exists and
+its problems changed, and goes on when `SRC` is gone.
 
 A legacy arm is generated with all ten cells, since its hook ignores
 `COQHAMMER_HOOK_CELLS`, and keeps only the requested ones; it writes no
@@ -408,6 +431,149 @@ healthy run: the provers under `htimeout` end after `T + 5` s, and E, whose
 limit is CPU time, needs about `k T` s of wall time when `k` runs share a
 core, so up to six runs per core.
 
+### Reconstruction
+
+After the rounds, the same command replays the stored outputs through the
+hook's `reconstr` mode (`reconstr intros` with `--mode intros`), round after
+round. The outputs of an arm in a round are replayed once every cell of that
+arm and round is finished; until then its compilations wait, and a later
+command replays them. The same core is replayed in every arm, a tied one
+included, since the arm's options can change reconstruction. The unit is the
+compilation of one hooked source file, the smallest whose time can be
+measured from outside, since the hook does not time a single replay: the
+files of the arm's `sources.tsv` that have a goal with a problem in the arm.
+Each is compiled with the `reconstr` rule of `eval/Makefile`, in the
+environment the arm was generated in (its `COQHAMMER_HOOK_CELLS`, and for an
+arm with a prefix its `COQFLAGS` and `PATH`). The working directory of a
+round's compilations is `DIR/<arm>/round<r>/replay-work/`, made afresh for
+every round: a `problems/` tree of symbolic links to the `.v` and `.conf`
+files of the sources, so that Rocq writes the `.vo`, `.glob` and `.aux` files
+beside the links, and two arms or two rounds never write to one directory;
+links `atp` and `out` to the round's own `atp/` and `out/`, whence the hook
+reads the outputs and where it writes its results; and `coqhammer.opt`. The
+directory is removed when the round's compilations end or are interrupted.
+Before a file is compiled, the results of its goals from an earlier attempt,
+an interrupted one included, are removed from every directory of `out/`, so
+that a result never mixes two compilations. The replays of an arm run with
+the plugin that generated it, and those of an external arm with the plugin
+that generated its `based-on` arm: when the plugin found in the environment
+has another digest (`plugin` of the manifest), the command stops with an
+error.
+
+One compilation loads several cores: the hook runs the four tactics of each
+batch of a replay at once, one process each (`Hhpartac.partac`), and a
+compilation uses two to four cores as its workers end. So the replay stage
+compiles `--jobs` / 4 files at once (`REPLAY_CORES` of `tools/paired_eval.py`),
+rounded down, at least one, and the prover stage runs `--jobs` provers.
+The compilations of a round are started by file, in the byte order of the
+paths, and the arms of a file in the order of the round, so that the
+compilations of one file in the different arms run side by side, under the
+same load. The limits of a replay's batches are wall time, so a loaded
+machine can change its result, from `Success` to `Failure` or from one
+winning tactic to another (`strivial` for `sfirstorder`, say), even between
+two arms with the same outputs.
+
+What the hook writes to `out/<prover>-<cell>/<goal>.out`: `Success <goal>
+<prover>-<cell> <tactic>` when an output that reports `Theorem` or
+`ContradictoryAxioms` is reconstructed, and `Failure <goal> <prover>-<cell>`
+when every tactic fails on it. It writes nothing for an output that reports
+any other status (`GaveUp`, `Timeout`, none, an empty output) or that does
+not exist, for a replay that stops on an error (such as a premise name that
+does not resolve), for a replay whose process is killed, and for a goal that
+is not a proposition, which has no problem. The directories
+`out/<prover>-<cell>/` are made for every prover and cell whether or not a
+result is written.
+
+What the compilation printed tells the replays apart. The hook prints
+`Processing theorem <goal>...` for each goal, and `Reconstructing theorem
+<goal> (<prover>-<cell>)...` at the start of each replay, in the process of
+the replay; it runs the replays of a goal one after another, each in a child
+process it waits for, so what is printed from one such line to the next
+belongs to that replay. A replay that raises prints the hook's error notice
+before its process exits without a result: a line beginning `Hammer error:
+`, `Hammer failed: ` or `CoqHammer bug: please report: ` (the other errors,
+a Rocq user error and a tactic error, print their bare message, which cannot
+be told from other output, and count as unexplained below). The statuses a
+plugin replays are those of `REPLAY_STATUSES` in `tools/szs_status.py`, and
+`Theorem` only for a `legacy` arm (or an external arm based on one), whose
+plugin is older than the `ContradictoryAxioms` status. `paired_layout.py`
+reads the output (`replay_attempts`, `count_replays`).
+
+An external arm has no sources of its own: it is replayed with the sources
+and the environment of the arm its `based-on` names, against its own
+outputs, and its results are stored under its own name.
+
+`replays.tsv` has the columns `arm`, `round`, `file` (the source file, under
+the sources' `problems/`), `inputs_sha256`, `outputs_sha256`, `status`,
+`cpu_seconds`, `wall_seconds`, `replays`, `no_result` and
+`unreplayed_contradictory`. The inputs of a compilation are the expected
+cells of its arm and round whose goal is a goal of the file; every expected
+cell is an input of exactly one compilation of its arm. Its rows are
+appended and read like those of `runs.tsv` (one write each, made durable
+before the next; the last row of an arm, round and file counts; a partial
+last line is dropped):
+
+- `inputs_sha256`, what the compilation read: the sha256 of one line per
+  input, in the byte order of the keys, `<cell> TAB <prover> TAB <goal> TAB
+  <line> TAB <output_sha256> LF`, where `<line>` is the line of `runs.tsv`
+  holding the input's last row (the header is line 1) and `<output_sha256>`
+  its output hash. Every run of a cell and every tie appends a row, so a cell
+  run again, or tied again, after the compilation changes the digest, even
+  when its new output has the same bytes;
+- `outputs_sha256`, what it wrote: the sha256 of one line per `.out` file of
+  the file's goals in the round's `out/`, in byte order, `<prover>-<cell>/
+  <goal>.out TAB <sha256> LF`;
+- `status`: `compiled` when `make` exited with status 0 and every replay is
+  accounted for: every input whose status the plugin replays has one
+  `Reconstructing theorem` line, no other output has one, and every such
+  line has a `.out` file or the hook's error notice. Otherwise
+  `infrastructure-missing`: the compilation failed (a Rocq error, a
+  configuration the hook rejects, the backstop below), a replay was skipped
+  or never reached, a replay was killed, or the hook read an output the run
+  did not give it; the log names the replays concerned. Such a row has `-`
+  in every later column;
+- `cpu_seconds`: the user and system time of the whole process tree of the
+  compilation (`make`, the supervisor, Rocq, and the child process of each
+  replay with the parallel workers of its batches), measured by
+  `tools/measure-cpu.py`; `wall_seconds`: its wall time, both for the
+  checking of the file and all of its replays together;
+- `replays`, the number of `Reconstructing theorem` lines: in a finished
+  row, the inputs whose status the plugin replays;
+- `no_result`: the replays without a `.out` file whose part of the output has
+  the hook's error notice: a result of the plugin on that output, not
+  reconstructed;
+- `unreplayed_contradictory`: the inputs with the status `ContradictoryAxioms`
+  without a `Reconstructing theorem` line: the outputs of that status a
+  legacy plugin leaves; for any other arm it is 0, since such an input not
+  replayed leaves the row `infrastructure-missing`.
+
+A result is read only when the row of its file is finished; in a finished
+row, an input that was replayed and has no `.out` file is a `no_result`, and
+one that was not replayed has a status the plugin does not replay. A
+compilation is finished when its last row is `compiled`, every input is a
+finished cell, and both digests are those of the inputs and of the `.out`
+files as they are now: a cell run again or tied again, and a result lost,
+added or changed, make the file be compiled again, in every arm concerned.
+Every other compilation is done again by a later command, an
+`infrastructure-missing` one included. `paired_layout.py` holds these
+definitions (`expected_replays`, `count_replays`, `replay_is_finished`,
+`completeness`). What the compilation printed, with `make`'s status and
+output, is appended to `DIR/<arm>/round<r>/logs/reconstr/<file>.log` at
+every attempt that ends. SIGINT and SIGTERM stop the compilations, process
+trees included, and leave no row and no log.
+
+A compilation has a wall-clock limit of 5400 s, the per-file limit of a
+generation, which bounds Rocq's checking of a healthy file, plus 122 s for
+each input: the hook bounds one replay by 1 s of pretactics and
+`ReconstrLimit` (5 s by default) for each of at most twelve batches, 61 s,
+and twice that allows a preamble that doubles `ReconstrLimit` and the
+parent's replay of the winning tactic, which makes the proof term and which
+the hook does not bound at all. The compilation supervisor of
+`eval/Makefile` enforces it and says so in the log; the compilation is then
+`infrastructure-missing`.
+
+### Cells and the final line
+
 `--cells` with a subset of the cells generates the problems of those cells
 only, in the given order. The problem of a cell depends on the cells the hook
 translated before it in the same call: the problems of `knn-128` alone
@@ -421,11 +587,13 @@ its order.
 
 The final line says `paired run complete: DIR: ...` with status 0, or
 `paired run incomplete: DIR: ...` with status 1: the cells not finished,
-those `infrastructure-missing` with the first few named, the arms not
-generated, and why the command stopped: `interrupted; the same command
-resumes it`, `stopped by the error above` (a one-line error on standard
-error, which a rerun mends only once its cause is removed), or, after a run
-to its end, `the same command runs the unfinished cells again`. With
+those `infrastructure-missing` with the first few named, the same for the
+compilations, the arms not generated, and why the command stopped:
+`interrupted; the same command resumes it`, `stopped by the error above` (a
+one-line error on standard error, which a rerun mends only once its cause is
+removed), or, after a run to its end, `the same command runs the unfinished
+cells and compilations again`. A run is complete when every expected cell
+and every expected compilation is finished. With
 `--only-generate` it says `paired run generated: DIR` or names the arms not
 generated. A command line or a result directory the runner refuses exits
 with status 2 before anything runs.
