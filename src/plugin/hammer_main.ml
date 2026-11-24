@@ -883,7 +883,7 @@ let run_tactics clear_ids deps defs inverts directed msg_cleared msg_batches msg
       [ (rhbauto_lq_nodrew, "hauto brefl: on lq: on drew: off");
         (rhbfcrush_nodrew, "hfcrush brefl: on drew: off");
         (rhbauto_nodrew, "hauto brefl: on drew: off");
-        (rhbauto_norew, "hauto brefl: on drew: off")
+        (rhbauto_norew, "hauto brefl: on rew: off")
       ];
   ]
   in
