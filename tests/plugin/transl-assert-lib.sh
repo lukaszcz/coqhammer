@@ -5,7 +5,8 @@
 # them, rather than baking a particular numbering into a regular expression.
 #
 # Sourcing scripts must set:
-#   out             - path to the captured translator output
+#   out             - path to the captured translator output (or let
+#                     select_section set it)
 #   assert_context  - short name of the suite, used in failure messages
 #
 # Dollar signs in generated identifiers are literal.  parse_binders assigns its
@@ -21,6 +22,24 @@ fail() {
 # Every output line beginning with the given literal prefix.
 lines_with_prefix() {
   awk -v prefix="$1" 'index($0, prefix) == 1' "$out"
+}
+
+# Point $out at the part of the captured output <all> that belongs to <name>,
+# written to <file>: the lines after the line "<marker><name>", which must
+# occur exactly once, up to the next line beginning with <marker>.
+select_section() {
+  local all=$1
+  local marker=$2
+  local name=$3
+  local file=$4
+  local markers
+  markers=$(grep -Fxc -- "$marker$name" "$all" || true)
+  [ "$markers" -eq 1 ] || fail "$name (expected one begin marker; found $markers)"
+  awk -v start="$marker$name" -v marker="$marker" '
+    $0 == start { inside = 1; next }
+    index($0, marker) == 1 { inside = 0 }
+    inside' "$all" > "$file"
+  out=$file
 }
 
 # The single output line beginning with the given literal prefix.

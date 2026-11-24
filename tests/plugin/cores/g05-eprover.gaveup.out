@@ -1,0 +1,8 @@
+% SZS status GaveUp
+% SZS output start CNFRefutation
+fof('$_inversion_spec_defs.fin', axiom, ![X136, X137]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X136)=>(cspec__defs_2efin___24t(X136,X137)=>(?[X138]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X138)&(X136=cCorelib_2eInit_2eDatatypes_2eS___24a1(X138)&X137=cspec__defs_2eF1___24a1(X138))))|?[X139]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X139)&?[X140]:((cspec__defs_2efin___24t(X139,X140)&(X136=cCorelib_2eInit_2eDatatypes_2eS___24a1(X139)&X137=cspec__defs_2eFS___24a2(X139,X140)))))))))), file('g05.p', '$_inversion_spec_defs.fin')).
+fof('$_discrim_Corelib.Init.Datatypes.O$Corelib.Init.Datatypes.S', axiom, ![X57]:(~(cCorelib_2eInit_2eDatatypes_2eO=cCorelib_2eInit_2eDatatypes_2eS___24a1(X57))), file('g05.p', '$_discrim_Corelib.Init.Datatypes.O$Corelib.Init.Datatypes.S')).
+fof('$adef_Corelib.Init.Datatypes.S_$a1', axiom, ![X196]:(happ(cCorelib_2eInit_2eDatatypes_2eS,X196)=cCorelib_2eInit_2eDatatypes_2eS___24a1(X196)), file('g05.p', '$adef_Corelib.Init.Datatypes.S_$a1')).
+fof('$_typeof_x', axiom, cspec__defs_2efin___24t(cCorelib_2eInit_2eDatatypes_2eO,cx), file('g05.p', '$_typeof_x')).
+fof('$_typeof_Corelib.Init.Datatypes.O', axiom, cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO), file('g05.p', '$_typeof_Corelib.Init.Datatypes.O')).
+% SZS output end CNFRefutation

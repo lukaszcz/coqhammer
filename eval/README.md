@@ -218,3 +218,5 @@ library update changes which goals exist.
 - `tools/stat` computes ATP statistics from the generated output.
 
 External ATPs must be installed for screening, confirmation, and library runs.
+CVC4 is given its time limit in milliseconds (`--tlimit`), but CVC4 1.8 does
+not enforce `--tlimit` reliably, so `htimeout` remains the real limit.

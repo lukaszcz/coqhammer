@@ -1,0 +1,10 @@
+% SZS status Theorem for g05
+% SZS output start Proof for g05
+  file('g05.p','$_discrim_Corelib.Init.Datatypes.O$Corelib.Init.Datatypes.S')).
+  file('g05.p','$_inversion_spec_defs.fin')).
+  file('g05.p','$_typeof_Corelib.Init.Datatypes.O')).
+  file('g05.p','$_typeof_x')).
+  file('g05.p','$adef_Corelib.Init.Datatypes.S_$a1')).
+  file('g05.p','Stdlib.Arith.PeanoNat.Nat.add_0_r')).
+  file('g05.p','Stdlib.Arith.PeanoNat.Nat.add_comm')).
+% SZS output end Proof for g05

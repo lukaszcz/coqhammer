@@ -1,13 +1,22 @@
-# Fixed ATP outputs for `spec_replay.v` and `spec_minimize.v`
+# Fixed ATP outputs for `spec_replay.v`, `spec_minimize.v` and the fake-prover cases
 
 `spec_replay.v` replays these files with `hammer_replay "<format>" "<file>"`,
 and `spec_minimize.v` writes the minimized problems of some of them with
 `hammer_replay_min "<format>" "<file>" "<out.p>"`; neither runs a prover.
+The cases of `../fake_cases/` run `hammer` live with the fake provers of
+`../fakebin/`, which print some of these files in place of a prover's
+(filtered) output; each case names the files it uses in its `fake-env`
+lines.
 The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), and in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
 `owner-bare-hypothesis.out` names; renaming a declaration there, or the
 names given by `intros`, invalidates the files.
+The cores also name axioms as the translation emits them (`$_inversion_…`,
+`$_typeof_…`, `$_def_…` and the premise names), and the checkers compare the
+decoded record exactly, so a change of those names, or of the sections
+`prn_atp_info` prints, means recapturing or editing the affected cores and
+the expectations of their checkers.
 
 ## How the captures were made
 
@@ -43,6 +52,16 @@ htimeout 21 vampire --mode casc -t 20 --proof tptp --output_axiom_names on \
 The premise count is the number of formulas in the dumped problem, the
 conjecture included.
 
+`g01-cvc4.out` was captured later, with CVC4 1.8 on the plugin's g01 problem
+at `5840097`, whose dump of g01 is still the one of 390 formulas, using the
+command line of `call_cvc4` with the limit in milliseconds (`--tlimit
+20000`): the unit CVC4 reads, and the one `call_cvc4` has passed since it was
+corrected to it (at `5840097` it still passed seconds):
+
+```sh
+htimeout 21 cvc4 --tlimit 20000 --dump-unsat-cores-full g01.p > g01-cvc4.out
+```
+
 ## Files
 
 | file | goal (intros) | format | prover | premises | status |
@@ -50,11 +69,17 @@ conjecture included.
 | `g01-eprover.out` | g01 `forall n, packet n -> P n` (`n h`) | `eprover` | E 3.5.11 | 390 | `Theorem`, real |
 | `g01-vampire.out` | g01 (`n h`) | `vampire` | Vampire 5.0.1 | 390 | `Theorem`, real |
 | `g01-typing-only.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_h` and the conjecture only, no inverse |
+| `g01-cvc4.out` | g01 (`n h`) | `cvc4` | CVC4 1.8 | 390 | `Theorem`, real |
 | `g03-eprover.out` | g03 `forall A n (v : vec A (S n)), exists x t, v = vcons A n x t` (`A n v`) | `eprover` | E 3.5.11 | 450 | `Theorem`, real |
 | `g05-vampire.out` | g05 `forall (x : fin 0), False` (`x`) | `vampire` | Vampire 5.0.1 | 293 | `Theorem`, real |
 | `g05-vampire.contradictory.out` | g05 (`x`) | `vampire` | Vampire 5.0.1 | 2707 | `ContradictoryAxioms`, real |
 | `g05-eprover.contradictory.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | `ContradictoryAxioms`, real |
 | `g05-eprover.timeout.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | **synthetic status**, a negative: `g05-eprover.contradictory.out` with its status line rewritten to `% SZS status Timeout`; the proof records are E's |
+| `g05-eprover.gaveup.out` | g05 (`x`) | `eprover` | E 3.5.11 | 293 | **synthetic status**, a negative: `g05-eprover.contradictory.out` with its status line rewritten to `% SZS status GaveUp`; the proof records are E's |
+| `g05-vampire.timeout.out` | g05 (`x`) | `vampire` | Vampire 5.0.1 | 2707 | **synthetic status**, a negative: `g05-vampire.contradictory.out` with its status line rewritten to `% SZS status Timeout for g05`; the proof records are Vampire's |
+| `g05-vampire.gaveup.out` | g05 (`x`) | `vampire` | Vampire 5.0.1 | 2707 | **synthetic status**, a negative: `g05-vampire.contradictory.out` with its status line rewritten to `% SZS status GaveUp for g05`; the proof records are Vampire's |
+| `g05-vampire.padded.out` | g05 (`x`) | `vampire` | none, edited | — | **synthetic**: `g05-vampire.out` with two records added before the end of the proof, for the lemmas `Stdlib.Arith.PeanoNat.Nat.add_0_r` and `Stdlib.Arith.PeanoNat.Nat.add_comm`, which are among the 128 premises selected for g05 and which the proof does not need |
+| `g05-vampire.contradictory-small.out` | g05 (`x`) | `vampire` | none, edited | — | **synthetic status**: `g05-vampire.out` with its status line rewritten to `% SZS status ContradictoryAxioms for g05`; its five records are those E reports as `ContradictoryAxioms` in `g05-eprover.contradictory.out` |
 | `g07-eprover.out` | g07 `forall k (h : appf k), exists n m, k = f n m` (`k h`) | `eprover` | E 3.5.11 | 394 | `Theorem`, real |
 | `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
 | `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |

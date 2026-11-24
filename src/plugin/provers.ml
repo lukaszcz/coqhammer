@@ -379,8 +379,10 @@ let extract_vampire_data status outfile =
   | _ ->
     raise (HammerError "Failed to extract Vampire data")
 
+(* CVC4 reads --tlimit in milliseconds.  CVC4 1.8 does not enforce it
+   reliably, so htimeout is the limit that holds. *)
 let call_cvc4 infile outfile =
-  let tmt = string_of_int !Opt.atp_timelimit in
+  let tmt = string_of_int (!Opt.atp_timelimit * 1000) in
   let tmt2 = string_of_int (!Opt.atp_timelimit + 1) in
   let cmd =
     "htimeout " ^ tmt2 ^ " cvc4 --tlimit " ^ tmt ^ " --dump-unsat-cores-full " ^ infile ^ " > " ^ outfile

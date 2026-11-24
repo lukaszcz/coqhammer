@@ -14,15 +14,7 @@ line_file=$tmp/line
 
 # Point the library's $out at the output of one lemma.
 section() {
-  local lemma=$1
-  local markers
-  markers=$(grep -Fxc "spec_replay: begin $lemma" "$all" || true)
-  [ "$markers" -eq 1 ] || fail "$lemma (expected one begin marker; found $markers)"
-  awk -v start="spec_replay: begin $lemma" '
-    $0 == start { inside = 1; next }
-    index($0, "spec_replay: begin ") == 1 { inside = 0 }
-    inside' "$all" > "$section_file"
-  out=$section_file
+  select_section "$all" "spec_replay: begin " "$1" "$section_file"
 }
 
 # The items of the lemma's one "hammer_replay: <kind> " line (kind status,

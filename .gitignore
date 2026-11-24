@@ -9,6 +9,8 @@ g_*.ml
 .lia.cache
 predict
 htimeout
+# The stand-in of the fake-prover tests, not the built binary.
+!/tests/plugin/fakebin/htimeout
 Makefile.coq
 Makefile.coq.bak
 Makefile.coq.conf

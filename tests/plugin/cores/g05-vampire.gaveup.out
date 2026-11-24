@@ -1,0 +1,19 @@
+% SZS status GaveUp for g05
+% SZS output start Proof for g05
+  file('g05.p','$_def_Corelib.BinNums.IntDef.Z.of_N$Npos')).
+  file('g05.p','$_def_Corelib.BinNums.IntDef.Z.of_nat$S')).
+  file('g05.p','$_def_Corelib.Init.Nat.succ')).
+  file('g05.p','$_def_Corelib.Init.Nat.zero')).
+  file('g05.p','$_def_Stdlib.micromega.ZifyInst.Op_O')).
+  file('g05.p','$_discrim_Corelib.Numbers.BinNums.Z0$Corelib.Numbers.BinNums.Zpos')).
+  file('g05.p','$_inversion_spec_defs.fin')).
+  file('g05.p','$_typeof_Corelib.Init.Nat.zero')).
+  file('g05.p','$_typeof_x')).
+  file('g05.p','Stdlib.ZArith.Znat.Nat2Z.inj_0')).
+  file('g05.p','$adef_Corelib.BinNums.PosDef.Pos.of_succ_nat_$a1')).
+  file('g05.p','$adef_Corelib.BinNums.IntDef.Z.of_nat_$a1')).
+  file('g05.p','$adef_Corelib.Init.Datatypes.S_$a1')).
+  file('g05.p','$adef_Corelib.Numbers.BinNums.Zpos_$a1')).
+  file('g05.p','$adef_Corelib.Numbers.BinNums.Npos_$a1')).
+  file('g05.p','$adef_Corelib.BinNums.IntDef.Z.of_N_$a1')).
+% SZS output end Proof for g05
