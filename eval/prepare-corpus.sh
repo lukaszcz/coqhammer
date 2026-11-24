@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage: ./prepare-corpus.sh CORPUS [--sample] [--source DIR] [--coqlib DIR]
-                           [--modules "Mod1 Mod2 ..."]
+                           [--modules "Mod1 Mod2 ..."] [--work-dir DIR]
 
 Populate eval/problems for one corpus.
 
@@ -14,6 +14,9 @@ Options:
   --coqlib DIR            Rocq library directory (default: rocq c -where)
   --modules "A B"         Stdlib modules for stdlib-regression
                           (default: Arith Bool Vectors Lists NArith)
+  --work-dir DIR          populate DIR/problems instead of eval/problems; DIR
+                          must exist.  A relative --source is still read
+                          relative to eval/
 
 Environment:
   COQHAMMER_HOOK_PREAMBLE  extra vernacular to insert after the Hammer import
@@ -50,6 +53,7 @@ shift
 sample=false
 source_dir=
 coqlib=
+work_dir=
 # --modules names the slice of whichever stdlib corpus was asked for, so it
 # overrides the defaults of both rather than only the regression one.
 modules_override=
@@ -69,6 +73,7 @@ while [ "$#" -gt 0 ]; do
     --source) source_dir="$2"; shift 2 ;;
     --coqlib) coqlib="$2"; shift 2 ;;
     --modules) modules_override="$2"; shift 2 ;;
+    --work-dir) work_dir=$(cd "$2" && pwd -P); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -83,7 +88,13 @@ fi
 
 repo=$(git rev-parse --show-toplevel)
 eval_dir="$repo/eval"
-cd "$eval_dir"
+case "$source_dir" in
+  ''|/*) ;;
+  *) source_dir="$eval_dir/$source_dir" ;;
+esac
+# Every path below is relative to the working directory, which holds problems/;
+# the corpora and the tools are read from eval/.
+cd "${work_dir:-$eval_dir}"
 rm -rf problems
 mkdir -p problems
 
@@ -101,12 +112,12 @@ insert_committed_preamble() {
 
 copy_committed() {
   local name="$1"
-  local src="corpora/$name"
+  local src="$eval_dir/corpora/$name"
   if [ "$sample" = true ]; then
     src="$src/sample"
   fi
   if [ ! -d "$src" ]; then
-    echo "Missing corpus directory: eval/$src" >&2
+    echo "Missing corpus directory: $src" >&2
     exit 1
   fi
   cp -R "$src"/. problems/
@@ -231,7 +242,8 @@ drop_intra_corpus_dependents() {
 # translation's normalizer unfolded a fixpoint past its guard and so never
 # terminated on a definition by well-founded recursion.
 apply_exclusions() {
-  local corpus="$1" dest="$2" list="corpora/$corpus/excluded.txt" rel dropped=0
+  local corpus="$1" dest="$2" rel dropped=0
+  local list="$eval_dir/corpora/$corpus/excluded.txt"
   [ -f "$list" ] || return 0
   while IFS= read -r rel; do
     case "$rel" in ''|'#'*) continue ;; esac

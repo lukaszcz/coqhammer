@@ -126,6 +126,9 @@ do not change; its README says how to prepare each list. After
 `prepare-corpus.sh`, `tools/keep-hooks.py LIST` deletes from `problems/` the
 hooks of the goals a list does not name, and
 `tools/keep-hooks.py --sample N --cap C --seed S` draws such a list.
+`prepare-corpus.sh --work-dir DIR` writes the corpus to `DIR/problems`
+instead of `problems/`, for a working copy of its own; the paired runner
+prepares each arm so.
 
 ## The hook
 
@@ -181,6 +184,251 @@ of an output generated in this mode resolve when `reconstr intros` replays
 it, provided both runs compile the same files with the same preamble. The
 introduced mode writes to the same relative paths as the unintroduced one;
 keep the runs of the two in separate working directories.
+
+## The paired runner
+
+`run-paired-eval.sh` compares arms, versions of the translation, on the goals
+of a frozen list: it generates the problems of every arm and runs every
+prover on every problem, in rounds, recording what each run answered and the
+CPU time it took.
+
+```bash
+./run-paired-eval.sh --list frozen/LIST.txt --arms ARMS.tsv --out DIR \
+    [--rounds R] [--cells "knn-32 ..."] [--provers "eprover ..." | --provers light] \
+    [--atp-time T] [--mode plain|intros] [--jobs N] [--only-generate] \
+    [--external-arm NAME=SRC ...]
+```
+
+The cells, the provers, the time limit `T` in seconds and the number of
+rounds default to `CELLS`, `PROVERS`, `ATP_TIME` and `ROUNDS` of
+`frozen/cells.env`; `--provers light` takes `PROVERS_LIGHT`. `--jobs`
+defaults to the number of cores and bounds both the compilation jobs of a
+generation and the provers run at once. `--mode intros` generates the
+problems with `gen-atp intros` (see "The hook"). `--only-generate` stops after
+the generation.
+
+`ARMS.tsv` has one arm per line, four TAB-separated fields, the last three
+possibly empty; blank lines and lines beginning with `#` are skipped:
+
+- the name: letters, digits and `._+-`, and none of the names of the
+  runner's own files in `DIR` (`manifest.json`, `list.txt`, `runs.tsv`,
+  `run.lock`);
+- the preamble, vernacular that `prepare-corpus.sh` inserts after the Hammer
+  import as `COQHAMMER_HOOK_PREAMBLE`, such as an option of the translation;
+  it is taken without its leading and trailing blanks;
+- an install prefix, absolute or relative to the root of the repository,
+  such as `eval/_installs/ref-ba29cd0`: the arm is generated with the plugin
+  installed there (`COQFLAGS=-coqlib PREFIX/coq` and `PREFIX/bin` first on
+  `PATH`); empty for the plugin of the workspace switch;
+- `legacy` for a prefix whose hook predates `COQHAMMER_HOOK_CELLS` and the
+  provenance sidecars, or empty.
+
+Each arm is generated once, with the run's environment and the arm's
+preamble: in its own working copy `DIR/<arm>/work`, the list's first line
+(`./prepare-corpus.sh ...`) prepares the corpus with `--work-dir`,
+`tools/keep-hooks.py` keeps the hooks of the list, and `make atp` compiles it
+with `gen-atp` and `COQHAMMER_HOOK_CELLS` set to the cells. The problems are
+then moved to `DIR/<arm>/problems/`. Every arm but a `legacy` or external one
+must write a sidecar `.prov` beside each problem, or its generation fails.
+The generation time recorded in the manifest is the wall and CPU time of the
+whole compilation that writes the problems: Rocq's checking of the files,
+premise selection and translation together, for all the cells; for a
+`legacy` arm, for all the cells its hook writes. Each round then runs every
+prover on every problem of every arm, with the command line of `atp/Makefile`
+and the time limit `T`, and stores the output where the hook's `reconstr`
+mode reads it. Round `r` takes the arms in their order rotated by `r - 1`:
+round 1 in the order of the manifest, round 2 from the second arm on, and so
+on, so that no arm always runs first; within a round, the runs of the first
+arm in that order are started first, and those of an arm are ordered by cell,
+prover and goal.
+
+The result directory:
+
+```text
+DIR/manifest.json        settings, rounds, list, cells.env, arms, generations, invocations
+DIR/list.txt             a copy of the list
+DIR/runs.tsv             one row per cell of a round: a prover on a problem
+DIR/run.lock             held by the invocation working on DIR
+DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
+DIR/<arm>/problems.tsv   one row per problem
+DIR/<arm>/generation.log the commands of the generation and their output
+DIR/<arm>/work/          the arm's working copy: problems/ and logs/atp/
+DIR/<arm>/based-on       an external arm only
+DIR/<arm>/round<r>/atp/o/<prover>-<cell>/<goal>.p   the prover's output
+DIR/<arm>/round<r>/logs/<prover>-<cell>/<goal>.log  the log of the cell's runs
+```
+
+`manifest.json` records:
+
+- `settings`, which fix the meaning of the results: the sha256 of the list
+  and of `frozen/cells.env`, the cells, the provers, the time limit, the mode,
+  and in `binaries` the identity of every binary the prover runs start
+  (`eprover`, `vampire`, `z3_tptp`, `cvc4` and `htimeout`, those of the
+  run's provers): the file its name resolves to on `PATH`, symbolic links
+  followed, and its sha256, or `null` when it was not found. For a wrapper
+  script the identity is that of the script itself, not of what it runs;
+- `rounds`, the number of rounds of the run: the largest any command asked
+  for;
+- the path of the list and of `cells.env`, with whether each is tracked and
+  unmodified;
+- the definition of each arm, in arm order, with the record of its
+  generation: the wall and CPU time, `coqhammer.opt`, `COQHAMMER_HOOK_CELLS`,
+  `COQFLAGS`, the `COQHAMMER_*` variables of its environment, the commit,
+  whether a tracked file of the worktree differed from it, the number of
+  problems, and in `plugin` the identity of the plugin that generated it:
+  Rocq's version string (`rocq --version`), its library directory
+  (`rocq c $COQFLAGS -where`), the `predict` its `PATH` finds, and one sha256
+  over the installed CoqHammer files: every file of `user-contrib/Hammer`
+  under that directory (the `.vo`, `.glob` and `.v` of both packages), of the
+  findlib directories `coq-hammer` and `coq-hammer-tactics` beside it (the
+  plugins' `.cmxs`, their `META` and compiled interfaces), and that
+  `predict`, with the parts it did not find listed in `missing`. An external
+  arm's record has the digest of its source instead;
+- each invocation: its arguments, commit, start, rounds and jobs.
+
+`problems.tsv` has the columns `goal`, `cell`, `sha256` (of the problem),
+`prov_sha256` (of its sidecar `.prov`, or `absent`), `bytes`, `formulas` (the
+annotated formulas), `lifted_symbols` (the distinct fresh constants the
+translation mints for a lifted subterm: `$_type_`, `$_lam_`, `$_fix_`,
+`$_case_`, `$_let_`, `$_cast_` and `$_prop_`, read back from the writer's
+names without their arity and type-predicate suffixes) and
+`symbols_by_arity` (`<arity>:<count>` for each arity, blank-separated: the
+distinct functors and constants of the formulas' bodies used at that arity,
+or `-`). `tools/tptp_stats.py` says exactly what is counted.
+
+`runs.tsv` has the columns `arm`, `round`, `cell`, `prover`, `goal`,
+`problem_sha256`, `prov_sha256`, `output_sha256`, `status`, `cpu_seconds`,
+`kind` and `source_arm`. `kind` is `run` for a prover run and `tied` for a
+cell that copied a run of another arm, named by `source_arm`; a run is its
+own source. The output hash, the status and the CPU time of a tied row are
+those of the source run, and so is the stored output, a copy of it; its
+problem hash is equal to the source's, and its `prov_sha256` is that of its
+own arm's sidecar, so that every row names the files of its own arm. The
+status is the first SZS status of the output, read as `tools/szs_status.py`
+reads it, or `none`.
+
+A prover run is judged as the grids judge one (`grid-checkpoint-lib.sh`):
+it has a result when its log, what `make` and the prover printed, shows no
+crash or infrastructure error once the kills of the `htimeout` backstop and
+Vampire's recovered strategy aborts are set aside
+(`log_has_crash_or_error_ignoring_backstop_kills`), and its output is
+complete (`atp_output_is_complete`: exactly one status line, naming a
+terminal status, or an empty output from a prover under the `htimeout`
+backstop, which found nothing within its time; an empty output from E is a
+broken run). A run without a result is recorded `infrastructure-missing`,
+with `-` for the output hash and the CPU time, and so is a run that could
+not start (`make` or a binary of the prover not on `PATH`); no output of it
+is stored. Its log, with its output when it left one, is appended to
+`DIR/<arm>/round<r>/logs/<prover>-<cell>/<goal>.log`, which keeps every
+attempt of the cell; so is the log of a run with a result that printed
+anything. An `infrastructure-missing` cell is run again by every later
+command, so a prover that breaks on a problem every time keeps the run
+incomplete: that is deliberate, since a table must not count as an answer a
+run that never gave one.
+
+The tie rule: within a round, the cells of the arms whose problems for a
+cell, a prover and a goal are byte-identical are run once. The arm that comes
+first in the round's order runs, and the others are tied to its run. A
+prover's answer depends on its problem only, so a tie records the answer the
+arm would have got without spending the prover's time on it again; a tied
+cell is not an independent sample, and its CPU time is that of the run it
+copied. Only problems are compared: two arms whose sidecars differ while
+their problems are equal are tied, and each row keeps its own sidecar hash.
+
+A run is resumable: the same command after an interruption, by SIGINT, SIGTERM
+or a failure, goes on where it stopped. The rows of `runs.tsv` are appended
+one by one, and a cell counts as finished when its last row has a status
+other than `infrastructure-missing` and the stored output is on disk with the
+hash the row records; a tied cell also needs its source: the last row of the
+source arm for the same round, cell, prover and goal must be a finished run
+with the same problem and output hashes. Every other cell is run again, and
+when a source is run again, the cells tied to it are tied again to the new
+run. `paired_layout.py` holds this definition (`row_is_finished`) and that
+of the cells a run is expected to hold (`expected_cells`, `completeness`).
+SIGINT and SIGTERM stop the provers and the generation, process trees
+included, and leave no partial row.
+
+One invocation works on a result directory at a time: it holds an exclusive
+lock on `DIR/run.lock` for its whole life, and a second one exits with status
+2. On opening an existing directory the runner checks every problem of
+every generated arm, and its sidecar, against `problems.tsv` (hashing them
+all, at about a second per gigabyte), and refuses the directory when one is
+missing or differs. It refuses a command whose settings differ from the
+recorded ones, a prover or `htimeout` binary included (one recorded as not
+found is recorded once found), whose `--rounds` is below the recorded
+number, or which defines an arm of the same name differently. An arm is
+bound to its definition once its generation has finished: an arm whose
+generation never finished takes the definition of the next command that
+names it, and is dropped from the manifest, with its directory, by one that
+does not. `--rounds` above the recorded number extends the run, and `--jobs`
+may change.
+
+An arm added to the arms of a finished run, under a new name, is generated
+and run alone: the arms already finished are not run again, and a cell of
+the new arm whose problem is identical to that of a finished arm is tied to
+that finished run. The new arm comes last in the manifest's arm order, which
+the rounds rotate.
+An arm left out of a later command stays in the manifest: it is not run, but
+it is a source of ties and it counts for completeness.
+An arm without a prefix is generated only with the plugin that generated
+every finished arm without a prefix (the same Rocq version and digest);
+otherwise the runner refuses it, since two builds are compared through arms
+with an install prefix. An arm with a prefix carries the identity of its
+own plugin.
+
+`--external-arm NAME=SRC` adds an arm whose problems were made elsewhere:
+`SRC/<cell>/<goal>.p`, with `.prov` and `.meta` where they exist, for each
+requested cell. `SRC/based-on` names a generated arm of the run whose sources
+in `DIR/<arm>/work` the problems stand for, and is copied to `DIR/NAME/`. The
+problems are copied when the arm is added, and `SRC` is needed only then: a
+later command checks the copy like any arm's problems, refuses to resume
+when `SRC` still exists and its problems changed, and goes on when `SRC` is
+gone.
+
+A legacy arm is generated with all ten cells, since its hook ignores
+`COQHAMMER_HOOK_CELLS`, and keeps only the requested ones; it writes no
+sidecars, so its `prov_sha256` is `absent`, and `--mode intros` is refused
+for it. Its problems of a cell are those of a generation of all ten cells.
+
+The CPU time of a run, `cpu_seconds`, is the user and system time of every
+process of the prover's command (`make`, its shell, `htimeout` and the prover
+with all its children, including the processes `htimeout` kills at its time
+limit), measured by `tools/measure-cpu.py` as a child subreaper. `make` and
+the shell add about 0.01 s to each run. Each prover is given its own limit of
+`T` seconds (for E, `--cpu-limit`), and `htimeout` kills Vampire, Z3 and CVC4
+after `T + 5` seconds of wall time, so a prover that waits for a core under
+load can be killed after less than `T` seconds of CPU time; keep `--jobs` at
+or below the number of cores. Two limits keep a broken run from holding the
+runner: a process of the run still alive 2 s after `make` has exited is
+killed, with the processes it leaves, its time is counted, and the run's log
+says so; the run is then judged like any other. And when `make` has not
+exited after `max(60, 6 T)` seconds of wall time, the whole tree is killed
+and the cell is `infrastructure-missing`. That backstop cannot fire on a
+healthy run: the provers under `htimeout` end after `T + 5` s, and E, whose
+limit is CPU time, needs about `k T` s of wall time when `k` runs share a
+core, so up to six runs per core.
+
+`--cells` with a subset of the cells generates the problems of those cells
+only, in the given order. The problem of a cell depends on the cells the hook
+translated before it in the same call: the problems of `knn-128` alone
+differ from the `knn-128` problems of a generation of
+`knn-32 knn-128 knn-1024`, in the lifted symbols and their definitions. Results
+are comparable only across runs with the same `--cells`, which is why a result
+directory is bound to its cells; a legacy arm, which always generates the ten
+cells, differs from a workspace arm in this respect as well. Byte-identity
+with a frozen list's problem manifest holds for the cells of `cells.env`, in
+its order.
+
+The final line says `paired run complete: DIR: ...` with status 0, or
+`paired run incomplete: DIR: ...` with status 1: the cells not finished,
+those `infrastructure-missing` with the first few named, the arms not
+generated, and why the command stopped: `interrupted; the same command
+resumes it`, `stopped by the error above` (a one-line error on standard
+error, which a rerun mends only once its cause is removed), or, after a run
+to its end, `the same command runs the unfinished cells again`. With
+`--only-generate` it says `paired run generated: DIR` or names the arms not
+generated. A command line or a result directory the runner refuses exits
+with status 2 before anything runs.
 
 ## Extraction configurations
 

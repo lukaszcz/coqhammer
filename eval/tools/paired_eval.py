@@ -1,0 +1,1048 @@
+#!/usr/bin/env python3
+"""The paired runner: generate the problems of a set of arms over a goal list
+and run the provers on them in paired rounds.  run-paired-eval.sh is its entry
+point and eval/README.md ("The paired runner") its documentation; the layout
+of its results is in paired_layout.py."""
+
+from __future__ import annotations
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import argparse
+import concurrent.futures as cf
+import datetime
+import fcntl
+import hashlib
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+EVAL = TOOLS.parent
+REPO = EVAL.parent
+sys.path.insert(0, str(TOOLS))
+
+import paired_layout as layout  # noqa: E402
+from paired_layout import Arm, LayoutError  # noqa: E402
+from szs_status import SZS_STATUS_RE  # noqa: E402
+from tptp_stats import problem_stats  # noqa: E402
+
+MEASURE = TOOLS / "measure-cpu.py"
+CELLS_ENV = EVAL / "frozen" / "cells.env"
+# The definitions of a complete prover output and of a crash in a prover log
+# that the grids apply (grid-engine.sh, _grid_validate_prover_run).
+GRID_LIB = EVAL / "grid-checkpoint-lib.sh"
+# The per-file compilation limit of a generation, as eval/frozen/README.md
+# generates the frozen lists.
+COMPILE_TIMEOUT = 5400
+# The wall-clock backstop of one prover run, max(BACKSTOP_MIN_SECONDS,
+# BACKSTOP_FACTOR * T) for the time limit T.  On a healthy run it never fires:
+# htimeout kills Vampire, Z3 and CVC4 after T + 5 s of wall time
+# (eval/atp/Makefile, KILLTIM), and E stops after T s of CPU time, which
+# takes about k * T s of wall time when k provers share a core, so the factor
+# allows six runs per core (--jobs at six times the number of cores); the
+# minimum covers the start of make and of a prover on a loaded machine when T
+# is small.  A run that reaches it is broken.
+BACKSTOP_MIN_SECONDS = 60
+BACKSTOP_FACTOR = 6
+# How many of the infrastructure-missing cells the verdict names.
+NAMED_CELLS = 5
+
+
+class Interrupted(Exception):
+    """SIGINT or SIGTERM stopped the run."""
+
+
+def backstop_seconds(atp_time: int) -> int:
+    return max(BACKSTOP_MIN_SECONDS, BACKSTOP_FACTOR * atp_time)
+
+
+# ---------------------------------------------------------------------------
+# Child processes
+
+@dataclass
+class Measured:
+    """A command run under measure-cpu.py: its exit code, the CPU seconds of
+    its process tree, its output (standard output and error), the number of
+    its processes killed because they outlived it, and whether the backstop
+    killed it."""
+
+    code: int
+    cpu: float
+    output: str
+    lingering: int
+    backstop: bool
+
+    def notes(self, wall_limit: float | None = None) -> str:
+        """What measure-cpu.py had to do, as lines for a log."""
+        lines = ""
+        if self.lingering:
+            lines += (f"-- measure-cpu.py: {self.lingering} processes were still running "
+                      "after the command had exited, and were stopped with SIGKILL\n")
+        if self.backstop:
+            lines += (f"-- measure-cpu.py: the command had not exited after {wall_limit} s "
+                      "of wall time, and its process tree was stopped with SIGKILL\n")
+        return lines
+
+
+class Processes:
+    """The child processes of the run, each in a process group of its own, so
+    that SIGINT or SIGTERM to the runner can stop them all."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.live: set[subprocess.Popen] = set()
+        self.stopping = threading.Event()
+
+    def stop(self, signum, frame) -> None:
+        self.stopping.set()
+        with self.lock:
+            for process in list(self.live):
+                self._terminate(process)
+
+    @staticmethod
+    def _terminate(process: subprocess.Popen) -> None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    def run(self, argv: list[str], **kwargs) -> tuple[int, str, str]:
+        """Run ARGV to its end: its exit status and what it wrote to the
+        pipes KWARGS gives it.  Raise Interrupted when the run is stopping,
+        before or while ARGV runs."""
+        with self.lock:
+            if self.stopping.is_set():
+                raise Interrupted
+            process = subprocess.Popen(argv, start_new_session=True, **kwargs)
+            self.live.add(process)
+        if self.stopping.is_set():
+            self._terminate(process)
+        try:
+            stdout, stderr = process.communicate()
+        finally:
+            with self.lock:
+                self.live.discard(process)
+        if self.stopping.is_set() and process.returncode != 0:
+            raise Interrupted
+        return process.returncode, stdout, stderr
+
+    def run_measured(self, argv: list[str], wall_limit: float | None = None, **kwargs) -> Measured:
+        """Run ARGV under measure-cpu.py, with its backstop at WALL_LIMIT
+        seconds if given."""
+        limit = [] if wall_limit is None else ["--wall-limit", str(wall_limit)]
+        status, stdout, stderr = self.run(
+            [sys.executable, "-B", str(MEASURE), *limit, *argv],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs,
+        )
+        fields = stdout.split()
+        if status != 0 or len(fields) != 5:
+            raise LayoutError(f"measure-cpu.py failed on {' '.join(argv)}: {stderr.strip()}")
+        return Measured(int(fields[0]), float(fields[1]) + float(fields[2]), stderr,
+                        int(fields[3]), fields[4] == "1")
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+
+
+def head_commit() -> str:
+    return git("rev-parse", "HEAD").stdout.strip()
+
+
+def worktree_modified() -> bool:
+    """Whether a tracked file of the worktree differs from HEAD."""
+    return bool(git("status", "--porcelain", "--untracked-files=no").stdout.strip())
+
+
+def tracked_unmodified(path: Path) -> bool:
+    """Whether PATH is tracked by the repository and equal to its HEAD copy."""
+    return (
+        git("ls-files", "--error-unmatch", "--", str(path)).returncode == 0
+        and git("diff", "--quiet", "HEAD", "--", str(path)).returncode == 0
+    )
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------------------
+# What produced the results
+
+def binary_identity(name: str, path: str | None = None) -> dict | None:
+    """The file NAME resolves to on PATH (or on the search path PATH), with
+    its symbolic links followed, and its sha256; for a wrapper script, the
+    script itself.  None when NAME is not found."""
+    found = shutil.which(name, path=path)
+    if found is None:
+        return None
+    resolved = Path(found).resolve()
+    return {"path": str(resolved), "sha256": layout.sha256_file(resolved)}
+
+
+def prover_binaries(provers: list[str]) -> dict[str, dict | None]:
+    """The identity of every binary the runs of PROVERS start, htimeout
+    included, by name."""
+    names = sorted({binary for prover in provers for binary in layout.PROVER_BINARIES[prover]})
+    return {name: binary_identity(name) for name in names}
+
+
+def tree_files(root: Path) -> list[Path]:
+    files = []
+    for directory, _, names in os.walk(root, followlinks=True):
+        files += [Path(directory) / name for name in names]
+    return sorted(files)
+
+
+def plugin_identity(env: dict[str, str]) -> dict:
+    """The plugin a generation in ENV runs: the version string of its rocq,
+    its Rocq library directory (rocq c $COQFLAGS -where), and one digest over
+    the installed CoqHammer files: the tree user-contrib/Hammer of that
+    directory (the .vo, .glob and .v of both packages), the findlib
+    directories coq-hammer and coq-hammer-tactics beside it (the plugins'
+    .cmxs with their META and compiled interfaces), and the predict that ENV's
+    PATH finds.  A part not found enters the digest as missing."""
+    def rocq(*args: str) -> str:
+        result = subprocess.run(["rocq", *args], env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise LayoutError(f"rocq {' '.join(args)} failed: {result.stderr.strip()}")
+        return result.stdout.strip()
+
+    version = rocq("--version")
+    coqlib = Path(rocq("c", *shlex.split(env["COQFLAGS"]), "-where"))
+    parts = {
+        "Hammer": coqlib / "user-contrib" / "Hammer",
+        "coq-hammer": coqlib.parent / "coq-hammer",
+        "coq-hammer-tactics": coqlib.parent / "coq-hammer-tactics",
+    }
+    lines, missing, count = [], [], 0
+    for name, root in parts.items():
+        files = tree_files(root) if root.is_dir() else []
+        if not files:
+            missing.append(name)
+        for path in files:
+            lines.append(f"{name}/{path.relative_to(root)}\t{layout.sha256_file(path)}\n")
+        count += len(files)
+    predict = binary_identity("predict", env.get("PATH"))
+    if predict is None:
+        missing.append("predict")
+    else:
+        lines.append(f"predict\t{predict['sha256']}\n")
+        count += 1
+    lines += [f"{name}\tmissing\n" for name in missing]
+    return {
+        "rocq_version": version,
+        "coqlib": str(coqlib),
+        "predict": predict["path"] if predict else None,
+        "files": count,
+        "missing": missing,
+        "digest": hashlib.sha256("".join(lines).encode()).hexdigest(),
+    }
+
+
+def same_plugin(first: dict, second: dict) -> bool:
+    return (first["rocq_version"], first["digest"]) == (second["rocq_version"], second["digest"])
+
+
+# ---------------------------------------------------------------------------
+# The command line
+
+def load_cells_env(path: Path) -> dict[str, str]:
+    names = ("CELLS", "PROVERS", "PROVERS_LIGHT", "ATP_TIME", "ROUNDS")
+    script = '. "$1" && printf "%s\\n" ' + " ".join(f'"${name}"' for name in names)
+    result = subprocess.run(
+        ["bash", "-c", script, "_", str(path)], capture_output=True, text=True,
+    )
+    values = result.stdout.split("\n")[:len(names)]
+    if result.returncode != 0 or len(values) != len(names) or not all(values):
+        raise LayoutError(f"cannot read {' '.join(names)} from {path}: {result.stderr.strip()}")
+    return dict(zip(names, values))
+
+
+@dataclass
+class Config:
+    argv: list[str]
+    list_path: Path
+    prepare: list[str]
+    goals: list[str]
+    out: Path
+    arms: list[Arm]
+    cells: list[str]
+    provers: list[str]
+    atp_time: int
+    rounds: int
+    mode: str
+    jobs: int
+    only_generate: bool
+    cells_env: Path
+    # The settings a result directory is bound to (see Run._check_settings).
+    settings: dict = field(default_factory=dict)
+
+
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive integer")
+    return value
+
+
+def parse_args(argv: list[str]) -> Config:
+    parser = argparse.ArgumentParser(
+        prog="run-paired-eval.sh",
+        description="Generate the problems of arms over a goal list and run the "
+        "provers on them in paired rounds (see eval/README.md, \"The paired runner\").",
+    )
+    parser.add_argument("--list", required=True, type=Path, help="a goal list, such as eval/frozen/<list>.txt")
+    parser.add_argument("--arms", required=True, type=Path, help="ARMS.tsv: name, preamble, prefix, flag")
+    parser.add_argument("--out", required=True, type=Path, help="the result directory")
+    parser.add_argument("--rounds", type=positive, help="default: ROUNDS of cells.env")
+    parser.add_argument("--cells", help="default: CELLS of cells.env")
+    parser.add_argument("--provers", help='default: PROVERS of cells.env; "light" for PROVERS_LIGHT')
+    parser.add_argument("--atp-time", type=positive, help="default: ATP_TIME of cells.env")
+    parser.add_argument("--mode", choices=layout.MODES, default="plain")
+    parser.add_argument("--jobs", type=positive, default=os.cpu_count() or 1)
+    parser.add_argument("--only-generate", action="store_true")
+    parser.add_argument("--external-arm", action="append", default=[], metavar="NAME=DIR")
+    args = parser.parse_args(argv)
+
+    env = load_cells_env(CELLS_ENV)
+    cells = (args.cells if args.cells is not None else env["CELLS"]).split()
+    if not cells:
+        raise LayoutError("--cells: no cell")
+    for cell in cells:
+        if cell not in layout.HOOK_CELLS:
+            raise LayoutError(f"--cells: unknown cell {cell} (one of {' '.join(layout.HOOK_CELLS)})")
+    if len(set(cells)) != len(cells):
+        raise LayoutError("--cells: a cell is given twice")
+    provers_text = args.provers if args.provers is not None else env["PROVERS"]
+    provers = (env["PROVERS_LIGHT"] if provers_text == "light" else provers_text).split()
+    if not provers or len(set(provers)) != len(provers):
+        raise LayoutError("--provers: no prover, or a prover given twice")
+    for prover in provers:
+        if prover not in layout.PROVER_BINARIES:
+            raise LayoutError(f"--provers: unknown prover {prover} (one of {' '.join(layout.PROVER_BINARIES)})")
+
+    list_path = args.list.resolve()
+    prepare, goals = layout.read_list(list_path)
+    arms = layout.parse_arms_tsv(args.arms) + [layout.parse_external_arm(spec) for spec in args.external_arm]
+    names = [arm.name for arm in arms]
+    if len(set(names)) != len(names):
+        raise LayoutError("an arm name is given twice")
+    for arm in arms:
+        if arm.legacy and args.mode == "intros":
+            raise LayoutError(f"arm {arm.name}: --mode intros is refused for a legacy arm")
+        if arm.prefix and not (prefix_path(arm) / "coq").is_dir():
+            raise LayoutError(f"arm {arm.name}: no install prefix at {prefix_path(arm)} (no coq/ in it)")
+    atp_time = args.atp_time or int(env["ATP_TIME"])
+    config = Config(
+        argv, list_path, prepare, goals, args.out.resolve(), arms, cells, provers, atp_time,
+        args.rounds or int(env["ROUNDS"]), args.mode, args.jobs, args.only_generate, CELLS_ENV,
+    )
+    config.settings = {
+        "list_sha256": layout.sha256_file(list_path),
+        "cells_env_sha256": layout.sha256_file(CELLS_ENV),
+        "cells": cells,
+        "provers": provers,
+        "atp_time": atp_time,
+        "mode": args.mode,
+        "binaries": prover_binaries(provers),
+    }
+    return config
+
+
+def prefix_path(arm: Arm) -> Path:
+    """An install prefix, relative to the root of the repository unless
+    absolute."""
+    return (REPO / arm.prefix).resolve()
+
+
+def lock_directory(out: Path) -> tuple[int, bool]:
+    """Create OUT if needed and take its lock for the life of this process:
+    the descriptor, and whether OUT was created.  The descriptor is not
+    inherited, so the lock dies with the runner."""
+    created = not out.exists()
+    out.mkdir(parents=True, exist_ok=True)
+    fd = os.open(out / layout.LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise LayoutError(
+            f"{out} is in use by another invocation of the runner (it holds {out / layout.LOCK})"
+        ) from None
+    return fd, created
+
+
+def release_new_directory(out: Path) -> None:
+    """Remove the lock and OUT, created by a command that was then refused."""
+    (out / layout.LOCK).unlink(missing_ok=True)
+    try:
+        out.rmdir()
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# The result directory and its manifest
+
+class Run:
+    def __init__(self, config: Config, processes: Processes) -> None:
+        self.config = config
+        self.out = config.out
+        self.processes = processes
+        self.dropped: list[str] = []
+        self.manifest = self._open()
+        self.names = [arm.name for arm in config.arms]
+        for name in self.dropped:
+            shutil.rmtree(layout.arm_dir(self.out, name), ignore_errors=True)
+
+    def _open(self) -> dict:
+        """The manifest of the result directory, created or checked against
+        the command and then updated with it.  Nothing is written before
+        every check has passed."""
+        config = self.config
+        out = self.out
+        if (out / layout.MANIFEST).exists():
+            manifest = layout.read_manifest(out)
+            self._check_settings(manifest)
+            if config.rounds < layout.manifest_rounds(manifest):
+                raise LayoutError(
+                    f"{out} has {layout.manifest_rounds(manifest)} rounds, this command asks "
+                    f"for {config.rounds}; give --rounds {layout.manifest_rounds(manifest)} or more"
+                )
+            self._bind_arms(manifest)
+            self._verify_problems(manifest)
+            self._check_external_sources(manifest)
+        else:
+            if any(entry.name != layout.LOCK for entry in out.iterdir()):
+                raise LayoutError(f"{out} exists, is not empty and has no {layout.MANIFEST}")
+            manifest = {
+                "settings": config.settings,
+                "rounds": config.rounds,
+                "list": {
+                    "path": str(config.list_path),
+                    "sha256": config.settings["list_sha256"],
+                    "tracked_unmodified": tracked_unmodified(config.list_path),
+                    "prepare": config.prepare,
+                    "goals": len(config.goals),
+                },
+                "cells_env": {
+                    "path": str(config.cells_env),
+                    "sha256": config.settings["cells_env_sha256"],
+                    "tracked_unmodified": tracked_unmodified(config.cells_env),
+                },
+                "arms": [{"definition": arm.definition(), "generation": None} for arm in config.arms],
+                "invocations": [],
+            }
+        generators = {arm.name for arm in layout.manifest_arms(manifest) if not arm.external}
+        for arm in config.arms:
+            if arm.external and arm.based_on not in generators:
+                raise LayoutError(
+                    f"external arm {arm.name}: its {layout.BASED_ON} names {arm.based_on}, "
+                    "which is not a generated arm of this run"
+                )
+        self._check_plugin(manifest)
+        if not (out / layout.LIST_COPY).exists():
+            shutil.copyfile(config.list_path, out / layout.LIST_COPY)
+        manifest["rounds"] = config.rounds
+        manifest["invocations"].append({
+            "argv": config.argv, "commit": head_commit(), "started": now(),
+            "rounds": config.rounds, "jobs": config.jobs,
+        })
+        layout.write_manifest(out, manifest)
+        return manifest
+
+    def _check_settings(self, manifest: dict) -> None:
+        """Refuse a command whose settings differ from the recorded ones.  A
+        binary is compared by its identity; one that was not found when it
+        was recorded is recorded once it is found."""
+        recorded = manifest["settings"]
+        for key, value in self.config.settings.items():
+            if key == "binaries":
+                continue
+            if recorded[key] != value:
+                raise LayoutError(
+                    f"{self.out} was run with {key} {recorded[key]!r}, "
+                    f"this command gives {value!r}; use another --out"
+                )
+        for name, identity in self.config.settings["binaries"].items():
+            before = recorded["binaries"].get(name)
+            if before is None:
+                recorded["binaries"][name] = identity
+            elif identity is not None and identity != before:
+                raise LayoutError(
+                    f"{self.out} was run with {name} {before['path']} (sha256 {before['sha256']}), "
+                    f"this command finds {identity['path']} (sha256 {identity['sha256']}); "
+                    "use another --out"
+                )
+
+    def _bind_arms(self, manifest: dict) -> None:
+        """Match the command's arms with the manifest's.  An arm is bound to
+        its definition once its generation has finished; an arm whose
+        generation never finished takes the command's definition, and is
+        dropped when the command does not name it.  An external arm whose
+        source is gone is the one the manifest records."""
+        entries = {entry["definition"]["name"]: entry for entry in manifest["arms"]}
+        arms = []
+        for arm in self.config.arms:
+            entry = entries.get(arm.name)
+            recorded = Arm(**entry["definition"]) if entry else None
+            bound = entry is not None and entry["generation"] is not None
+            if arm.external and not Path(arm.source).is_dir():
+                if not bound or recorded.source != arm.source:
+                    raise LayoutError(f"external arm {arm.name}: no directory {arm.source}")
+                arm = recorded
+            if entry is None:
+                manifest["arms"].append({"definition": arm.definition(), "generation": None})
+            elif recorded != arm:
+                if bound:
+                    raise LayoutError(
+                        f"arm {arm.name} of {self.out} is defined as {recorded.definition()}, "
+                        f"this command defines it as {arm.definition()}; give a new arm a new name"
+                    )
+                print(f"arm {arm.name}: its generation never finished; it takes the definition "
+                      f"of this command, {arm.definition()}", flush=True)
+                entry["definition"] = arm.definition()
+            arms.append(arm)
+        self.config.arms = arms
+        named = {arm.name for arm in arms}
+        for entry in list(manifest["arms"]):
+            name = entry["definition"]["name"]
+            if entry["generation"] is None and name not in named:
+                print(f"arm {name}: its generation never finished and this command does not "
+                      "name it; it is dropped from the manifest", flush=True)
+                manifest["arms"].remove(entry)
+                self.dropped.append(name)
+
+    def _verify_problems(self, manifest: dict) -> None:
+        """Refuse a result directory whose problems are not those its rows
+        were run on."""
+        start = time.monotonic()
+        arms = layout.generated_arms(manifest)
+        offending = []
+        for name in arms:
+            if layout.problems_tsv(self.out, name).is_file():
+                offending += layout.problem_mismatches(self.out, name)
+            else:
+                offending.append(str(layout.problems_tsv(self.out, name)))
+        if offending:
+            raise LayoutError(
+                f"{len(offending)} problem files of {self.out} are missing or differ from their "
+                f"problems.tsv, so its results do not stand for them: "
+                f"{', '.join(offending[:NAMED_CELLS])}; use another --out"
+            )
+        print(f"verified the problems of {len(arms)} arms in {time.monotonic() - start:.1f} s", flush=True)
+
+    def _check_external_sources(self, manifest: dict) -> None:
+        """An external arm's problems are its copy; a source that still
+        exists must still hold them."""
+        generated = set(layout.generated_arms(manifest))
+        for arm in self.config.arms:
+            if arm.external and arm.name in generated and Path(arm.source).is_dir():
+                if self.entry_of(manifest, arm.name)["generation"]["source_digest"] != self._external_digest(arm):
+                    raise LayoutError(
+                        f"external arm {arm.name}: the problems of {arm.source} changed since "
+                        "they were copied; give the changed problems a new arm name"
+                    )
+
+    def _check_plugin(self, manifest: dict) -> None:
+        """Refuse to generate an arm of the workspace plugin when another
+        arm was generated with a different one."""
+        pending = [
+            arm for arm in self.config.arms
+            if not arm.external and not arm.prefix and self.entry_of(manifest, arm.name)["generation"] is None
+        ]
+        finished = [
+            (entry["definition"]["name"], entry["generation"]["plugin"]) for entry in manifest["arms"]
+            if entry["generation"] is not None and not entry["definition"]["source"]
+            and not entry["definition"]["prefix"]
+        ]
+        if not pending or not finished:
+            return
+        identity = plugin_identity(self._environment(pending[0]))
+        for name, plugin in finished:
+            if not same_plugin(identity, plugin):
+                raise LayoutError(
+                    f"arm {pending[0].name}: the plugin of the workspace (digest {identity['digest']}, "
+                    f"{identity['rocq_version'].splitlines()[0]}) is not the one that generated arm "
+                    f"{name} (digest {plugin['digest']}, {plugin['rocq_version'].splitlines()[0]}); "
+                    "two builds are compared through arms with an install prefix"
+                )
+
+    @staticmethod
+    def entry_of(manifest: dict, name: str) -> dict:
+        return next(entry for entry in manifest["arms"] if entry["definition"]["name"] == name)
+
+    def entry(self, name: str) -> dict:
+        return self.entry_of(self.manifest, name)
+
+    def all_names(self) -> list[str]:
+        return [arm.name for arm in layout.manifest_arms(self.manifest)]
+
+    def generated(self, name: str) -> bool:
+        return self.entry(name)["generation"] is not None
+
+    # -----------------------------------------------------------------------
+    # Generation
+
+    def generate(self) -> None:
+        for arm in self.config.arms:
+            if self.generated(arm.name):
+                continue
+            print(f"generating arm {arm.name}", flush=True)
+            directory = layout.arm_dir(self.out, arm.name)
+            if directory.exists():
+                shutil.rmtree(directory)
+            directory.mkdir()
+            record = self._copy_external(arm) if arm.external else self._generate(arm)
+            rows = self._problem_rows(arm)
+            layout.write_tsv(layout.problems_tsv(self.out, arm.name), layout.PROBLEMS_COLUMNS, rows)
+            record.update({
+                "commit": head_commit(), "worktree_modified": worktree_modified(),
+                "finished": now(), "problems": len(rows),
+            })
+            self.entry(arm.name)["generation"] = record
+            layout.write_manifest(self.out, self.manifest)
+            print(f"generated arm {arm.name}: {len(rows)} problems", flush=True)
+
+    def _environment(self, arm: Arm) -> dict[str, str]:
+        env = dict(os.environ)
+        env["COQHAMMER_HOOK_PREAMBLE"] = arm.preamble
+        env["COQFLAGS"] = ""
+        if arm.prefix:
+            prefix = prefix_path(arm)
+            env["COQFLAGS"] = f"-coqlib {prefix / 'coq'}"
+            env["PATH"] = f"{prefix / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+        if arm.legacy:
+            env.pop("COQHAMMER_HOOK_CELLS", None)
+        else:
+            env["COQHAMMER_HOOK_CELLS"] = " ".join(self.config.cells)
+        return env
+
+    def _logged(self, log: Path, argv: list[str], **kwargs) -> None:
+        with open(log, "a") as stream:
+            stream.write(f"$ {' '.join(argv)}\n")
+            stream.flush()
+            status, _, _ = self.processes.run(argv, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
+        if status != 0:
+            raise LayoutError(f"{' '.join(argv)} failed with status {status}; see {log}")
+
+    def _generate(self, arm: Arm) -> dict:
+        config = self.config
+        directory = layout.arm_dir(self.out, arm.name)
+        work = layout.work_dir(self.out, arm.name)
+        work.mkdir()
+        log = directory / "generation.log"
+        env = self._environment(arm)
+        plugin = plugin_identity(env)
+        self._logged(
+            log, [str(EVAL / "prepare-corpus.sh"), *config.prepare[1:], "--work-dir", str(work)],
+            cwd=EVAL, env=env,
+        )
+        self._logged(
+            log, [sys.executable, "-B", str(TOOLS / "keep-hooks.py"), str(config.list_path)],
+            cwd=work, env=env,
+        )
+        opt = "gen-atp intros" if config.mode == "intros" else "gen-atp"
+        (work / "coqhammer.opt").write_text(opt + "\n")
+        argv = [
+            "make", "--no-print-directory", "-C", str(work), "-f", str(EVAL / "Makefile"),
+            "-k", "-j", str(config.jobs), "atp", f"COMPILE_TIMEOUT={COMPILE_TIMEOUT}",
+            f"COMPILE_SUPERVISOR={TOOLS / 'rocq-compile-supervisor.sh'}",
+        ]
+        start = time.monotonic()
+        measured = self.processes.run_measured(argv, env=env)
+        wall = time.monotonic() - start
+        with open(log, "a") as stream:
+            stream.write(f"$ {' '.join(argv)}\n{measured.output}{measured.notes()}")
+        if measured.code != 0:
+            raise LayoutError(
+                f"generation of arm {arm.name} failed (make status {measured.code}); "
+                f"see {log} and {work / 'logs' / 'atp'}"
+            )
+        (work / "coqhammer.opt").unlink()
+        generated = work / "atp" / "problems"
+        present = {path.name for path in generated.iterdir()} if generated.is_dir() else set()
+        if not arm.legacy and present - set(config.cells):
+            raise LayoutError(f"arm {arm.name}: the hook wrote cells it was not given: {sorted(present - set(config.cells))}")
+        for cell in config.cells:
+            destination = layout.problems_dir(self.out, arm.name, cell)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if cell in present:
+                os.replace(generated / cell, destination)
+            else:
+                destination.mkdir()
+        shutil.rmtree(work / "atp", ignore_errors=True)
+        return {
+            "wall_seconds": round(wall, 3),
+            "cpu_seconds": round(measured.cpu, 3),
+            "coqhammer_opt": opt,
+            "hook_cells": None if arm.legacy else env["COQHAMMER_HOOK_CELLS"],
+            "coqflags": env["COQFLAGS"],
+            "coqhammer_environment": {name: value for name, value in sorted(env.items())
+                                      if name.startswith("COQHAMMER_")},
+            "plugin": plugin,
+        }
+
+    def _external_files(self, arm: Arm):
+        """The problem files of an external arm's source, by requested cell."""
+        source = Path(arm.source)
+        for cell in self.config.cells:
+            directory = source / cell
+            if not directory.is_dir():
+                raise LayoutError(f"external arm {arm.name}: no cell directory {directory}")
+            for path in sorted(directory.iterdir()):
+                if path.is_file() and path.suffix in (".p", ".prov", ".meta"):
+                    yield cell, path
+
+    def _external_digest(self, arm: Arm) -> str:
+        lines = "".join(
+            f"{cell}/{path.name}\t{layout.sha256_file(path)}\n" for cell, path in self._external_files(arm)
+        )
+        return hashlib.sha256(lines.encode()).hexdigest()
+
+    def _copy_external(self, arm: Arm) -> dict:
+        for cell in self.config.cells:
+            layout.problems_dir(self.out, arm.name, cell).mkdir(parents=True)
+        for cell, path in self._external_files(arm):
+            shutil.copyfile(path, layout.problems_dir(self.out, arm.name, cell) / path.name)
+        (layout.arm_dir(self.out, arm.name) / layout.BASED_ON).write_text(arm.based_on + "\n")
+        return {"source_digest": self._external_digest(arm), "wall_seconds": None, "cpu_seconds": None}
+
+    def _problem_rows(self, arm: Arm) -> list[dict]:
+        rows = []
+        for cell in self.config.cells:
+            for path in sorted(layout.problems_dir(self.out, arm.name, cell).glob("*.p")):
+                data = path.read_bytes()
+                sidecar = path.with_suffix(".prov")
+                if sidecar.is_file():
+                    prov = layout.sha256_file(sidecar)
+                elif arm.legacy or arm.external:
+                    prov = layout.ABSENT
+                else:
+                    raise LayoutError(f"arm {arm.name}: {path} has no provenance sidecar")
+                stats = problem_stats(data.decode("utf-8", "replace"))
+                rows.append({
+                    "goal": path.name[:-2], "cell": cell,
+                    "sha256": hashlib.sha256(data).hexdigest(), "prov_sha256": prov,
+                    "bytes": len(data), "formulas": stats.formulas,
+                    "lifted_symbols": stats.lifted_symbols,
+                    "symbols_by_arity": stats.symbols_by_arity_text(),
+                })
+        return rows
+
+    # -----------------------------------------------------------------------
+    # Prover rounds
+
+    def rounds(self) -> None:
+        path = self.out / layout.RUNS
+        if not path.exists():
+            layout.write_atomic(path, ("\t".join(layout.RUNS_COLUMNS) + "\n").encode())
+        data = path.read_bytes()
+        if not data.endswith(b"\n"):
+            keep = data.rfind(b"\n") + 1
+            print(f"dropping the partial last line of {path}: {data[keep:]!r}", flush=True)
+            with open(path, "r+b") as stream:
+                stream.truncate(keep)
+        self.problems = {
+            name: {(row["cell"], row["goal"]): row for row in layout.read_problems(self.out, name)}
+            for name in layout.generated_arms(self.manifest)
+        }
+        self.runs_fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+        try:
+            for round_number in range(1, layout.manifest_rounds(self.manifest) + 1):
+                self.round(round_number)
+        finally:
+            os.close(self.runs_fd)
+
+    def append(self, row: dict) -> None:
+        os.write(self.runs_fd, layout.tsv_line(layout.RUNS_COLUMNS, row).encode())
+        os.fsync(self.runs_fd)
+
+    def round(self, round_number: int) -> None:
+        if self.processes.stopping.is_set():
+            raise Interrupted
+        config = self.config
+        last = layout.last_runs(self.out)
+        finished = {
+            key: row for key, row in last.items()
+            if key[1] == round_number and layout.row_is_finished(self.out, row, last)
+        }
+        order = [name for name in layout.rotated(self.all_names(), round_number) if name in self.problems]
+        scheduled = set(self.names)
+        jobs: list[Job] = []
+        ties: list[tuple[str, dict]] = []
+        for cell in config.cells:
+            goals = sorted({goal for name in order for (c, goal) in self.problems[name] if c == cell})
+            for prover in config.provers:
+                for goal in goals:
+                    groups: dict[str, list[str]] = {}
+                    for name in order:
+                        problem = self.problems[name].get((cell, goal))
+                        if problem is not None:
+                            groups.setdefault(problem["sha256"], []).append(name)
+                    for sha, members in groups.items():
+                        rows = {name: finished.get((name, round_number, cell, prover, goal)) for name in members}
+                        pending = [name for name in members if name in scheduled and rows[name] is None]
+                        if not pending:
+                            continue
+                        source = next(
+                            (rows[name] for name in members if rows[name] is not None and rows[name]["kind"] == "run"),
+                            None,
+                        )
+                        if source is not None:
+                            ties += [(name, source) for name in pending]
+                        else:
+                            jobs.append(Job(
+                                pending[0], pending[1:], round_number, cell, prover, goal, sha,
+                                order.index(pending[0]),
+                            ))
+        jobs.sort(key=lambda job: (job.position, config.cells.index(job.cell),
+                                   config.provers.index(job.prover), job.goal))
+        print(
+            f"round {round_number}: order {' '.join(order)}; {len(jobs)} prover runs, "
+            f"{len(ties) + sum(len(job.ties) for job in jobs)} tied cells",
+            flush=True,
+        )
+        for name, source in ties:
+            self.tie(name, source)
+        for job in jobs:
+            self._prepare_work(job.arm, round_number, job.cell)
+        self._execute(jobs)
+        for name in scheduled & set(order):
+            shutil.rmtree(layout.round_dir(self.out, name, round_number) / "prover-work", ignore_errors=True)
+
+    def _prepare_work(self, arm: str, round_number: int, cell: str) -> None:
+        work = layout.round_dir(self.out, arm, round_number) / "prover-work" / cell
+        link = work / "i" / "f"
+        if not link.is_symlink():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(os.path.relpath(layout.problems_dir(self.out, arm, cell), link.parent))
+        (work / "logs").mkdir(exist_ok=True)
+
+    def _execute(self, jobs: list[Job]) -> None:
+        with cf.ThreadPoolExecutor(self.config.jobs) as pool:
+            futures = {pool.submit(self.run_job, job): job for job in jobs}
+            error: BaseException | None = None
+            while futures:
+                done, _ = cf.wait(futures, timeout=1, return_when=cf.FIRST_COMPLETED)
+                if self.processes.stopping.is_set():
+                    for future in futures:
+                        future.cancel()
+                for future in done:
+                    job = futures.pop(future)
+                    if future.cancelled():
+                        continue
+                    try:
+                        row = future.result()
+                    except Interrupted:
+                        continue
+                    except BaseException as exception:  # stop the other runs, then report it
+                        error = error or exception
+                        self.processes.stop(None, None)
+                        continue
+                    self.append(row)
+                    for name in job.ties:
+                        self.tie(name, row)
+            if error is not None:
+                raise error
+        if self.processes.stopping.is_set():
+            raise Interrupted
+
+    def run_job(self, job: Job) -> dict:
+        """Run one prover on one problem with the command line of
+        eval/atp/Makefile, and judge the run as the grids do: the row of the
+        run.  The run's log, what make printed, is appended to the cell's log
+        when it is not empty or the run did not finish."""
+        config = self.config
+        path = layout.problems_dir(self.out, job.arm, job.cell) / f"{job.goal}.p"
+        if layout.sha256_file(path) != job.sha:
+            raise LayoutError(f"{path} differs from its row in {layout.problems_tsv(self.out, job.arm)}")
+        row = {
+            "arm": job.arm, "round": job.round, "cell": job.cell, "prover": job.prover,
+            "goal": job.goal, "problem_sha256": job.sha,
+            "prov_sha256": self.problems[job.arm][(job.cell, job.goal)]["prov_sha256"],
+            "output_sha256": layout.NONE, "status": layout.INFRASTRUCTURE_MISSING,
+            "cpu_seconds": layout.NONE, "kind": "run", "source_arm": job.arm,
+        }
+        stored = layout.output_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
+        stored.unlink(missing_ok=True)
+        missing = [binary for binary in ("make", *layout.PROVER_BINARIES[job.prover]) if shutil.which(binary) is None]
+        if missing:
+            self._keep_log(job, f"not on PATH: {' '.join(missing)}\n", False)
+            return row
+        work = layout.round_dir(self.out, job.arm, job.round) / "prover-work" / job.cell
+        produced = work / "o" / job.prover / f"{job.goal}.p"
+        produced.unlink(missing_ok=True)
+        limit = backstop_seconds(config.atp_time)
+        measured = self.processes.run_measured([
+            "make", "--no-print-directory", "-C", str(work), "-f", str(EVAL / "atp" / "Makefile"),
+            f"TIM={config.atp_time}", "FFILES=", str(produced.relative_to(work)),
+        ], wall_limit=limit)
+        judged = work / "logs" / f"{job.prover}-{job.goal}.log"
+        judged.write_text(measured.output)
+        complete = not measured.backstop and run_is_complete(job.prover, judged, produced)
+        text = f"make status {measured.code}\n{measured.output}{measured.notes(limit)}"
+        if not complete and produced.is_file():
+            text += f"-- the output of the run:\n{produced.read_text(errors='replace')}"
+        self._keep_log(job, text, complete)
+        if not complete:
+            return row
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(produced, stored)
+        match = SZS_STATUS_RE.search(stored.read_text(errors="replace"))
+        row.update({
+            "output_sha256": layout.sha256_file(stored),
+            "status": match.group(1) if match else layout.NO_STATUS,
+            "cpu_seconds": f"{measured.cpu:.3f}",
+        })
+        return row
+
+    def _keep_log(self, job: Job, text: str, complete: bool) -> None:
+        if complete and text == "make status 0\n":
+            return
+        log = layout.run_log_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        verdict = "finished" if complete else layout.INFRASTRUCTURE_MISSING
+        with open(log, "a") as stream:
+            stream.write(f"== {now()}: {verdict}\n{text}")
+
+    def tie(self, name: str, source: dict) -> None:
+        """Record NAME's cell as tied to the run SOURCE, with a copy of its
+        output: the output hash, the status and the CPU time are the
+        source's, the problem hash is equal, and the sidecar hash is that of
+        NAME's own sidecar.  A cell tied to an infrastructure-missing run is
+        infrastructure-missing too, and has no output."""
+        stored = layout.output_path(self.out, name, int(source["round"]), source["prover"],
+                                    source["cell"], source["goal"])
+        if source["status"] == layout.INFRASTRUCTURE_MISSING:
+            stored.unlink(missing_ok=True)
+        else:
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            tmp = stored.with_name(f".{stored.name}.tmp")
+            shutil.copyfile(layout.stored_output(self.out, source), tmp)
+            os.replace(tmp, stored)
+        own = self.problems[name][(source["cell"], source["goal"])]
+        self.append(dict(source, arm=name, prov_sha256=own["prov_sha256"], kind="tied", source_arm=source["arm"]))
+
+    # -----------------------------------------------------------------------
+    # The verdict
+
+    def verdict(self, stop: str | None) -> int:
+        """Print the final line, and return the exit status: 0 for a complete
+        run, 1 otherwise.  STOP is why the command stopped early: None,
+        "interrupted" or "error"."""
+        config = self.config
+        if config.only_generate:
+            ungenerated = [name for name in self.all_names() if not self.generated(name)]
+            if not ungenerated and stop is None:
+                print(f"paired run generated: {config.out}", flush=True)
+                return 0
+            details = [f"arms not generated: {' '.join(ungenerated)}"]
+        else:
+            state = layout.completeness(self.out, self.manifest)
+            if state.complete and stop is None:
+                print(f"paired run complete: {config.out}: {state.expected} cells of "
+                      f"{len(self.all_names())} arms in {layout.manifest_rounds(self.manifest)} rounds",
+                      flush=True)
+                return 0
+            infrastructure = state.infrastructure_missing
+            details = [f"{len(state.unfinished)} of {state.expected} cells not finished, "
+                       f"{len(infrastructure)} infrastructure-missing"]
+            if infrastructure:
+                named = ", ".join(f"{arm} round {r} {cell} {prover} {goal}"
+                                  for arm, r, cell, prover, goal in infrastructure[:NAMED_CELLS])
+                details[0] += f" ({named}{', ...' if len(infrastructure) > NAMED_CELLS else ''}; "
+                details[0] += "their logs are in <arm>/round<r>/logs/)"
+            if state.ungenerated:
+                details.append(f"arms not generated: {' '.join(state.ungenerated)}")
+        if stop == "interrupted":
+            details.append("interrupted; the same command resumes it")
+        elif stop == "error":
+            details.append("stopped by the error above")
+        else:
+            details.append("the same command runs the unfinished cells again")
+        print(f"paired run incomplete: {config.out}: {'; '.join(details)}", flush=True)
+        return 1
+
+
+def run_is_complete(prover: str, log: Path, output: Path) -> bool:
+    """Whether a finished prover run produced a result, by the rule the grids
+    apply to each run: its log shows no crash or infrastructure error once
+    htimeout's kills and Vampire's recovered strategy aborts are set aside
+    (log_has_crash_or_error_ignoring_backstop_kills), and its output is
+    complete (atp_output_is_complete: one terminal status line, or empty for
+    a prover under the htimeout backstop)."""
+    script = (
+        '. "$1" && ! log_has_crash_or_error_ignoring_backstop_kills "$2" '
+        '&& atp_output_is_complete "$3" "$4"'
+    )
+    result = subprocess.run(["bash", "-c", script, "_", str(GRID_LIB), str(log), prover, str(output)])
+    return result.returncode == 0
+
+
+@dataclass
+class Job:
+    arm: str
+    ties: list[str]
+    round: int
+    cell: str
+    prover: str
+    goal: str
+    sha: str
+    position: int
+
+
+def describe(error: Exception) -> str:
+    if isinstance(error, OSError) and error.filename is not None:
+        return f"{error.filename}: {error.strerror}"
+    return str(error)
+
+
+def main(argv: list[str]) -> int:
+    try:
+        config = parse_args(argv)
+    except (LayoutError, OSError) as error:
+        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        return 2
+    created = False
+    try:
+        _, created = lock_directory(config.out)
+        processes = Processes()
+        signal.signal(signal.SIGINT, processes.stop)
+        signal.signal(signal.SIGTERM, processes.stop)
+        run = Run(config, processes)
+    except (LayoutError, OSError) as error:
+        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        if created:
+            release_new_directory(config.out)
+        return 2
+    stop = None
+    try:
+        run.generate()
+        if not config.only_generate:
+            run.rounds()
+    except Interrupted:
+        stop = "interrupted"
+    except (LayoutError, OSError) as error:
+        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        stop = "error"
+    try:
+        return run.verdict(stop)
+    except (LayoutError, OSError) as error:
+        print(f"run-paired-eval.sh: {describe(error)}", file=sys.stderr)
+        print(f"paired run incomplete: {config.out}: its results cannot be read", flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

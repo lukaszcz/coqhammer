@@ -64,12 +64,15 @@ test-classify-contradictory:
 test-keep-hooks:
 	python3 tests/test_keep_hooks.py
 
+test-paired-eval:
+	python3 -B tests/test_paired_eval.py
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
       test-curate-consistency-lemmas test-classify-contradictory \
-      test-keep-hooks
+      test-keep-hooks test-paired-eval
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -114,5 +117,5 @@ clean-problems: clean-vo
         test-confirmation-option-probe \
         test-premise-summarizer test-install-external-libs \
         test-replay-candidates test-curate-consistency-lemmas \
-        test-classify-contradictory test-keep-hooks \
+        test-classify-contradictory test-keep-hooks test-paired-eval \
         check atp reconstr prove init all
