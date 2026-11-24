@@ -119,6 +119,14 @@ If the library is not already prepared, use these steps before
 repeated. The lower-level commands used by `evaluate.sh library` are
 `gen-atp.sh`, `atp/run-provers.sh`, `run-reconstr.sh`, and `gen-stats.sh`.
 
+## Frozen goal lists
+
+`frozen/` holds the goal lists and the cells of the paired evaluation, which
+do not change; its README says how to prepare each list. After
+`prepare-corpus.sh`, `tools/keep-hooks.py LIST` deletes from `problems/` the
+hooks of the goals a list does not name, and
+`tools/keep-hooks.py --sample N --cap C --seed S` draws such a list.
+
 ## The hook
 
 Each `hammer_hook "<prefix>" "<name>"` call on a goal that is a proposition

@@ -61,11 +61,15 @@ test-curate-consistency-lemmas:
 test-classify-contradictory:
 	python3 tests/test_classify_contradictory.py
 
+test-keep-hooks:
+	python3 tests/test_keep_hooks.py
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
-      test-curate-consistency-lemmas test-classify-contradictory
+      test-curate-consistency-lemmas test-classify-contradictory \
+      test-keep-hooks
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -110,5 +114,5 @@ clean-problems: clean-vo
         test-confirmation-option-probe \
         test-premise-summarizer test-install-external-libs \
         test-replay-candidates test-curate-consistency-lemmas \
-        test-classify-contradictory \
+        test-classify-contradictory test-keep-hooks \
         check atp reconstr prove init all
