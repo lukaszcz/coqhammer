@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs each given case of fake_cases/ in its own rocq process, all of them at
 # once, and keeps what each produced in <dir>/<case>/: out, the output of
-# rocq c; argv.log, the command lines the fakes of fakebin/ recorded;
+# rocq c -test-mode, under which each Fail prints the message the command
+# failed with; argv.log, the command lines the fakes of fakebin/ recorded;
 # inputs/, the problems they were called on; state/, where they numbered
 # their calls; and tmp/, its TMPDIR, where the plugin leaves its temporary
 # files in debug mode.  The fakes must come first on PATH.
@@ -38,7 +39,7 @@ run_case() {
     FAKE_STATE_DIR="$case_dir/state" \
     FAKE_INPUT_DIR="$case_dir/inputs" \
     TMPDIR="$case_dir/tmp" \
-    "${coqc[@]}" -o "$case_dir/$name.vo" "$file" > "$case_dir/out" 2>&1
+    "${coqc[@]}" -test-mode -o "$case_dir/$name.vo" "$file" > "$case_dir/out" 2>&1
 }
 
 declare -A pids=()

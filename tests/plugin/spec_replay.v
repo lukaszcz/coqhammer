@@ -1,9 +1,11 @@
 (* Prover-free replays of fixed ATP cores (cores/, see cores/README.md) with
    hammer_replay, against the probe definitions of spec_defs.v.  Each lemma
    prints a "spec_replay: begin <lemma>" marker; check-spec-replay.sh reads
-   the output between one marker and the next.  The intros names are those
-   the cores were captured with, so that $_typeof_<hyp> names the
-   hypothesis.
+   the output between one marker and the next.  The rule of spec_replay.vo
+   compiles this file with -test-mode, under which each Fail prints the
+   message the command failed with, so that the checker can tell why.  The
+   intros names are those the cores were captured with, so that
+   $_typeof_<hyp> names the hypothesis.
 
    Hammer ClearUnused keeps its default (on) throughout.  g01, g05 and g07
    close only because the hypothesis the inversion acts on is kept as the
@@ -41,6 +43,14 @@ Proof.
   hammer_replay "cvc4" "cores/g01-typing-only.out".
 Qed.
 Print Assumptions g01_typing_only.
+
+Lemma g01_z3 : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin g01_z3".
+  intros n h.
+  hammer_replay "z3" "cores/g01-z3.out".
+Qed.
+Print Assumptions g01_z3.
 
 Lemma g05_vampire : forall (x : spec_defs.fin 0), False.
 Proof.
@@ -120,6 +130,39 @@ Proof.
   Fail hammer_replay "eprover" "cores/g05-eprover.timeout.out".
   Fail hammer_replay "spass" "cores/g05-eprover.contradictory.out".
   Fail hammer_replay "eprover" "cores/missing.out".
+Abort.
+
+(* A name of a core that must resolve and does not is an error, raised
+   before any hypothesis is cleared: a bare premise name that is not an
+   identifier, an inverse of a family that does not exist, an inverse of a
+   global that is not an inductive type, and a local fact inverting a
+   hypothesis in a family that does not exist. *)
+Lemma unresolved_bare : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin unresolved_bare".
+  intros n h.
+  Fail hammer_replay "cvc4" "cores/unresolved-bare.out".
+Abort.
+
+Lemma unresolved_inversion : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin unresolved_inversion".
+  intros n h.
+  Fail hammer_replay "cvc4" "cores/unresolved-inversion.out".
+Abort.
+
+Lemma inversion_not_inductive : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin inversion_not_inductive".
+  intros n h.
+  Fail hammer_replay "cvc4" "cores/inversion-not-inductive.out".
+Abort.
+
+Lemma unresolved_hinv : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin unresolved_hinv".
+  intros n h.
+  Fail hammer_replay "cvc4" "cores/unresolved-hinv.out".
 Abort.
 
 (* Which hypotheses survive clearing, for every kind of owner name.  The
@@ -373,6 +416,90 @@ Print Assumptions hinv_four_directed.
 
 Unset Hammer DirectedInversion.
 
+(* The family ev of h hidden behind two definitions.  When the tactics of
+   sauto look for a hypothesis to invert, they unfold one definition at the
+   head of its type, so none of them inverts h, and no batch closes the goal
+   (ev_hidden).  The directed step reduces the type of h fully, and with
+   DirectedInversion the directed batch, second, closes it after sinvert h,
+   ev being a Prop family whose index needs no dependent elimination
+   (ev_hidden_directed).  The reported tactic is the proof of one of the
+   fresh copies of ev_hidden_directed pasted below, which closed when the
+   file compiled. *)
+Definition ev_once (n : nat) := spec_defs.ev n.
+Definition ev_twice (n : nat) := ev_once n.
+
+Lemma ev_hidden : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  idtac "spec_replay: begin ev_hidden".
+  intros n h.
+  Fail hammer_replay "cvc4" "cores/ev-hidden.out".
+Abort.
+
+Set Hammer DirectedInversion.
+
+Lemma ev_hidden_directed : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  idtac "spec_replay: begin ev_hidden_directed".
+  intros n h.
+  hammer_replay "cvc4" "cores/ev-hidden.out".
+Qed.
+Print Assumptions ev_hidden_directed.
+
+Unset Hammer DirectedInversion.
+
+Lemma ev_hidden_pasted_hauto : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  intros n h.
+  sinvert h; hauto inv: ev.
+Qed.
+
+Lemma ev_hidden_pasted_qauto : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  intros n h.
+  sinvert h; qauto inv: ev.
+Qed.
+
+Lemma ev_hidden_pasted_hfcrush : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  intros n h.
+  sinvert h; hfcrush inv: ev.
+Qed.
+
+Lemma ev_hidden_pasted_hauto_lq : forall n (h : ev_twice (S (S n))), ev n.
+Proof.
+  intros n h.
+  sinvert h; hauto lq: on inv: ev.
+Qed.
+
+(* Both arms: the directed batch runs second and the batch of "dep: on"
+   tactics, moved by a hint that needs dependent elimination, third.  g03
+   still closes in the directed batch, after sdepinvert v.  The local fact
+   of hinv.out gives the hint packet and directs sdepinvert h, which does
+   not help with ev 16; that goal closes only in the batch of "dep: on"
+   tactics, as ev_sixteen does, here third. *)
+Set Hammer DepRouting.
+Set Hammer DirectedInversion.
+
+Lemma g03_eprover_both :
+  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
+Proof.
+  idtac "spec_replay: begin g03_eprover_both".
+  intros A n v.
+  hammer_replay "eprover" "cores/g03-eprover.out".
+Qed.
+Print Assumptions g03_eprover_both.
+
+Lemma ev_sixteen_both : forall n (h : spec_defs.packet n), spec_defs.ev 16.
+Proof.
+  idtac "spec_replay: begin ev_sixteen_both".
+  intros n h.
+  hammer_replay "cvc4" "cores/hinv.out".
+Qed.
+Print Assumptions ev_sixteen_both.
+
+Unset Hammer DirectedInversion.
+Unset Hammer DepRouting.
+
 (* A predicate whose index type, {n : nat & fin n}, has a constructor,
    existT, with a field whose type depends on an earlier field, so that its
    inversion needs dependent elimination.  Inverting x below needs the
@@ -465,6 +592,13 @@ Proof.
   idtac "spec_replay: begin g01_eprover_unretained".
   intros n h.
   Fail hammer_replay "eprover" "cores/g01-eprover.out".
+Abort.
+
+Lemma g01_z3_unretained : forall n, spec_defs.packet n -> P n.
+Proof.
+  idtac "spec_replay: begin g01_z3_unretained".
+  intros n h.
+  Fail hammer_replay "z3" "cores/g01-z3.out".
 Abort.
 
 Lemma g05_vampire_unretained : forall (x : spec_defs.fin 0), False.

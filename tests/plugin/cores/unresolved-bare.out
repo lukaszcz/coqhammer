@@ -1,0 +1,5 @@
+% A hand-written core, labelled synthetic in README.md: a bare premise name
+% that is not an identifier, which resolves to nothing, and the typing of h.
+% SZS status Theorem
+'foo$bar'
+'$_typeof_h'

@@ -126,9 +126,11 @@ spec_defs.vo: spec_defs.v
 
 SPEC_CORES := $(wildcard cores/*.out)
 
+# -test-mode makes each Fail print the message the command failed with, which
+# the checker asserts.
 spec_replay.vo: spec_replay.v spec_defs.vo check-spec-replay.sh transl-assert-lib.sh $(SPEC_CORES)
 	@set -e; \
-	$(COQC) spec_replay.v > spec_replay.out 2>&1 && \
+	$(COQC) -test-mode spec_replay.v > spec_replay.out 2>&1 && \
 	bash ./check-spec-replay.sh spec_replay.out || { \
 	  cat spec_replay.out; rm -f spec_replay.vo spec_replay.out; exit 1; }; \
 	rm -f spec_replay.out

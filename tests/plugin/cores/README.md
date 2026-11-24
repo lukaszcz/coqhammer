@@ -13,6 +13,17 @@ The axiom names refer to the declarations of `spec_defs.v` (module
 `owner-bare-hypothesis.out` names, and in `pinned.out` to the inductive
 `pinned` of `spec_replay.v`; renaming a declaration there, or the names
 given by `intros`, invalidates the files.
+The real captures also name objects of the standard library, as premises
+and in the owners and definitions of the decoded record:
+`g05-vampire.contradictory.out` names `Stdlib.ZArith.Znat.Nat2Z.inj_0`,
+`Stdlib.micromega.ZifyInst.Op_O`, `Corelib.BinNums.IntDef.Z.of_N` and
+others, which the replays resolve and `check-fake-provers.sh` compares
+exactly.  A rename in the standard library, as on a migration to another
+Rocq version, therefore breaks the replays `g05_vampire_contradictory` and
+`g05_vampire_contradictory_unretained` of `spec_replay.v` and the fake case
+`contradictory`, and likewise any fixture whose real capture names a
+library object that is renamed; recapturing the file as described below is
+the remedy.
 The cores also name axioms as the translation emits them (`$_inversion_…`,
 `$_typeof_…`, `$_def_…` and the premise names), and the checkers compare the
 decoded record exactly, so a change of those names, or of the sections
@@ -63,6 +74,16 @@ corrected to it (at `5840097` it still passed seconds):
 htimeout 21 cvc4 --tlimit 20000 --dump-unsat-cores-full g01.p > g01-cvc4.out
 ```
 
+`g01-z3.out` was captured later still, at `de0d800`, whose dump of g01 is
+still the one of 390 formulas, with `z3_tptp` (Z3tptp 4.16.0.0) and the
+command line of `call_z3` at the limit of 20 s:
+
+```sh
+htimeout 21 z3_tptp -c -t:20 -file:g01.p 2>/dev/null > g01-z3.out
+```
+
+On the dumps of g03 and g05, `z3_tptp` found no proof within that limit.
+
 ## Files
 
 | file | goal (intros) | format | prover | premises | status |
@@ -71,6 +92,7 @@ htimeout 21 cvc4 --tlimit 20000 --dump-unsat-cores-full g01.p > g01-cvc4.out
 | `g01-vampire.out` | g01 (`n h`) | `vampire` | Vampire 5.0.1 | 390 | `Theorem`, real |
 | `g01-typing-only.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_h` and the conjecture only, no inverse |
 | `g01-cvc4.out` | g01 (`n h`) | `cvc4` | CVC4 1.8 | 390 | `Theorem`, real |
+| `g01-z3.out` | g01 (`n h`) | `z3` | Z3tptp 4.16.0.0 | 390 | `Theorem`, real |
 | `g03-eprover.out` | g03 `forall A n (v : vec A (S n)), exists x t, v = vcons A n x t` (`A n v`) | `eprover` | E 3.5.11 | 450 | `Theorem`, real |
 | `g05-vampire.out` | g05 `forall (x : fin 0), False` (`x`) | `vampire` | Vampire 5.0.1 | 293 | `Theorem`, real |
 | `g05-vampire.contradictory.out` | g05 (`x`) | `vampire` | Vampire 5.0.1 | 2707 | `ContradictoryAxioms`, real |
@@ -91,12 +113,17 @@ htimeout 21 cvc4 --tlimit 20000 --dump-unsat-cores-full g01.p > g01-cvc4.out
 | `owner-bare-hypothesis.out` | `forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1` (`n shadowed u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `shadowed`, named like the lemma `spec_replay.shadowed`, only |
 | `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet` and `$_typeof_h` |
 | `inversion-ordinal.out` | g01, in `spec_replay.v` with an unrelated local (`n h u`) and in `spec_minimize.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet$1`, a split inversion name no translation emits yet, and `$_typeof_h` |
-| `hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, a local-fact name no translation emits yet, only |
+| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, a local-fact name no translation emits yet, only |
 | `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
 | `hinv-three.out` | `forall n (h1 h2 h3 h4 : packet n), n = n` (`n h1 h2 h3 h4`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h1$spec_defs.packet`, `$_hinv_h2$spec_defs.packet` and `$_hinv_h3$spec_defs.packet`, local-fact names no translation emits yet, only |
 | `hinv-four.out` | the goal of `hinv-three.out` | `cvc4` | none, hand-written | — | **synthetic**: the three local facts of `hinv-three.out` and `$_hinv_h4$spec_defs.packet`, only |
 | `ev-inverse.out` | `ev 16` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev` and the conjecture only |
-| `vec-inverse.out` | `forall n m : nat, Nat.eqb n m = true -> n = m` (`n m`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.vec` and the conjecture only; no local of the goal is in `vec` |
+| `vec-inverse.out` | `forall n m : nat, Nat.eqb n m = true -> n = m` (`n m`), and g01 (`n h`) in the fake cases `retry` and `no_retry`, as a first proof that cannot reconstruct it | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.vec` and the conjecture only; no local of the goal is in `vec` |
+| `ev-hidden.out` | `forall n (h : ev_twice (S (S n))), ev n`, with `ev_twice` of `spec_replay.v`, which unfolds to `ev` through two definitions (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev`, `$_typeof_h` and the conjecture |
+| `unresolved-bare.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: the bare premise name `foo$bar`, which is not an identifier and resolves to nothing, and `$_typeof_h` |
+| `unresolved-inversion.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_inversion_no.such`, the inverse of a family that does not exist, and `$_typeof_h` |
+| `inversion-not-inductive.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_inversion_Nat.add`, an inverse of a global that is not an inductive type, and `$_typeof_h` |
+| `unresolved-hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_hinv_h$no.such`, a local fact of `h` in a family that does not exist, only |
 | `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
 
 Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E

@@ -24,7 +24,9 @@
    - Debug: the status and owners of each record are printed, and the
      problems are kept in TMPDIR, which the runner points at a directory of
      the case;
-   - every prover off: a case turns on the one it tests. *)
+   - every prover off: a case turns on the one it tests.
+   A case that tests the retry of reconstruction with another ATP proof sets
+   GSMode and ReconstrRetries itself, as retry.v does. *)
 
 From Hammer Require Export Hammer.
 Require Export spec_defs.

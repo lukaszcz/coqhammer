@@ -1,35 +1,33 @@
 #!/usr/bin/env bash
-# Checks the output of `rocq c spec_replay.v`.  Each lemma's output runs from
-# its "spec_replay: begin <lemma>" marker to the next marker.
+# shellcheck source-path=SCRIPTDIR
+# Checks the output of `rocq c -test-mode spec_replay.v`.  Each lemma's
+# output runs from its "spec_replay: begin <lemma>" marker to the next
+# marker.  Under -test-mode, each Fail prints a line locating it, the line
+# "The command has indeed failed with message:" and the message.
 set -euo pipefail
 
 all=$1
 assert_context="spec_replay"
+# shellcheck source=transl-assert-lib.sh
 . "$(dirname "$0")/transl-assert-lib.sh"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-section_file=$tmp/section
-line_file=$tmp/line
+make_scratch_dir
 
 # Point the library's $out at the output of one lemma.
-section() {
-  select_section "$all" "spec_replay: begin " "$1" "$section_file"
+replay_section() {
+  select_section "$all" "spec_replay: begin " "$1"
 }
 
 # Point $out at the lemma's output, and read its one "hammer_replay: <kind> "
 # line (kind status, cleared, inversions, context, batches, batch or
-# tactic), without the prefix, into the variable line.  The line is read in
-# this shell, not in a command substitution, so that a missing or repeated
-# line fails the check.
+# tactic), without the prefix, into the variable line.
 read_line() {
   local lemma=$1
   local kind=$2
   local prefix="hammer_replay: $kind "
-  section "$lemma"
-  get_unique_line "$lemma $kind line" "$prefix" > "$line_file"
-  IFS= read -r line < "$line_file"
-  line=${line#"$prefix"}
+  replay_section "$lemma"
+  read_unique_line "$lemma $kind line" "$prefix"
+  line=${unique_line#"$prefix"}
 }
 
 # The items of the lemma's <kind> line, into the array items.
@@ -46,9 +44,61 @@ require_value() {
   local lemma=$1
   local kind=$2
   local expected=$3
-  read_line "$lemma" "$kind"
-  [ "$line" = "$expected" ] ||
-    fail "$lemma (hammer_replay: $kind $line; expected: hammer_replay: $kind $expected)"
+  replay_section "$lemma"
+  require_exact_line "$lemma $kind line" "hammer_replay: $kind " \
+    "hammer_replay: $kind $expected"
+}
+
+# The lemma's winning tactic is one of the batch of "dep: on" tactics.
+require_dep_tactic() {
+  local lemma=$1
+  read_line "$lemma" tactic
+  [[ $line == *"dep: on"* ]] ||
+    fail "$lemma (winning tactic $line is not a dep: on tactic)"
+}
+
+# The lemma's winning tactic begins with <prefix>, the directed steps of the
+# directed batch.
+require_tactic_prefix() {
+  local lemma=$1
+  local prefix=$2
+  read_line "$lemma" tactic
+  [[ $line == "$prefix"* ]] ||
+    fail "$lemma (winning tactic $line does not begin with: $prefix)"
+}
+
+failed="The command has indeed failed with message:"
+
+# The lemma's output, without the line that locates each Fail, is exactly
+# the given lines.
+require_output() {
+  local lemma=$1
+  shift
+  local actual expected
+  replay_section "$lemma"
+  actual=$(grep -v '^File "\./spec_replay\.v", line ' "$out" || true)
+  expected=$(printf '%s\n' "$@")
+  [ "$actual" = "$expected" ] ||
+    fail "$lemma (output:
+$actual
+expected:
+$expected)"
+}
+
+# A name of the lemma's core did not resolve: the replay read the status of
+# its file and then failed with the error <message>, before anything was
+# cleared.
+require_unresolved() {
+  require_output "$1" "hammer_replay: status Theorem" "$failed" "Hammer error: $2"
+}
+
+# Every batch of the replay failed: no tactic won, and the replay failed
+# with the message of a failed reconstruction, not with an error.
+require_replay_failed() {
+  local lemma=$1
+  replay_section "$lemma"
+  forbid_line "$lemma winning tactic" 'hammer_replay: tactic '
+  read_unique_line "$lemma failure" "hammer_replay: reconstruction from "
 }
 
 # Whether the lemma's <kind> line lists the item.
@@ -102,7 +152,7 @@ require_inversions() {
 # The replay closed the goal: it accepted the SZS status of its file, the
 # given one or else Theorem, it printed a winning batch and tactic, and Print
 # Assumptions after Qed found the lemma.
-require_closed() {
+require_replay_closed() {
   local lemma=$1
   require_value "$lemma" status "${2:-Theorem}"
   read_line "$lemma" batch
@@ -117,7 +167,7 @@ require_closed() {
 require_kept() {
   local lemma=$1
   local hyp=$2
-  require_closed "$lemma" "${3:-}"
+  require_replay_closed "$lemma" "${3:-}"
   require_context "$lemma" keeps "$hyp"
 }
 
@@ -129,7 +179,7 @@ require_unretained() {
     fail "$lemma (hypothesis $hyp not proposed for clearing)"
   fi
   require_context "$lemma" drops "$hyp"
-  forbid_line "$lemma winning tactic" 'hammer_replay: tactic '
+  require_replay_failed "$lemma"
 }
 
 # The lemma closed in the batch its control closed in.
@@ -178,7 +228,7 @@ require_pasted() {
 
 # Prints the lemma's winning batch and tactic and the axioms Print
 # Assumptions lists, for the comparison of the arms; nothing is asserted.
-record() {
+report_arm() {
   local lemma=$1
   local batch axioms
   read_line "$lemma" batch
@@ -201,28 +251,29 @@ require_kept g05_vampire_contradictory x ContradictoryAxioms
 require_kept g05_eprover_contradictory x ContradictoryAxioms
 require_kept g07_vampire h
 require_kept g07_eprover h
-require_closed g03_eprover
-require_closed p01_eprover
-require_closed p01_vampire
+require_kept g01_z3 h
+require_replay_closed g03_eprover
+require_replay_closed p01_eprover
+require_replay_closed p01_vampire
 for lemma in p01_eprover p01_vampire p01_eprover_dep_routing p01_vampire_dep_routing; do
-  section "$lemma"
+  replay_section "$lemma"
   forbid_text "$lemma assumptions" "$(cat "$out")" eq_rect_eq
 done
 
-require_closed owner_inverted
+require_replay_closed owner_inverted
 require_context owner_inverted keeps h drops u
-require_closed owner_unicode
+require_replay_closed owner_unicode
 require_context owner_unicode keeps δ drops u
-require_closed owner_local_def
+require_replay_closed owner_local_def
 require_context owner_local_def keeps d k drops u
-require_closed owner_qualified_global
+require_replay_closed owner_qualified_global
 require_context owner_qualified_global drops shadowed
-require_closed owner_bare_hypothesis
+require_replay_closed owner_bare_hypothesis
 require_context owner_bare_hypothesis keeps shadowed drops u
-require_closed inversion_ordinal
+require_replay_closed inversion_ordinal
 require_inversions inversion_ordinal packet
 require_context inversion_ordinal keeps h drops u
-require_closed hinv_equality
+require_replay_closed hinv_equality
 require_inversions hinv_equality packet
 require_context hinv_equality keeps h e drops u
 
@@ -235,7 +286,8 @@ for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
              g01_vampire_unretained g01_eprover_unretained \
              g05_vampire_unretained g05_vampire_contradictory_unretained \
              g05_eprover_contradictory_unretained g07_vampire_unretained \
-             g07_eprover_unretained owner_unicode_unretained; do
+             g07_eprover_unretained owner_unicode_unretained g01_z3 \
+             g01_z3_unretained ev_hidden; do
   require_value "$lemma" batches "$control_batches"
 done
 
@@ -247,43 +299,44 @@ done
 # second with the option off, closes in that batch third, after the moved
 # one.  Its tactic is the only one of that batch that closes it, and it
 # tells that batch from the last general one, which closes it too.
-require_closed g03_eprover_dep_routing
-require_closed ev_sixteen
+require_replay_closed g03_eprover_dep_routing
+require_replay_closed ev_sixteen
 require_value ev_sixteen batches "$control_batches"
 require_value ev_sixteen batch "$control_batches"
 for lemma in p01_eprover p01_vampire g01_typing_only ev_sixteen; do
-  require_closed "${lemma}_dep_routing"
+  require_replay_closed "${lemma}_dep_routing"
   require_value "${lemma}_dep_routing" batches "$control_batches"
   require_batch_of "${lemma}_dep_routing" "$lemma"
 done
-require_closed eqb_vec
+require_replay_closed eqb_vec
 first_general_tactic="hauto brefl: on inv: vec"
 require_value eqb_vec batch 2
 require_value eqb_vec tactic "$first_general_tactic"
-require_closed eqb_vec_dep_routing
+require_replay_closed eqb_vec_dep_routing
 require_value eqb_vec_dep_routing batches "$control_batches"
 require_value eqb_vec_dep_routing batch 3
 require_value eqb_vec_dep_routing tactic "$first_general_tactic"
-require_closed pinned_dep_routing
+require_replay_closed pinned_dep_routing
 require_value pinned_dep_routing batches "$control_batches"
 require_value pinned_dep_routing batch 2
-read_line pinned_dep_routing tactic
-[[ $line == *"dep: on"* ]] ||
-  fail "pinned_dep_routing (winning tactic $line is not a dep: on tactic)"
+require_dep_tactic pinned_dep_routing
 
 # DirectedInversion.  One directed hypothesis to three add the directed
 # batch; none, or four, leave the batches as they are, as does a directed
-# hypothesis that clearing removed.
+# hypothesis that clearing removed.  g03 closes in the directed batch, after
+# sdepinvert v; which tactic of the batch wins varies from run to run.
 require_kept g05_vampire_directed x
 require_value g05_vampire_directed batches $((control_batches + 1))
-require_closed g03_eprover_directed
+require_replay_closed g03_eprover_directed
 require_value g03_eprover_directed batches $((control_batches + 1))
+require_value g03_eprover_directed batch 2
+require_tactic_prefix g03_eprover_directed "sdepinvert v; "
 for lemma in owner_qualified_global_directed g01_typing_only_directed \
              hinv_four_directed; do
-  require_closed "$lemma"
+  require_replay_closed "$lemma"
   require_value "$lemma" batches "$control_batches"
 done
-require_closed hinv_three_directed
+require_replay_closed hinv_three_directed
 require_value hinv_three_directed batches $((control_batches + 1))
 require_unretained g05_vampire_directed_unretained x
 require_value g05_vampire_directed_unretained batches "$control_batches"
@@ -291,25 +344,54 @@ require_value g05_vampire_directed_unretained batches "$control_batches"
 # pinned closes in the directed batch, second, after sdepinvert x, and the
 # reported tactic is the proof of one of the fresh copies of pinned_directed
 # pasted into spec_replay.v, which closed when the file compiled.
-require_closed pinned_directed
+require_replay_closed pinned_directed
 require_value pinned_directed batches $((control_batches + 1))
 require_value pinned_directed batch 2
-read_line pinned_directed tactic
-[[ $line == "sdepinvert x; "* ]] ||
-  fail "pinned_directed (winning tactic $line does not begin with the directed step)"
+require_tactic_prefix pinned_directed "sdepinvert x; "
 require_pasted pinned_directed pinned_pasted_hauto pinned_pasted_qauto \
   pinned_pasted_hfcrush pinned_pasted_hauto_lq
 
+# The directed step sinvert: no batch closes ev_hidden, whose hypothesis no
+# tactic inverts, and the directed batch, second, closes it after sinvert h.
+require_replay_failed ev_hidden
+require_replay_closed ev_hidden_directed
+require_value ev_hidden_directed batches $((control_batches + 1))
+require_value ev_hidden_directed batch 2
+require_tactic_prefix ev_hidden_directed "sinvert h; "
+require_pasted ev_hidden_directed ev_hidden_pasted_hauto ev_hidden_pasted_qauto \
+  ev_hidden_pasted_hfcrush ev_hidden_pasted_hauto_lq
+
+# Both options: the directed batch is second, where g03 closes after
+# sdepinvert v, and the moved batch of "dep: on" tactics third, where
+# ev_sixteen_both closes after the directed batch failed.
+for lemma in g03_eprover_both ev_sixteen_both; do
+  require_replay_closed "$lemma"
+  require_value "$lemma" batches $((control_batches + 1))
+done
+require_value g03_eprover_both batch 2
+require_tactic_prefix g03_eprover_both "sdepinvert v; "
+require_value ev_sixteen_both batch 3
+require_dep_tactic ev_sixteen_both
+
 for lemma in g03_eprover g03_eprover_dep_routing g03_eprover_directed \
              g05_vampire g05_vampire_directed pinned_dep_routing pinned_directed; do
-  record "$lemma"
+  report_arm "$lemma"
 done
 
-section replay_errors
-forbid_line "replay_errors reconstruction" 'hammer_replay: '
+require_output replay_errors \
+  "$failed" "Hammer error: No accepted SZS status (Theorem or ContradictoryAxioms) in cores/g05-eprover.timeout.out." \
+  "$failed" "Hammer error: Unknown ATP output format spass; expected one of: vampire, eprover, z3, cvc4." \
+  "$failed" "Hammer error: ATP output file cores/missing.out does not exist."
+
+# shellcheck disable=SC2016
+require_unresolved unresolved_bare 'ATP premise foo$bar not found in the environment.'
+require_unresolved unresolved_inversion 'ATP premise no.such not found in the environment.'
+require_unresolved inversion_not_inductive 'ATP premise Nat.add is not an inductive type.'
+require_unresolved unresolved_hinv 'ATP premise no.such not found in the environment.'
 
 require_unretained g01_vampire_unretained h
 require_unretained g01_eprover_unretained h
+require_unretained g01_z3_unretained h
 require_unretained g05_vampire_unretained x
 require_unretained g05_vampire_contradictory_unretained x
 require_unretained g05_eprover_contradictory_unretained x

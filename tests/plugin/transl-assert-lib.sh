@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared assertion helpers for the translation-shape check scripts.
 #
 # Hammer generates fresh identifiers for lifted symbols and their binders, so
@@ -24,26 +25,36 @@ lines_with_prefix() {
   awk -v prefix="$1" 'index($0, prefix) == 1' "$out"
 }
 
+# Sets scratch to a new temporary directory, removed when the script exits,
+# for the files the helpers below write.
+make_scratch_dir() {
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+}
+
 # Point $out at the part of the captured output <all> that belongs to <name>,
-# written to <file>: the lines after the line "<marker><name>", which must
-# occur exactly once, up to the next line beginning with <marker>.
+# written to $scratch/section (see make_scratch_dir): the lines after the line
+# "<marker><name>", which must occur exactly once, up to the next line
+# beginning with <marker>.
 select_section() {
   local all=$1
   local marker=$2
   local name=$3
-  local file=$4
   local markers
   markers=$(grep -Fxc -- "$marker$name" "$all" || true)
   [ "$markers" -eq 1 ] || fail "$name (expected one begin marker; found $markers)"
   awk -v start="$marker$name" -v marker="$marker" '
     $0 == start { inside = 1; next }
     index($0, marker) == 1 { inside = 0 }
-    inside' "$all" > "$file"
-  out=$file
+    inside' "$all" > "$scratch/section"
+  out=$scratch/section
 }
 
-# The single output line beginning with the given literal prefix.
-get_unique_line() {
+# Sets unique_line to the single output line beginning with the given
+# literal prefix.  It runs in the calling shell, not in a command
+# substitution, so that a missing or repeated line ends the script even where
+# errexit does not apply, as in the condition of an if.
+read_unique_line() {
   local label=$1
   local prefix=$2
   local lines
@@ -51,7 +62,22 @@ get_unique_line() {
   if [ "${#lines[@]}" -ne 1 ]; then
     fail "$label (expected one line beginning with: $prefix; found ${#lines[@]})"
   fi
-  printf '%s\n' "${lines[0]}"
+  unique_line=${lines[0]}
+}
+
+# The single output line beginning with the given literal prefix.
+get_unique_line() {
+  read_unique_line "$1" "$2"
+  printf '%s\n' "$unique_line"
+}
+
+# The single output line beginning with <prefix> is <expected>.
+require_exact_line() {
+  local label=$1
+  local prefix=$2
+  local expected=$3
+  read_unique_line "$label" "$prefix"
+  [ "$unique_line" = "$expected" ] || fail "$label ($unique_line; expected: $expected)"
 }
 
 # At least one output line begins with the given literal prefix.

@@ -1,31 +1,32 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # Checks the runs of the cases of fake_cases/, kept by run-fake-cases.sh in
 # the given directory: one subdirectory per case, holding the output of
 # rocq c (out), the command lines the fakes recorded (argv.log) and the
 # problems the fake provers were called on (inputs/<prover>-<call>.p).
 # Each lemma's output runs from its "fake_provers: begin <lemma>" marker to
 # the next marker.  A case that closes a goal has compiled with Qed, which
-# run-fake-cases.sh requires.
+# run-fake-cases.sh requires.  The cases run under -test-mode, so each Fail
+# prints the message the command failed with.
 set -euo pipefail
 
 dir=$1
 here=$(dirname "$0")
 assert_context="fake_provers"
+# shellcheck source=transl-assert-lib.sh
 . "$here/transl-assert-lib.sh"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-section_file=$tmp/section
+make_scratch_dir
 
 # Point the library's $out at the output of one lemma of a case.
-section() {
+case_section() {
   local case=$1
   local lemma=$2
-  select_section "$dir/$case/out" "fake_provers: begin " "$lemma" "$section_file"
+  select_section "$dir/$case/out" "fake_provers: begin " "$lemma"
 }
 
 # The lines of a record as prn_atp_info prints them, one per argument.
-record() {
+record_lines() {
   printf '%s\n' "$@"
 }
 
@@ -57,12 +58,12 @@ $expected)"
 
 # The lemma's goal went to <prover> (as the plugin names it), which
 # succeeded with the record <expected>, and was reconstructed from it.
-require_closed() {
+require_hammer_closed() {
   local case=$1
   local lemma=$2
   local prover=$3
   local expected=$4
-  section "$case" "$lemma"
+  case_section "$case" "$lemma"
   forbid_line "$lemma prover error" "Error running "
   require_record "$lemma" "$prover succeeded" "$expected"
   get_unique_line "$lemma reconstruction" "Reconstructing the proof..." > /dev/null
@@ -75,7 +76,7 @@ require_refused() {
   local case=$1
   local lemma=$2
   local prover=$3
-  section "$case" "$lemma"
+  case_section "$case" "$lemma"
   forbid_line "$lemma prover error" "Error running "
   get_unique_line "$lemma prover failure" "$prover failed" > /dev/null
   forbid_line "$lemma prover success" "$prover succeeded"
@@ -109,16 +110,6 @@ require_calls() {
     fail "$case (calls of $prover in argv.log: $calls; expected: $count)"
 }
 
-# The one line of $out beginning with <prefix> is <expected>.
-require_exact_line() {
-  local label=$1
-  local prefix=$2
-  local expected=$3
-  local line
-  line=$(get_unique_line "$label" "$prefix")
-  [ "$line" = "$expected" ] || fail "$label ($line; expected: $expected)"
-}
-
 # The proof the lemma's output proposes in place of hammer, which names the
 # premises reconstruction was given: the indented lines that follow the
 # header, one per sentence (a clear of hypotheses, then the tactic), with the
@@ -146,7 +137,7 @@ axiom_count() {
 }
 
 # The proof search of g01 and g05, as each prover reported it.
-g01_record=$(record \
+g01_record=$(record_lines \
   "- inversions: spec_defs.packet" \
   "- status: Theorem" \
   "- owners: n, h" \
@@ -157,9 +148,9 @@ g05_core=(
   "- status: ContradictoryAxioms"
   "- owners: x, Init.Datatypes.O"
   "- inversion premises: spec_defs.fin")
-g05_eprover_record=$(record "${g05_core[@]}")
+g05_eprover_record=$(record_lines "${g05_core[@]}")
 
-g05_vampire_record=$(record \
+g05_vampire_record=$(record_lines \
   "- dependencies: ZArith.Znat.Nat2Z.inj_0" \
   "- definitions: BinNums.IntDef.Z.of_nat, Init.Nat.succ, Init.Nat.zero, micromega.ZifyInst.Op_O, BinNums.IntDef.Z.of_N" \
   "- inversions: spec_defs.fin" \
@@ -170,20 +161,20 @@ g05_vampire_record=$(record \
 # The core of cores/g05-vampire.padded.out: that of g05-vampire.out, which
 # needs no lemma, and two lemmas.
 padding=(Stdlib.Arith.PeanoNat.Nat.add_0_r Stdlib.Arith.PeanoNat.Nat.add_comm)
-padded_record=$(record \
+padded_record=$(record_lines \
   "- dependencies: Arith.PeanoNat.Nat.add_0_r, Arith.PeanoNat.Nat.add_comm" \
   "- inversions: spec_defs.fin" \
   "- status: Theorem" \
   "- owners: Arith.PeanoNat.Nat.add_0_r, Arith.PeanoNat.Nat.add_comm, x, Init.Datatypes.O" \
   "- inversion premises: spec_defs.fin")
 
-require_closed theorem vampire_theorem Vampire "$g01_record"
-require_closed theorem eprover_theorem EProver "$g01_record"
+require_hammer_closed theorem vampire_theorem Vampire "$g01_record"
+require_hammer_closed theorem eprover_theorem EProver "$g01_record"
 require_calls theorem vampire 1
 require_calls theorem eprover 1
 
-require_closed contradictory vampire_contradictory Vampire "$g05_vampire_record"
-require_closed contradictory eprover_contradictory EProver "$g05_eprover_record"
+require_hammer_closed contradictory vampire_contradictory Vampire "$g05_vampire_record"
+require_hammer_closed contradictory eprover_contradictory EProver "$g05_eprover_record"
 require_calls contradictory vampire 1
 require_calls contradictory eprover 1
 
@@ -219,14 +210,14 @@ require_minimization_inputs() {
 # An accepted step replaces the whole record: reconstruction receives the
 # record of the minimization call, with its status and its core alone.
 require_minimization_inputs minimize_accepted
-require_closed minimize_accepted minimize_accepted Vampire "$padded_record"
-require_record minimize_accepted "Minimization succeeded" "$(record "${g05_core[@]}")"
+require_hammer_closed minimize_accepted minimize_accepted Vampire "$padded_record"
+require_record minimize_accepted "Minimization succeeded" "$(record_lines "${g05_core[@]}")"
 tactic=$(proposed_tactic "minimize_accepted tactic")
 forbid_text "minimize_accepted tactic" "$tactic" "use: "
 
 # A step that finds nothing returns the record it started from intact.
 require_minimization_inputs minimize_fallback
-require_closed minimize_fallback minimize_fallback Vampire "$padded_record"
+require_hammer_closed minimize_fallback minimize_fallback Vampire "$padded_record"
 get_unique_line "minimize_fallback minimization" "Minimization failed" > /dev/null
 require_record minimize_fallback "Minimization failed" "$padded_record"
 tactic=$(proposed_tactic "minimize_fallback tactic")
@@ -235,7 +226,7 @@ require_text "minimize_fallback tactic" "$tactic" \
 
 # CVC4 is given its time limit, ATPLimit 3, in milliseconds, under htimeout
 # with a second more, and the problem the plugin wrote.
-require_closed cvc4_limit cvc4_limit CVC4 "$g01_record"
+require_hammer_closed cvc4_limit cvc4_limit CVC4 "$g01_record"
 problem_line=$(get_unique_line "cvc4_limit problem" "Writing translated problem to file '")
 problem=${problem_line#"Writing translated problem to file '"}
 problem=${problem%"'..."}
@@ -248,5 +239,43 @@ require_exact_line "cvc4_limit htimeout command line" "htimeout " \
   "htimeout 4 cvc4 --tlimit 3000 --dump-unsat-cores-full $problem"
 require_exact_line "cvc4_limit cvc4 command line" "cvc4 --t" \
   "cvc4 --tlimit 3000 --dump-unsat-cores-full $problem"
+
+# A failed reconstruction and a retry.  Under GSMode 1 with CVC4 alone, each
+# round makes one call, whose label names the entry of the greedy schedule
+# it ran: the first call returns a core that cannot reconstruct g01, the
+# second the capture for g01.  The retry case reconstructs the goal from the
+# second record; with no retry allowed, hammer fails after the first, with
+# the message that more retries could be allowed.
+retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
+unusable_record=$(record_lines \
+  "- inversions: spec_defs.vec" \
+  "- status: Theorem" \
+  "- inversion premises: spec_defs.vec")
+
+case_section retry retry
+forbid_line "retry prover error" "Error running "
+get_unique_line "retry retry message" "$retry_message" > /dev/null
+require_calls retry cvc4 2
+mapfile -t successes < <(lines_with_prefix "CVC4 (")
+[ "${#successes[@]}" -eq 2 ] ||
+  fail "retry (prover successes: ${#successes[@]}; expected: 2)"
+require_record "retry first proof" "${successes[0]}" "$unusable_record"
+require_record "retry second proof" "${successes[1]}" "$g01_record"
+get_unique_line "retry winning tactic" "Tactic " > /dev/null
+tactic=$(proposed_tactic "retry tactic")
+require_text "retry tactic" "$tactic" "inv: packet"
+forbid_text "retry tactic" "$tactic" "vec"
+
+case_section no_retry no_retry
+forbid_line "no_retry prover error" "Error running "
+forbid_line "no_retry retry message" "$retry_message"
+require_calls no_retry cvc4 1
+success=$(get_unique_line "no_retry prover success" "CVC4 (")
+require_record "no_retry proof" "$success" "$unusable_record"
+forbid_line "no_retry winning tactic" "Tactic "
+require_exact_line "no_retry failure" "Hammer failed: " \
+  "Hammer failed: proof reconstruction failed."
+require_exact_line "no_retry retries" "You may allow more ATP-proof retries" \
+  "You may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
 
 echo "fake-prover assertions passed"

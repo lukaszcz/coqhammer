@@ -1,0 +1,6 @@
+% A hand-written core, labelled synthetic in README.md: an inverse of
+% Nat.add, which resolves to a constant, not an inductive type, and the
+% typing of h.
+% SZS status Theorem
+'$_inversion_Nat.add'
+'$_typeof_h'
