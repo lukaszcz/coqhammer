@@ -1,20 +1,54 @@
 open Hh_term
 
-(* info about what the ATP used in the proof *)
+(* What the ATP used in the proof, read off the decoded names of the axioms
+   of its core (see Atp_names).  The name lists overlap, each cut from the
+   names by its own rule.  A bare name has no axiom-kind prefix ($_def_,
+   $_typeof_, ...); the subject of a prefixed name is what follows the
+   prefix, without the suffix ($...) of a split axiom.  The comment of a
+   field names the filter that applies:
+   - good: Atp_names.is_good_dep, a nonempty name that begins with an ASCII
+     letter or '_' but not with _HAMMER_; a Unicode-initial name fails it;
+   - unreserved: not empty, not '$'-initial, not HAMMER_GOAL and not
+     beginning with _HAMMER_; no initial-letter filter.
+   A good name is unreserved unless it is HAMMER_GOAL, so, for every name
+   but HAMMER_GOAL, deps <= typed_names <= owners, typings <= typed_names
+   and defs <= owners (<= for inclusion).  Always inversion_premises <=
+   inversions.  The families of [hinvs] are in [inversions], and their
+   hypotheses and equalities in [owners], when unreserved.  Every list but
+   [deps], [injections] and [discrims] is sorted, without duplicates.
+   Who reads which:
+   - Hammer_main.get_tac_args: [deps], its hypotheses as locals and the rest
+     resolved as globals; [defs] that are not hypotheses; [owners] that are
+     hypotheses, kept by clearing under OwnerRetention; [inversions] and
+     [cases], the inversion hints, each of which must resolve to an
+     inductive type;
+   - Hammer_main.directed_hyps: [inversion_premises], [hinvs] and
+     [typed_names];
+   - [get_atp_deps], selecting a minimized problem: [deps], [defs],
+     [typings], [types] and [inversion_premises]; [minimize] and
+     Hammer_main.report_success compare the lengths of [deps] (and [defs]);
+   - [prn_atp_info]: [deps], [defs], [inversions] and [cases], with Debug
+     also [status], [owners], [inversion_premises] and [hinvs];
+   - none: [injections] and [discrims]. *)
 type atp_info = {
   status : Atp_names.szs_status; (* the accepted status of the output the rest is read from *)
-  deps : string list; (* dependencies: lemmas, theorems *)
-  defs : string list; (* definitions (non-propositional) *)
-  typings : string list;
-  cases : string list;
-  inversions : string list; (* inversion hints *)
-  injections : string list;
-  discrims : (string * string) list;
-  types : string list; (* (co)inductive types *)
-  owners : string list; (* candidate owners: premises, hypotheses, locals *)
-  typed_names : string list; (* bare premises and subjects of $_typeof_ axioms *)
-  inversion_premises : string list; (* families of the $_inversion_ axioms *)
-  hinvs : Atp_names.hinv list; (* the hypotheses the local facts inverted *)
+  deps : string list; (* bare names, hypotheses included; good *)
+  defs : string list; (* subjects of $_def_; good *)
+  typings : string list; (* subjects of $_typeof_; good *)
+  cases : string list; (* suffixed subjects of $_case_, every such prefix peeled; good *)
+  inversions : string list; (* [inversion_premises] and the families of [hinvs]; unreserved *)
+  injections : string list; (* subjects of $_inj_, suffix kept; good *)
+  discrims : (string * string) list; (* the two types of $_discrim_<a>$<b>; good *)
+  (* (co)inductive types: of the $_ctor_code_ axioms, unfiltered, and the
+     good heads of the target types (in Defhash) of the subjects of
+     $_inversion_, $_inj_, $_discrim_ and $_case_ *)
+  types : string list;
+  (* [typed_names], subjects of $_def_, and the hypotheses and equalities of
+     [hinvs]; unreserved *)
+  owners : string list;
+  typed_names : string list; (* bare names and subjects of $_typeof_; unreserved *)
+  inversion_premises : string list; (* subjects of $_inversion_; unreserved *)
+  hinvs : Atp_names.hinv list; (* the $_hinv_ names with no empty segment; unfiltered *)
 }
 
 val prn_atp_info : atp_info -> string
