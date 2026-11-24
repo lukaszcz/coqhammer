@@ -155,6 +155,8 @@ let get_tacexpr tac args =
 let ltac_apply tac (args:Tacexpr.glob_tactic_arg list) =
   Tacinterp.eval_tactic (get_tacexpr tac args)
 
+let mk_tac_arg_id id = Tacexpr.Reference (Locus.ArgVar CAst.(make id))
+
 let ltac_eval tac (args: Tacinterp.Value.t list) =
   let fold arg (i, vars, lfun) =
     let id = Id.of_string ("x" ^ string_of_int i) in

@@ -12,6 +12,7 @@ type atp_info = {
   discrims : (string * string) list;
   types : string list; (* (co)inductive types *)
   owners : string list; (* candidate owners: premises, hypotheses, locals *)
+  typed_names : string list; (* bare premises and subjects of $_typeof_ axioms *)
   inversion_premises : string list; (* families of the $_inversion_ axioms *)
   hinvs : Atp_names.hinv list; (* the hypotheses the local facts inverted *)
 }

@@ -114,14 +114,18 @@ let get_inversions lst =
     (get_inversion_premises lst
      @ drop_reserved (List.map (fun h -> h.hinv_ind) (get_hinvs lst)))
 
-let get_owners lst =
+let get_typed_names lst =
   (* A bare premise name carries no "$_" prefix; every prefixed name begins
      with '$' and is dropped as reserved. *)
+  remove_duplicates (drop_reserved (lst @ stripped_subjects "$_typeof_" lst))
+
+let get_owners lst =
   remove_duplicates
-    (drop_reserved
-       (lst @ stripped_subjects "$_typeof_" lst @ stripped_subjects "$_def_" lst
-        @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
-            (get_hinvs lst)))
+    (get_typed_names lst
+     @ drop_reserved
+         (stripped_subjects "$_def_" lst
+          @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
+              (get_hinvs lst)))
 
 let get_injections lst = get_prefixed "$_inj_" (fun s -> s) lst
 

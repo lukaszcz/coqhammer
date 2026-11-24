@@ -541,6 +541,43 @@ let _ =
   in
   declare_bool_option gdopt
 
+(* Run the batch of "dep: on" tactics right after the first reconstruction
+   batch, instead of after all the other batches, when the inversion hints of
+   the ATP core include a family that needs dependent elimination (see
+   [Hammer_main.needs_dep_elim]).  The pretactics, the first batch and the
+   position of the legacy Reconstr batches do not change.  An experimental
+   arm, off by default: a "dep: on" proof can depend on the axiom
+   Eqdep.Eq_rect_eq.eq_rect_eq. *)
+let dep_routing = ref false
+
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"DepRouting"];
+      optread=(fun () -> !dep_routing);
+      optwrite=(fun b -> dep_routing := b)}
+  in
+  declare_bool_option gdopt
+
+(* Insert, right after the first reconstruction batch, one batch that runs the
+   tactics of the first batch after inverting the hypotheses the ATP core says
+   were inverted (see [Hammer_main.directed_hyps]); with none of them, or with
+   more than three, the batches do not change.  An experimental arm, off by
+   default: the inversion of a family that needs dependent elimination can
+   depend on Eqdep.Eq_rect_eq.eq_rect_eq or JMeq.JMeq_eq. *)
+let directed_inversion = ref false
+
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"DirectedInversion"];
+      optread=(fun () -> !directed_inversion);
+      optwrite=(fun b -> directed_inversion := b)}
+  in
+  declare_bool_option gdopt
+
 module FilterSet = Set.Make(Names.ModPath)
 
 module HammerFilter = struct

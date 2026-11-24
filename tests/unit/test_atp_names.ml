@@ -144,6 +144,15 @@ let () =
   check_strings "qualified global typing" [ "Top.M.h" ]
     (Atp_names.get_owners [ "$_typeof_Top.M.h" ])
 
+(* The names whose type the core states, the owners a directed inversion can
+   act on: bare premises and the subjects of typings, not the subjects of
+   definitions nor the hypotheses and equalities of local facts. *)
+let () =
+  check_strings "typed names" [ "Foo.lemma"; "x" ]
+    (Atp_names.get_typed_names mixed_core);
+  check_strings "primed and Unicode-initial typed names" [ "h'"; "δ"; "ε" ]
+    (Atp_names.get_typed_names [ "δ"; "$_typeof_h'"; "$_typeof_ε$conj" ])
+
 (* A family named only by a local fact is a hint, not a premise to keep: the
    fact travels with its hypothesis. *)
 let () =

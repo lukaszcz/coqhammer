@@ -1,0 +1,6 @@
+% A hand-written core, labelled synthetic in README.md: the inverse of the
+% indexed data family vec, which no hypothesis of the goal it is replayed on
+% has, and the conjecture.
+% SZS status Theorem
+'$_inversion_spec_defs.vec'
+_HAMMER_GOAL

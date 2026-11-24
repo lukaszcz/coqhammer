@@ -53,6 +53,11 @@ val get_inversions : string list -> string list
    is not one of them.  Filtered as for [get_inversions]. *)
 val get_inversion_premises : string list -> string list
 
+(* The names whose type an axiom of the core states: bare premise names, a
+   proof premise being its own statement, and the subjects of $_typeof_
+   axioms.  Filtered as for [get_owners]. *)
+val get_typed_names : string list -> string list
+
 (* The names that may own an axiom of the core: bare premise names, the
    subjects of $_typeof_ and $_def_ axioms, and the hypotheses and equalities
    of local facts, with reserved and internal names excluded.  No initial-letter

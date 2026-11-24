@@ -1,0 +1,6 @@
+% A hand-written core, labelled synthetic in README.md: the inverse of the
+% Prop family ev, whose index type nat has no dependent field, and the
+% conjecture.
+% SZS status Theorem
+'$_inversion_spec_defs.ev'
+_HAMMER_GOAL

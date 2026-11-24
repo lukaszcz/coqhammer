@@ -1,0 +1,7 @@
+% A hand-written core, labelled synthetic in README.md: the inverse of the
+% family spec_replay.pinned, the bare proof hypothesis x, whose type is in
+% that family, and the conjecture.
+% SZS status Theorem
+'$_inversion_spec_replay.pinned'
+'x'
+_HAMMER_GOAL

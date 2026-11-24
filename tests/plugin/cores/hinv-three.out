@@ -1,0 +1,7 @@
+% A hand-written core, labelled synthetic in README.md: local facts of the
+% three hypotheses h1, h2 and h3, each inverted in packet, names no
+% translation emits yet, and nothing else.
+% SZS status Theorem
+'$_hinv_h1$spec_defs.packet'
+'$_hinv_h2$spec_defs.packet'
+'$_hinv_h3$spec_defs.packet'

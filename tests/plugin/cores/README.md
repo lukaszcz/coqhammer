@@ -8,10 +8,11 @@ The cases of `../fake_cases/` run `hammer` live with the fake provers of
 (filtered) output; each case names the files it uses in its `fake-env`
 lines.
 The axiom names refer to the declarations of `spec_defs.v` (module
-`spec_defs`), and in `owner-qualified-global.out` to a lemma of
+`spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
-`owner-bare-hypothesis.out` names; renaming a declaration there, or the
-names given by `intros`, invalidates the files.
+`owner-bare-hypothesis.out` names, and in `pinned.out` to the inductive
+`pinned` of `spec_replay.v`; renaming a declaration there, or the names
+given by `intros`, invalidates the files.
 The cores also name axioms as the translation emits them (`$_inversion_…`,
 `$_typeof_…`, `$_def_…` and the premise names), and the checkers compare the
 decoded record exactly, so a change of those names, or of the sections
@@ -92,6 +93,11 @@ htimeout 21 cvc4 --tlimit 20000 --dump-unsat-cores-full g01.p > g01-cvc4.out
 | `inversion-ordinal.out` | g01, in `spec_replay.v` with an unrelated local (`n h u`) and in `spec_minimize.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet$1`, a split inversion name no translation emits yet, and `$_typeof_h` |
 | `hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, a local-fact name no translation emits yet, only |
 | `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
+| `hinv-three.out` | `forall n (h1 h2 h3 h4 : packet n), n = n` (`n h1 h2 h3 h4`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h1$spec_defs.packet`, `$_hinv_h2$spec_defs.packet` and `$_hinv_h3$spec_defs.packet`, local-fact names no translation emits yet, only |
+| `hinv-four.out` | the goal of `hinv-three.out` | `cvc4` | none, hand-written | — | **synthetic**: the three local facts of `hinv-three.out` and `$_hinv_h4$spec_defs.packet`, only |
+| `ev-inverse.out` | `ev 16` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev` and the conjecture only |
+| `vec-inverse.out` | `forall n m : nat, Nat.eqb n m = true -> n = m` (`n m`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.vec` and the conjecture only; no local of the goal is in `vec` |
+| `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
 
 Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
 capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E
