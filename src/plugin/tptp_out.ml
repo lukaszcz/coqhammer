@@ -10,6 +10,17 @@ let pred_hash = Hashtbl.create 100
 let mconst_hash = Hashtbl.create 100
 let tconst_hash = Hashtbl.create 100
 
+(* The bindings of [tbl], in the byte order of their keys.  The formulas a
+   problem gets from these tables are written in this order, so that the
+   text of a problem is a function of the problem alone.  The order of an
+   iteration over the table itself follows its bucket array, which
+   [Hashtbl.clear] keeps at the largest size the table reached in this
+   process: the same problem would hold its formulas in another order after
+   a larger problem had been written. *)
+let sorted_bindings tbl =
+  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
+    (Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl [])
+
 (* These reserved symbols are fresh FOL predicates, independent of [happ]. *)
 let is_constructor_bit_predicate c = String.starts_with ~prefix:"$_ctor_bit_" c
 
@@ -472,8 +483,8 @@ let write_mult_arity_axioms out =
     out ").\n";
     name
   in
-  Hashtbl.fold
-    begin fun k (n, v) names ->
+  List.fold_left
+    begin fun names (k, (n, v)) ->
       if opt_always_zero_arity && not (Hashtbl.mem tconst_hash v) then
         do_write k v n 0 :: names
       else
@@ -484,7 +495,7 @@ let write_mult_arity_axioms out =
         else
           names
     end
-    mconst_hash []
+    [] (sorted_bindings mconst_hash)
 
 let write_type_axioms out =
   let rec hlp c lst n =
@@ -517,8 +528,8 @@ let write_type_axioms out =
       in
       hlp c (vname :: lst) (n - 1)
   in
-  Hashtbl.fold
-    begin fun c n names ->
+  List.fold_left
+    begin fun names (c, n) ->
       let name = "$tdef_" ^ c in
       out "fof(";
       out (escape_thm name);
@@ -527,7 +538,7 @@ let write_type_axioms out =
       out ").\n";
       name :: names
     end
-    tconst_hash []
+    [] (sorted_bindings tconst_hash)
 
 let write_fol_problem out axioms thm =
   log 1 ("write_fol_problem: " ^ fst thm);

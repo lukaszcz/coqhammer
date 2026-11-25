@@ -117,6 +117,45 @@ Proof.
   trivial.
 Qed.
 
+(* A hook name that a shell would read otherwise, with a variable, a command
+   substitution, a quote and an escape of echo: the result lines of the hook
+   hold it as it is. *)
+Lemma sh_name : True.
+Proof.
+  hammer_hook "hook_modes" "sh$HOME`id`""q\c".
+  trivial.
+Qed.
+
+(* The options the hook fixes for its own work have, after the hook, the
+   values the file set before it: in the rest of the proof, where a hammer
+   call would read them; check-hook-modes.sh reads the values that Test
+   prints. *)
+Set Hammer Predictions 64.
+Set Hammer PredictMethod "nbayes".
+Unset Hammer FilterProgram.
+Unset Hammer FilterClasses.
+Unset Hammer FilterHurkens.
+Set Hammer Blacklist.
+
+Lemma opts_kept : True.
+Proof.
+  hammer_hook "hook_modes" "opts_kept".
+  Test Hammer Predictions.
+  Test Hammer PredictMethod.
+  Test Hammer FilterProgram.
+  Test Hammer FilterClasses.
+  Test Hammer FilterHurkens.
+  Test Hammer Blacklist.
+  trivial.
+Qed.
+
+(* The defaults again, for the goals below. *)
+Set Hammer Predictions 1024.
+Set Hammer PredictMethod "knn".
+Set Hammer FilterProgram.
+Set Hammer FilterClasses.
+Set Hammer FilterHurkens.
+
 (* A context the hook cannot read: the local definition of x is an
    existential variable.  The hook comes after the tactic that makes it. *)
 Goal True.
@@ -146,3 +185,4 @@ Proof.
   hammer_hook "hook_modes" "cen_unread_ctors".
   trivial.
 Qed.
+

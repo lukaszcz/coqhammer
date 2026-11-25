@@ -167,6 +167,17 @@ list of some of them, such as `knn-32 knn-128 knn-1024`; `gen-atp` and
 `reconstr` then use exactly those, `gen-atp` in the given order and
 `reconstr` in the reverse order.
 
+Some options of `hammer` the hook fixes for its own work, whatever the file
+or an arm's preamble sets: `gen-atp` and `census` run with `Hammer
+Blacklist` off and `Hammer FilterProgram`, `Hammer FilterClasses` and
+`Hammer FilterHurkens` on, and `gen-atp` selects the premises of a cell
+with `Hammer PredictMethod` set to the cell's selector (`"knn"` or
+`"nbayes"`) and `Hammer Predictions` to its count. When the call ends,
+normally or by an error, these six options have again the values they had
+before it, so the proof after the hook sees the file's values. A preamble
+that sets one of them changes no problem and no census row: an evaluation
+arm is never defined by one of these options.
+
 A configuration the hook rejects makes the call fail, and with it the
 compilation of the file, in every mode: an unknown mode, a first line of
 other words, an empty first line or an empty `coqhammer.opt`, and a value of
@@ -703,15 +714,17 @@ the hook does not bound at all. The compilation supervisor of
 ### Cells and the final line
 
 `--cells` with a subset of the cells generates the problems of those cells
-only, in the given order. The problem of a cell depends on the cells the hook
-translated before it in the same call: the problems of `knn-128` alone
-differ from the `knn-128` problems of a generation of
-`knn-32 knn-128 knn-1024`, in the lifted symbols and their definitions. Results
-are comparable only across runs with the same `--cells`, which is why a result
-directory is bound to its cells; a legacy arm, which always generates the ten
-cells, differs from a workspace arm in this respect as well. Byte-identity
-with a frozen list's problem manifest holds for the cells of `cells.env`, in
-its order.
+only, in the given order. A workspace arm writes the problem of a goal at a
+cell, and its companions, as a function of that goal, cell and arm alone:
+the other cells of the call, their order, the other goals of the list and
+`--jobs` change none of their bytes. The problems of `knn-128` alone are
+the `knn-128` problems of a generation of `knn-32 knn-128 knn-1024`, and a
+list of some of a list's goals gets the problems the whole list gets for
+them, so the files such a run writes match a frozen list's problem
+manifest. A result directory is still bound to its cells, since its
+results are those of its cells. A legacy arm's hook always generates the
+ten cells, and in its problems the order of some formulas depends on the
+problems it wrote before in the same compilation.
 
 The final line says `paired run complete: DIR: ...` with status 0, or
 `paired run incomplete: DIR: ...` with status 1: the cells not finished,

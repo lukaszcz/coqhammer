@@ -73,14 +73,17 @@ require_hook_error() {
     fail "$run (error: ${actual:-none}; expected: Hammer error: $message)"
 }
 
+# The hook name of sh_name, which a shell would read otherwise.
+sh_name='sh$HOME`id`"q\c'
+
 # The goals hook_modes.v calls the hook on, and those of them that get a
 # problem: the context of cen_evar cannot be read, and a primitive array,
 # which cannot be translated, is in a hypothesis of cen_array and in a
 # constructor of the family of the hypothesis of cen_unread_ctors.
 goals=(p01 g05 cen_vec cen_bool cen_forall cen_forall_compound cen_proplist
-       cen_eq cen_ev_var cen_two cen_ev_add cen_noninformative cen_evar cen_array
-       cen_unread_ctors)
-translated=("${goals[@]:0:12}")
+       cen_eq cen_ev_var cen_two cen_ev_add cen_noninformative "$sh_name" opts_kept
+       cen_evar cen_array cen_unread_ctors)
+translated=("${goals[@]:0:14}")
 
 # The entries under atp/problems of a gen-atp run at the cells <cell>...
 problem_entries() {
@@ -183,6 +186,32 @@ for cell in knn-32 knn-64; do
   require_exact_line "gen_intros $cell: the origin of H" "H"$'\t' "H"$'\t'"hyp:H"
 done
 
+# gen-atp at knn-256, then knn-32: the problems of knn-32 and their
+# companions are those of the run at knn-32 alone, byte for byte, although
+# here each of them is written after larger problems, those of the earlier
+# goals and of its own goal at knn-256: what a problem holds, and in which
+# order, depends on nothing written before it.  The history is a real one:
+# a problem at knn-256 holds more than 256 formulas $adef_, more symbols
+# than a problem at knn-32 has, enough to make the tables of the writer
+# grow.
+require_status gen_history 0
+mapfile -t entries < <(problem_entries knn-32 knn-256)
+require_entries gen_history atp/problems "${entries[@]}"
+for goal in "${translated[@]}"; do
+  for ext in p prov meta; do
+    file=atp/problems/knn-32/$goal.$ext
+    cmp -s "$dir/gen/$file" "$dir/gen_history/$file" ||
+      fail "gen_history ($file differs from the one of the run at knn-32 alone)"
+  done
+done
+largest=0
+for goal in "${translated[@]}"; do
+  count=$(grep -cF "fof('\$adef_" "$dir/gen_history/atp/problems/knn-256/$goal.p" || true)
+  ((count <= largest)) || largest=$count
+done
+((largest > 256)) ||
+  fail "gen_history (at most $largest formulas \$adef_ in a problem at knn-256; expected more than 256)"
+
 # reconstr with every cell: of the three outputs for g05, the Theorem and
 # the ContradictoryAxioms ones are replayed and reconstruct the goal, and the
 # Timeout one is not replayed.
@@ -213,6 +242,8 @@ for run in prove prove_intros; do
   mapfile -t entries < <(printf '%s.out\n' "${goals[@]}")
   require_entries "$run" out "${entries[@]}"
   require_one_line "$run" out/p01.out "Success p01"
+  printf 'Success %s\n' "$sh_name" | cmp -s - "$dir/$run/out/$sh_name.out" ||
+    fail "$run (out/$sh_name.out is not the line Success $sh_name)"
 done
 
 # census writes a row for every goal and nothing else, the same unintroduced
@@ -258,6 +289,22 @@ for run in census census_intros; do
   # family, with no count that needs its constructors.
   require_census "$run" cen_unread_ctors families=hook_modes.arrfam ctor_headed_families= \
     "${zero_hyps[@]}" errors=1
+done
+
+# In every run that compiles the file, the options the hook fixes for its
+# own work have after the hook the values the file set before it: the first
+# value Test prints for each, in the proof after the hook, is that value.
+for run in none gen gen_intros gen_history reconstr reconstr_intros check check_intros \
+           prove prove_intros census census_intros; do
+  select_section "$dir/$run/rocq.log" "Processing theorem " "opts_kept..."
+  for line in "Current value of Hammer Predictions is 64" \
+              'Current value of Hammer PredictMethod is "nbayes"' \
+              "Hammer FilterProgram is off" "Hammer FilterClasses is off" \
+              "Hammer FilterHurkens is off" "Hammer Blacklist is on"; do
+    value=$(lines_with_prefix "${line% *} " | head -n 1)
+    [ "$value" = "$line" ] ||
+      fail "$run (after the hook of opts_kept: ${value:-no value}; expected: $line)"
+  done
 done
 
 # A configuration the hook rejects fails the first call, which writes

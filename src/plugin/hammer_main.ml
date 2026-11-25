@@ -1684,14 +1684,45 @@ let hammer_replay_min_tac format fname out =
       Tacticals.tclIDTAC
     end
 
-(* The goal [gl], its hypotheses and the accessible definitions, with the
-   search and filtering options of the evaluation hook. *)
+(* [f ()] under the options the evaluation hook fixes for its own work,
+   whatever the file sets: Hammer Blacklist off and Hammer FilterProgram,
+   FilterClasses and FilterHurkens on; gen-atp sets Hammer Predictions and
+   Hammer PredictMethod for each cell inside [f].  The values these six
+   options had before are restored when [f] returns or raises, so that the
+   rest of the file sees the values it set. *)
+let with_hook_options f =
+  let blacklist = !Opt.search_blacklist
+  and program = !Opt.filter_program
+  and classes = !Opt.filter_classes
+  and hurkens = !Opt.filter_hurkens
+  and predictions = !Opt.predictions_num
+  and predict_method = !Opt.predict_method in
+  Fun.protect
+    ~finally:begin fun () ->
+      Opt.search_blacklist := blacklist;
+      Opt.filter_program := program;
+      Opt.filter_classes := classes;
+      Opt.filter_hurkens := hurkens;
+      Opt.predictions_num := predictions;
+      Opt.predict_method := predict_method
+    end
+    begin fun () ->
+      Opt.search_blacklist := false;
+      Opt.filter_program := true;
+      Opt.filter_classes := true;
+      Opt.filter_hurkens := true;
+      f ()
+    end
+
+(* The goal [gl], its hypotheses and the accessible definitions. *)
 let hook_goal_context gl =
-  Opt.search_blacklist := false;
-  Opt.filter_program := true;
-  Opt.filter_classes := true;
-  Opt.filter_hurkens := true;
   get_goal_context (Proofview.Goal.env gl) (Proofview.Goal.sigma gl) gl
+
+(* Writes [line] and a newline to the file [fname], replacing what it held:
+   a result line of the hook, written directly, so that the name of a goal
+   or the text of a tactic reaches the file as it is. *)
+let write_hook_result fname line =
+  Out_channel.with_open_text fname (fun oc -> output_string oc (line ^ "\n"))
 
 (* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
    each of [cells], in order, the problem atp/problems/<cell>/<name>.p with
@@ -1774,13 +1805,13 @@ let hook_reconstr gl cells name =
                        ~on_batches:ignore
                        ~on_success:begin fun _ tac ->
                          let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
-                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                         write_hook_result ofname msg;
                          Msg.info msg;
                          Unix._exit 0
                        end
                        ~on_failure:begin fun () ->
                          let msg = "Failure " ^ name ^ " " ^ str in
-                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                         write_hook_result ofname msg;
                          Msg.info msg;
                          Unix._exit 1
                        end
@@ -1814,7 +1845,7 @@ let hook_prove name =
     let pid = Unix.fork () in
     if pid = 0 then
       try
-        ignore (Sys.command ("echo \"Failure " ^ name ^ "\" > \"" ^ ofname ^ "\""));
+        write_hook_result ofname ("Failure " ^ name);
         try_fun
           begin fun () ->
             Msg.info ("Proving theorem " ^ name ^ "...");
@@ -1823,12 +1854,12 @@ let hook_prove name =
                  (ltac_timeout !Opt.reconstr_timelimit "Tactics.fcrush" [])
                  (fun _ ->
                    let msg = "Success " ^ name in
-                   ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                   write_hook_result ofname msg;
                    Msg.info msg;
                    Unix._exit 0))
               begin fun _ ->
                 let msg = "Failure " ^ name in
-                ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                write_hook_result ofname msg;
                 Msg.info msg;
                 Unix._exit 1
               end
@@ -1886,10 +1917,10 @@ let hook_action mode cells name =
     hook_warn_on_sys_error begin fun () ->
       match mode with
       | Hook_config.Check -> Tacticals.tclIDTAC
-      | Hook_config.Gen_atp -> hook_gen_atp gl cells name
+      | Hook_config.Gen_atp -> with_hook_options (fun () -> hook_gen_atp gl cells name)
       | Hook_config.Reconstr -> hook_reconstr gl cells name
       | Hook_config.Prove -> hook_prove name
-      | Hook_config.Census -> hook_census gl name
+      | Hook_config.Census -> with_hook_options (fun () -> hook_census gl name)
     end
   end
 

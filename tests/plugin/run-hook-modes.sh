@@ -52,6 +52,7 @@ run() {
     none) hook none - - ;;
     gen) hook gen gen-atp knn-32 ;;
     gen_intros) hook gen_intros "gen-atp intros" "knn-64 knn-32" ;;
+    gen_history) hook gen_history gen-atp "knn-256 knn-32" ;;
     reconstr)
       hook reconstr reconstr - \
         vampire-knn-32/g05=g05-vampire.out \
@@ -76,5 +77,5 @@ run() {
 }
 
 run_each_at_once "hook_modes run" run \
-  none gen gen_intros reconstr reconstr_intros check check_intros prove prove_intros \
-  census census_intros bad_cell bad_line empty_opt
+  none gen gen_intros gen_history reconstr reconstr_intros check check_intros \
+  prove prove_intros census census_intros bad_cell bad_line empty_opt

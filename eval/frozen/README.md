@@ -116,12 +116,14 @@ have none, writes no problem either, with the notice
 `CoqHammer bug: please report: "Anomaly: grounding a non evar-free term"`.
 
 Two generations of a list at one commit, with the library versions below,
-give the same problems and companions byte for byte, whatever the `-j`, when
-both set `COQHAMMER_HOOK_CELLS` to the `CELLS` of `cells.env`, all of them,
-in that order. Only such a generation reproduces these problems: with a
-subset of the cells or another order, problems can hold their formulas in
-another order, and their companions `.prov` then carry the hash of those
-problems, so their hashes match neither a recorded manifest nor the
+give the same problems and companions byte for byte, whatever the `-j`. A
+goal's problem at a cell and its companions depend on that goal and cell
+alone, not on the other cells of `COQHAMMER_HOOK_CELLS` or their order, nor
+on the other goals of the list: a generation of some of the cells, in any
+order, or of a list of some of the goals, writes for each of its goals and
+cells the bytes a generation of the whole list at the `CELLS` of
+`cells.env` writes. Its files therefore match a recorded manifest for every
+problem it writes, and its `knn-128` problems, rewritten as below, match the
 `input_sha256` of the rows files below.
 
 ## The draws
@@ -188,7 +190,8 @@ Reconstruction runs at the plugin's defaults; the last comment of
 `consistency/<list>.txt` is the consistency list of the frozen list
 `<list>.txt`: the goals whose problem, with its conjecture replaced by
 `$false`, the consistency runs on that list expect no prover to refute.
-Below, the baseline is the translation the lists were frozen with.
+Below, the baseline is the translation whose problems the rows of the
+curated lists were made from.
 
 | List | Source | Entries |
 |---|---|---|
