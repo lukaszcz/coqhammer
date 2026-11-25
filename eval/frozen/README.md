@@ -12,11 +12,20 @@ this directory.
 
 A goal is identified by the pair (list, goal name). The standard library is
 the tuning development, on which the defaults are tuned; stdpp, CoLoR and
-Equations are the held-out developments, which confirm them. Functor
-bodies, where guards at abstract module fields occur, hold 277 of the 320
-goals of `tuning-stdlib-sets` (in the body of a functor or of a module type
-with parameters) and 6 of `tuning-stdlib-lists` (Mergesort's `Sort`); held
-out, they hold 24 goals of `heldout-color-vector`, 20 in
+Equations are the held-out developments, which confirm them.
+
+The held-out rule: no prover result and no reconstruction result on a
+held-out list is produced or read before the tuning decisions are recorded.
+The work that runs no prover is allowed on a held-out list: generating its
+problems, as in "Generating a list's problems" or with the paired runner's
+`--only-generate`, and its goal census (`tools/goal-census.py`). The rule
+is a convention: no tool enforces it or warns of it, and the paired runner
+runs the provers and the replays on a `heldout-*` list as on any other.
+
+Functor bodies, where guards at abstract module fields occur, hold 277 of
+the 320 goals of `tuning-stdlib-sets` (in the body of a functor or of a
+module type with parameters) and 6 of `tuning-stdlib-lists` (Mergesort's
+`Sort`); held out, they hold 24 goals of `heldout-color-vector`, 20 in
 `VecArith.VectorArith (SRT : SemiRingType)` and 4 in
 `VecArith.OrdVectorArith (OSRT : OrdSemiRingType)`. stdpp has no module
 functors: `heldout-stdpp` abstracts over section variables and type-class
@@ -122,9 +131,32 @@ alone, not on the other cells of `COQHAMMER_HOOK_CELLS` or their order, nor
 on the other goals of the list: a generation of some of the cells, in any
 order, or of a list of some of the goals, writes for each of its goals and
 cells the bytes a generation of the whole list at the `CELLS` of
-`cells.env` writes. Its files therefore match a recorded manifest for every
-problem it writes, and its `knn-128` problems, rewritten as below, match the
-`input_sha256` of the rows files below.
+`cells.env` writes, and its `knn-128` problems, rewritten as below, match
+the `input_sha256` of the rows files below.
+
+No record of the hashes of a list's problems is kept in this directory or
+elsewhere in the repository; one is made when needed. From `eval/`, with
+`ARMS.tsv` holding one arm of an empty preamble, the line `base` followed by
+three TABs,
+
+```bash
+./run-paired-eval.sh --list frozen/<list>.txt --arms ARMS.tsv --out DIR --only-generate
+```
+
+generates the list's problems at the frozen cells and writes
+`DIR/base/problems.tsv`: a row per problem with its goal, its cell, the
+sha256 of the problem, of its `.prov` and of its `.meta`, and statistics
+read from the problem's bytes (`../README.md`, "The paired runner"). A
+later generation, made the same way into another directory `LATER`, is
+checked against that record by
+
+```bash
+grep -vxFf DIR/base/problems.tsv LATER/base/problems.tsv
+```
+
+which prints the rows of the later table that are not rows of the recorded
+one, and nothing when every problem it wrote has the recorded bytes and
+companions; with the same cells and goals the two tables are identical.
 
 ## The draws
 

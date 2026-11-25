@@ -4,8 +4,9 @@ summary of such a directory shares: the endpoint, the comparison of a
 control and a candidate arm, the unpaired and extra goals, the affected
 subset, the ATP statuses, the reconstruction attempts, the capped time and
 the marker of dependent elimination.
-summarize-paired.py prints them; eval/README.md ("Summarizing a paired run")
-defines them."""
+summarize-paired.py prints them, with the invocations that ran the rows, the
+comparison with the frozen configuration and the reasons of the generation;
+eval/README.md ("Summarizing a paired run") defines them."""
 
 from __future__ import annotations
 
@@ -49,9 +50,10 @@ class CellResult:
 @dataclass
 class PairedRun:
     """A complete result directory, read: its settings, its list, its arms
-    in arm order, the rows of their problems.tsv, the result of every
-    expected cell (by its RUN_KEY) and the row of every expected
-    compilation (by its REPLAY_KEY)."""
+    in arm order, the rows of their problems.tsv and generation.tsv, the
+    result of every expected cell (by its RUN_KEY), the last row of every
+    cell of runs.tsv and the row of every expected compilation (by its
+    REPLAY_KEY)."""
 
     out: Path
     manifest: dict
@@ -60,13 +62,18 @@ class PairedRun:
     arms: dict[str, Arm]
     problems: dict[str, dict[tuple[str, str], dict]]
     results: dict[tuple, CellResult]
+    # The last row of every cell of runs.tsv (layout.last_runs).
+    rows: dict[tuple, dict]
     replays: dict[tuple, dict]
+    # The rows of each arm's generation.tsv, by (cell, goal).
+    reasons: dict[str, dict[tuple[str, str], dict]]
     # The arms of the last rows of runs.tsv, by goal.
     run_arms: dict[str, set[str]]
     # The goals of the list, as a set.
     listed: frozenset[str] = field(init=False)
     # (arm, round) -> goal -> the (cell, prover, tactic) of each SUCCESS.
-    successes: dict[tuple, dict[str, list[tuple[str, str, str]]]] = field(init=False, default_factory=dict)
+    successes: dict[tuple, dict[str, list[tuple[str, str, str]]]] = field(
+        init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         self.listed = frozenset(self.goals)
@@ -126,11 +133,13 @@ def _read_run(out: Path) -> PairedRun:
     state = layout.completeness(out, manifest, tables)
     if not state.complete:
         details = layout.completeness_details(state, list_unfinished=True)
-        raise IncompleteError(f"{out} is not complete: {'; '.join(details)}; the runner's command completes it")
+        raise IncompleteError(
+            f"{out} is not complete: {'; '.join(details)}; the runner's command completes it")
     copy = out / layout.LIST_COPY
     prepare, goals = layout.read_list(copy)
     if layout.sha256_file(copy) != manifest["settings"]["list_sha256"]:
-        raise LayoutError(f"{copy} is not the list the run was made from (its sha256 differs from the manifest's)")
+        raise LayoutError(
+            f"{copy} is not the list the run was made from (its sha256 differs from the manifest's)")
     last = tables.last
     results: dict[tuple, CellResult] = {}
     replays: dict[tuple, dict] = {}
@@ -150,8 +159,90 @@ def _read_run(out: Path) -> PairedRun:
     return PairedRun(
         out, manifest, prepare, tuple(goals), arms,
         {name: {(row["cell"], row["goal"]): row for row in layout.read_problems(out, name)} for name in arms},
-        results, replays, run_arms,
+        results, last, replays, {name: layout.read_generation(out, name) for name in arms}, run_arms,
     )
+
+
+def row_invocations(run: PairedRun) -> list[int]:
+    """The invocations, by their index in the manifest's invocations, that
+    wrote the rows the summary reads, sorted: the last row of every expected
+    cell, among them the source of every tied one, and the row of every
+    expected compilation."""
+    return sorted({layout.invocation_of(run.rows[key]) for key in run.results}
+                  | {layout.invocation_of(row) for row in run.replays.values()})
+
+
+def arm_invocations(run: PairedRun, arm: str) -> tuple[list[int], list[int]]:
+    """The invocations whose rows the summary reads for ARM, sorted: those
+    that ran the prover runs of its expected cells (layout.run_invocation, a
+    tied cell's by its source's row), and those that wrote the rows of its
+    expected compilations (layout.invocation_of)."""
+    runs = {layout.run_invocation(run.rows[key], run.rows) for key in run.results if key[0] == arm}
+    replays = {layout.invocation_of(row) for key, row in run.replays.items() if key[0] == arm}
+    return sorted(runs), sorted(replays)
+
+
+def unpaired_in_time(run: PairedRun, control: str, candidate: str) -> tuple[int, int]:
+    """The cells of the goals of the list, by round, cell, prover and goal,
+    that both arms of the pair have and whose prover runs were made by two
+    invocations (layout.same_invocation), and the number of cells both
+    arms have."""
+    shared = [(key, (candidate, *key[1:])) for key in run.results
+              if key[0] == control and key[4] in run.listed and (candidate, *key[1:]) in run.results]
+    apart = sum(not layout.same_invocation(run.rows[first], run.rows[second], run.rows)
+                for first, second in shared)
+    return apart, len(shared)
+
+
+def frozen_differences(run: PairedRun) -> list[tuple[str, str, str]]:
+    """The settings of the run that differ from those of the frozen
+    configuration, layout.CELLS_ENV: of its cells, provers, ATP time limit
+    and rounds, each as (the name in cells.env, the run's value, the value
+    of cells.env), the cells and provers in their order."""
+    frozen = layout.load_cells_env(layout.CELLS_ENV)
+    settings = [
+        ("CELLS", " ".join(run.cells), " ".join(frozen["CELLS"].split())),
+        ("PROVERS", " ".join(run.provers), " ".join(frozen["PROVERS"].split())),
+        ("ATP_TIME", str(run.settings["atp_time"]), str(int(frozen["ATP_TIME"]))),
+        ("ROUNDS", str(len(run.rounds)), str(int(frozen["ROUNDS"]))),
+    ]
+    return [setting for setting in settings if setting[1] != setting[2]]
+
+
+def generation_reason(run: PairedRun, arm: str, cell: str, goal: str) -> tuple[str, str]:
+    """The reason and the notice of ARM's generation.tsv for GOAL at CELL,
+    layout.NONE for both when the table has no such row."""
+    row = run.reasons[arm].get((cell, goal))
+    return (row["reason"], row["notice"]) if row else (layout.NONE, layout.NONE)
+
+
+def reason_counts(run: PairedRun, arm: str) -> dict[str, Counter]:
+    """The goals of the list counted by the reason of ARM's generation.tsv,
+    for each cell of the run."""
+    return {cell: Counter(generation_reason(run, arm, cell, goal)[0] for goal in run.goals)
+            for cell in run.cells}
+
+
+def translation_errors(run: PairedRun, arm: str) -> list[tuple[str, str, str]]:
+    """The (goal, cell, notice) of the goals of the list at whose cell ARM's
+    generation.tsv gives the reason layout.TRANSLATION_ERROR, in the order of
+    the list and of the cells."""
+    return [(goal, cell, notice) for goal in run.goals for cell in run.cells
+            for reason, notice in [generation_reason(run, arm, cell, goal)]
+            if reason == layout.TRANSLATION_ERROR]
+
+
+def missing_reasons(run: PairedRun, arm: str, goal: str,
+                    cells: list[str] | None = None) -> list[tuple[str, str, list[str]]]:
+    """Why ARM has no problem of GOAL at the cells (of CELLS, by default
+    every cell of the run) without one: (reason, notice, cells) from its
+    generation.tsv, one per reason and notice, in the order of their first
+    cell."""
+    found: dict[tuple[str, str], list[str]] = {}
+    for cell in cells if cells is not None else run.cells:
+        if (cell, goal) not in run.problems[arm]:
+            found.setdefault(generation_reason(run, arm, cell, goal), []).append(cell)
+    return [(reason, notice, where) for (reason, notice), where in found.items()]
 
 
 def reconstructed(run: PairedRun, arm: str, round_number: int, cells: list[str] | None = None,
@@ -163,8 +254,9 @@ def reconstructed(run: PairedRun, arm: str, round_number: int, cells: list[str] 
     by cell, the endpoint by premise count."""
     return {
         goal for goal, wins in run.successes.get((arm, round_number), {}).items()
-        if goal in run.listed and any((cells is None or cell in cells) and (provers is None or prover in provers)
-                                      for cell, prover, _ in wins)
+        if goal in run.listed and any(
+            (cells is None or cell in cells) and (provers is None or prover in provers)
+            for cell, prover, _ in wins)
     }
 
 

@@ -313,6 +313,22 @@ CELLS = "knn-32 knn-128"
 ROUNDS = 2
 PROVERS = ("eprover", "vampire", "z3", "cvc4")
 BINARY = {"eprover": "eprover", "vampire": "vampire", "z3": "z3_tptp", "cvc4": "cvc4"}
+# The switch-state of the opam switch whose bin holds the stub rocq: the
+# rocq of the class's bin, whose prefix is the class's directory.
+SWITCH_STATE = """opam-version: "2.0"
+compiler: [
+  "ocaml.5.3.0"
+]
+installed: [
+  "coq-core.9.2.0"
+  "dune.3.23.1"
+  "ocaml.5.3.0"
+  "rocq-bignums.9.0.0+rocq9.2"
+  "rocq-core.9.2.0"
+  "rocq-stdpp.1.13.0"
+]
+pinned: "rocq-equations.dev"
+"""
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -342,6 +358,8 @@ class PairedRunnerTest(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, cls.tmp)
         cls.bin = cls.tmp / "bin"
         cls.make_bin(cls.bin)
+        (cls.tmp / layout.SWITCH_STATE).parent.mkdir()
+        (cls.tmp / layout.SWITCH_STATE).write_text(SWITCH_STATE)
         cls.coqlib = make_installation(cls.tmp / "install", "workspace plugin\n")
         cls.prefix = cls.tmp / "prefix"
         (cls.prefix / "coq").mkdir(parents=True)
@@ -1471,14 +1489,69 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(self.calls("harness") + self.calls("jobs"), [])
 
     def test_a_directory_of_another_layout_is_refused_in_one_line(self):
-        out = self.copy_base("other-layout")
-        manifest = layout.read_manifest(out)
-        del manifest["harness"]
-        layout.write_manifest(out, manifest)
-        result = self.run_runner(out, "other-layout")
+        for name in ("harness", "packages"):
+            out = self.copy_base(f"other-layout-{name}")
+            manifest = layout.read_manifest(out)
+            del manifest[name]
+            layout.write_manifest(out, manifest)
+            result = self.run_runner(out, "other-layout")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertEqual(result.stderr, f"run-paired-eval.sh: {out / layout.MANIFEST}: no {name}: not a "
+                             "manifest the paired runner wrote\n")
+
+    def test_the_installed_packages_and_the_digest_of_the_libraries(self):
+        manifest = layout.read_manifest(self.base)
+        self.assertEqual(manifest["packages"], {
+            "coq-core": "9.2.0", "dune": "3.23.1", "ocaml": "5.3.0", "rocq-bignums": "9.0.0+rocq9.2",
+            "rocq-core": "9.2.0", "rocq-stdpp": "1.13.0"})
+        self.assertEqual(manifest["settings"]["libraries_sha256"], hashlib.sha256(
+            b"coq-core.9.2.0\nrocq-bignums.9.0.0+rocq9.2\nrocq-core.9.2.0\nrocq-stdpp.1.13.0\n").hexdigest())
+        self.assertEqual(layout.switch_prefix(str(self.bin / "rocq")), self.tmp)
+        self.assertIsNone(layout.switch_prefix(None))
+        prefix = self.tmp / "switch-forms"
+        state = prefix / layout.SWITCH_STATE
+        state.parent.mkdir(parents=True)
+        for text, packages in (
+            ('installed: ["rocq-core.9.2.0" "ocaml.5.3.0"]\n', {"rocq-core": "9.2.0", "ocaml": "5.3.0"}),
+            ('roots: ["x.1"]\ninstalled: "rocq-core.9.2.0"\n', {"rocq-core": "9.2.0"}),
+            ('roots: ["rocq-core.9.2.0"]\n', None),
+            ('installed: ["rocq-core"]\n', None),
+        ):
+            state.write_text(text)
+            self.assertEqual(layout.installed_packages(prefix), packages, text)
+        state.write_bytes(b"installed: [\"\xff.1\"]\n")
+        self.assertIsNone(layout.installed_packages(prefix))
+        self.assertIsNone(layout.installed_packages(self.tmp / "nowhere"))
+        self.assertIsNone(layout.installed_packages(None))
+        self.assertIsNone(layout.libraries_digest(None))
+        self.assertEqual(layout.libraries_digest({"ocaml": "5.3.0"}), hashlib.sha256(b"").hexdigest())
+
+    def test_other_installed_libraries_are_refused(self):
+        prefix = self.tmp / "other-switch"
+        (prefix / "bin").mkdir(parents=True)
+        for path in self.bin.iterdir():
+            (prefix / "bin" / path.name).symlink_to(path)
+        (prefix / layout.SWITCH_STATE).parent.mkdir()
+        (prefix / layout.SWITCH_STATE).write_text(
+            SWITCH_STATE.replace('  "coq-core.9.2.0"\n', "").replace("rocq-stdpp.1.13.0", "rocq-stdpp.1.14.0")
+            .replace('  "rocq-core', '  "rocq-color.1.8.6"\n  "rocq-core').replace("dune.3.23.1", "dune.3.24.0"))
+        out = self.copy_base("libraries")
+        before = sorted((str(path), path.stat().st_mtime_ns) for path in out.rglob("*"))
+        recorded = (out / layout.MANIFEST).read_bytes()
+        result = self.run_runner(out, "libraries", path=prefix / "bin")
         self.assertEqual(result.returncode, 2, result.stdout)
-        self.assertEqual(result.stderr, f"run-paired-eval.sh: {out / layout.MANIFEST}: no harness: not a "
-                         "manifest the paired runner wrote\n")
+        self.assertEqual(result.stderr, f"run-paired-eval.sh: {out} was made against other installed libraries: "
+                         "removed coq-core 9.2.0, added rocq-color 1.8.6, rocq-stdpp 1.13.0 -> 1.14.0; "
+                         "use another --out\n")
+        (prefix / layout.SWITCH_STATE).unlink()
+        result = self.run_runner(out, "libraries", path=prefix / "bin")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"{out} was made against other installed libraries: this command reads no installed "
+                      "packages (no .opam-switch/switch-state beside the bin of rocq), removed coq-core 9.2.0, "
+                      "removed rocq-bignums", result.stderr)
+        self.assertEqual((out / layout.MANIFEST).read_bytes(), recorded)
+        self.assertEqual(sorted((str(path), path.stat().st_mtime_ns) for path in out.rglob("*")), before)
+        self.assertEqual((self.calls("libraries"), self.rocq_calls("libraries")), ([], []))
 
     def test_rows_record_the_invocation_that_wrote_them(self):
         out = self.copy_base("invocations")

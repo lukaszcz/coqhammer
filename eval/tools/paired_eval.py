@@ -314,6 +314,9 @@ class Config:
     settings: dict = field(default_factory=dict)
     # The sha256 of each file of the harness (paired_layout.harness_identity).
     harness: dict = field(default_factory=dict)
+    # The packages of the opam switch of the rocq on PATH
+    # (paired_layout.installed_packages), or None.
+    packages: dict | None = None
 
 
 def positive(text: str) -> int:
@@ -381,6 +384,7 @@ def parse_args(argv: list[str]) -> Config:
         args.rounds or int(env["ROUNDS"]), args.mode, jobs, args.only_generate, CELLS_ENV,
     )
     config.harness = layout.harness_identity()
+    config.packages = layout.installed_packages(layout.switch_prefix(shutil.which("rocq")))
     config.settings = {
         "list_sha256": layout.sha256_file(list_path),
         "cells_env_sha256": layout.sha256_file(CELLS_ENV),
@@ -391,6 +395,7 @@ def parse_args(argv: list[str]) -> Config:
         "binaries": prover_binaries(provers),
         "harness_sha256": layout.harness_digest(config.harness),
         "jobs": jobs,
+        "libraries_sha256": layout.libraries_digest(config.packages),
     }
     return config
 
@@ -481,6 +486,7 @@ class Run:
                 "arms": [{"definition": arm.definition(), "generation": None} for arm in config.arms],
                 "invocations": [],
                 "harness": config.harness,
+                "packages": config.packages,
             }
         generators = {arm.name for arm in layout.manifest_arms(manifest) if not arm.external}
         for arm in config.arms:
@@ -522,7 +528,8 @@ class Run:
 
     def _check_settings(self, manifest: dict) -> None:
         """Refuse a command whose settings differ from the recorded ones: a
-        harness file, by its hash, and --jobs included.  A binary is
+        harness file, by its hash, --jobs and the versions of the installed
+        libraries included.  A binary is
         compared by its identity; one that was not found when it was
         recorded is recorded once it is found."""
         recorded = manifest["settings"]
@@ -540,6 +547,18 @@ class Run:
                     f"{self.out} was run with --jobs {recorded[key]}, this command gives {value}: the "
                     f"measured times of a directory are comparable only under one load; give --jobs "
                     f"{recorded[key]} or use another --out"
+                )
+            if key == "libraries_sha256":
+                changes = layout.library_differences(manifest["packages"], self.config.packages)
+                if manifest["packages"] is None:
+                    changes.insert(0, "its manifest records no installed packages "
+                                   f"(no {layout.SWITCH_STATE})")
+                if self.config.packages is None:
+                    changes.insert(0, f"this command reads no installed packages (no {layout.SWITCH_STATE} "
+                                   "beside the bin of rocq)")
+                raise LayoutError(
+                    f"{self.out} was made against other installed libraries: {', '.join(changes)}; "
+                    "use another --out"
                 )
             raise LayoutError(
                 f"{self.out} was run with {key} {recorded[key]!r}, "

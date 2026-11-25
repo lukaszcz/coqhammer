@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -34,23 +35,44 @@ LIMIT = 10
 SOURCE = "hand.v"
 
 
+# The packages of the opam switch that the runner of a hand-made tree read.
+PACKAGES = {"rocq-core": "9.2.0", "rocq-stdpp": "1.13.0", "coq-core": "9.2.0", "ocaml": "5.3.0"}
+
+
 class Tree:
     """A complete result directory made by hand: problems per arm, cell and
     goal; for every problem, round and prover a run, by default GaveUp in
     1 s, or the status, CPU time and replay result given; ties to another
-    arm's run; and a compilation of one source file per arm and round."""
+    arm's run; and a compilation of one source file per arm and round.  One
+    invocation of the runner on a list of eval/frozen wrote every row,
+    unless INVOCATIONS has more and ROW_INVOCATION or REPLAY_INVOCATION
+    names another for a row; the reasons of generation.tsv for the goals
+    without a problem are those of an external arm, absent, unless REASONS
+    gives another."""
 
     def __init__(self, root: Path, goals: list[str], arms: list[Arm], rounds: int = 3,
-                 provers: tuple[str, ...] = PROVERS) -> None:
+                 provers: tuple[str, ...] = PROVERS, cells: tuple[str, ...] = CELLS,
+                 atp_time: int = LIMIT) -> None:
         self.root = root
         self.goals = goals
         self.arms = arms
         self.rounds = rounds
         self.provers = provers
+        self.cells = cells
+        self.atp_time = atp_time
         self.problems: dict[tuple, str] = {}
         self.runs: dict[tuple, dict] = {}
         self.replay_cpu: dict[tuple, float] = {}
         self.generation_cpu = {arm.name: 5.0 for arm in arms}
+        self.invocations = [{"commit": "0123456789abcdef", "jobs": 4, "worktree_modified": False}]
+        # By RUN_KEY, and by (arm, round).
+        self.row_invocation: dict[tuple, int] = {}
+        self.replay_invocation: dict[tuple, int] = {}
+        # (arm, cell, goal) -> (reason, notice).
+        self.reasons: dict[tuple, tuple[str, str]] = {}
+        self.list_path = "/repo/eval/frozen/hand-made.txt"
+        self.tracked = True
+        self.packages: dict | None = dict(PACKAGES)
 
     def problem(self, goal: str, arms: list[str] | None = None, cells=CELLS, text: str | None = None) -> None:
         for arm in arms or [arm.name for arm in self.arms]:
@@ -80,10 +102,10 @@ class Tree:
             "# ./prepare-corpus.sh hand-made\n" + "".join(f"{goal}\n" for goal in self.goals))
         hooked = sorted(set(self.goals) | {goal for _, _, goal in self.problems})
         for arm in self.arms:
-            for cell in CELLS:
+            for cell in self.cells:
                 layout.problems_dir(root, arm.name, cell).mkdir(parents=True)
             rows = []
-            for cell in CELLS:
+            for cell in self.cells:
                 for goal in sorted(g for a, c, g in self.problems if a == arm.name and c == cell):
                     path = layout.problems_dir(root, arm.name, cell) / f"{goal}.p"
                     path.write_text(self.problems[(arm.name, cell, goal)])
@@ -91,9 +113,12 @@ class Tree:
                         path.with_suffix(".prov").write_text(f"# sha256 {layout.sha256_file(path)}\n")
                     rows.append(layout.problem_row(cell, path))
             layout.write_tsv(layout.problems_tsv(root, arm.name), layout.PROBLEMS_COLUMNS, rows)
-            layout.write_tsv(layout.generation_tsv(root, arm.name), layout.GENERATION_COLUMNS,
-                             layout.generation_rows(self.goals, list(CELLS),
-                                                    {(row["cell"], row["goal"]) for row in rows}, None))
+            reasons = layout.generation_rows(self.goals, list(self.cells),
+                                             {(row["cell"], row["goal"]) for row in rows}, None)
+            for row in reasons:
+                if (arm.name, row["cell"], row["goal"]) in self.reasons:
+                    row["reason"], row["notice"] = self.reasons[(arm.name, row["cell"], row["goal"])]
+            layout.write_tsv(layout.generation_tsv(root, arm.name), layout.GENERATION_COLUMNS, reasons)
             if arm.external:
                 (layout.arm_dir(root, arm.name) / layout.BASED_ON).write_text(arm.based_on + "\n")
             else:
@@ -105,12 +130,14 @@ class Tree:
                                  layout.source_rows(layout.work_dir(root, arm.name)))
         manifest = {
             "settings": {
-                "atp_time": LIMIT, "cells": list(CELLS), "provers": list(self.provers), "mode": "plain",
+                "atp_time": self.atp_time, "cells": list(self.cells), "provers": list(self.provers),
+                "mode": "plain",
                 "list_sha256": layout.sha256_file(root / layout.LIST_COPY), "cells_env_sha256": "0" * 64,
                 "binaries": {}, "harness_sha256": layout.harness_digest({}), "jobs": 4,
+                "libraries_sha256": layout.libraries_digest(self.packages),
             },
             "rounds": self.rounds,
-            "list": {"path": "hand-made.txt", "goals": len(self.goals)},
+            "list": {"path": self.list_path, "tracked_unmodified": self.tracked, "goals": len(self.goals)},
             "arms": [{"definition": arm.definition(), "generation": {
                 "commit": "0123456789abcdef", "worktree_modified": False,
                 "wall_seconds": None, "cpu_seconds": None, "source_digest": "1" * 64,
@@ -119,9 +146,10 @@ class Tree:
                 "wall_seconds": 2.0, "cpu_seconds": self.generation_cpu[arm.name],
                 "plugin": {"digest": f"{arm.name}-digest-0123456789", "rocq_version": "The Rocq Prover"},
             }} for arm in self.arms],
-            "invocations": [{"argv": [], "commit": "0123456789abcdef", "started": "2026-01-01T00:00:00+00:00",
-                             "worktree_modified": False}],
+            "invocations": [dict(entry, argv=[], started="2026-01-01T00:00:00+00:00", rounds=self.rounds)
+                            for entry in self.invocations],
             "harness": {},
+            "packages": self.packages,
         }
         layout.write_manifest(root, manifest)
         rows = self._runs()
@@ -154,7 +182,8 @@ class Tree:
             if spec["tied_to"]:
                 source = rows[(spec["tied_to"], *key[1:])]
                 stored.write_bytes(layout.stored_output(root, source).read_bytes())
-                rows[key] = dict(source, arm=arm, prov_sha256=prov, kind="tied", source_arm=spec["tied_to"])
+                rows[key] = dict(source, arm=arm, prov_sha256=prov, kind="tied", source_arm=spec["tied_to"],
+                                 invocation=self.row_invocation.get(key, 0))
             else:
                 line = "" if spec["status"] == layout.NO_STATUS else f"% SZS status {spec['status']}\n"
                 stored.write_text(f"{line}% the run of {' '.join(map(str, key))}\n")
@@ -163,7 +192,7 @@ class Tree:
                     "problem_sha256": hashlib.sha256(self.problems[(arm, cell, goal)].encode()).hexdigest(),
                     "prov_sha256": prov, "output_sha256": layout.sha256_file(stored),
                     "status": spec["status"], "cpu_seconds": f"{spec['cpu']:.3f}", "kind": "run",
-                    "source_arm": arm, "invocation": 0,
+                    "source_arm": arm, "invocation": self.row_invocation.get(key, 0),
                 }
             if rows[key]["status"] in statuses and spec["result"] != "no_result":
                 result = layout.result_path(root, arm, r, prover, cell, goal)
@@ -193,7 +222,8 @@ class Tree:
                 "outputs_sha256": layout.replay_outputs_digest(root, replay), "status": layout.COMPILED,
                 "cpu_seconds": f"{self.replay_cpu.get((replay.arm, replay.round), 2.0):.3f}",
                 "wall_seconds": "1.000", "replays": count.replays, "no_result": count.no_result,
-                "unreplayed_contradictory": count.unreplayed_contradictory, "invocation": 0,
+                "unreplayed_contradictory": count.unreplayed_contradictory,
+                "invocation": self.replay_invocation.get((replay.arm, replay.round), 0),
             })
         layout.write_tsv(root / layout.REPLAYS, layout.REPLAYS_COLUMNS, rows)
 
@@ -217,7 +247,12 @@ def main_tree(root: Path) -> Tree:
     x_extra  not in the list; a problem and a Success in ctl
     ctl round 1: one Timeout of 12.5 s (capped) and a CPU time of 7 s for the
     compilation; ctl round 2: a Failure result for g_most; ctl round 3: a CPU
-    time of 4.5 s for the compilation."""
+    time of 4.5 s for the compilation.
+    A second invocation, in a modified worktree, ran cand's knn-128 cells of
+    g_gain and g_loss in round 3, wrote cand's tied g_tie rows of round 3 and
+    compiled cand's replays of round 3.  Generation reasons: ctl's g_lone a
+    translation error at knn-32, which stops it before knn-128, and g_cells
+    one at knn-128; cand's g_none not a proposition."""
     tree = Tree(root, GOALS, [Arm("ctl"), Arm("cand")])
     for goal in ("g_gain", "g_loss", "g_inter", "g_tie", "g_most", "g_dep"):
         tree.problem(goal)
@@ -247,6 +282,18 @@ def main_tree(root: Path) -> Tree:
     tree.run("ctl", (2,), "knn-32", "eprover", "g_most", result="Failure")
     tree.replay_cpu[("ctl", 1)] = 7.0
     tree.replay_cpu[("ctl", 3)] = 4.5
+    tree.invocations.append({"commit": "fedcba9876543210", "jobs": 4, "worktree_modified": True})
+    for prover in PROVERS:
+        for goal in ("g_gain", "g_loss"):
+            tree.row_invocation[("cand", 3, "knn-128", prover, goal)] = 1
+        tree.row_invocation[("cand", 3, "knn-32", prover, "g_tie")] = 1
+    tree.replay_invocation[("cand", 3)] = 1
+    stopped = "Hammer failed: stub | failure"
+    tree.reasons[("ctl", "knn-32", "g_lone")] = (layout.TRANSLATION_ERROR, stopped)
+    tree.reasons[("ctl", "knn-128", "g_lone")] = (layout.NOT_ATTEMPTED, stopped)
+    tree.reasons[("ctl", "knn-128", "g_cells")] = (layout.TRANSLATION_ERROR, "CoqHammer bug: please report: stub")
+    for cell in CELLS:
+        tree.reasons[("cand", cell, "g_none")] = (layout.NOT_A_PROPOSITION, layout.NONE)
     return tree
 
 
@@ -384,22 +431,128 @@ class SummaryTest(unittest.TestCase):
         comparison = summary.compare(run, "ctl", "cand", run.goals)
         self.assertEqual((comparison.gains, comparison.intermittent), (["a"], [("b", "00", "01")]))
         text = summarize(root, "--control", "ctl", "--candidate", "cand").stdout
-        self.assertIn("in all 2 rounds of one arm and in none of the other; the decision rule takes 3 paired "
-                      "rounds (3/3 against 0/3) and reruns its intermittent differences in one additional block "
-                      "of 3 rounds, so with 2 rounds these are not its stable differences.", text)
-        self.assertIn("in all 3 rounds of one arm and in none of the other; the decision rule takes 3 paired "
-                      "rounds (3/3 against 0/3) and reruns its intermittent differences in one additional block "
-                      "of 3 rounds, so these are its stable differences.", self.output.stdout)
+        block = ("the decision rule takes 3 paired rounds (3/3 against 0/3) and reruns its intermittent "
+                 "differences in one additional block of 3 rounds, run in a new output directory with the two "
+                 "arms (the runner refuses to raise `--rounds` for some of a directory's arms) and read on its "
+                 "own, ")
+        self.assertIn("in all 2 rounds of one arm and in none of the other; " + block
+                      + "so with 2 rounds these are not its stable differences.", text)
+        self.assertIn("in all 3 rounds of one arm and in none of the other; " + block
+                      + "so these are its stable differences.", self.output.stdout)
+
+    def test_the_run_names_the_invocations_that_wrote_its_rows(self):
+        self.assertEqual(summary.row_invocations(self.paired), [0, 1])
+        self.assertEqual(summary.arm_invocations(self.paired, "ctl"), ([0], [0]))
+        self.assertEqual(summary.arm_invocations(self.paired, "cand"), ([0, 1], [0, 1]))
+        # 13 cells both arms have x 2 provers x 3 rounds; cand's knn-128
+        # runs of g_gain and g_loss in round 3 are apart, its tied g_tie
+        # rows of round 3 count by ctl's runs.
+        self.assertEqual(summary.unpaired_in_time(self.paired, "ctl", "cand"), (4, 78))
+        run = section(self.output.stdout, "## Run")
+        self.assertIn("| cand | workspace plugin |  | `cand-digest-` | `0123456789ab` | 0, 1 | 0, 1 |", run)
+        self.assertIn("| ctl | workspace plugin |  | `ctl-digest-0` | `0123456789ab` | 0 | 0 |", run)
+        invocations = section(self.output.stdout, "### Invocations")
+        self.assertIn("2 of the 2 invocations of the runner on the directory wrote the rows read here", invocations)
+        self.assertIn("| 0 | `0123456789ab` | 4 | unmodified |", invocations)
+        self.assertIn("| 1 | `fedcba987654` | 4 | **modified** |", invocations)
+        self.assertIn("4 of the 78 cells of goals of the list that both `ctl` and `cand` have, by round, cell, "
+                      "prover and goal, were run by two invocations, a tied cell counting by the run it copied. "
+                      "Such cells are not paired in time: this matters for the cost and for the results near "
+                      "the time limit, not for the ties, which are exact by bytes.", invocations)
+        self.assertNotIn("cells of goals of the list that both", section(summarize(self.main).stdout,
+                                                                          "### Invocations"))
+        root = self.base / "one-invocation"
+        tree = Tree(root, ["a"], [Arm("ctl"), Arm("cand")])
+        tree.problem("a")
+        tree.invocations.append({"commit": "fedcba9876543210", "jobs": 4, "worktree_modified": False})
+        tree.replay_invocation[("cand", 1)] = 1
+        tree.build()
+        invocations = section(summarize(root, "--control", "ctl", "--candidate", "cand").stdout,
+                              "### Invocations")
+        self.assertIn("2 of the 2 invocations", invocations)
+        self.assertIn("Every cell of the pair `ctl` and `cand` was run in one invocation.", invocations)
+
+    def test_the_run_is_compared_with_the_frozen_configuration(self):
+        run = section(self.output.stdout, "## Run")
+        self.assertIn("the file `hand-made.txt` of `eval/frozen`, tracked and unmodified when the run began.", run)
+        self.assertEqual(summary.frozen_differences(self.paired), [
+            ("CELLS", "knn-32 knn-128", "knn-32 knn-128 knn-1024"),
+            ("PROVERS", "eprover vampire", "eprover vampire z3 cvc4")])
+        self.assertIn("- **Not the frozen configuration** of `eval/frozen/cells.env`: `CELLS` is `knn-32 knn-128` "
+                      "here, `knn-32 knn-128 knn-1024` there; `PROVERS` is `eprover vampire` here, `eprover "
+                      "vampire z3 cvc4` there.", run)
+        frozen = layout.load_cells_env(layout.CELLS_ENV)
+        root = self.base / "frozen"
+        tree = Tree(root, ["a"], [Arm("ctl"), Arm("cand")], rounds=int(frozen["ROUNDS"]),
+                    provers=tuple(frozen["PROVERS"].split()), cells=tuple(frozen["CELLS"].split()),
+                    atp_time=int(frozen["ATP_TIME"]))
+        tree.problem("a", cells=tree.cells)
+        tree.list_path = "/elsewhere/eval/frozen/tuning.txt"
+        tree.tracked = False
+        tree.build()
+        self.assertEqual(summary.frozen_differences(summary.read_run(root)), [])
+        run = section(summarize(root).stdout, "## Run")
+        self.assertIn("- Frozen configuration: the cells, provers, ATP limit and rounds are those of "
+                      "`eval/frozen/cells.env`.", run)
+        self.assertIn("**not a frozen list**: `tuning.txt` of `eval/frozen` was untracked or modified when the "
+                      "run began.", run)
+        root = self.base / "two-rounds-elsewhere"
+        tree = Tree(root, ["a"], [Arm("ctl")], rounds=2, atp_time=5)
+        tree.problem("a")
+        tree.list_path = "/repo/eval/lists/mine.txt"
+        tree.build()
+        run = section(summarize(root).stdout, "## Run")
+        self.assertIn("**not a frozen list**: `mine.txt` is not a file of `eval/frozen`.", run)
+        self.assertIn("`ATP_TIME` is `5` here, `10` there; `ROUNDS` is `2` here, `3` there.", run)
+
+    def test_the_run_gives_the_versions_of_the_installed_libraries(self):
+        self.assertIn("- Libraries, the `rocq-*` and `coq-*` packages of the opam switch of the runner's `rocq`, "
+                      "to which the directory is bound: `coq-core` 9.2.0, `rocq-core` 9.2.0, `rocq-stdpp` 1.13.0.",
+                      section(self.output.stdout, "## Run"))
+        root = self.base / "no-packages"
+        tree = Tree(root, ["a"], [Arm("ctl")])
+        tree.problem("a")
+        tree.packages = None
+        tree.build()
+        self.assertIn("- Libraries: not recorded, since the runner found no readable `.opam-switch/switch-state` "
+                      "in the opam switch of its `rocq`.", section(summarize(root).stdout, "## Run"))
+
+    def test_the_generation_reasons_are_counted_and_the_errors_listed(self):
+        self.assertEqual(summary.reason_counts(self.paired, "ctl")["knn-128"],
+                         Counter({"problem": 6, "error": 1, "not-attempted": 1, "absent": 1}))
+        self.assertEqual(summary.translation_errors(self.paired, "ctl"), [
+            ("g_lone", "knn-32", "Hammer failed: stub | failure"),
+            ("g_cells", "knn-128", "CoqHammer bug: please report: stub")])
+        self.assertEqual(summary.translation_errors(self.paired, "cand"), [])
+        self.assertEqual(summary.missing_reasons(self.paired, "ctl", "g_lone"), [
+            ("error", "Hammer failed: stub | failure", ["knn-32"]),
+            ("not-attempted", "Hammer failed: stub | failure", ["knn-128"])])
+        self.assertEqual(summary.missing_reasons(self.paired, "cand", "g_none"),
+                         [("not-a-proposition", "-", ["knn-32", "knn-128"])])
+        reasons = section(self.output.stdout, "### Generation reasons")
+        self.assertIn("| arm | cell | `problem` | `not-a-proposition` | `error` | `not-attempted` | `absent` |",
+                      reasons)
+        self.assertIn("| ctl | `knn-32` | 7 | 0 | 1 | 0 | 1 |", reasons)
+        self.assertIn("| ctl | `knn-128` | 6 | 0 | 1 | 1 | 1 |", reasons)
+        self.assertIn("| cand | `knn-128` | 8 | 1 | 0 | 0 | 0 |", reasons)
+        self.assertIn("| ctl | `g_lone` | `knn-32` | Hammer failed: stub \\| failure |", reasons)
+        self.assertIn("| ctl | `g_cells` | `knn-128` | CoqHammer bug: please report: stub |", reasons)
+        # The reasons change no score: g_none and g_lone stay in the
+        # denominator of both arms.
+        self.assertIn("| ctl | 3/9 (33.3%) |", section(self.output.stdout, "## Endpoint"))
 
     def test_unpaired_goals_are_listed_and_in_no_comparison(self):
         self.assertEqual(summary.unpaired(self.paired, "ctl", "cand"), ["g_lone"])
         self.assertNotIn("g_lone", summary.paired_goals(self.paired, "ctl", "cand"))
         unpaired = section(self.output.stdout, "### Unpaired goals")
-        self.assertIn("| `g_lone` | none | `knn-32` `knn-128` | 000 | 111 | candidate |", unpaired)
+        self.assertIn("| `g_lone` | none | `knn-32` `knn-128` | 000 | 111 | candidate | `error` at `knn-32`: "
+                      "Hammer failed: stub \\| failure; `not-attempted` at `knn-128`: Hammer failed: stub \\| "
+                      "failure | — |", unpaired)
         self.assertIn("0 unpaired goals are reconstructed in every control round and no candidate round, and 1 "
                       "in every candidate round and no control round: see Unpaired goals.",
                       section(self.output.stdout, "## Pair: candidate `cand` against control `ctl`"))
-        self.assertIn("`g_cells` (control only: none; candidate only: `knn-128`)", unpaired)
+        self.assertIn("`g_cells` (control only: none; candidate only: `knn-128`, where the control has `error` "
+                      "at `knn-128`: CoqHammer bug: please report: stub)", unpaired)
         self.assertEqual(summary.differing_cells(self.paired, "ctl", "cand"), [("g_cells", [], ["knn-128"])])
 
     def test_extra_goals_are_listed_and_in_no_score(self):
@@ -649,6 +802,10 @@ class SummaryTest(unittest.TestCase):
             ("plugin", lambda m: json.dumps(dict(m, arms=[dict(m["arms"][0], generation=dict(
                 m["arms"][0]["generation"], plugin={}))] + m["arms"][1:])),
              "manifest.json: no arms[0].generation.plugin.digest"),
+            ("packages", lambda m: json.dumps({k: v for k, v in m.items() if k != "packages"}),
+             "manifest.json: no packages: not a manifest the paired runner wrote"),
+            ("tracked", lambda m: json.dumps(dict(m, list={"path": m["list"]["path"]})),
+             "manifest.json: no list.tracked_unmodified: not a manifest the paired runner wrote"),
         ):
             root = self.copy(f"manifest-{name}")
             (root / layout.MANIFEST).write_text(edit(manifest))

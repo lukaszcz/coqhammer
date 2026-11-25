@@ -1,8 +1,18 @@
 # CoqHammer evaluation
 
-This directory evaluates the current CoqHammer checkout. The main entry point
-is `evaluate.sh`; it builds the source tree containing `eval/` and installs it
-in `eval/_installs/current` before running an evaluation.
+This directory evaluates the current CoqHammer checkout.
+
+Defaults of the translation are decided with the paired runner,
+`run-paired-eval.sh`, and its summarizer, `tools/summarize-paired.py`, on the
+goal lists of `frozen/`: see "The paired runner" and "Summarizing a paired
+run". `evaluate.sh` and the grids it drives, `run-screening-grid.sh` and
+`run-confirmation-grid.sh`, remain for the evaluation of a whole library
+prepared in `problems/` (`library`), the screening of extraction options on
+the committed sample corpora (`screening`), and the confirmation of the
+current configuration on the seven full corpora, with its consistency checks
+(`confirmation`); see "Extraction configurations". `evaluate.sh` builds the
+source tree containing `eval/` and installs it in `eval/_installs/current`
+before running an evaluation.
 
 ## Quick start
 
@@ -391,6 +401,15 @@ on, so that no arm always runs first; within a round, the runs of the first
 arm in that order are started first, and those of an arm are ordered by cell,
 prover and goal.
 
+The generation is not repeated per round: the CPU time of an arm's
+generation is measured once and enters its cost in every round. Within a
+round the prover stage is arm-major: the runs of the first arm of the
+round's order are started first, `--jobs` at a time, and those of the next
+arm as they end, so two arms of a round run mostly one after the other, not
+side by side, and the rotation alone varies which arm runs first. The cost
+comparison of a pair therefore compares the capped CPU times of runs made
+under the load of one invocation, but not at the same moments.
+
 The result directory:
 
 ```text
@@ -430,13 +449,26 @@ DIR/<arm>/round<r>/replay-work/                     the compilations' working di
   runs (`atp/Makefile`), their judgement (`grid-checkpoint-lib.sh`,
   `tools/szs_status.py`) and their measure (`tools/measure-cpu.py`). The
   corpora are not among them: the hooked sources of each arm are bound by
-  its `sources.tsv`;
+  its `sources.tsv`; and `libraries_sha256`, one sha256 over the installed
+  Rocq libraries (`libraries_digest` of `tools/paired_layout.py`): of one
+  line `<name>.<version>` per package of `packages` whose name begins with
+  `rocq-` or `coq-`, the lines sorted in byte order, or `null` when
+  `packages` is `null`;
 - `harness`, the sha256 of each of those files by its path under `eval/`,
   so that a refusal names the files that differ;
+- `packages`, the version of every package installed in the opam switch of
+  the `rocq` the runner finds on `PATH`, by name: the prefix of the switch is
+  the directory above that `rocq`'s `bin`, and the packages are the
+  `installed` field of its `.opam-switch/switch-state`, which the runner
+  reads without running `opam`; `null` when that file is absent or cannot be
+  read. The problems of an arm are generated against the Rocq libraries of
+  that switch (`rocq-stdlib`, `rocq-stdpp`, `rocq-color`, `rocq-equations`,
+  ...), so their versions are bound to the directory. A `legacy` or prefix
+  arm's own plugin is recorded in its `plugin`, below;
 - `rounds`, the number of rounds of the run: the largest any command asked
   for;
 - the path of the list and of `cells.env`, with whether each is tracked and
-  unmodified;
+  unmodified (`tracked_unmodified`) when the directory is made;
 - the definition of each arm, in arm order, with the record of its
   generation: the wall and CPU time, `coqhammer.opt`, `COQHAMMER_HOOK_CELLS`,
   `COQFLAGS`, the `COQHAMMER_*` variables of its environment, the commit,
@@ -579,11 +611,14 @@ or when a result of a compilation recorded as compiled, whose outputs are
 those its row records, does not name the goal and the output of its path
 (`inconsistency` of `paired_layout.py`). A `manifest.json` that is not JSON
 or lacks a field its readers use is refused as well (`read_manifest`), and
-so is a directory of another layout of the runner, in one line. It refuses
+so is a directory of another layout of the runner, such as one whose
+manifest has no `harness` or no `packages`, in one line. It refuses
 a command whose settings differ from the recorded ones, a prover or
-`htimeout` binary, the harness and `--jobs` included (a binary recorded as
-not found is recorded once found; a refusal for the harness names the files
-that differ), or which defines an arm of the same name differently. An arm
+`htimeout` binary, the harness, `--jobs` and the installed libraries
+included (a binary recorded as not found is recorded once found; a refusal
+for the harness names the files that differ, one for the libraries the
+packages added, removed or of another version), or which defines an arm of
+the same name differently. An arm
 is bound to its definition once its generation has finished: an arm whose
 generation never finished takes the definition of the next command that
 names it, and is dropped from the manifest, with its directory, by one that
@@ -803,11 +838,12 @@ the other cells of the call, their order, the other goals of the list and
 `--jobs` change none of their bytes. The problems of `knn-128` alone are
 the `knn-128` problems of a generation of `knn-32 knn-128 knn-1024`, and a
 list of some of a list's goals gets the problems the whole list gets for
-them, so the files such a run writes match a frozen list's problem
-manifest. A result directory is still bound to its cells, since its
-results are those of its cells. A legacy arm's hook always generates the
-ten cells, and in its problems the order of some formulas depends on the
-problems it wrote before in the same compilation.
+them, so the files such a run writes match the record of the problems of
+a whole frozen list, a `problems.tsv` made as `frozen/README.md` says
+("Generating a list's problems"). A result directory is still bound to its
+cells, since its results are those of its cells. A legacy arm's hook always
+generates the ten cells, and in its problems the order of some formulas
+depends on the problems it wrote before in the same compilation.
 
 The final line says `paired run complete: DIR: ...` with status 0, or
 `paired run incomplete: DIR: ...` with status 1: the cells not finished,
@@ -830,17 +866,53 @@ tools/summarize-paired.py DIR [--control A --candidate B] [--strata FILE]
 
 prints the summary of a result directory as GitHub-flavoured Markdown on
 standard output, in sections that can be pasted into a report as they are:
-`Run`, `Endpoint` (with `By premise count` and the diagnostic `By prover`),
+`Run` (with `Invocations`), `Endpoint` (with `By premise count` and the
+diagnostic `By prover`),
 with the pair `Pair`, `Intermittent differences`, `Unpaired goals` and
 `Affected subset`, then `Extra goals`, with `--strata` `Strata`, then
 `Diagnostics` (`ATP statuses`, `Reconstruction attempts`, `Generation time`,
-`Problems`, `Aggregate capped time`) and `Proof assumptions`. The output is a
+`Generation reasons`, `Problems`, `Aggregate capped time`) and `Proof
+assumptions`. The output is a
 function of the directory, the options and `eval/frozen/cells.env`: tables
 are in a fixed order, and it holds no time of day. `Run` prints `DIR`, and
 `Strata` the strata file, as the command line gives them, so that a relative
 path gives the same output on every machine. `Run` also gives, per arm, the
 start of the digest of the plugin that generated it (from the manifest),
 which identifies the build, and the runner's commit when it was generated.
+
+`Run` states, as facts and not as refusals, since a smoke run legitimately
+differs:
+
+- whether the list is a frozen list: a file of a directory `eval/frozen`
+  that was tracked and unmodified when the directory was made (`list` of the
+  manifest, `tracked_unmodified`), named by its file name only; otherwise
+  **not a frozen list**, and why;
+- whether the run has the frozen configuration: its cells, provers, ATP
+  limit and rounds compared with `CELLS`, `PROVERS`, `ATP_TIME` and `ROUNDS`
+  of `eval/frozen/cells.env` (read as the runner reads it,
+  `load_cells_env`), the cells and the provers in their order; otherwise
+  **not the frozen configuration**, with each setting that differs, the
+  run's value and that of `cells.env`;
+- the versions of the `rocq-*` and `coq-*` packages of the manifest's
+  `packages`, the installed libraries the directory is bound to, or that
+  they were not recorded;
+- per arm, in the columns `prover runs by` and `replays by`, the indices of
+  the invocations whose rows the summary reads: those that ran the prover
+  runs of its expected cells (`run_invocation`: a tied cell's by the last
+  row of its source) and those that wrote the rows of its compilations
+  (`invocation_of`).
+
+`Invocations` counts the invocations of the manifest that wrote a row the
+summary reads, the last row of an expected cell or the row of an expected
+compilation, and gives each with its commit, its `jobs` and whether its
+worktree was modified: a **modified** worktree had tracked files that
+differ from the commit, which then does not identify the harness. With a
+pair, it counts the cells of the goals of the list that both arms have, by
+round, cell, prover and goal, whose prover runs were made by two
+invocations (`same_invocation`), out of those cells: such cells are not
+paired in time, which matters for the cost and for the results near the
+time limit, not for the ties, which are exact by bytes; when there is none,
+one line says that every cell of the pair was run in one invocation.
 
 The summarizer reads the directory under a shared lock on `DIR/run.lock`,
 which it opens read-only (`reading` of `paired_layout.py`), so that no run
@@ -899,9 +971,11 @@ it.
   each arm (`010`: in round 2 only). The comparison is given over all cells
   and per cell. `Run` states this rule for the run's number of rounds beside
   the decision rule, which takes three paired rounds (3/3 against 0/3) and
-  reruns its intermittent differences in one additional block of three: with
-  a number of rounds other than three, the stable differences of the summary
-  are not those of the decision rule. Below the stable gains and losses, a
+  reruns its intermittent differences in one additional block of three
+  rounds, run in a new output directory with the two arms and read on its
+  own (see "The additional block of the decision rule"): with a number of
+  rounds other than three, the stable differences of the summary are not
+  those of the decision rule. Below the stable gains and losses, a
   sentence counts the unpaired goals reconstructed in every round of one arm
   and in none of the other, each way, so that a goal lost because an arm
   made no problem for it is seen beside the comparison.
@@ -912,9 +986,12 @@ it.
   none. It stays in the denominator of both arms' endpoint, where the arm
   that has a problem may reconstruct it, and is left out of every comparison
   of the pair: stable gains and losses, intermittent differences, the
-  affected subset and the comparison by stratum. A goal with a problem in
-  both arms but in different cells is paired; it is listed below the table
-  with the cells only one arm has, and is in the affected subset.
+  affected subset and the comparison by stratum. The columns `control why`
+  and `candidate why` give, for each arm, the reason of its
+  `generation.tsv` at each cell without a problem, with its notice. A goal
+  with a problem in both arms but in different cells is paired; it is listed
+  below the table with the cells only one arm has and the other arm's
+  reason at them, and is in the affected subset.
 - *Affected subset.* The paired goals with at least one cell whose problem
   differs between the two arms, by the sha256 of `problems.tsv`, or that one
   arm only has; its size, the endpoint of both arms on it in each round, its
@@ -953,6 +1030,12 @@ The diagnostics count the goals of the list only, and none is the endpoint:
   files, premise selection and translation, for all cells together, and for
   a legacy arm all the cells its hook writes. A "translation time" of an
   arm is this number; no finer one is measured. An external arm has none;
+- *Generation reasons*: per arm and cell, the goals of the list counted by
+  the reason of the arm's `generation.tsv` (`problem` always, and every
+  other reason that some arm has), and the goals with a translation error
+  (`error`), per arm, with the cell and the notice. A goal without a
+  problem stays in every denominator, whatever its reason: the reasons
+  change no score;
 - *Problems*: per arm and cell, from `problems.tsv`, the number of problems,
   their total bytes, the medians per problem of bytes, formulas, lifted
   symbols and symbols (summed over the arities), and the symbols by arity
@@ -1135,6 +1218,23 @@ outputs carry no SZS status, it has no such columns. All of them but
 `tools/stat` read a status from the first line of the form `SZS status STATUS`,
 optionally after a `#` or `%` in the first column, as the plugin does; the
 Python tools share that grammar through `tools/szs_status.py`.
+
+That grammar has three definitions, which mirror each other: the plugin's
+reader, `szs_success_of_line` of `src/plugin/atp_names.ml`, which
+recognises only the statuses the hook replays (`szs_success_statuses`) and
+which `Provers.read_status` applies to the first line naming one of them;
+the harness's bash reader, `SZS_STATUS_LINE_RE` and `szs_status` of
+`grid-checkpoint-lib.sh`, with `SZS_REPLAY_STATUSES`; and
+`tools/szs_status.py`, with `REPLAY_STATUSES`; the last two read the first
+status line of an output. `tests/test_replay_candidates.sh` checks the bash
+and the Python readers against one table of status lines, and
+`tests/unit/test_atp_names.ml` of the repository (`make test-unit`) checks
+the plugin's reader on cases of its own; no test runs the plugin's reader
+on that table. The line filters of `atp/Makefile`, the `grep` that keeps
+the proof and status lines of E's and Vampire's output (the same as the
+plugin's prover commands in `src/plugin/provers.ml`), and the regular
+expressions of `tools/stat.ml` are separate and older definitions, which
+these tests do not cover.
 
 ## Other tools
 

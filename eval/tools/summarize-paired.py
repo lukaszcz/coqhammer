@@ -96,6 +96,10 @@ def goal_list(goals: list[str]) -> str:
     return ", ".join(f"`{goal}`" for goal in goals) if goals else "none"
 
 
+def invocation_list(numbers: list[int]) -> str:
+    return ", ".join(map(str, numbers)) or "none"
+
+
 def median(values: list[float]) -> str:
     return number(statistics.median(values)) if values else "—"
 
@@ -144,16 +148,20 @@ class Report:
         lines = [
             f"- Directory: `{self.directory}`, as given on the command line.",
             f"- List: {len(run.goals)} goals (`list.txt`, sha256 `{settings['list_sha256'][:12]}`), "
-            f"prepared by `{' '.join(run.prepare)}`.",
+            f"prepared by `{' '.join(run.prepare)}`; {self.list_file()}",
             f"- Cells: {' '.join(f'`{c}`' for c in run.cells)}; provers: "
             f"{' '.join(f'`{p}`' for p in run.provers)}; ATP limit {number(run.atp_time)} s; "
             f"mode `{settings['mode']}`.",
-            f"- Rounds: {rounds}. A stable gain or loss below is a goal reconstructed in all {rounds} rounds "
-            "of one arm and in none of the other; the decision rule takes "
-            f"{DECISION_ROUNDS} paired rounds ({DECISION_ROUNDS}/{DECISION_ROUNDS} against 0/{DECISION_ROUNDS}) "
-            f"and reruns its intermittent differences in one additional block of {DECISION_ROUNDS} rounds, "
+            f"- Rounds: {rounds}. A stable gain or loss below is a goal reconstructed in all {rounds} "
+            "rounds of one arm and in none of the other; the decision rule takes "
+            f"{DECISION_ROUNDS} paired rounds ({DECISION_ROUNDS}/{DECISION_ROUNDS} against "
+            f"0/{DECISION_ROUNDS}) and reruns its intermittent differences in one additional block of "
+            f"{DECISION_ROUNDS} rounds, run in a new output directory with the two arms (the runner "
+            "refuses to raise `--rounds` for some of a directory's arms) and read on its own, "
             + ("so these are its stable differences." if rounds == DECISION_ROUNDS
                else f"so with {rounds} rounds these are not its stable differences."),
+            self.frozen_configuration(),
+            self.libraries(),
         ]
         rows = []
         for name, arm in run.arms.items():
@@ -166,17 +174,84 @@ class Report:
             else:
                 made = "workspace plugin"
             generation = run.generation(name)
-            commit = f"`{generation['commit'][:SHORT]}`" + (" (modified)" if generation["worktree_modified"] else "")
+            commit = f"`{generation['commit'][:SHORT]}`" + (
+                " (modified)" if generation["worktree_modified"] else "")
             digest = "—" if arm.external else f"`{generation['plugin']['digest'][:SHORT]}`"
-            rows.append([self.label(name), made, f"`{arm.preamble}`" if arm.preamble else "", digest, commit])
+            prover_runs, replays = summary.arm_invocations(run, name)
+            rows.append([self.label(name), made, f"`{arm.preamble}`" if arm.preamble else "", digest, commit,
+                         invocation_list(prover_runs), invocation_list(replays)])
         self.add("# Paired run", "## Run", "\n".join(lines),
-                 table(["arm", "problems made by", "preamble", "plugin digest", "runner commit"], rows,
-                       align="lllll"),
+                 table(["arm", "problems made by", "preamble", "plugin digest", "runner commit",
+                        "prover runs by", "replays by"], rows, align="lllllll"),
                  "`plugin digest`: the start of the digest of the plugin that generated the arm's problems "
                  "and replays its outputs, which identifies the build (an external arm is replayed by the "
                  "plugin of the arm it is based on). `runner commit`: the runner's commit when the arm was "
                  "generated, `(modified)` with changes in its working tree; it is not the commit of a "
-                 "prefix arm's plugin.")
+                 "prefix arm's plugin. `prover runs by`: the invocations below that ran the prover runs "
+                 "of the arm's cells, a tied cell counting by the run it copied; `replays by`: those that "
+                 "compiled its replays.")
+        self.invocations()
+
+    def list_file(self) -> str:
+        """Whether the list the run was made from is a tracked, unmodified
+        file of eval/frozen, by its name only, as the manifest records it."""
+        recorded = self.run.manifest["list"]
+        path = Path(recorded["path"])
+        frozen = path.parent.parts[-2:] == ("eval", "frozen")
+        if not frozen:
+            return f"**not a frozen list**: `{path.name}` is not a file of `eval/frozen`."
+        if not recorded["tracked_unmodified"]:
+            return (f"**not a frozen list**: `{path.name}` of `eval/frozen` was untracked or modified when "
+                    "the run began.")
+        return f"the file `{path.name}` of `eval/frozen`, tracked and unmodified when the run began."
+
+    def frozen_configuration(self) -> str:
+        differences = summary.frozen_differences(self.run)
+        if not differences:
+            return ("- Frozen configuration: the cells, provers, ATP limit and rounds are those of "
+                    "`eval/frozen/cells.env`.")
+        return ("- **Not the frozen configuration** of `eval/frozen/cells.env`: " + "; ".join(
+            f"`{name}` is `{value}` here, `{frozen}` there" for name, value, frozen in differences) + ".")
+
+    def libraries(self) -> str:
+        packages = self.run.manifest["packages"]
+        if packages is None:
+            return ("- Libraries: not recorded, since the runner found no readable "
+                    "`.opam-switch/switch-state` in the opam switch of its `rocq`.")
+        found = layout.library_packages(packages)
+        return ("- Libraries, the `rocq-*` and `coq-*` packages of the opam switch of the runner's `rocq`, "
+                "to which the directory is bound: "
+                + (", ".join(f"`{name}` {found[name]}" for name in sorted(found)) or "none") + ".")
+
+    def invocations(self) -> None:
+        run = self.run
+        recorded = run.manifest["invocations"]
+        used = summary.row_invocations(run)
+        rows = [[number, f"`{recorded[number]['commit'][:SHORT]}`", recorded[number]["jobs"],
+                 "**modified**" if recorded[number]["worktree_modified"] else "unmodified"]
+                for number in used]
+        parts = [
+            "### Invocations",
+            f"{len(used)} of the {len(recorded)} invocations of the runner on the directory wrote the rows "
+            "read here (the last row of every cell and the row of every compilation). A **modified** "
+            "worktree had tracked files that differ from the commit, which then does not identify the "
+            "harness.",
+            table(["invocation", "commit", "jobs", "worktree"], rows, align="rlrl"),
+        ]
+        if self.pair:
+            control, candidate = self.pair
+            apart, shared = summary.unpaired_in_time(run, control, candidate)
+            if apart:
+                parts.append(
+                    f"{apart} of the {shared} cells of goals of the list that both `{self.label(control)}` "
+                    f"and `{self.label(candidate)}` have, by round, cell, prover and goal, were run by two "
+                    "invocations, a tied cell counting by the run it copied. Such cells are not paired in "
+                    "time: this matters for the cost and for the results near the time limit, not for the "
+                    "ties, which are exact by bytes.")
+            else:
+                parts.append(f"Every cell of the pair `{self.label(control)}` and `{self.label(candidate)}` "
+                             "was run in one invocation.")
+        self.add(*parts)
 
     # -- The endpoint -------------------------------------------------------
 
@@ -282,23 +357,41 @@ class Report:
                 return "candidate"
             return "—"
 
+        def why(arm: str, goal: str, among: list[str] | None = None) -> str:
+            return self.reasons(summary.missing_reasons(run, arm, goal, among))
+
         differing = summary.differing_cells(run, control, candidate)
         self.add(
             "### Unpaired goals",
-            "Goals of the list with a problem in some cell in one arm of the pair and in no cell in the other, "
-            "with the cells that have one and the rounds of each arm (1: reconstructed in that round, round 1 "
-            "first). They stay in the denominator of both arms' endpoint and are in no comparison of the pair. "
-            "`stable in`: `control` for a goal reconstructed in every round of the control and in no round of "
-            "the candidate, `candidate` the reverse.",
-            table(["goal", "control", "candidate", "control rounds", "candidate rounds", "stable in"], [
-                [f"`{goal}`", cells(control, goal), cells(candidate, goal), summary.pattern_text(before[goal]),
-                 summary.pattern_text(after[goal]), stable(goal)] for goal in lone
-            ], align="llllll") if lone else "None.",
+            "Goals of the list with a problem in some cell in one arm of the pair and in no cell in the "
+            "other, with the cells that have one and the rounds of each arm (1: reconstructed in that "
+            "round, round 1 first). They stay in the denominator of both arms' endpoint and are in no "
+            "comparison of the pair. `stable in`: `control` for a goal reconstructed in every round of the "
+            "control and in no round of the candidate, `candidate` the reverse. `control why` and "
+            "`candidate why`: the reason of the arm's `generation.tsv` (see Generation reasons) at each "
+            "cell without a problem, with its notice.",
+            table(["goal", "control", "candidate", "control rounds", "candidate rounds", "stable in",
+                   "control why", "candidate why"], [
+                [f"`{goal}`", cells(control, goal), cells(candidate, goal),
+                 summary.pattern_text(before[goal]), summary.pattern_text(after[goal]), stable(goal),
+                 why(control, goal), why(candidate, goal)] for goal in lone
+            ], align="llllllll") if lone else "None.",
             "Goals with a problem in both arms but not in the same cells are paired, and in the affected "
             "subset: " + (", ".join(
-                f"`{goal}` (control only: {cell_list(before)}; candidate only: {cell_list(after)})"
+                f"`{goal}` (control only: {cell_list(before)}"
+                + (f", where the candidate has {why(candidate, goal, before)}" if before else "")
+                + f"; candidate only: {cell_list(after)}"
+                + (f", where the control has {why(control, goal, after)}" if after else "") + ")"
                 for goal, before, after in differing) or "none") + ".",
         )
+
+    @staticmethod
+    def reasons(found: list[tuple[str, str, list[str]]]) -> str:
+        """The reasons of summary.missing_reasons, each with its cells and
+        notice; "—" for none."""
+        return "; ".join(
+            f"`{reason}` at {cell_list(cells)}" + (f": {notice}" if notice != layout.NONE else "")
+            for reason, notice, cells in found) or "—"
 
     def affected(self) -> None:
         run = self.run
@@ -372,6 +465,7 @@ class Report:
         self.statuses()
         self.attempts()
         self.generation()
+        self.generation_reasons()
         self.problems()
         self.capped_time()
 
@@ -428,6 +522,28 @@ class Report:
             "arm, for all the cells its hook writes. No finer time of the translation exists. An external "
             "arm's problems were made elsewhere (—).",
             table(["arm", "wall s", "CPU s"], rows),
+        )
+
+    def generation_reasons(self) -> None:
+        run = self.run
+        counts = {arm: summary.reason_counts(run, arm) for arm in run.arms}
+        seen = {reason for by_cell in counts.values() for counter in by_cell.values() for reason in counter}
+        columns = [layout.PROBLEM] + [reason for reason in layout.REASONS[1:] if reason in seen] + sorted(
+            seen - set(layout.REASONS))
+        rows = [[self.label(arm), f"`{cell}`", *(counts[arm][cell][reason] for reason in columns)]
+                for arm in run.arms for cell in run.cells]
+        errors = [[self.label(arm), f"`{goal}`", f"`{cell}`", notice]
+                  for arm in run.arms for goal, cell, notice in summary.translation_errors(run, arm)]
+        self.add(
+            "### Generation reasons",
+            "Per arm and cell, the goals of the list by the reason of the arm's `generation.tsv`: "
+            "`problem`, the problem is there; `not-a-proposition`; `error`, a notice of the translation; "
+            "`not-attempted`, the hook stopped at an earlier cell; `unknown`, a legacy log without the "
+            "goal; `absent`, an external arm's goal without a problem. Every goal without a problem stays "
+            "in the denominator of the endpoint.",
+            table(["arm", "cell", *(f"`{reason}`" for reason in columns)], rows, align="ll"),
+            "Translation errors (`error`), with the first line of the notice:",
+            table(["arm", "goal", "cell", "notice"], errors, align="llll") if errors else "None.",
         )
 
     def problems(self) -> None:
