@@ -47,26 +47,9 @@ among it and them is a contradiction of them alone, and global-only is sound
 for a core that cites it.  A global slice may therefore mention a local
 symbol through such a definition.
 
-The status line is read in the grammar of szs_status.py.  The names of the
-core are compared with those of the sidecar as the problem spells them,
-between the quotes of an atom; a prover may print one without the quotes.  A
-core is complete when:
-
-  eprover, vampire  the output, filtered by the grep of eval/atp/Makefile,
-                    has one "SZS output start" line and, after it, one
-                    "SZS output end" line of the same kind, and every other
-                    line that is not blank and does not begin with '#' or
-                    '%' lies between them and ends in the record
-                    file(SOURCE, NAME)). of one input formula.
-  cvc4              likewise, every line of the unsat core between the two
-                    lines being one name, quoted or bare.
-  z3                the output has one "SZS core" line, which lists the
-                    names as |NAME| tokens separated by blanks, and no other
-                    line that is not blank and does not begin with '#' or
-                    '%'.
-
-and it cites at least one name.  Anything else is an unreadable or incomplete
-core.
+The core is read by read_core of prover_core.py, whose header says how the
+status line and the names are read and when a core is complete; an
+unreadable or incomplete core gives unknown.
 
 For a global-only verdict, <name>.global-slice.p is written to the slice
 directory (--slice-dir, the current directory by default), where <name> is
@@ -108,24 +91,13 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from szs_status import SZS_STATUS_RE
+from inversions import RECORD_RE
+from prover_core import PROVERS, CoreError, read_core
 
-PROVERS = ("eprover", "vampire", "z3", "cvc4")
 LOG_HEADER = ("problem_id", "input_sha256", "prover", "verdict")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 SIDECAR_HEADER_RE = re.compile(r"# sha256 ([0-9a-f]{64})")
 ORIGIN_RE = re.compile(r"goal|background|(?:hyp|global):.+")
-# A formula of a problem the plugin writes: one line, the name a quoted atom.
-FORMULA_RE = re.compile(r"fof\('([^']*)', (axiom|conjecture), .*\)\.")
-SZS_OUTPUT_RE = re.compile(r"^[#%]?[ \t\r]*SZS[ \t\r]+output[ \t\r]+(start|end)[ \t\r]+(\S+)")
-Z3_CORE_RE = re.compile(r"^[#%]?[ \t\r]*SZS[ \t\r]+core(?:[ \t\r](.*))?$")
-Z3_TOKENS_RE = re.compile(r"(?:[ \t\r]*\|(?:'[^']*'|[^|' \t\r]+)\|)*[ \t\r]*")
-Z3_TOKEN_RE = re.compile(r"\|(?:'([^']*)'|([^|' \t\r]+))\|")
-# The trailing file(SOURCE, NAME)). of a proof record of E or Vampire.
-FILE_RECORD_RE = re.compile(
-    r"file\((?:'[^']*'|[^,()']*),[ \t]*(?:'([^']*)'|([^ \t,()']+))[ \t]*\)\)\.[ \t\r]*$"
-)
-CORE_ATOM_RE = re.compile(r"'([^']*)'|([^ \t\r']+)")
 
 
 class Unknown(Exception):
@@ -161,7 +133,7 @@ def read_problem(path: Path, data: bytes) -> Problem:
     for line in text.splitlines():
         if not line:
             continue
-        match = FORMULA_RE.fullmatch(line)
+        match = RECORD_RE.fullmatch(line)
         if match is None or match.group(1) in formulas:
             raise Unknown(f"the problem {path} is not in the form the plugin writes: {line[:80]}")
         formulas[match.group(1)] = line
@@ -196,85 +168,6 @@ def read_sidecar(path: Path, problem: Problem) -> dict[str, tuple[str, ...]]:
     if origins.keys() != problem.formulas.keys():
         raise Unknown(f"the sidecar {path} does not list the formulas of the problem")
     return origins
-
-
-def output_lines(path: Path, expected_sha256: str | None) -> list[str]:
-    """The lines of a ContradictoryAxioms output."""
-    try:
-        data = path.read_bytes()
-    except OSError as error:
-        raise Unknown(f"cannot read the output {path}: {error}") from None
-    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
-        raise Unknown(f"the output {path} does not have the expected SHA-256")
-    try:
-        lines = data.decode("utf-8").splitlines()
-    except UnicodeDecodeError:
-        raise Unknown(f"the output {path} is not text") from None
-    statuses = [match.group(1) for match in map(SZS_STATUS_RE.match, lines) if match]
-    if len(statuses) != 1:
-        raise Unknown(f"the output {path} has {len(statuses)} status lines")
-    if statuses[0] != "ContradictoryAxioms":
-        raise Unknown(f"the status of the output {path} is {statuses[0]}")
-    return lines
-
-
-def is_record(line: str) -> bool:
-    return bool(line.strip()) and line[0] not in "#%"
-
-
-def block_core(lines: list[str], read_name) -> list[str]:
-    """The names of the records between the output's start and end lines."""
-    markers = [(index, match.group(1), match.group(2))
-               for index, match in enumerate(map(SZS_OUTPUT_RE.match, lines)) if match]
-    if ([marker[1] for marker in markers] != ["start", "end"]
-            or markers[0][2] != markers[1][2]):
-        raise Unknown("incomplete core: no single start and end of its output")
-    start, end = markers[0][0], markers[1][0]
-    names = []
-    for index, line in enumerate(lines):
-        if not is_record(line):
-            continue
-        if not start < index < end:
-            raise Unknown(f"incomplete core: a record outside its output: {line[:80]}")
-        names.append(read_name(line))
-    return names
-
-
-def proof_record_name(line: str) -> str:
-    match = FILE_RECORD_RE.search(line)
-    if match is None:
-        raise Unknown(f"unreadable core: no file(SOURCE, NAME) record: {line[:80]}")
-    return match.group(1) if match.group(1) is not None else match.group(2)
-
-
-def core_atom_name(line: str) -> str:
-    match = CORE_ATOM_RE.fullmatch(line.strip())
-    if match is None:
-        raise Unknown(f"unreadable core: not a name: {line[:80]}")
-    return match.group(1) if match.group(1) is not None else match.group(2)
-
-
-def z3_core(lines: list[str]) -> list[str]:
-    cores = [match.group(1) or "" for match in map(Z3_CORE_RE.match, lines) if match]
-    if len(cores) != 1 or sum(map(is_record, lines)) != 0:
-        raise Unknown("incomplete core: no single SZS core line, or other output")
-    if not Z3_TOKENS_RE.fullmatch(cores[0]):
-        raise Unknown(f"unreadable core: {cores[0][:80]}")
-    return [quoted if quoted is not None else bare
-            for quoted, bare in Z3_TOKEN_RE.findall(cores[0])]
-
-
-def read_core(prover: str, path: Path, expected_sha256: str | None) -> list[str]:
-    lines = output_lines(path, expected_sha256)
-    if prover == "z3":
-        names = z3_core(lines)
-    elif prover == "cvc4":
-        names = block_core(lines, core_atom_name)
-    else:
-        names = block_core(lines, proof_record_name)
-    if not names:
-        raise Unknown("empty core")
-    return names
 
 
 def attribute(core: list[str], origins: dict[str, tuple[str, ...]]) -> str:
@@ -351,11 +244,11 @@ def main() -> int:
         input_sha256 = hashlib.sha256(data).hexdigest()
         problem = read_problem(args.problem, data)
         origins = read_sidecar(args.sidecar, problem)
-        core = read_core(args.prover, args.output, args.expect_output_sha256)
+        core = read_core(args.prover, args.output, args.expect_output_sha256, "ContradictoryAxioms")
         verdict = attribute(core, origins)
         if verdict == "global-only":
             slices[args.slice_dir / f"{stem}.global-slice.p"] = slice_text(problem, set(core))
-    except Unknown as reason:
+    except (Unknown, CoreError) as reason:
         verdict = "unknown"
         print(f"classify-contradictory: unknown: {reason}", file=sys.stderr)
         if args.full_global_slice and origins is not None:

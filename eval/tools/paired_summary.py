@@ -3,7 +3,8 @@ read through paired_layout.py, and the terms computed from them that every
 summary of such a directory shares: the endpoint, the comparison of a
 control and a candidate arm, the unpaired and extra goals, the affected
 subset, the ATP statuses, the reconstruction attempts, the capped time and
-the marker of dependent elimination.
+the marker of dependent elimination; and the Markdown of their tables and
+of the description of a run.
 summarize-paired.py prints them, with the invocations that ran the rows, the
 comparison with the frozen configuration and the reasons of the generation;
 eval/README.md ("Summarizing a paired run") defines them."""
@@ -507,3 +508,76 @@ def dep_only(run: PairedRun, arm: str, round_number: int) -> set[str]:
         goal for goal, wins in run.successes.get((arm, round_number), {}).items()
         if goal in run.listed and all(has_dep_marker(tactic) for _, _, tactic in wins)
     }
+
+
+def table(header: list[str], rows: list[list], align: str = "l") -> str:
+    """A Markdown table, column i aligned left or right as ALIGN[i] is l or
+    r; the columns after ALIGN are aligned right.  A | in a value, such as
+    one of a preamble, is escaped."""
+    align = align.ljust(len(header), "r")
+    lines = ["| " + " | ".join(header) + " |",
+             "|" + "|".join(":---" if a == "l" else "---:" for a in align) + "|"]
+    lines += ["| " + " | ".join(str(value).replace("|", "\\|") for value in row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def goal_list(goals: list[str]) -> str:
+    return ", ".join(f"`{goal}`" for goal in goals) if goals else "none"
+
+
+def number(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
+
+
+def list_file(run: PairedRun) -> str:
+    """Whether the list the run was made from is a tracked, unmodified
+    file of eval/frozen, by its name only, as the manifest records it."""
+    recorded = run.manifest["list"]
+    path = Path(recorded["path"])
+    frozen = path.parent.parts[-2:] == ("eval", "frozen")
+    if not frozen:
+        return f"**not a frozen list**: `{path.name}` is not a file of `eval/frozen`."
+    if not recorded["tracked_unmodified"]:
+        return (f"**not a frozen list**: `{path.name}` of `eval/frozen` was untracked or modified when "
+                "the run began.")
+    return f"the file `{path.name}` of `eval/frozen`, tracked and unmodified when the run began."
+
+
+def frozen_configuration(run: PairedRun) -> str:
+    differences = frozen_differences(run)
+    if not differences:
+        return ("- Frozen configuration: the cells, provers, ATP limit and rounds are those of "
+                "`eval/frozen/cells.env`.")
+    return ("- **Not the frozen configuration** of `eval/frozen/cells.env`: " + "; ".join(
+        f"`{name}` is `{value}` here, `{frozen}` there" for name, value, frozen in differences) + ".")
+
+
+def libraries(run: PairedRun) -> str:
+    packages = run.manifest["packages"]
+    if packages is None:
+        return ("- Libraries: not recorded, since the runner found no readable "
+                "`.opam-switch/switch-state` in the opam switch of its `rocq`.")
+    found = layout.library_packages(packages)
+    return ("- Libraries, the `rocq-*` and `coq-*` packages of the opam switch of the runner's `rocq`, "
+            "to which the directory is bound: "
+            + (", ".join(f"`{name}` {found[name]}" for name in sorted(found)) or "none") + ".")
+
+
+def run_lines(run: PairedRun, directory: str, rounds: str) -> str:
+    """The lines of the section "Run" of a summary of RUN, read from
+    DIRECTORY as given on the command line, that every summary shares: the
+    directory, the list, the cells and provers, the rounds, followed by
+    ROUNDS, what they mean to the summary, the frozen configuration and the
+    libraries."""
+    settings = run.settings
+    return "\n".join([
+        f"- Directory: `{directory}`, as given on the command line.",
+        f"- List: {len(run.goals)} goals (`list.txt`, sha256 `{settings['list_sha256'][:12]}`), "
+        f"prepared by `{' '.join(run.prepare)}`; {list_file(run)}",
+        f"- Cells: {' '.join(f'`{c}`' for c in run.cells)}; provers: "
+        f"{' '.join(f'`{p}`' for p in run.provers)}; ATP limit {number(run.atp_time)} s; "
+        f"mode `{settings['mode']}`.",
+        f"- Rounds: {len(run.rounds)}. {rounds}",
+        frozen_configuration(run),
+        libraries(run),
+    ])

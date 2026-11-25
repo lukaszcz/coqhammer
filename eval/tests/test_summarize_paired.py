@@ -80,16 +80,19 @@ class Tree:
                 self.problems[(arm, cell, goal)] = text or f"fof(a, axiom, p_{goal}).\nfof(c, conjecture, q({cell})).\n"
 
     def run(self, arm: str, rounds, cell: str, prover: str, goal: str, status: str = "Theorem",
-            cpu: float = 1.0, result: str | None = None, tied_to: str | None = None) -> None:
+            cpu: float = 1.0, result: str | None = None, tied_to: str | None = None,
+            core: str = "") -> None:
         """RESULT: a winning tactic, "Failure", "no_result" (replayed, the
-        plugin raised), or None for Failure on a replayed status."""
+        plugin raised), or None for Failure on a replayed status.  CORE: the
+        lines of the output after its status line and a comment naming the
+        run."""
         for r in rounds:
             self.runs[(arm, r, cell, prover, goal)] = {
-                "status": status, "cpu": cpu, "result": result, "tied_to": tied_to}
+                "status": status, "cpu": cpu, "result": result, "tied_to": tied_to, "core": core}
 
     def win(self, arm: str, goal: str, rounds, cell: str = "knn-32", prover: str = "eprover",
-            tactic: str = "hauto") -> None:
-        self.run(arm, rounds, cell, prover, goal, result=tactic)
+            tactic: str = "hauto", core: str = "") -> None:
+        self.run(arm, rounds, cell, prover, goal, result=tactic, core=core)
 
     def arm(self, name: str) -> Arm:
         return next(arm for arm in self.arms if arm.name == name)
@@ -171,7 +174,8 @@ class Tree:
                 for r in range(1, self.rounds + 1):
                     for prover in self.provers:
                         key = (arm.name, r, cell, prover, goal)
-                        spec = self.runs.get(key, {"status": "GaveUp", "cpu": 1.0, "result": None, "tied_to": None})
+                        spec = self.runs.get(key, {"status": "GaveUp", "cpu": 1.0, "result": None, "tied_to": None,
+                                                   "core": ""})
                         pending.append((key, spec, prov, statuses))
         # Runs first, then the cells tied to them.
         pending.sort(key=lambda item: item[1]["tied_to"] is not None)
@@ -186,7 +190,7 @@ class Tree:
                                  invocation=self.row_invocation.get(key, 0))
             else:
                 line = "" if spec["status"] == layout.NO_STATUS else f"% SZS status {spec['status']}\n"
-                stored.write_text(f"{line}% the run of {' '.join(map(str, key))}\n")
+                stored.write_text(f"{line}% the run of {' '.join(map(str, key))}\n{spec['core']}")
                 rows[key] = {
                     "arm": arm, "round": r, "cell": cell, "prover": prover, "goal": goal,
                     "problem_sha256": hashlib.sha256(self.problems[(arm, cell, goal)].encode()).hexdigest(),

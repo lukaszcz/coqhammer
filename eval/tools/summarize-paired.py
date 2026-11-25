@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paired_layout as layout  # noqa: E402
 import paired_summary as summary  # noqa: E402
 from paired_layout import LayoutError  # noqa: E402
+from paired_summary import goal_list, number, table  # noqa: E402
 from szs_status import REPLAY_STATUSES  # noqa: E402
 
 # The stratum of the goals of the list that a strata file does not name.
@@ -65,17 +66,6 @@ def read_strata(path: Path, goals: tuple[str, ...]) -> dict[str, list[str]]:
     return strata
 
 
-def table(header: list[str], rows: list[list], align: str = "l") -> str:
-    """A Markdown table, column i aligned left or right as ALIGN[i] is l or
-    r; the columns after ALIGN are aligned right.  A | in a value, such as
-    one of a preamble, is escaped."""
-    align = align.ljust(len(header), "r")
-    lines = ["| " + " | ".join(header) + " |",
-             "|" + "|".join(":---" if a == "l" else "---:" for a in align) + "|"]
-    lines += ["| " + " | ".join(str(value).replace("|", "\\|") for value in row) + " |" for row in rows]
-    return "\n".join(lines)
-
-
 def fraction(count: int, total: int) -> str:
     return f"{count}/{total} ({100 * count / total:.1f}%)" if total else f"{count}/0"
 
@@ -84,16 +74,8 @@ def seconds(value: float | None) -> str:
     return "—" if value is None else f"{value:.1f}"
 
 
-def number(value: float) -> str:
-    return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
-
-
 def cell_list(cells: list[str]) -> str:
     return " ".join(f"`{cell}`" for cell in cells) or "none"
-
-
-def goal_list(goals: list[str]) -> str:
-    return ", ".join(f"`{goal}`" for goal in goals) if goals else "none"
 
 
 def invocation_list(numbers: list[int]) -> str:
@@ -143,26 +125,17 @@ class Report:
 
     def header(self) -> None:
         run = self.run
-        settings = run.settings
         rounds = len(run.rounds)
-        lines = [
-            f"- Directory: `{self.directory}`, as given on the command line.",
-            f"- List: {len(run.goals)} goals (`list.txt`, sha256 `{settings['list_sha256'][:12]}`), "
-            f"prepared by `{' '.join(run.prepare)}`; {self.list_file()}",
-            f"- Cells: {' '.join(f'`{c}`' for c in run.cells)}; provers: "
-            f"{' '.join(f'`{p}`' for p in run.provers)}; ATP limit {number(run.atp_time)} s; "
-            f"mode `{settings['mode']}`.",
-            f"- Rounds: {rounds}. A stable gain or loss below is a goal reconstructed in all {rounds} "
+        lines = summary.run_lines(
+            run, self.directory,
+            f"A stable gain or loss below is a goal reconstructed in all {rounds} "
             "rounds of one arm and in none of the other; the decision rule takes "
             f"{DECISION_ROUNDS} paired rounds ({DECISION_ROUNDS}/{DECISION_ROUNDS} against "
             f"0/{DECISION_ROUNDS}) and reruns its intermittent differences in one additional block of "
             f"{DECISION_ROUNDS} rounds, run in a new output directory with the two arms (the runner "
             "refuses to raise `--rounds` for some of a directory's arms) and read on its own, "
             + ("so these are its stable differences." if rounds == DECISION_ROUNDS
-               else f"so with {rounds} rounds these are not its stable differences."),
-            self.frozen_configuration(),
-            self.libraries(),
-        ]
+               else f"so with {rounds} rounds these are not its stable differences."))
         rows = []
         for name, arm in run.arms.items():
             if arm.external:
@@ -180,7 +153,7 @@ class Report:
             prover_runs, replays = summary.arm_invocations(run, name)
             rows.append([self.label(name), made, f"`{arm.preamble}`" if arm.preamble else "", digest, commit,
                          invocation_list(prover_runs), invocation_list(replays)])
-        self.add("# Paired run", "## Run", "\n".join(lines),
+        self.add("# Paired run", "## Run", lines,
                  table(["arm", "problems made by", "preamble", "plugin digest", "runner commit",
                         "prover runs by", "replays by"], rows, align="lllllll"),
                  "`plugin digest`: the start of the digest of the plugin that generated the arm's problems "
@@ -191,37 +164,6 @@ class Report:
                  "of the arm's cells, a tied cell counting by the run it copied; `replays by`: those that "
                  "compiled its replays.")
         self.invocations()
-
-    def list_file(self) -> str:
-        """Whether the list the run was made from is a tracked, unmodified
-        file of eval/frozen, by its name only, as the manifest records it."""
-        recorded = self.run.manifest["list"]
-        path = Path(recorded["path"])
-        frozen = path.parent.parts[-2:] == ("eval", "frozen")
-        if not frozen:
-            return f"**not a frozen list**: `{path.name}` is not a file of `eval/frozen`."
-        if not recorded["tracked_unmodified"]:
-            return (f"**not a frozen list**: `{path.name}` of `eval/frozen` was untracked or modified when "
-                    "the run began.")
-        return f"the file `{path.name}` of `eval/frozen`, tracked and unmodified when the run began."
-
-    def frozen_configuration(self) -> str:
-        differences = summary.frozen_differences(self.run)
-        if not differences:
-            return ("- Frozen configuration: the cells, provers, ATP limit and rounds are those of "
-                    "`eval/frozen/cells.env`.")
-        return ("- **Not the frozen configuration** of `eval/frozen/cells.env`: " + "; ".join(
-            f"`{name}` is `{value}` here, `{frozen}` there" for name, value, frozen in differences) + ".")
-
-    def libraries(self) -> str:
-        packages = self.run.manifest["packages"]
-        if packages is None:
-            return ("- Libraries: not recorded, since the runner found no readable "
-                    "`.opam-switch/switch-state` in the opam switch of its `rocq`.")
-        found = layout.library_packages(packages)
-        return ("- Libraries, the `rocq-*` and `coq-*` packages of the opam switch of the runner's `rocq`, "
-                "to which the directory is bound: "
-                + (", ".join(f"`{name}` {found[name]}" for name in sorted(found)) or "none") + ".")
 
     def invocations(self) -> None:
         run = self.run

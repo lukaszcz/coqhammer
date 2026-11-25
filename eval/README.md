@@ -1084,6 +1084,103 @@ its own, not merged with the first. Raising `--rounds` on the first
 directory is not that block: it extends every arm of the directory, and the
 runner refuses it for a command that names only some of them.
 
+### Reading a run by kind of guard
+
+```bash
+tools/summarize-kinds.py DIR
+tools/summarize-kinds.py DIR --differing --list LIST --out FILE
+```
+
+reads a complete result directory whose arms differ in the outer typing
+guards of the inversion axioms (`$_inversion_<Ind>`), by the kind of the
+guard: `sort` (`Type(A)`, `Set(A)`, `Prop(P)`), `product` (a function type),
+`tyvar` (a value at a type variable, `t(x, A)`), `data` (a value at an
+inductive type the problems hold the inversion axiom of), `opaque` (a value
+at any other named type) and `expanded` (the expansion of a guard at an
+enum, unit or subset type). An outer guard is an antecedent before the
+guard of the axiom's subject, its last variable, which every arm keeps, as
+it keeps the propositional premises. The arms are named by what their
+problem files are:
+
+- `sound`: every outer guard (`Unset Hammer InversionGuardOmission`);
+- `null`: those of `sound`, written in reverse order in each axiom, an edit
+  without meaning;
+- `all`: no outer guard;
+- `visible`: the guards of the kinds `sort`, `product`, `tyvar` and `opaque`;
+- `keep-K`, for each kind `K`: the guards of kind `K` only;
+- `core`, optional: the problems the plugin writes with its own omission
+  (`Set Hammer InversionGuardOmission`), which hold no outer guard.
+
+All but `sound` and `core` are usually external arms (`--external-arm`)
+based on `sound`, whose problems differ from those of `sound` in the
+inversion axioms only. The problems of `core` also differ from those of
+`sound` in formulas that exist only for a guard, such as the axioms of a
+lifted product type, and in the numbers of their lifted symbols. The arms
+that *hold* the guards of a kind are `sound`,
+`null`, `keep-K` and, for the four kinds above, `visible`; the others *lack*
+them. A goal is reconstructed in an arm and a round as in the endpoint of
+`summarize-paired.py`: at least one `Success` among the outputs of the
+allowed cells of that round. The report counts, per kind `K`, over all cells
+and with the outputs of each premise count alone:
+
+- *gained by omitting it*: the goals reconstructed in every round under `all`
+  and in none under `keep-K`; *on the side of keeping it*: the reverse;
+- *follow it*: those on the side of keeping it reconstructed in every round
+  of every arm that holds the guards and in no round of any arm that lacks
+  them, `core` included when the directory has it;
+- *attributed*: a goal gained, or on the side of keeping, of which an output
+  that reconstructs it in the winning arm, in some round and allowed cell,
+  cites an inversion axiom that the problems of the two arms at that cell
+  state differently, compared as `compare-inversions.py` compares them. The
+  outputs read are those the reading counts: of every round, and of the
+  premise count alone in its own reading. The names an output cites are
+  read as `classify-contradictory.py` reads a core (`tools/prover_core.py`),
+  with the status of the output; an output whose core cannot be read cites
+  nothing, and is listed under `Unreadable cores`. When the other arm has
+  no problem of the goal at the output's cell, there is no pair of problems
+  to compare and the output attributes nothing; one that cites an inversion
+  axiom so is listed under `Outputs without a pair of problems` when the
+  goal is not attributed;
+- *intermittent toward following*: a goal that does not follow `K`,
+  reconstructed in more than half of the rounds of every arm that holds the
+  guards and in fewer than half of those of every arm that lacks them;
+  *intermittent toward a gain*: a goal not gained, reconstructed in more
+  than half of the rounds under `all` and in fewer than half under `keep-K`.
+
+Beside them, `Null against sound` gives the goals reconstructed in every
+round of one of the two and in none of the other, each way: the count an
+edit without meaning makes. `Goals` lists every goal counted with its round
+pattern in every arm (`101`: in rounds 1 and 3). The section `Run` opens as
+that of `summarize-paired.py`. The directory is read as
+`summarize-paired.py` reads it, under its shared lock, and refused in the
+same cases, when it lacks one of the arms above, and when a line of a
+problem read for the attribution begins as an inversion axiom and is not
+one record, with status 2 and one line on standard error.
+
+With `--differing`, the directory needs only the arms `sound` and `core`;
+the tool writes to `FILE` the first line of the goal list `LIST`, the
+command that prepared it, then every goal of `LIST`, in its order, whose set
+of reconstructed rounds over all cells differs between the two arms: a list
+that `run-paired-eval.sh --list` accepts. Every goal of `LIST` must be a goal
+of the directory. A list holds at least one goal, so when no goal differs
+the tool writes no file and prints one line saying that no goal of `LIST`
+differs between `sound` and `core`, with status 0; if `FILE` exists then,
+it is refused with status 2 and `FILE` is left as it is, so that a list of
+an earlier reading is never taken for the result.
+
+`tools/compare-inversions.py LEFT RIGHT` compares the inversion axioms of two
+problem files, or of the problem files `*.p` at the same relative path under
+two directories, by name and up to a renaming of the variables and of the
+numbers that the translation mints for its fresh symbols, one to one within
+each axiom; an axiom that a problem names twice is compared as the sequence
+of its records. It prints each axiom that differs, or that one side lacks,
+with both normal forms, and a problem file that one directory lacks, then a
+last line `compared P problems, A inversion axioms: D differences`; it exits
+with 0 when there is no difference, 1 otherwise and 2 when it cannot read
+its arguments, or a line begins as an inversion axiom and is not one record
+of one line. `tools/inversions.py` defines the forms of the minted numbers
+and the normal form.
+
 ## Extraction configurations
 
 `rebuild-config.sh` is an implementation helper used by the grid commands.
@@ -1264,7 +1361,8 @@ these tests do not cover.
   directory by default, which is never to be the problem's directory: the
   harness would take a `*.p` there for a problem. The slice's name does not
   distinguish the provers or the cells of a goal, so the caller gives each
-  prover and each cell its own `--slice-dir`.
+  prover and each cell its own `--slice-dir`. The core of the output is read
+  by `tools/prover_core.py`, whose header says how and when it is complete.
 
 External ATPs must be installed for screening, confirmation, and library runs.
 CVC4 is given its time limit in milliseconds (`--tlimit`), but CVC4 1.8 does

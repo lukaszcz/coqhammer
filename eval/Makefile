@@ -73,6 +73,12 @@ test-paired-eval:
 test-summarize-paired:
 	python3 -B tests/test_summarize_paired.py
 
+test-compare-inversions:
+	python3 -B tests/test_compare_inversions.py
+
+test-summarize-kinds:
+	python3 -B tests/test_summarize_kinds.py
+
 test-goal-census:
 	python3 -B tests/test_goal_census.py
 
@@ -81,7 +87,8 @@ test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
       test-curate-consistency-lemmas test-classify-contradictory \
-      test-keep-hooks test-paired-eval test-summarize-paired test-goal-census
+      test-keep-hooks test-paired-eval test-summarize-paired test-goal-census \
+      test-compare-inversions test-summarize-kinds
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -127,5 +134,5 @@ clean-problems: clean-vo
         test-premise-summarizer test-install-external-libs \
         test-replay-candidates test-curate-consistency-lemmas \
         test-classify-contradictory test-keep-hooks test-paired-eval test-summarize-paired \
-        test-goal-census \
+        test-goal-census test-compare-inversions test-summarize-kinds \
         check atp reconstr prove init all
