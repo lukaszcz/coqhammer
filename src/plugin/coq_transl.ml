@@ -3228,32 +3228,62 @@ and add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));
   if not (is_logop name) && name <> "$True" && name <> "$False" && ty <> type_any then
     begin
+      let axname = "$_typeof_" ^ name in
+      let applied_form () = type_to_guard [] (refresh_bvars ty) (Const(name)) in
+      (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
+         erasable content.  A product under type lifting has two parts: the
+         membership [make_guard] of [name] in its lifted type, and the applied
+         form [type_to_guard] of [ty] at [name], which says how [name] behaves
+         when applied: every argument guarded, every proof argument a premise,
+         the saturated application in the result type.  A premise quantifying
+         over a function is guarded by the membership, so without it the
+         premise cannot be instantiated at [name] at all; the applied form
+         spares the ATP the step through the unfolding axiom of the lifted
+         type at every application.  Both are true by construction, [name]
+         being declared at [ty].
+         A product with erasable content has both parts whatever its target, a
+         proposition included ([prop_case_only : prop_case_box -> Prop], whose
+         applied form expands the enumeration of its argument).  A product
+         without erasable content has the applied form only with Hammer
+         AppliedTyping set and a target that is not a proposition: the guard
+         [$HasType(c args, Prop)] it would conclude discharges nothing.  With
+         the switch set the two parts are the axioms [$_typeof_<name>] and
+         [$_typeof_<name>$applied], each a formula an ATP can use alone;
+         unset, a product with erasable content has their conjunction under
+         the first name, and any other product its membership alone.  So a
+         product with erasable content has the axiom
+         [$_typeof_<name>$applied] with the switch set exactly when, unset,
+         its applied form is a conjunct of [$_typeof_<name>].  Every other
+         type has one formula: its applied form if it has erasable content,
+         which expands the payload (for a leaf type the two guards coincide,
+         and under subset erasure [name] denotes its carrier), and its
+         membership otherwise. *)
+      let add_typing_axioms erasable =
+        match ty with
+        | Prod(_) when opt_type_lifting &&
+                       (erasable ||
+                        (!opt_applied_typing &&
+                         not (Coq_typing.check_type_target_is_prop ty))) ->
+           applied_form () >>= fun applied ->
+           make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
+           if !opt_applied_typing then
+             add_axiom (mk_axiom axname memb) >>
+             add_axiom (mk_axiom (axname ^ "$applied") applied)
+           else
+             add_axiom (mk_axiom axname (mk_and memb applied))
+        | _ ->
+           begin
+             if erasable then applied_form () else make_guard [] ty (Const(name))
+           end >>= fun guard ->
+           add_axiom (mk_axiom axname guard)
+      in
       if opt_dependent_types && Coq_erasure.has_erasable_content [] ty then
-        begin
-          (* When the type contains erasure-relevant refinements/enums, emit the
-             applied forall-form directly through type_to_guard.  This bypasses
-             type lifting/optimization so payloads are expanded per occurrence. *)
-          type_to_guard [] (refresh_bvars ty) (Const(name)) >>= fun guard ->
-          (* That unfolding says how [name] behaves when applied, but not that it
-             inhabits its own type.  A premise quantifying over a function is
-             guarded by exactly that membership ([make_guard] lifts a product and
-             states it), so without it the premise cannot be instantiated at
-             [name] at all -- and every function into an enum or a refinement
-             lands here, [elt -> bool] being the common case.  The membership is
-             true by construction, [name] being declared at [ty]; it is the same
-             formula the branches below emit for a constant with no erasable
-             content.  Only products need it: for a leaf type the two guards
-             coincide, and under subset erasure [name] denotes its carrier. *)
-          begin
-            match ty with
-            | Prod(_) when opt_type_lifting ->
-               make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
-               return (mk_and memb guard)
-            | _ ->
-               return guard
-          end >>= fun r ->
-          add_axiom (mk_axiom ("$_typeof_" ^ name) r)
-        end
+        (* When the type contains erasure-relevant refinements/enums, the
+           applied form is built directly through type_to_guard.  This
+           bypasses type lifting/optimization so payloads are expanded per
+           occurrence.  Every function into an enum or a refinement lands
+           here, [elt -> bool] being the common case. *)
+        add_typing_axioms true
       else if opt_omit_prop_typing_axioms && Coq_typing.check_type_target_is_prop ty then
         return ()
       else if opt_type_optimization &&
@@ -3296,10 +3326,7 @@ and add_typing_axiom name ty =
           add_axiom (mk_axiom ("$_typeof_" ^ name) guard)
         end
       else
-        begin
-          make_guard [] ty (Const(name)) >>= fun guard ->
-          add_axiom (mk_axiom ("$_typeof_" ^ name) guard)
-        end
+        add_typing_axioms false
     end
   else
     return ()

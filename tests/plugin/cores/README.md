@@ -124,6 +124,7 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `p01-introduced-unnamed.out` | p01 (`n H`), as for `p01-introduced.out` | `cvc4` | none, hand-written | — | **synthetic**, a negative: `p01-introduced.out` without `H`, which reconstruction then clears |
 | `owner-unicode.out` | `forall n (δ : n = 0) (u : bool), n = 0` (`n δ u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `δ`, encoded as `tptp_out` writes it (`'~ce~b4'`), only |
 | `owner-local-def.out` | `forall (k : nat) (u : bool), exists m : nat, m = m` (`k u`, then `pose (d := S k)`) | `cvc4` | none, hand-written | — | **synthetic**: `$_def_d` only |
+| `owner-applied-typing.out` | `forall (f : nat -> nat) (u : bool), exists m : nat, m = m` (`f u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_f$applied`, the applied typing of `f` without its membership, only |
 | `owner-qualified-global.out` | `forall n (shadowed : bool), n + 0 = n` (`n shadowed`) | `cvc4` | none, hand-written | — | **synthetic**: the lemma `spec_replay.shadowed` only |
 | `owner-bare-hypothesis.out` | `forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1` (`n shadowed u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `shadowed`, named like the lemma `spec_replay.shadowed`, only |
 | `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet` and `$_typeof_h` |

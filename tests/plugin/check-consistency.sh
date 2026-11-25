@@ -2,8 +2,8 @@
 set -eu
 
 TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
-# The limit of the positive canary at 1024 premises, which Vampire proves in
-# about 30 s.
+# The limit of the positive canaries at 1024 premises that Vampire proves in
+# about 13 s and 30 s.
 LARGE_TIMEOUT=${CONSISTENCY_LARGE_TIMEOUT:-60}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
@@ -729,6 +729,19 @@ require_bridge_canary() {
   require_problem_bridge "$1" "$2" "the membership bridge of its type"
 }
 
+# Fails unless <problem> holds, for each constant <constant>..., its typing
+# axiom and its applied typing axiom.
+require_problem_typing_pairs() {
+  problem=$1
+  shift
+  for constant in "$@"; do
+    require_problem_line "$problem" "fof('\$_typeof_$constant', axiom, " \
+      "the typing of $constant"
+    require_problem_line "$problem" "fof('\$_typeof_$constant\$applied', axiom, " \
+      "the applied typing of $constant"
+  done
+}
+
 # Generate the canary problem dumps into the private temp directory (kept out
 # of the source tree via COQHAMMER_DUMP_DIR), rather than littering the
 # working directory.
@@ -736,6 +749,13 @@ COQC=${COQC:-rocq c}
 echo "GEN: dumping consistency canaries into $tmpdir"
 COQHAMMER_DUMP_DIR="$tmpdir" $COQC consistency_canaries.v >"$tmpdir/gen.log" 2>&1 \
   || { cat "$tmpdir/gen.log" >&2; fail "compiling consistency_canaries.v"; }
+# The applied typing canaries and their definitions are compiled in the
+# temporary directory, which receives their objects.
+for fixture in applied_typing_defs applied_typing_canaries; do
+  cp "$fixture.v" "$tmpdir/"
+  (cd "$tmpdir" && COQHAMMER_DUMP_DIR="$tmpdir" $COQC "$fixture.v" >"$fixture.log" 2>&1) \
+    || { cat "$tmpdir/$fixture.log" >&2; fail "compiling $fixture.v"; }
+done
 
 assert_provable "$tmpdir/transport-tr-refl.p" "$TIMEOUT" "transport tr reflexivity"
 
@@ -762,6 +782,40 @@ assert_provable "$tmpdir/bridge-bool-var-1024.p" "$LARGE_TIMEOUT" \
 report_provable "$tmpdir/bridge-subset.p" "$TIMEOUT" \
   "membership bridge: Q {n : nat | n = 0} (exist _ 0 eq_refl), 16 premises" \
   "E Vampire"
+
+# Applied typing, with every guard of the inversion axioms present.  Each
+# problem must hold the formulas its proof needs before the provers are
+# asked: the inverse of vec at a compound type parameter, whose guard at that
+# parameter follows from the applied typing of the type formers; vlen_spec,
+# applied at the index of an application of vapp; q_all, whose guards at
+# list bool and b :: l follow from the typing of bool, the bridge of bool and
+# the applied typing of list and cons.
+at_defs=applied_typing_defs
+dt=Corelib.Init.Datatypes
+at_vec_inverse="fof('\$_inversion_$at_defs.vec', axiom, "
+nat_typing="fof('\$_typeof_$dt.nat', axiom, "
+bool_typing="fof('\$_typeof_$dt.bool', axiom, "
+require_problem_line "$tmpdir/applied-typing-m01.p" "$at_vec_inverse" "the inverse of vec"
+require_problem_typing_pairs "$tmpdir/applied-typing-m01.p" "$at_defs.vec" "$dt.S"
+require_problem_line "$tmpdir/applied-typing-m02.p" "$at_vec_inverse" "the inverse of vec"
+require_problem_line "$tmpdir/applied-typing-m02.p" "$nat_typing" "the typing of nat"
+require_problem_typing_pairs "$tmpdir/applied-typing-m02.p" "$at_defs.vec" "$dt.list" "$dt.S"
+require_problem_line "$tmpdir/applied-typing-f01.p" \
+  "fof('$at_defs.vlen_spec', axiom, " "vlen_spec"
+require_problem_typing_pairs "$tmpdir/applied-typing-f01.p" "$at_defs.vapp" Corelib.Init.Nat.add
+require_bridge_canary "$tmpdir/applied-typing-list-bool.p" "$bridge_bool_atom"
+require_problem_line "$tmpdir/applied-typing-list-bool.p" "$bool_typing" "the typing of bool"
+require_problem_typing_pairs "$tmpdir/applied-typing-list-bool.p" "$dt.cons" "$dt.list"
+
+assert_provable "$tmpdir/applied-typing-m01.p" "$TIMEOUT" \
+  "applied typing: w : vec (vec A m) (S n), 1024 premises" "E Vampire"
+assert_provable "$tmpdir/applied-typing-m02.p" "$TIMEOUT" \
+  "applied typing: w : vec (list nat) (S n), 1024 premises" "E Vampire"
+assert_provable "$tmpdir/applied-typing-f01.p" "$TIMEOUT" \
+  "applied typing: vlen (vapp u v) = n + m, 1024 premises" "E Vampire"
+# Vampire alone: E reaches the limit without a result.
+assert_provable "$tmpdir/applied-typing-list-bool.p" "$LARGE_TIMEOUT" \
+  "applied typing: Q (list bool) (b :: l), 1024 premises" "Vampire"
 
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"

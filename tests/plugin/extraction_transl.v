@@ -245,3 +245,32 @@ Hammer_transl "okp".
 Hammer_transl "vec".
 Hammer_transl "isT".
 Hammer_transl "istrue".
+
+(* The typing axioms of the constants whose applied typing axioms the checker
+   asserts on, once more, with Hammer AppliedTyping unset and every other
+   option at its default.  check-extraction-transl.sh asserts on these lines
+   apart from the rest of the output. *)
+Goal True. idtac "extraction_transl: applied typing off". exact I. Qed.
+
+Set Hammer InversionGuardOmission.
+Unset Hammer AppliedTyping.
+Hammer_cleanup.
+Hammer_transl "sprop_arg_term".
+Hammer_transl "spec_pruned".
+Hammer_transl "depbox_project".
+Hammer_transl "proof_first_make".
+Hammer_transl "h".
+Hammer_transl "safe_pred".
+Hammer_transl "pval".
+Hammer_transl "beq".
+Hammer_transl "Nat.eq_dec".
+Hammer_transl "between".
+Hammer_transl "tag".
+Hammer_transl "ibounded".
+Hammer_transl "ibval".
+Hammer_transl "ibpart".
+Hammer_transl "fromok".
+Hammer_transl "fromisT".
+Hammer_transl "fromtrue".
+Hammer_transl "jmeq_match".
+Hammer_transl "Nat.eqb_spec".

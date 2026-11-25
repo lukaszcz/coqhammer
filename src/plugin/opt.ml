@@ -484,6 +484,16 @@ let _ =
   in
   declare_bool_option gdopt
 
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"AppliedTyping"];
+      optread=(fun () -> !Coq_transl_opts.opt_applied_typing);
+      optwrite=(fun b -> Coq_transl_opts.opt_applied_typing := b)}
+  in
+  declare_bool_option gdopt
+
 let filter_program = ref true
 
 let _ =

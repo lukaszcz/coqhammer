@@ -254,3 +254,16 @@ Set Hammer Predictions 16.
 Goal forall R : Prop, R -> inhabited (wrap R) /\ Wrap nat 0 <> Wrap nat 1.
   hammer_dump "consistency-wrap-prop-variable.p".
 Abort.
+
+(* Applied typing at a type former and a constructor: q_all applies to
+   [b :: l] at [list bool] through the applied typing of list and of cons,
+   with the bridge of bool for [b].  The goal is dumped with every guard of
+   the inversion axioms present. *)
+Set Hammer Predictions 1024.
+Unset Hammer InversionGuardOmission.
+
+Goal (forall (A : Type) (a : A), Q A a) ->
+     forall (b : bool) (l : list bool), Q (list bool) (cons b l).
+  intros q_all b l.
+  hammer_dump "applied-typing-list-bool.p".
+Abort.

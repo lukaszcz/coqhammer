@@ -153,6 +153,17 @@ let () =
   check_strings "primed and Unicode-initial typed names" [ "h'"; "δ"; "ε" ]
     (Atp_names.get_typed_names [ "δ"; "$_typeof_h'"; "$_typeof_ε$conj" ])
 
+(* An applied typing axiom alone, without the membership of its constant,
+   still names the constant as an owner, a typing and a typed name. *)
+let () =
+  let applied_only = [ "$_typeof_Foo.f$applied"; "$_typeof_x$applied" ] in
+  check_strings "applied typing owners" [ "Foo.f"; "x" ]
+    (Atp_names.get_owners applied_only);
+  check_strings "applied typings" [ "Foo.f"; "x" ]
+    (Atp_names.get_typings applied_only);
+  check_strings "applied typed names" [ "Foo.f"; "x" ]
+    (Atp_names.get_typed_names applied_only)
+
 (* A family named only by a local fact is a hint, not a premise to keep: the
    fact travels with its hypothesis. *)
 let () =

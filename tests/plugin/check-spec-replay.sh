@@ -273,6 +273,8 @@ require_replay_closed owner_unicode
 require_context owner_unicode keeps δ drops u
 require_replay_closed owner_local_def
 require_context owner_local_def keeps d k drops u
+require_replay_closed owner_applied_typing
+require_context owner_applied_typing keeps f drops u
 require_replay_closed owner_qualified_global
 require_context owner_qualified_global drops shadowed
 require_replay_closed owner_bare_hypothesis
@@ -289,8 +291,9 @@ for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
              g05_vampire_contradictory g05_eprover_contradictory g07_vampire \
              g07_eprover g03_eprover p01_eprover p01_vampire \
              p01_eprover_omission g08_eprover_omission owner_inverted \
-             owner_unicode owner_local_def owner_qualified_global \
-             owner_bare_hypothesis inversion_ordinal hinv_equality eqb_vec \
+             owner_unicode owner_local_def owner_applied_typing \
+             owner_qualified_global owner_bare_hypothesis inversion_ordinal \
+             hinv_equality eqb_vec \
              g01_vampire_unretained g01_eprover_unretained \
              g05_vampire_unretained g05_vampire_contradictory_unretained \
              g05_eprover_contradictory_unretained g07_vampire_unretained \

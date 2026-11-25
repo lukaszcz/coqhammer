@@ -10,6 +10,11 @@
 #                     select_section set it)
 #   assert_context  - short name of the suite, used in failure messages
 #
+# and, to use bundle:
+#   all             - path to the captured translator output
+#   bundle_marker   - the text the output prints before "<part> <declaration>"
+#                     on the line that begins each bundle
+#
 # Dollar signs in generated identifiers are literal.  parse_binders assigns its
 # named arrays indirectly through mapfile's array-name argument, so these
 # helpers need nothing newer than Bash 4.0.
@@ -48,6 +53,15 @@ select_section() {
     index($0, marker) == 1 { inside = 0 }
     inside' "$all" > "$scratch/section"
   out=$scratch/section
+}
+
+# Point $out at the bundle of <declaration> in <part> of the output $all: the
+# section after the line "$bundle_marker<part> <declaration>" (see
+# select_section).  Sets current to "<part>:<declaration>", which failure
+# messages name.
+bundle() {
+  current=$1:$2
+  select_section "$all" "$bundle_marker" "$1 $2"
 }
 
 # Sets unique_line to the single output line beginning with the given
@@ -229,6 +243,49 @@ canonical_ids() {
       }
       print res rest
     }'
+}
+
+# The typing axiom of <constant> in the output <off>, translated with Hammer
+# AppliedTyping unset, is "$_typeof_<constant>: <formula>" up to fresh
+# identifiers, and <off> has no applied typing axiom of <constant>.
+require_unset_typing() {
+  local constant=$1 off=$2 formula=$3
+  local out=$off expected
+  expected="\$_typeof_$constant: $formula"
+  read_unique_line "typing of $constant with Hammer AppliedTyping unset" "\$_typeof_$constant: "
+  [ "$(printf '%s\n' "$unique_line" | canonical_ids line)" = "$(printf '%s\n' "$expected" | canonical_ids line)" ] ||
+    fail "typing of $constant with Hammer AppliedTyping unset ($unique_line; expected up to fresh identifiers: $expected)"
+  forbid_line "applied typing of $constant with Hammer AppliedTyping unset" "\$_typeof_$constant\$applied: "
+}
+
+# Sets typing_formula to the formula of the typing axiom of <constant> in the
+# output <file>.
+read_typing_formula() {
+  local out=$2
+  read_unique_line "typing of $1 in $2" "\$_typeof_$1: "
+  typing_formula=${unique_line#*: }
+}
+
+# A constant whose type has erasable content: its typing axiom in the output
+# <off>, translated with Hammer AppliedTyping unset, is the conjunction of its
+# typing axiom and its applied typing axiom in the output <default>, up to
+# fresh identifiers, and <off> has no applied typing axiom of <constant>.
+require_joined_typing() {
+  local constant=$1 default=$2 off=$3 membership
+  read_typing_formula "$constant" "$default"
+  membership=$typing_formula
+  read_typing_formula "$constant\$applied" "$default"
+  require_unset_typing "$constant" "$off" "((& @ $membership) @ $typing_formula)"
+}
+
+# A constant whose type is a product without erasable content: its typing
+# axiom in the output <off>, translated with Hammer AppliedTyping unset, is
+# its typing axiom in the output <default>, its membership alone, up to fresh
+# identifiers, and <off> has no applied typing axiom of <constant>.
+require_membership_typing() {
+  local constant=$1 default=$2 off=$3
+  read_typing_formula "$constant" "$default"
+  require_unset_typing "$constant" "$off" "$typing_formula"
 }
 
 require_text() {

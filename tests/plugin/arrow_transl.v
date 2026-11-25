@@ -64,3 +64,12 @@ Goal forall l, length (map h l) = length l.
 Abort.
 
 End ArrowGoal.
+
+(* The typing of f once more, with Hammer AppliedTyping unset: the same
+   membership, and no applied typing axiom.  The Makefile asserts on these
+   lines apart from the rest of the output. *)
+Goal True. idtac "arrow_transl: applied typing off". exact I. Qed.
+
+Unset Hammer AppliedTyping.
+Hammer_cleanup.
+Hammer_transl "f".

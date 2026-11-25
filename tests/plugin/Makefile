@@ -1,6 +1,6 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo omission_limit_poly.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo omission_limit_poly.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
@@ -8,12 +8,13 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # but only trivial ones the sauto pretactic phase closes before any ATP is
 # consulted; erasure_blacklist.vo, arrow_transl.vo, type_sharing_transl.vo,
 # membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
-# singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo and
-# membership_bridge_transl.vo assert on the axioms the translation emits and
-# prove nothing -- arrow_transl.vo, type_sharing_transl.vo,
-# lambda_reuse_transl.vo, guard_omission_transl.vo, prop_param_transl.vo and
-# membership_bridge_transl.vo also dump problems for aborted goals, the rest
-# only translate declarations.
+# singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo,
+# membership_bridge_transl.vo and applied_typing_transl.vo assert on the axioms
+# the translation emits and prove nothing -- arrow_transl.vo,
+# type_sharing_transl.vo, lambda_reuse_transl.vo, guard_omission_transl.vo,
+# prop_param_transl.vo, membership_bridge_transl.vo and
+# applied_typing_transl.vo also dump problems for aborted goals, the rest only
+# translate declarations.
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
 # hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
 # problems of such outputs with hammer_replay_min, which runs none either;
@@ -31,7 +32,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -152,6 +153,15 @@ membership_bridge_transl.vo: membership_bridge_transl.v check-membership-bridge-
 	bash ./check-membership-bridge-transl.sh membership_bridge_transl.out "$$tmp" || { \
 	  cat membership_bridge_transl.out; rm -f membership_bridge_transl.vo membership_bridge_transl.out; exit 1; }; \
 	rm -f membership_bridge_transl.out
+
+applied_typing_transl.vo: applied_typing_transl.v check-applied-typing-transl.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) applied_typing_transl.v > applied_typing_transl.out 2>&1 && \
+	bash ./check-applied-typing-transl.sh applied_typing_transl.out "$$tmp" || { \
+	  cat applied_typing_transl.out; rm -f applied_typing_transl.vo applied_typing_transl.out; exit 1; }; \
+	rm -f applied_typing_transl.out
 
 # The omission_limit_*.v fixtures are compiled in a temporary directory by
 # check-omission-limits.sh, which runs the ATPs on the problems they write
@@ -349,33 +359,54 @@ arrow_transl.vo: arrow_transl.v
 	  echo "arrow_transl.v failed or timed out; a deep arrow telescope must not"; \
 	  echo "translate in time exponential in its depth"; \
 	  cat arrow_transl.out; rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
-	grep -Eq '^\$$_typeof_arrow_transl\.f: \(\(\$$HasType @ arrow_transl\.f\) @ \(\(\$$_arrow @ arrow_transl\.A\) @ arrow_transl\.B\)\)$$' arrow_transl.out || { \
+	awk '/^arrow_transl: applied typing off$$/ { exit } { print }' arrow_transl.out > "$$tmp/default.out"; \
+	awk 'off { print } /^arrow_transl: applied typing off$$/ { off = 1 }' arrow_transl.out > "$$tmp/off.out"; \
+	grep -Eq '^\$$_typeof_arrow_transl\.f: \(\(\$$HasType @ arrow_transl\.f\) @ \(\(\$$_arrow @ arrow_transl\.A\) @ arrow_transl\.B\)\)$$' "$$tmp/default.out" || { \
 	  echo "instance-position arrow former check FAILED"; cat arrow_transl.out; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
 	grep -Eq '^arrow_transl\.map_len:.*\(\(\$$HasType @ 2_g\) @ \(\(\$$_arrow @ 0_X\) @ 1_Y\)\)' arrow_transl.out || { \
 	  echo "quantified premise arrow former check FAILED"; cat arrow_transl.out; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
-	grep -Eq '^\$$_typeof_arrow_transl\.dep: \(\(\$$HasType @ arrow_transl\.dep\) @ \$$_type_[0-9]+\)$$' arrow_transl.out || { \
+	grep -Eq '^\$$_typeof_arrow_transl\.dep: \(\(\$$HasType @ arrow_transl\.dep\) @ \$$_type_[0-9]+\)$$' "$$tmp/default.out" || { \
 	  echo "dependent product lifting check FAILED"; cat arrow_transl.out; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
-	grep -Eq '^\$$_typeof_arrow_transl\.propdom: \(\(\$$HasType @ arrow_transl\.propdom\) @ \$$_type_[0-9]+\)$$' arrow_transl.out || { \
+	grep -Eq '^\$$_typeof_arrow_transl\.propdom: \(\(\$$HasType @ arrow_transl\.propdom\) @ \$$_type_[0-9]+\)$$' "$$tmp/default.out" || { \
 	  echo "proposition-domain product lifting check FAILED"; cat arrow_transl.out; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
-	grep -Eq '^\$$_typeof_arrow_transl\.nested: \(\(\$$HasType @ arrow_transl\.nested\) @ \(\(\$$_arrow @ arrow_transl\.A\) @ \(\(\$$_arrow @ arrow_transl\.B\) @ arrow_transl\.A\)\)\)$$' arrow_transl.out || { \
+	grep -Eq '^\$$_typeof_arrow_transl\.nested: \(\(\$$HasType @ arrow_transl\.nested\) @ \(\(\$$_arrow @ arrow_transl\.A\) @ \(\(\$$_arrow @ arrow_transl\.B\) @ arrow_transl\.A\)\)\)$$' "$$tmp/default.out" || { \
 	  echo "nested arrow canonicalization check FAILED"; cat arrow_transl.out; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
-	arrow_axioms=$$(grep -Ec '^\$$_arrow_[0-9]+:' arrow_transl.out || true); \
+	grep -Eq '^\$$_typeof_arrow_transl\.f\$$applied: !\[(var_0_\$$Anonymous_[0-9]+) : \$$Any\]: \(\(\(=> @ \(\(\$$HasType @ \1\) @ arrow_transl\.A\)\) @ \(\(\$$HasType @ \(arrow_transl\.f @ \1\)\) @ arrow_transl\.B\)\)\)$$' "$$tmp/default.out" || { \
+	  echo "applied typing of an arrow check FAILED"; cat arrow_transl.out; \
+	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
+	grep -Fqx '$$_typeof_arrow_transl.propdom$$applied: ((=> @ $$True) @ (($$HasType @ arrow_transl.propdom) @ arrow_transl.A))' "$$tmp/default.out" || { \
+	  echo "applied typing of a proposition-domain product check FAILED"; cat arrow_transl.out; \
+	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
+	for c in dep nested deep; do \
+	  grep -Fq "\$$_typeof_arrow_transl.$$c\$$applied: " "$$tmp/default.out" || { \
+	    echo "applied typing of $$c check FAILED"; cat arrow_transl.out; \
+	    rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
+	done; \
+	grep -Fqx '$$_typeof_arrow_transl.f: (($$HasType @ arrow_transl.f) @ (($$_arrow @ arrow_transl.A) @ arrow_transl.B))' "$$tmp/off.out" && \
+	! grep -Fq '$$_typeof_arrow_transl.f$$applied: ' "$$tmp/off.out" || { \
+	  echo "typing of an arrow with Hammer AppliedTyping unset check FAILED"; cat arrow_transl.out; \
+	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
+	arrow_axioms=$$(grep -Ec '^\$$_arrow_[0-9]+:' "$$tmp/default.out" || true); \
 	if [ "$$arrow_axioms" -lt 1 ]; then \
 	  echo "no arrow unfolding axiom was emitted, so the equivalence guard is vacuous"; \
 	  cat arrow_transl.out; rm -f arrow_transl.vo arrow_transl.out; exit 1; \
 	fi; \
-	if grep -E '^\$$_arrow_[0-9]+:' arrow_transl.out | grep -q '<=>'; then \
+	if grep -E '^\$$_arrow_[0-9]+:' "$$tmp/default.out" | grep -q '<=>'; then \
 	  echo "arrow unfolding axiom is an equivalence, which is unsound over empty domains"; \
 	  cat arrow_transl.out; rm -f arrow_transl.vo arrow_transl.out; exit 1; \
 	fi; \
 	grep -Fq "fof('\$$_typeof_h', axiom, c_24__arrow___24t(cX,cY,ch))." "$$tmp/arrow_transl.p" || { \
 	  echo "dumped instance-position arrow guard check FAILED"; \
 	  grep -F "'\$$_typeof_h'" "$$tmp/arrow_transl.p" || true; \
+	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
+	grep -Eq "^fof\('\\\$$_typeof_h\\\$$applied', axiom, !\[(Vvar__0___24Anonymous__[0-9]+)\]:\(cX___24t\(\1\) => cY___24t\(ch___24a1\(\1\)\)\)\)\.$$" "$$tmp/arrow_transl.p" || { \
+	  echo "dumped applied typing of an arrow check FAILED"; \
+	  grep -F "'\$$_typeof_h" "$$tmp/arrow_transl.p" || true; \
 	  rm -f arrow_transl.vo arrow_transl.out; exit 1; }; \
 	grep -Eq '^fof\(.[^$$][^,]*, axiom, !\[[^]]*\]:.*c_24__arrow___24t\(V[A-Za-z0-9_]+,V[A-Za-z0-9_]+,V[A-Za-z0-9_]+\)' \
 	  "$$tmp/arrow_transl.p" || { \
@@ -500,18 +531,36 @@ type_sharing_transl.vo: type_sharing_transl.v
 
 membership_transl.vo: membership_transl.v
 	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
 	fail() { \
 	  echo "$$1"; cat membership_transl.out; \
 	  rm -f membership_transl.vo membership_transl.out; exit 1; \
 	}; \
 	$(COQC) membership_transl.v > membership_transl.out 2>&1 || \
 	  fail "membership_transl.v failed to compile"; \
-	grep -Eq '^\$$_typeof_membership_transl\.f: \(\(& @ \(\(\$$HasType @ membership_transl\.f\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ Corelib\.Init\.Datatypes\.bool\)\)\) @ .*Corelib\.Init\.Datatypes\.true' membership_transl.out || \
-	  fail "enum codomain: the typing axiom lost its membership conjunct, so no premise quantifying over a function can be instantiated at it"; \
-	grep -Eq '^\$$_typeof_membership_transl\.r: \(\(& @ \(\(\$$HasType @ membership_transl\.r\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \$$_lam_[0-9]+\)\)\)\) @ .*Corelib\.Init\.Datatypes\.O' membership_transl.out || \
-	  fail "subset codomain: the typing axiom lost its membership conjunct"; \
-	grep -Eq '^\$$_typeof_membership_transl\.g: \(\(\$$HasType @ membership_transl\.g\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ membership_transl\.A\)\)$$' membership_transl.out || \
+	awk '/^membership_transl: applied typing off$$/ { exit } { print }' membership_transl.out > "$$tmp/default.out"; \
+	awk 'off { print } /^membership_transl: applied typing off$$/ { off = 1 }' membership_transl.out > "$$tmp/off.out"; \
+	grep -Eq '^\$$_typeof_membership_transl\.f: \(\(\$$HasType @ membership_transl\.f\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ Corelib\.Init\.Datatypes\.bool\)\)$$' "$$tmp/default.out" || \
+	  fail "enum codomain: the typing axiom must be the membership, without which no premise quantifying over a function can be instantiated at it"; \
+	grep -Eq '^\$$_typeof_membership_transl\.f\$$applied: .*Corelib\.Init\.Datatypes\.true' "$$tmp/default.out" || \
+	  fail "enum codomain: the applied typing axiom must unfold the enum"; \
+	grep -Eq '^\$$_typeof_membership_transl\.r: \(\(\$$HasType @ membership_transl\.r\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \$$_lam_[0-9]+\)\)\)$$' "$$tmp/default.out" || \
+	  fail "subset codomain: the typing axiom must be the membership"; \
+	grep -Eq '^\$$_typeof_membership_transl\.r\$$applied: .*Corelib\.Init\.Datatypes\.O' "$$tmp/default.out" || \
+	  fail "subset codomain: the applied typing axiom must unfold the subset"; \
+	grep -Eq '^\$$_typeof_membership_transl\.g: \(\(\$$HasType @ membership_transl\.g\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ membership_transl\.A\)\)$$' "$$tmp/default.out" || \
 	  fail "no erasable content: the typing axiom must be the bare membership, with nothing conjoined to it"; \
+	grep -Eq '^\$$_typeof_membership_transl\.g\$$applied: ' "$$tmp/default.out" || \
+	  fail "no erasable content: the applied typing axiom is missing"; \
+	grep -Eq '^\$$_typeof_membership_transl\.f: \(\(& @ \(\(\$$HasType @ membership_transl\.f\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ Corelib\.Init\.Datatypes\.bool\)\)\) @ .*Corelib\.Init\.Datatypes\.true' "$$tmp/off.out" || \
+	  fail "enum codomain, with Hammer AppliedTyping unset: the typing axiom must conjoin the membership and the unfolding"; \
+	grep -Eq '^\$$_typeof_membership_transl\.r: \(\(& @ \(\(\$$HasType @ membership_transl\.r\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \$$_lam_[0-9]+\)\)\)\) @ .*Corelib\.Init\.Datatypes\.O' "$$tmp/off.out" || \
+	  fail "subset codomain, with Hammer AppliedTyping unset: the typing axiom must conjoin the membership and the unfolding"; \
+	grep -Eq '^\$$_typeof_membership_transl\.g: \(\(\$$HasType @ membership_transl\.g\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ membership_transl\.A\)\)$$' "$$tmp/off.out" || \
+	  fail "no erasable content, with Hammer AppliedTyping unset: the typing axiom must be the bare membership"; \
+	! grep -Eq '^\$$_typeof_[^ ]*\$$applied: ' "$$tmp/off.out" || \
+	  fail "with Hammer AppliedTyping unset no applied typing axiom may be emitted"; \
 	grep -Eq '^\$$_def_membership_transl\.elt: !\[var_[0-9]+ : \$$Any\]: \(\(\(<=> @ \(\(\$$HasType @ var_[0-9]+\) @ membership_transl\.elt\)\) @ \(\(\$$HasType @ var_[0-9]+\) @ membership_transl\.A\)\)\)$$' membership_transl.out || \
 	  fail "transparent leaf definition: the two memberships are convertible, so the definition axiom must be an equivalence"; \
 	endo_def=$$(grep -E '^\$$_def_membership_transl\.endo:' membership_transl.out || true); \

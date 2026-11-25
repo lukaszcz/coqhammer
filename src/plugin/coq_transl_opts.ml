@@ -24,6 +24,20 @@ let opt_inversion_guard_omission = ref true
    expanded guard; it is shared by every declaration that mentions the type
    instance.  Unsetting Hammer MembershipBridge emits none. *)
 let opt_membership_bridge = ref true
+(* should a constant whose type is a product with a target that is not a
+   proposition also have its type stated applied?  Its typing axiom
+   $_typeof_<c> is the membership [$HasType(c, T)] in the lifted type [T],
+   and the axiom $_typeof_<c>$applied is the applied form [forall args.
+   guards -> $HasType(c args, R)], which has a guard for every argument, a
+   premise for every proof argument and the result type [R].  The membership
+   and the unfolding axiom of the lifted type imply the applied form; stating
+   it saves the ATP the step through the lifted type, which a proof that uses
+   the typing of [c args] needs at every application.  A product type with
+   erasable content has both parts whatever its target: with the switch set
+   they are the same two axioms, and unset, their conjunction under the name
+   $_typeof_<c>.
+   Unsetting Hammer AppliedTyping emits no $applied axiom. *)
+let opt_applied_typing = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

@@ -7,6 +7,7 @@ set -euo pipefail
 all=$1
 dumps=$2
 assert_context=membership_bridge_transl
+bundle_marker='membership_bridge: '
 # shellcheck source=tests/plugin/transl-assert-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-assert-lib.sh"
 
@@ -16,12 +17,6 @@ m=membership_bridge_transl
 dt=Corelib.Init.Datatypes
 bool=$dt.bool
 member='$_member_'
-
-# Point $out at the bundle of <declaration> in <part>.
-bundle() {
-  current=$1:$2
-  select_section "$all" "membership_bridge: " "$1 $2"
-}
 
 # The bundle in $out holds exactly one bridge; its line is left in $bridge,
 # its name in $bridge_name and its text up to fresh identifiers in

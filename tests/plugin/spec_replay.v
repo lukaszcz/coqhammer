@@ -224,6 +224,16 @@ Proof.
 Qed.
 Print Assumptions owner_local_def.
 
+(* The applied typing axiom of a function hypothesis, alone, without its
+   membership: f is kept, and u cleared. *)
+Lemma owner_applied_typing : forall (f : nat -> nat) (u : bool), exists m : nat, m = m.
+Proof.
+  idtac "spec_replay: begin owner_applied_typing".
+  intros f u.
+  hammer_replay "cvc4" "cores/owner-applied-typing.out".
+Qed.
+Print Assumptions owner_applied_typing.
+
 (* A qualified global is never shortened to a local: the local named like
    the last segment of spec_replay.shadowed is cleared, and the lemma itself
    is used. *)

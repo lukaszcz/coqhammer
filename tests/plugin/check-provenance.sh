@@ -36,6 +36,9 @@ malformed=$(tail -n +2 "$out" | grep -Evc "^[^$tab]+$tab$origin(,$origin)*\$" ||
 [ "$malformed" -eq 0 ] || fail "$malformed malformed sidecar lines"
 
 require_exact_line 'typing of the data hypothesis' "\$_typeof_h$tab" "\$_typeof_h${tab}hyp:h"
+require_exact_line 'typing of the function hypothesis' "\$_typeof_g$tab" "\$_typeof_g${tab}hyp:g"
+require_exact_line 'applied typing of the function hypothesis' "\$_typeof_g\$applied$tab" \
+  "\$_typeof_g\$applied${tab}hyp:g"
 require_exact_line 'the proof hypothesis' "p$tab" "p${tab}hyp:p"
 require_exact_line 'the local definition' "\$_def_d$tab" "\$_def_d${tab}hyp:d"
 require_exact_line 'the conjecture' "_HAMMER_GOAL$tab" "_HAMMER_GOAL${tab}goal"

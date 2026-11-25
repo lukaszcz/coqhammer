@@ -131,6 +131,32 @@ before it asks the provers:
   `R := nat` contradicts `wrap_neq`; with the conjecture replaced by `$false`
   no prover may refute it.
 
+Applied typing has positive canaries at 1024 premises, each dumped with
+`Hammer InversionGuardOmission` unset, so that the inverses keep the typing
+guards of their parameters and indices. Three are in
+`applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`,
+which the checker compiles in its temporary directory; the fourth is the last
+goal of `consistency_canaries.v`. The checker requires in each problem the
+formulas its proof needs, among them the typing axiom and the `$applied`
+axiom of each constant concerned, before it asks the provers:
+
+- `applied-typing-m01.p` and `applied-typing-m02.p`: `w : vec (vec A m) (S n)`
+  and `w : vec (list nat) (S n)` each `w = vcons r t` for some `r` and `t`.
+  The inverse of `vec` at the parameter `vec A m` or `list nat` has the guard
+  `Type(vec A m)` or `Type(list nat)`, which follows from the applied typing of
+  `vec` or `list`. E or Vampire must prove each within the limit of the
+  other canaries.
+- `applied-typing-f01.p`: `u : vec A n, v : vec A m ⊢ vlen (vapp u v) = n + m`,
+  with `vlen_spec` required in the problem, which applies to `vapp u v` at the
+  index `n + m` through the applied typing of `vapp` and `Nat.add`. E or
+  Vampire must prove it within the limit of the other canaries.
+- `applied-typing-list-bool.p`: `b : bool, l : list bool ⊢ Q (list bool)
+  (b :: l)` from the hypothesis `q_all`, with the bridge of `bool` and the
+  typing of `bool` required in the problem: the guards `Type(list bool)` and
+  `list bool(b :: l)` of `q_all` follow from the applied typing of `list` and
+  `cons`. Vampire must prove it within 60 s; E is not asked, as it reaches
+  that limit without a result.
+
 ### Documented deviations
 
 No dependent-types extraction goals remain wrapped. The `canary`
@@ -198,6 +224,19 @@ structural assertions that hold with the current translator:
   indexed-subset declaration skipping is pinned by requiring the ordinary
   `$_typeof_extraction_indexed.ibounded` axiom while forbidding
   `$_inj_extraction_indexed.IBounded` and `$_inversion_extraction_indexed.ibounded`.
+  The typing axiom is the membership of `ibounded` in `nat -> Type`, the same
+  translated again at the end of the output with `Hammer AppliedTyping`
+  unset, and the applied typing axiom
+  `$_typeof_extraction_indexed.ibounded$applied` is its applied form
+  `forall n. nat(n) -> Type(ibounded n)`, absent with the switch unset.
+  The typing axioms of the constants whose types have erasable content are
+  the membership and the applied typing axiom, which holds the expanded
+  guards the assertions above pin. The typing axioms of every constant whose
+  `$applied` axiom is asserted on are translated again at the end of the
+  output with the switch unset and every other option at its default: for
+  each of them but `ibounded`, whose type has no erasable content, the typing
+  axiom is the conjunction of the two default ones, the membership first, and
+  no `$applied` axiom is emitted.
   `ibpart`, an under-applied `IBounded`, is eta-expanded and collapsed to the
   lambda `f x = x`, and its typing axiom instantiates the `k < n` payload at the
   literal occurrence index on both sides of the implication -- the index formal
@@ -381,6 +420,60 @@ fresh identifiers.
   again, by default and under ClosureGuards: the two problems with the switch
   on are identical, each has one bridge of `bool`, whose dumped formula is
   pinned, and the problem with the switch off has none.
+
+## applied_typing
+
+### Enforced now
+
+`applied_typing_transl.v` prints the bundles of its fixtures with
+`Hammer_transl` by default, with `Hammer AppliedTyping` unset, set again, and
+under `Set Hammer ClosureGuards` with the switch set and unset, and dumps the
+problem of `f : nat -> nat, n : nat ⊢ f (S n) = f (S n)` with the switch on,
+off and on again, and under ClosureGuards on and off;
+`check-applied-typing-transl.sh` asserts on the output and the dumps. The
+shapes are compared up to fresh identifiers.
+
+- A constant whose type is a product with a target that is not a
+  proposition has two typing axioms: `$_typeof_<c>`, the membership of `c` in
+  its lifted type, the same as with the switch unset, and
+  `$_typeof_<c>$applied`, the applied form `forall args. guards ->
+  $HasType(c args, R)`. Both are pinned for `S`, `vcons`, `vec`, `list` and
+  `Nat.add`, and for `dmk : forall n, ~ P n -> nat -> nat -> dpack n`, whose
+  proof field is a premise `~ P n` of the applied form and no argument of the
+  application, and for `twice : (nat -> nat) -> nat -> nat`, a plain
+  non-recursive definition. With the switch unset each has the membership
+  alone.
+- `ev : nat -> Prop` has no typing axiom and `P : nat -> Prop` has the
+  membership alone: a target that is a proposition gets no applied form.
+- `is_zero : nat -> bool` and `lit : light -> Prop`, whose types have
+  erasable content, have the membership and the applied form as two axioms,
+  pinned, and with the switch unset their conjunction under `$_typeof_<c>`,
+  the membership first. The applied form of such a type is emitted whatever
+  its target, a proposition included: a constant whose type has erasable
+  content has an `$applied` axiom with the switch set exactly when, unset,
+  its typing axiom has the applied form as a conjunct. That of `lit` expands
+  the enumeration of its argument, `forall l. enum(l) -> $HasType(lit l,
+  Prop)`.
+- Each bundle has at most one axiom of each of the two names per constant.
+  With the switch unset no `$applied` axiom is emitted, and each bundle is the
+  default one with the `$applied` axioms removed, or, for a type with erasable
+  content, joined into the membership; set again, each bundle is the default
+  one.
+- Under ClosureGuards the two typing axioms of `S` are pinned. With the
+  switch unset under ClosureGuards, the typing axioms of `S` and `vcons` are
+  the membership alone, and the bundles are the ones with the switch set with
+  the `$applied` axioms removed or joined as above.
+- In the dumped problem, the hypothesis `f` has the membership in
+  `nat -> nat` and the applied typing axiom `forall x. nat(x) -> nat(f x)`.
+  The two problems with the switch on are identical, and the problem with the
+  switch off is the one with the switch on with the `$applied` axioms removed
+  or joined, by default and under ClosureGuards.
+
+`arrow_transl.v` and `membership_transl.v` pin the typing axioms of their
+functions by default, the membership and the `$applied` axiom, and,
+translated again at the end of their output with the switch unset, the
+membership alone, or for a function into an enumeration or a subset the
+conjunction of the membership and the unfolding, with no `$applied` axiom.
 
 ## prop_param
 
