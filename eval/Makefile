@@ -25,8 +25,11 @@ logs/prove/%.log: COMPILE_PHASE = prove
 all:
 	@echo "See README on how to invoke make."
 
+# The tests, and the tools they start, write no bytecode beside the tools.
+test-%: export PYTHONDONTWRITEBYTECODE := 1
+
 test-prepare-corpus:
-	python3 tests/test_insert_committed_preamble.py
+	python3 -B tests/test_insert_committed_preamble.py
 
 test-grid-engine:
 	bash tests/test_grid_engine.sh
@@ -47,7 +50,7 @@ test-confirmation-option-probe:
 	bash tests/test_confirmation_option_probe.sh
 
 test-premise-summarizer:
-	python3 tests/test_summarize_premise_screening.py
+	python3 -B tests/test_summarize_premise_screening.py
 
 test-install-external-libs:
 	bash tests/test_install_external_libs.sh
@@ -59,10 +62,10 @@ test-curate-consistency-lemmas:
 	bash tests/test_curate_consistency_lemmas.sh
 
 test-classify-contradictory:
-	python3 tests/test_classify_contradictory.py
+	python3 -B tests/test_classify_contradictory.py
 
 test-keep-hooks:
-	python3 tests/test_keep_hooks.py
+	python3 -B tests/test_keep_hooks.py
 
 test-paired-eval:
 	python3 -B tests/test_paired_eval.py

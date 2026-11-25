@@ -10,11 +10,16 @@ DIR/run.lock             held by the invocation of the runner working on DIR,
                          and shared by a reader (reading)
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem file (PROBLEMS_COLUMNS)
+DIR/<arm>/generation.tsv one row per goal of the list and cell: whether the
+                         generation wrote its problem, and why not
+                         (GENERATION_COLUMNS)
 DIR/<arm>/generation.log the commands of the generation and their output
 DIR/<arm>/sources.tsv    one row per hooked source file (SOURCES_COLUMNS);
                          absent for an external arm
 DIR/<arm>/work/          the arm's eval working copy: problems/ (the hooked
-                         sources) and logs/atp/; absent for an external arm
+                         sources) and logs/atp/<file>.log, what the
+                         compilation of each source file printed; absent for
+                         an external arm
 DIR/<arm>/based-on       an external arm only: the arm whose sources replay it
 DIR/<arm>/round<r>/atp/o/<prover>-<cell>/<goal>.p
                          the filtered prover output, where the hook's reconstr
@@ -55,12 +60,30 @@ RUNS = "runs.tsv"
 REPLAYS = "replays.tsv"
 LOCK = "run.lock"
 PROBLEMS = "problems.tsv"
+GENERATION = "generation.tsv"
 SOURCES = "sources.tsv"
 BASED_ON = "based-on"
 # The entries of DIR that are not arms, and so are no arm's name.
 RUN_FILES = frozenset((MANIFEST, LIST_COPY, RUNS, REPLAYS, LOCK))
+EVAL_DIR = Path(__file__).resolve().parents[1]
 # The cells and budgets of the paired evaluation, in shell syntax.
-CELLS_ENV = Path(__file__).resolve().parents[1] / "frozen" / "cells.env"
+CELLS_ENV = EVAL_DIR / "frozen" / "cells.env"
+# The files of eval/ that determine what a row of a result directory means:
+# what the runner runs, imports or sources to prepare and reduce the
+# corpus, compile it, run and judge a prover, measure a time and replay an
+# output, and the layout that judges a cell or a compilation finished.  An
+# edit of one can change a problem, an output, a status, a verdict of
+# completeness or a measured time, so a result directory is bound to their
+# digest (harness_identity).  The corpora are not among them: the hooked
+# sources an arm was prepared from are bound by its sources.tsv.
+HARNESS_FILES = (
+    "run-paired-eval.sh", "tools/paired_eval.py", "tools/paired_layout.py",
+    "tools/szs_status.py", "tools/tptp_stats.py", "tools/hook_calls.py",
+    "prepare-corpus.sh", "tools/insert-committed-preamble.py", "tools/mkhooks.sh",
+    "tools/rmcomments.sh", "tools/rmcomments.c", "tools/coqnames.ml", "tools/utils.ml",
+    "tools/keep-hooks.py", "Makefile", "tools/rocq-compile-supervisor.sh", "tools/measure-cpu.py",
+    "atp/Makefile", "grid-checkpoint-lib.sh",
+)
 CELLS_ENV_NAMES = ("CELLS", "PROVERS", "PROVERS_LIGHT", "ATP_TIME", "ROUNDS")
 # How many of the offending files, rows, cells and compilations a message
 # names.
@@ -83,17 +106,21 @@ HOOK_CELLS = tuple(
 MODES = ("plain", "intros")
 
 PROBLEMS_COLUMNS = (
-    "goal", "cell", "sha256", "prov_sha256", "bytes", "formulas",
+    "goal", "cell", "sha256", "prov_sha256", "meta_sha256", "bytes", "formulas",
     "lifted_symbols", "symbols_by_arity",
 )
+# The companions of a problem <goal>.p, by the column of problems.tsv that
+# holds the sha256 of each: the provenance sidecar and the selection
+# metadata.
+COMPANIONS = (("prov_sha256", ".prov"), ("meta_sha256", ".meta"))
 RUNS_COLUMNS = (
     "arm", "round", "cell", "prover", "goal", "problem_sha256", "prov_sha256",
-    "output_sha256", "status", "cpu_seconds", "kind", "source_arm",
+    "output_sha256", "status", "cpu_seconds", "kind", "source_arm", "invocation",
 )
 # The key of a cell of a round: a row of runs.tsv is its record.
 RUN_KEY = ("arm", "round", "cell", "prover", "goal")
-# The value of prov_sha256 for a problem without a sidecar, and of
-# output_sha256 and cpu_seconds in a row without a run.
+# The value of prov_sha256 and meta_sha256 for a problem without that
+# companion, and of output_sha256 and cpu_seconds in a row without a run.
 ABSENT = "absent"
 NONE = "-"
 INFRASTRUCTURE_MISSING = "infrastructure-missing"
@@ -103,7 +130,7 @@ SOURCES_COLUMNS = ("file", "sha256", "goals")
 REPLAYS_COLUMNS = (
     "arm", "round", "file", "inputs_sha256", "outputs_sha256", "status",
     "cpu_seconds", "wall_seconds", "replays", "no_result",
-    "unreplayed_contradictory",
+    "unreplayed_contradictory", "invocation",
 )
 # The key of the compilation of a source file in a round: a row of
 # replays.tsv is its record.
@@ -112,6 +139,10 @@ REPLAY_KEY = ("arm", "round", "file")
 # replay accounted for (count_replays); any other is infrastructure-missing.
 COMPILED = "compiled"
 CONTRADICTORY_AXIOMS = "ContradictoryAxioms"
+# The first word of a result the hook writes: the output was reconstructed,
+# or every tactic failed on it.
+SUCCESS = "Success"
+FAILURE = "Failure"
 # The line the hook prints at the start of each replay, in the child process
 # of the attempt, before it reads the output: hook_reconstr in
 # src/plugin/hammer_main.ml, "Reconstructing theorem <goal>
@@ -119,15 +150,63 @@ CONTRADICTORY_AXIOMS = "ContradictoryAxioms"
 ATTEMPT_RE = re.compile(
     rf"Reconstructing theorem (\S+) \(({'|'.join(PROVER_BINARIES)})-(\S+)\)\.\.\."
 )
-# The line the hook prints for a goal before its attempts (hammer_hook_tac).
+# The line the hook prints for a goal before its action in every mode, its
+# attempts in reconstr mode and its problems in gen-atp mode
+# (hammer_hook_tac), "Processing theorem <goal>...".
 GOAL_LINE = "Processing theorem "
-# The beginnings of the notice the child of an attempt prints when the replay
-# raises, just before it exits without writing a result: the messages
-# try_bind_fun (src/lib/hammer_errors.ml) gives a HammerError, a
+# The beginnings of the notice the hook prints when its action raises: in
+# reconstr mode the child of an attempt, just before it exits without
+# writing a result; in gen-atp mode the hook, which writes no problem of the
+# goal for the cell it was at and for the cells after it.  They are the
+# messages try_bind_fun (src/lib/hammer_errors.ml) gives a HammerError, a
 # HammerFailure and an exception other than a Rocq user error.  The notices
 # of a HammerTacticError and of a Rocq user error are their bare message,
 # which cannot be told apart from other output.
 ERROR_NOTICES = ("Hammer error: ", "Hammer failed: ", "CoqHammer bug: please report: ")
+# The other lines of the hook in gen-atp mode that say what it did with a
+# goal: "Parameters: <cell>" before the problem of each cell, in the order of
+# the cells (hook_gen_atp), the line for a goal that is not a proposition,
+# which has no problem (hammer_hook_tac), and the beginning of the warning
+# for a file it could not read or write, in place of its action
+# (hook_warn_on_sys_error).  A legacy plugin prints the same lines, for its
+# ten cells.
+CELL_LINE = "Parameters: "
+NOT_A_PROPOSITION_LINE = "Goal not a proposition."
+SYS_ERROR_NOTICE = "Warning: "
+GENERATION_NOTICES = (*ERROR_NOTICES, SYS_ERROR_NOTICE)
+# The notices of a generation that say that the infrastructure failed, not
+# the translation of the goal: premise selection could not run (predict
+# failed or was not found, Features.run_predict, or gave no advice) or the
+# hook could not read or write a file.  None depends on the goal or on the
+# arm's options, so a generation that prints one did not generate the arm,
+# and is done again.  Every other notice is the translation's.
+INFRASTRUCTURE_NOTICES = (
+    "Hammer error: Dependency prediction failed.",
+    "Hammer error: Predictor did not return advice.",
+    SYS_ERROR_NOTICE,
+)
+# The length of a notice that generation.tsv keeps: its first line, cut.
+NOTICE_LENGTH = 200
+
+GENERATION_COLUMNS = ("goal", "cell", "reason", "notice")
+# The reasons of generation.tsv (generation_rows): the problem is there; the
+# goal is not a proposition; the hook printed a notice of the translation
+# for the cell, or of the infrastructure (INFRASTRUCTURE_NOTICES); it did
+# not reach the cell, stopped by the notice of an earlier one; nothing in
+# the log explains the missing problem; a legacy log without the goal's
+# line, which cannot say; an external arm, which has no generation.
+PROBLEM = "problem"
+NOT_A_PROPOSITION = "not-a-proposition"
+TRANSLATION_ERROR = "error"
+INFRASTRUCTURE = "infrastructure"
+NOT_ATTEMPTED = "not-attempted"
+UNEXPLAINED = "unexplained"
+UNKNOWN = "unknown"
+REASONS = (PROBLEM, NOT_A_PROPOSITION, TRANSLATION_ERROR, INFRASTRUCTURE, NOT_ATTEMPTED, UNEXPLAINED,
+           UNKNOWN, ABSENT)
+# The reasons that fail a generation: the arm is not generated, and the next
+# command generates it again.
+FAILED_GENERATION = (INFRASTRUCTURE, UNEXPLAINED)
 
 ARM_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 
@@ -327,6 +406,17 @@ def sources_tsv(out: Path, arm: str) -> Path:
     return out / arm / SOURCES
 
 
+def generation_tsv(out: Path, arm: str) -> Path:
+    return out / arm / GENERATION
+
+
+def generation_log_path(out: Path, arm: str, file: str) -> Path:
+    """What the compilation of the hooked source FILE (a path under
+    work/problems/) printed in the generation of ARM, as eval/Makefile
+    writes it."""
+    return work_dir(out, arm) / "logs" / "atp" / f"{file.removesuffix('.v')}.log"
+
+
 def round_dir(out: Path, arm: str, round_number: int) -> Path:
     return out / arm / f"round{round_number}"
 
@@ -395,14 +485,21 @@ def read_tsv(path: Path, columns: tuple[str, ...]) -> list[dict]:
     return rows
 
 
-def problem_row(cell: str, path: Path, prov_sha256: str) -> dict:
-    """The row of problems.tsv of the problem file PATH of CELL, whose
-    sidecar has the hash PROV_SHA256 (ABSENT without one)."""
+def companion_hash(path: Path) -> str:
+    """The sha256 of the companion file PATH of a problem, ABSENT when there
+    is none."""
+    return sha256_file(path) if path.is_file() else ABSENT
+
+
+def problem_row(cell: str, path: Path) -> dict:
+    """The row of problems.tsv of the problem file PATH of CELL, with the
+    hashes of its companions (COMPANIONS)."""
     data = path.read_bytes()
     stats = problem_stats(data.decode("utf-8", "replace"))
     return {
         "goal": path.name.removesuffix(".p"), "cell": cell,
-        "sha256": hashlib.sha256(data).hexdigest(), "prov_sha256": prov_sha256,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        **{column: companion_hash(path.with_suffix(suffix)) for column, suffix in COMPANIONS},
         "bytes": len(data), "formulas": stats.formulas,
         "lifted_symbols": stats.lifted_symbols,
         "symbols_by_arity": stats.symbols_by_arity_text(),
@@ -475,16 +572,62 @@ def row_is_finished(out: Path, row: dict, last: dict[tuple, dict]) -> bool:
     )
 
 
+def harness_identity() -> dict[str, str]:
+    """The sha256 of each of HARNESS_FILES, by its path under eval/, or
+    "missing"."""
+    return {name: sha256_file(EVAL_DIR / name) if (EVAL_DIR / name).is_file() else "missing"
+            for name in HARNESS_FILES}
+
+
+def harness_digest(identity: dict[str, str]) -> str:
+    """One sha256 over a harness_identity: of one line per file, in the
+    byte order of the paths, "<path> TAB <sha256> LF"."""
+    text = "".join(f"{name}\t{identity[name]}\n" for name in sorted(identity))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def harness_differences(recorded: dict[str, str], current: dict[str, str]) -> list[str]:
+    """The files of two harness_identity records whose hashes differ, or
+    that one of them lacks, sorted."""
+    return sorted(name for name in recorded.keys() | current.keys()
+                  if recorded.get(name) != current.get(name))
+
+
+def invocation_of(row: dict) -> int:
+    """The index in the manifest's invocations of the invocation that wrote
+    ROW, a row of runs.tsv or replays.tsv."""
+    return int(row["invocation"])
+
+
+def run_invocation(row: dict, last: dict[tuple, dict]) -> int:
+    """The invocation that ran the prover run whose answer ROW, the last row
+    of a cell, holds: the one that wrote it for a run, and for a tied row
+    the one that wrote the last row of its source; LAST is last_runs(OUT)."""
+    if row["kind"] == "run":
+        return invocation_of(row)
+    return invocation_of(last[run_key(dict(row, arm=row["source_arm"]))])
+
+
+def same_invocation(first: dict, second: dict, last: dict[tuple, dict]) -> bool:
+    """Whether the prover runs of two last rows, such as those of two arms
+    for one round, cell, prover and goal, were run by one invocation: the
+    rotation of the arms and the side-by-side start of their runs hold
+    within an invocation only, so runs of two invocations were not made
+    under one load."""
+    return run_invocation(first, last) == run_invocation(second, last)
+
+
 # The fields of a manifest that its readers use, with their types: of the
-# manifest, of its settings, of an arm's entry, of every finished
-# generation, of that of an arm generated by a plugin, of the plugin's
-# record, and of the copy of an external arm.
+# manifest, of its settings, of an invocation, of an arm's entry, of every
+# finished generation, of that of an arm generated by a plugin, of the
+# plugin's record, and of the copy of an external arm.
 NUMBER = (int, float)
-MANIFEST_FIELDS = {"settings": dict, "rounds": int, "arms": list, "invocations": list}
+MANIFEST_FIELDS = {"settings": dict, "rounds": int, "arms": list, "invocations": list, "harness": dict}
 SETTINGS_FIELDS = {
     "list_sha256": str, "cells_env_sha256": str, "cells": list, "provers": list,
-    "atp_time": int, "mode": str, "binaries": dict,
+    "atp_time": int, "mode": str, "binaries": dict, "harness_sha256": str, "jobs": int,
 }
+INVOCATION_FIELDS = {"argv": list, "commit": str, "started": str, "worktree_modified": bool}
 ENTRY_FIELDS = {"definition": dict, "generation": (dict, type(None))}
 GENERATION_FIELDS = {"commit": str, "worktree_modified": bool}
 GENERATED_FIELDS = {"wall_seconds": NUMBER, "cpu_seconds": NUMBER, "plugin": dict}
@@ -515,6 +658,12 @@ def manifest_defect(manifest) -> str | None:
         return defect
     if manifest["rounds"] < 1:
         return f"rounds is {manifest['rounds']}"
+    for number, invocation in enumerate(manifest["invocations"]):
+        if not isinstance(invocation, dict):
+            return f"invocations[{number}] is not a JSON object"
+        defect = missing_field(invocation, INVOCATION_FIELDS, f"invocations[{number}].")
+        if defect:
+            return defect
     names = {field.name for field in dataclass_fields(Arm)}
     for number, entry in enumerate(manifest["arms"]):
         where = f"arms[{number}]."
@@ -585,19 +734,20 @@ def named(items: list[str]) -> str:
 
 def problem_mismatches(out: Path, arm: str) -> list[str]:
     """The problem files of ARM that are missing or differ from their row in
-    its problems.tsv, a sidecar included (a sidecar recorded absent must be
-    absent)."""
+    its problems.tsv, their companions included (a companion recorded absent
+    must be absent)."""
     found = []
     for row in read_problems(out, arm):
         problem = problems_dir(out, arm, row["cell"]) / f"{row['goal']}.p"
-        sidecar = problem.with_suffix(".prov")
         if not problem.is_file() or sha256_file(problem) != row["sha256"]:
             found.append(str(problem))
-        if row["prov_sha256"] == ABSENT:
-            if sidecar.exists():
-                found.append(str(sidecar))
-        elif not sidecar.is_file() or sha256_file(sidecar) != row["prov_sha256"]:
-            found.append(str(sidecar))
+        for column, suffix in COMPANIONS:
+            companion = problem.with_suffix(suffix)
+            if row[column] == ABSENT:
+                if companion.exists():
+                    found.append(str(companion))
+            elif not companion.is_file() or sha256_file(companion) != row[column]:
+                found.append(str(companion))
     return found
 
 
@@ -676,33 +826,55 @@ def source_mismatches(out: Path, arm: str) -> list[str]:
     ]
 
 
-def inconsistency(out: Path, manifest: dict, last: dict[tuple, dict]) -> str | None:
+def inconsistency(out: Path, manifest: dict, tables: Tables) -> str | None:
     """Why the results of the result directory OUT do not stand for its
     problems and sources, in one line naming the first offenders; None when
-    they do.  LAST is last_runs(OUT).  The problem files and sidecars of
-    every generated arm must be those of its problems.tsv
-    (problem_mismatches), the hooked sources of every generated arm but an
-    external one those of its sources.tsv (source_mismatches), a table that
-    is missing being an offender itself; and the last row of every expected
-    cell that has one must record the problem_sha256 of its problem in
-    problems.tsv."""
+    they do.  TABLES is read_tables(OUT).  The problem files and their
+    companions of every generated arm must be those of its problems.tsv
+    (problem_mismatches), its generation.tsv must agree with its
+    problems.tsv (generation_mismatches), and the hooked sources of every
+    generated arm but an external one must be those of its sources.tsv
+    (source_mismatches), a table that is missing being an offender itself;
+    the last row of every expected cell that has one must record the
+    problem_sha256 of its problem in problems.tsv; every last row must name
+    an invocation of the manifest; and the results of every compilation
+    whose last row is compiled and records them as they are must name the
+    goal and the output of their path (result_mismatches): a result changed
+    since only makes its compilation unfinished."""
     external = {arm.name for arm in manifest_arms(manifest) if arm.external}
     files = []
     for name in generated_arms(manifest):
-        tables = [(problems_tsv(out, name), problem_mismatches)]
+        checks = [(problems_tsv(out, name), problem_mismatches),
+                  (generation_tsv(out, name), generation_mismatches)]
         if name not in external:
-            tables.append((sources_tsv(out, name), source_mismatches))
-        for table, mismatches in tables:
+            checks.append((sources_tsv(out, name), source_mismatches))
+        for table, mismatches in checks:
             files += mismatches(out, name) if table.is_file() else [str(table)]
     if files:
         return (f"{len(files)} problem or source files of {out} are missing or differ from their "
-                f"problems.tsv or sources.tsv, so its results do not stand for them: {named(files)}")
+                f"problems.tsv, generation.tsv or sources.tsv, so its results do not stand for them: "
+                f"{named(files)}")
+    last = tables.last
     rows = [key_text(key) for key, problem in expected_problems(out, manifest)
             if key in last and last[key]["problem_sha256"] != problem["sha256"]]
     if rows:
         return (f"{len(rows)} cells of {out} have a last row in {RUNS} whose problem_sha256 is not the "
                 f"sha256 of their problem in problems.tsv, so their results do not stand for the "
                 f"problems: {named(rows)}")
+    count = len(manifest["invocations"])
+    rows = [key_text(key) for key, row in [*last.items(), *tables.replays.items()]
+            if not (row["invocation"].isdigit() and invocation_of(row) < count)]
+    if rows:
+        return (f"{len(rows)} last rows of {RUNS} or {REPLAYS} of {out} name no invocation of its "
+                f"{MANIFEST}: {named(rows)}")
+    results = []
+    for replay in expected_replays(out, manifest):
+        row = tables.replays.get(replay.key)
+        if row and row["status"] == COMPILED and row["outputs_sha256"] == replay_outputs_digest(out, replay):
+            results += result_mismatches(out, replay)
+    if results:
+        return (f"{len(results)} results of {out} do not name the goal and the output of their path: "
+                f"{named(results)}")
     return None
 
 
@@ -713,7 +885,8 @@ def goal_files(out: Path, arm: str) -> dict[str, str]:
     for file, goals in source_goals(out, arm).items():
         for goal in goals:
             if goal in files:
-                raise LayoutError(f"{sources_tsv(out, arm)}: goal {goal} is hooked in {files[goal]} and in {file}")
+                raise LayoutError(
+                    f"{sources_tsv(out, arm)}: goal {goal} is hooked in {files[goal]} and in {file}")
             files[goal] = file
     return files
 
@@ -723,6 +896,125 @@ def unhooked_goals(out: Path, arm: str, source: str) -> list[str]:
     SOURCE, sorted: no compilation would replay their outputs."""
     hooked = goal_files(out, source)
     return sorted({row["goal"] for row in read_problems(out, arm)} - hooked.keys())
+
+
+@dataclass
+class GoalLog:
+    """What the hook printed for a goal in gen-atp mode (goal_logs): the
+    cells it began, in order, each with the first line of the first notice
+    it printed for it (GENERATION_NOTICES) or None; the notice it printed
+    before it began a cell, or None; and whether the goal is not a
+    proposition."""
+
+    cells: dict[str, str | None]
+    notice: str | None = None
+    not_a_proposition: bool = False
+
+
+def goal_logs(text: str) -> dict[str, GoalLog]:
+    """The goals in TEXT, the output of a compilation in gen-atp mode, each
+    with what the hook printed from its line (GOAL_LINE) to the next goal's
+    line or the end: Rocq checks the goals of a file one after another, and
+    the hook writes the problems of a goal cell after cell, each after its
+    line (CELL_LINE), and stops at a notice."""
+    goals: dict[str, GoalLog] = {}
+    current: GoalLog | None = None
+    cell = None
+    for line in text.splitlines():
+        if line.startswith(GOAL_LINE) and line.endswith("..."):
+            current = goals.setdefault(line[len(GOAL_LINE):-len("...")], GoalLog({}))
+            cell = None
+        elif current is None:
+            continue
+        elif line.startswith(CELL_LINE):
+            cell = line[len(CELL_LINE):].strip()
+            current.cells.setdefault(cell, None)
+        elif line.startswith(NOT_A_PROPOSITION_LINE):
+            current.not_a_proposition = True
+        elif line.startswith(GENERATION_NOTICES):
+            notice = line[:NOTICE_LENGTH].replace("\t", " ")
+            if cell is None:
+                current.notice = current.notice or notice
+            elif current.cells[cell] is None:
+                current.cells[cell] = notice
+    return goals
+
+
+def notice_reason(notice: str) -> str:
+    return INFRASTRUCTURE if notice.startswith(INFRASTRUCTURE_NOTICES) else TRANSLATION_ERROR
+
+
+def generation_reason(log: GoalLog | None, cell: str, legacy: bool) -> tuple[str, str]:
+    """The reason and the notice (or NONE) of a goal without a problem at
+    CELL, from LOG, what the hook printed for the goal, None when it printed
+    nothing; LEGACY for the log of a legacy plugin."""
+    if log is None:
+        return (UNKNOWN if legacy else UNEXPLAINED), NONE
+    if log.not_a_proposition:
+        return NOT_A_PROPOSITION, NONE
+    notice = log.cells[cell] if cell in log.cells else log.notice
+    if notice is not None:
+        return notice_reason(notice), notice
+    if cell not in log.cells:
+        earlier = next((notice for notice in log.cells.values() if notice is not None), None)
+        if earlier is not None:
+            return NOT_ATTEMPTED, earlier
+    return UNEXPLAINED, NONE
+
+
+def generation_rows(goals: list[str], cells: list[str], present: set[tuple[str, str]],
+                    logs: dict[str, GoalLog] | None, legacy: bool = False) -> list[dict]:
+    """The rows of generation.tsv of an arm: for every goal of GOALS, the
+    goals of the list and then those of PRESENT, the (cell, goal) of its
+    problems, that the list does not name, and every cell of CELLS, the
+    reason, PROBLEM when it has a problem; LOGS are the goal_logs of the
+    compilations of the generation, None for an external arm, whose goals
+    without a problem are ABSENT."""
+    extra = sorted({goal for _, goal in present} - set(goals))
+    rows = []
+    for goal in [*goals, *extra]:
+        for cell in cells:
+            if (cell, goal) in present:
+                reason, notice = PROBLEM, NONE
+            elif logs is None:
+                reason, notice = ABSENT, NONE
+            else:
+                reason, notice = generation_reason(logs.get(goal), cell, legacy)
+            rows.append({"goal": goal, "cell": cell, "reason": reason, "notice": notice})
+    return rows
+
+
+def arm_goal_logs(out: Path, arm: str) -> dict[str, GoalLog]:
+    """The goal_logs of the compilations of ARM's generation, one log per
+    file of its sources.tsv; a file without a log has no goal in them."""
+    logs: dict[str, GoalLog] = {}
+    for file in source_goals(out, arm):
+        path = generation_log_path(out, arm, file)
+        if path.is_file():
+            logs.update(goal_logs(path.read_text(errors="replace")))
+    return logs
+
+
+def read_generation(out: Path, arm: str) -> dict[tuple[str, str], dict]:
+    """The rows of ARM's generation.tsv by (cell, goal): the reason, and the
+    notice, why the goal has no problem at the cell in the arm, or PROBLEM."""
+    return {(row["cell"], row["goal"]): row for row in read_tsv(generation_tsv(out, arm), GENERATION_COLUMNS)}
+
+
+def generation_mismatches(out: Path, arm: str) -> list[str]:
+    """What makes ARM's generation.tsv disagree with its problems.tsv: a
+    (cell, goal) of a problem without the reason PROBLEM, one with that
+    reason and no problem, and an unknown reason."""
+    if not problems_tsv(out, arm).is_file():
+        return []
+    reasons = read_generation(out, arm)
+    problems = {(row["cell"], row["goal"]) for row in read_problems(out, arm)}
+    found = [f"{generation_tsv(out, arm)}: {cell} {goal}: {row['reason']}"
+             for (cell, goal), row in reasons.items()
+             if row["reason"] not in REASONS or (row["reason"] == PROBLEM) != ((cell, goal) in problems)]
+    found += [f"{generation_tsv(out, arm)}: {cell} {goal}: no row"
+              for cell, goal in sorted(problems - reasons.keys())]
+    return found
 
 
 def replayed_statuses(arm: Arm) -> tuple[str, ...]:
@@ -817,6 +1109,35 @@ def replay_results(out: Path, replay: Replay) -> list[Path]:
     return sorted(path for goal in replay.goals for path in base.glob(f"*/{glob.escape(goal)}.out"))
 
 
+def result_words(path: Path) -> tuple[str, str] | None:
+    """The outcome and the tactic of the result file PATH,
+    out/<prover>-<cell>/<goal>.out, that the hook wrote: "Success <goal>
+    <prover>-<cell> <tactic>" or "Failure <goal> <prover>-<cell>".  None for
+    a result of another form, or whose goal and <prover>-<cell> are not
+    those of its path: the hook read an output it was not given, or the
+    file was written by something else."""
+    words = read_text(path).split(None, 3)
+    if len(words) < 3 or words[0] not in (SUCCESS, FAILURE) or (words[1], words[2]) != (
+            path.name.removesuffix(".out"), path.parent.name):
+        return None
+    return words[0], words[3].strip() if words[0] == SUCCESS and len(words) > 3 else ""
+
+
+def parse_result(path: Path) -> tuple[str, str]:
+    """result_words of PATH, for a reader of a result directory; LayoutError
+    for a result that does not match its path."""
+    words = result_words(path)
+    if words is None:
+        raise LayoutError(f"{path}: not a result of the goal and the output of its path")
+    return words
+
+
+def result_mismatches(out: Path, replay: Replay) -> list[str]:
+    """The results of REPLAY (replay_results) that do not match their path
+    (result_words)."""
+    return [str(path) for path in replay_results(out, replay) if result_words(path) is None]
+
+
 def replay_outputs_digest(out: Path, replay: Replay) -> str:
     """What a compilation wrote: the sha256 of one line per result of
     replay_results, in their byte order, "<prover>-<cell>/<goal>.out TAB
@@ -831,9 +1152,10 @@ def replay_is_finished(out: Path, row: dict, replay: Replay, last: dict[tuple, d
     """Whether ROW, the last row of REPLAY, records a finished compilation;
     LAST and LINES are last_runs(OUT) and run_lines(OUT).  The row's
     compilation ended normally with every replay accounted for (status
-    compiled, count_replays), every input is a finished cell, and the two digests of the row are those of the inputs and of the
-    results as they are now: a replay never outlives the outputs it read nor
-    the results it wrote."""
+    compiled, count_replays) and every input is a finished cell.  The two
+    digests of the row are those of the inputs and of the results as they
+    are now: a replay never outlives the outputs it read nor the results it
+    wrote."""
     return (
         row["status"] == COMPILED
         and all(key in last and row_is_finished(out, last[key], last) for key in replay.inputs)
@@ -897,10 +1219,12 @@ class ReplayCount:
     # Attempt lines of no replayable input of the compilation, or a second
     # one of an input: the hook read an output the run did not give it.
     unexpected: list[tuple]
+    # Results that do not match their path (result_mismatches).
+    mismatched: list[str]
 
     @property
     def finished(self) -> bool:
-        return not self.missing and not self.unexplained and not self.unexpected
+        return not self.missing and not self.unexplained and not self.unexpected and not self.mismatched
 
 
 def count_replays(out: Path, replay: Replay, last: dict[tuple, dict], text: str) -> ReplayCount:
@@ -910,9 +1234,10 @@ def count_replays(out: Path, replay: Replay, last: dict[tuple, dict], text: str)
     other output may have one.  An attempt with a result is a replay; one
     without a result but with the hook's error notice is a replay that
     raised, a result of no reconstruction (no_result); one with neither was
-    killed.  unreplayed_contradictory counts the ContradictoryAxioms inputs
-    without an attempt line: the outputs a legacy plugin leaves unreplayed;
-    for any other arm it is 0 in a finished compilation, such an input being
+    killed.  Every result must match its path (result_mismatches).
+    unreplayed_contradictory counts the ContradictoryAxioms inputs without
+    an attempt line: the outputs a legacy plugin leaves unreplayed; for any
+    other arm it is 0 in a finished compilation, such an input being
     replayable."""
     replayable = {
         (key[3], key[2], key[4]) for key in replay.inputs if last[key]["status"] in replay.statuses
@@ -936,7 +1261,7 @@ def count_replays(out: Path, replay: Replay, last: dict[tuple, dict], text: str)
         len(attempts), no_result,
         sum(last[key]["status"] == CONTRADICTORY_AXIOMS and (key[3], key[2], key[4]) not in seen
             for key in replay.inputs),
-        sorted(replayable - seen), unexplained, unexpected,
+        sorted(replayable - seen), unexplained, unexpected, result_mismatches(out, replay),
     )
 
 
@@ -1006,7 +1331,8 @@ def unfinished_detail(what: str, expected: int, unfinished: list[tuple], infrast
     the first NAMED_CELLS of the infrastructure-missing ones (keys whose
     second part is the round) and, with LIST_UNFINISHED, of the unfinished
     ones."""
-    text = f"{len(unfinished)} of {expected} {what} not finished, {len(infrastructure)} infrastructure-missing"
+    text = (f"{len(unfinished)} of {expected} {what} not finished, "
+            f"{len(infrastructure)} infrastructure-missing")
     if infrastructure:
         text += f" ({named([key_text(key) for key in infrastructure])}; their logs are in {logs})"
     if list_unfinished and unfinished:

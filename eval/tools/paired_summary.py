@@ -18,8 +18,8 @@ import paired_layout as layout
 from paired_layout import Arm, LayoutError
 
 # The outcomes of the replay of a cell's output.
-SUCCESS = "Success"
-FAILURE = "Failure"
+SUCCESS = layout.SUCCESS
+FAILURE = layout.FAILURE
 # Replayed by a finished compilation, without a result: the plugin raised.
 NO_RESULT = "no_result"
 # An output whose status the arm's plugin does not replay.
@@ -104,16 +104,6 @@ class PairedRun:
         return {cell for cell in self.cells if (cell, goal) in self.problems[arm]}
 
 
-def parse_result(text: str) -> tuple[str, str]:
-    """The outcome and the tactic of a result the hook wrote, "Success <goal>
-    <prover>-<cell> <tactic>" or "Failure <goal> <prover>-<cell>": a result
-    reconstructs when its first word is Success."""
-    words = text.split(None, 3)
-    if words[:1] == [SUCCESS]:
-        return SUCCESS, words[3].strip() if len(words) > 3 else ""
-    return FAILURE, ""
-
-
 def read_run(out: Path) -> PairedRun:
     """The results of the result directory OUT, read under a shared lock on
     it (paired_layout.reading), which must be consistent
@@ -130,7 +120,7 @@ def read_run(out: Path) -> PairedRun:
 def _read_run(out: Path) -> PairedRun:
     manifest = layout.read_manifest(out)
     tables = layout.read_tables(out)
-    problem = layout.inconsistency(out, manifest, tables.last)
+    problem = layout.inconsistency(out, manifest, tables)
     if problem:
         raise LayoutError(problem)
     state = layout.completeness(out, manifest, tables)
@@ -151,8 +141,7 @@ def _read_run(out: Path) -> PairedRun:
             outcome, tactic = NOT_REPLAYED, ""
             if row["status"] in replay.statuses:
                 path = layout.result_path(out, key[0], key[1], key[3], key[2], key[4])
-                outcome, tactic = parse_result(path.read_text(errors="replace")) if path.is_file() \
-                    else (NO_RESULT, "")
+                outcome, tactic = layout.parse_result(path) if path.is_file() else (NO_RESULT, "")
             results[key] = CellResult(row["status"], float(row["cpu_seconds"]), row["kind"], outcome, tactic)
     run_arms: dict[str, set[str]] = {}
     for key in last:

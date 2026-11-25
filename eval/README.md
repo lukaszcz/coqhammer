@@ -336,11 +336,18 @@ what the compilations cost.
 
 The cells, the provers, the time limit `T` in seconds and the number of
 rounds default to `CELLS`, `PROVERS`, `ATP_TIME` and `ROUNDS` of
-`frozen/cells.env`; `--provers light` takes `PROVERS_LIGHT`. `--jobs N`,
-by default the number of cores, is the number of cores the run may load: it
-bounds the compilation jobs of a generation and the provers run at once, and
-the replay stage, whose compilations load several cores each, compiles
-`N / 4` files at once, rounded down, at least one (see "Reconstruction").
+`frozen/cells.env`; `--provers light` takes `PROVERS_LIGHT`. `--jobs N` is
+the number of cores the run may load: it bounds the compilation jobs of a
+generation and the provers run at once, and the replay stage, whose
+compilations load several cores each, compiles `N / 4` files at once,
+rounded down, at least one (see "Reconstruction"). By default it is the
+number of physical cores the runner may run on: the distinct
+`topology/thread_siblings_list` among the CPUs of its affinity mask under
+`/sys/devices/system/cpu`, or the number of CPUs where that cannot be read.
+Hardware threads are not cores: two prover runs on the two threads of one
+core share it, and neither gets the time limit's worth of a core. `--jobs` is
+bound to the result directory (see below), since the measured times of a
+directory are comparable only under one load.
 `--mode intros` generates the problems with `gen-atp intros` and replays them
 with `reconstr intros` (see "The hook"); the mode is bound to the result
 directory by the manifest, so a `plain` and an `intros` run never share a
@@ -393,6 +400,7 @@ DIR/runs.tsv             one row per cell of a round: a prover on a problem
 DIR/run.lock             held by the invocation working on DIR, shared by readers
 DIR/<arm>/problems/<cell>/<goal>.{p,prov,meta}
 DIR/<arm>/problems.tsv   one row per problem
+DIR/<arm>/generation.tsv one row per goal of the list and cell
 DIR/<arm>/sources.tsv    one row per hooked source file; not for an external arm
 DIR/<arm>/generation.log the commands of the generation and their output
 DIR/<arm>/work/          the arm's working copy: problems/ and logs/atp/
@@ -409,11 +417,22 @@ DIR/<arm>/round<r>/replay-work/                     the compilations' working di
 
 - `settings`, which fix the meaning of the results: the sha256 of the list
   and of `frozen/cells.env`, the cells, the provers, the time limit, the mode,
-  and in `binaries` the identity of every binary the prover runs start
+  `jobs`, in `binaries` the identity of every binary the prover runs start
   (`eprover`, `vampire`, `z3_tptp`, `cvc4` and `htimeout`, those of the
   run's provers): the file its name resolves to on `PATH`, symbolic links
-  followed, and its sha256, or `null` when it was not found. For a wrapper
-  script the identity is that of the script itself, not of what it runs;
+  followed, and its sha256, or `null` when it was not found (for a wrapper
+  script the identity is that of the script itself, not of what it runs),
+  and `harness_sha256`, one sha256 over the files of `eval/` that determine
+  what a row means, `HARNESS_FILES` of `tools/paired_layout.py`: the runner,
+  its layout and the modules they import, the preparation of the corpus
+  (`prepare-corpus.sh` and the tools it runs, `keep-hooks.py`), the
+  compilation (`Makefile`, `tools/rocq-compile-supervisor.sh`), the prover
+  runs (`atp/Makefile`), their judgement (`grid-checkpoint-lib.sh`,
+  `tools/szs_status.py`) and their measure (`tools/measure-cpu.py`). The
+  corpora are not among them: the hooked sources of each arm are bound by
+  its `sources.tsv`;
+- `harness`, the sha256 of each of those files by its path under `eval/`,
+  so that a refusal names the files that differ;
 - `rounds`, the number of rounds of the run: the largest any command asked
   for;
 - the path of the list and of `cells.env`, with whether each is tracked and
@@ -431,10 +450,14 @@ DIR/<arm>/round<r>/replay-work/                     the compilations' working di
   plugins' `.cmxs`, their `META` and compiled interfaces), and that
   `predict`, with the parts it did not find listed in `missing`. An external
   arm's record has the digest of its source instead;
-- each invocation: its arguments, commit, start, rounds and jobs.
+- each invocation, in `invocations`: its arguments, commit, whether a
+  tracked file of the worktree differed from that commit, start, rounds and
+  jobs. A row of `runs.tsv` or `replays.tsv` names the invocation that wrote
+  it by its index there.
 
 `problems.tsv` has the columns `goal`, `cell`, `sha256` (of the problem),
-`prov_sha256` (of its sidecar `.prov`, or `absent`), `bytes`, `formulas` (the
+`prov_sha256` (of its sidecar `.prov`, or `absent`), `meta_sha256` (of its
+selection metadata `.meta`, or `absent`), `bytes`, `formulas` (the
 annotated formulas), `lifted_symbols` (the distinct fresh constants the
 translation mints for a lifted subterm: `$_type_`, `$_lam_`, `$_fix_`,
 `$_case_`, `$_let_`, `$_cast_` and `$_prop_`, read back from the writer's
@@ -442,6 +465,41 @@ names without their arity and type-predicate suffixes) and
 `symbols_by_arity` (`<arity>:<count>` for each arity, blank-separated: the
 distinct functors and constants of the formulas' bodies used at that arity,
 or `-`). `tools/tptp_stats.py` says exactly what is counted.
+
+`generation.tsv` has the columns `goal`, `cell`, `reason` and `notice`, one
+row for every goal of the list and every cell, in the order of the list and
+of the cells. It is written from the problems and from what the compilation
+of each goal's file printed, `work/logs/atp/<file>.log`: the hook prints
+`Processing theorem <goal>...` before a goal, `Parameters: <cell>` before the
+problem of each cell, in the order of the cells, and stops the goal at the
+first notice, a line beginning as the notices of a replay do (`Hammer error:
+`, `Hammer failed: `, `CoqHammer bug: please report: `) or `Warning: `, the
+hook's warning for a file it could not read or write. The reasons:
+
+- `problem`: the problem is there;
+- `not-a-proposition`: the hook printed `Goal not a proposition.`;
+- `error`: the hook printed a notice of the translation at the cell, which
+  `notice` holds (its first line, cut at 200 characters);
+- `infrastructure`: the notice says that the infrastructure failed, not the
+  translation: premise selection could not run (`Hammer error: Dependency
+  prediction failed.`, `Hammer error: Predictor did not return advice.`), or
+  the hook could not read or write a file (`Warning: `);
+  `INFRASTRUCTURE_NOTICES` of `tools/paired_layout.py` holds the set;
+- `not-attempted`: the hook did not reach the cell, stopped by the notice of
+  an earlier cell, which `notice` holds;
+- `unexplained`: no problem and nothing in the log that says why;
+- `unknown`: a legacy arm whose log has no line of the goal;
+- `absent`: an external arm's goal without a problem, as it has no
+  generation.
+
+A cell `infrastructure` or `unexplained` fails the generation: the command
+stops with exit status 1, naming the first few, the arm is not generated,
+and the next command generates it again. A translation error is a property
+of the arm: its generation finishes, and the runner prints one line per arm
+it generated, `arm A: N goals with a translation error; see
+DIR/A/generation.tsv`. A legacy plugin prints the same lines, for its ten
+cells. `paired_layout.py` reads the table (`read_generation`), and holds
+the reading of the log (`goal_logs`, `generation_rows`).
 
 `sources.tsv` has the columns `file` (a source file with a hook, under
 `work/problems/`), `sha256` (of the file) and `goals` (the names of its
@@ -452,14 +510,17 @@ only hook of a goal of the list; each goal is in one file only.
 
 `runs.tsv` has the columns `arm`, `round`, `cell`, `prover`, `goal`,
 `problem_sha256`, `prov_sha256`, `output_sha256`, `status`, `cpu_seconds`,
-`kind` and `source_arm`. `kind` is `run` for a prover run and `tied` for a
-cell that copied a run of another arm, named by `source_arm`; a run is its
-own source. The output hash, the status and the CPU time of a tied row are
-those of the source run, and so is the stored output, a copy of it; its
-problem hash is equal to the source's, and its `prov_sha256` is that of its
-own arm's sidecar, so that every row names the files of its own arm. The
-status is the first SZS status of the output, read as `tools/szs_status.py`
-reads it, or `none`.
+`kind`, `source_arm` and `invocation`. `kind` is `run` for a prover run and
+`tied` for a cell that copied a run of another arm, named by `source_arm`; a
+run is its own source. `invocation` is the index in the manifest's
+`invocations` of the invocation that wrote the row, the tie for a tied row;
+the prover run of a tied row is that of its source's last row
+(`run_invocation` and `same_invocation` of `paired_layout.py`). The output
+hash, the status and the CPU time of a tied row are those of the source run,
+and so is the stored output, a copy of it; its problem hash is equal to the
+source's, and its `prov_sha256` is that of its own arm's sidecar, so that
+every row names the files of its own arm. The status is the first SZS status
+of the output, read as `tools/szs_status.py` reads it, or `none`.
 
 A prover run is judged as the grids judge one (`grid-checkpoint-lib.sh`):
 it has a result when its log, what `make` and the prover printed, shows no
@@ -506,29 +567,46 @@ One invocation works on a result directory at a time: it holds an exclusive
 lock on `DIR/run.lock` for its whole life, and a second one, or one started
 while a reader such as `summarize-paired.py` holds a shared lock on it, exits
 with status 2. On opening an existing directory the runner checks every
-problem of every generated arm, and its sidecar, against `problems.tsv`, and
-every hooked source against `sources.tsv` (hashing them all, at about a
-second per gigabyte), and refuses the directory when one is missing or
-differs, naming the first few; it then refuses it, naming the first few,
-when the last row of an expected cell in `runs.tsv` records a
-`problem_sha256` other than the sha256 that `problems.tsv` records for its
-problem (`inconsistency` of `paired_layout.py`). A `manifest.json` that is
-not JSON or lacks a field its readers use is refused as well
-(`read_manifest`). It refuses a command whose settings differ from the
-recorded ones, a prover or `htimeout` binary included (one recorded as not
-found is recorded once found), whose `--rounds` is below the recorded
-number, or which defines an arm of the same name differently. An arm is
-bound to its definition once its generation has finished: an arm whose
+problem of every generated arm, its `.prov` and its `.meta`, against
+`problems.tsv`, its `generation.tsv` against its problems, and every hooked
+source against `sources.tsv` (hashing them all, at about a second per
+gigabyte), and refuses the directory when one is missing or differs, naming
+the first few; it then refuses it, naming the first few, when the last row
+of an expected cell in `runs.tsv` records a `problem_sha256` other than the
+sha256 that `problems.tsv` records for its problem, when a last row of
+`runs.tsv` or `replays.tsv` names an invocation the manifest does not hold,
+or when a result of a compilation recorded as compiled, whose outputs are
+those its row records, does not name the goal and the output of its path
+(`inconsistency` of `paired_layout.py`). A `manifest.json` that is not JSON
+or lacks a field its readers use is refused as well (`read_manifest`), and
+so is a directory of another layout of the runner, in one line. It refuses
+a command whose settings differ from the recorded ones, a prover or
+`htimeout` binary, the harness and `--jobs` included (a binary recorded as
+not found is recorded once found; a refusal for the harness names the files
+that differ), or which defines an arm of the same name differently. An arm
+is bound to its definition once its generation has finished: an arm whose
 generation never finished takes the definition of the next command that
 names it, and is dropped from the manifest, with its directory, by one that
-does not. `--rounds` above the recorded number extends the run, and `--jobs`
-may change.
+does not.
+
+The rounds are a property of the whole directory: every arm has the
+directory's number of rounds. A command whose `--rounds` is below the
+recorded number is refused. One above it extends every arm, and it must name
+every arm the directory holds, generated, legacy and external alike; one
+that leaves an arm out is refused before anything is written, naming the
+arms it leaves out.
 
 An arm added to the arms of a finished run, under a new name, is generated
 and run alone: the arms already finished are not run again, and a cell of
 the new arm whose problem is identical to that of a finished arm is tied to
 that finished run. The new arm comes last in the manifest's arm order, which
-the rounds rotate.
+the rounds rotate. Its prover runs are not paired in time with those of the
+arms already there: they ran in another invocation, under the load of
+another moment. This matters for the cost of an arm and for its results near
+the time limit, not for its ties, which copy the runs of an arm already
+there and are exact. `same_invocation` of `paired_layout.py` tells whether
+the rows of two arms for a cell come from one invocation, a tied row
+counting by its source's.
 An arm left out of a later command stays in the manifest: it is not run, but
 it is a source of ties and it counts for completeness.
 An arm without a prefix is generated only with the plugin that generated
@@ -553,22 +631,25 @@ sidecars, so its `prov_sha256` is `absent`, and `--mode intros` is refused
 for it. Its problems of a cell are those of a generation of all ten cells.
 
 The CPU time of a run, `cpu_seconds`, is the user and system time of every
-process of the prover's command (`make`, its shell, `htimeout` and the prover
-with all its children, including the processes `htimeout` kills at its time
-limit), measured by `tools/measure-cpu.py` as a child subreaper. `make` and
-the shell add about 0.01 s to each run. Each prover is given its own limit of
-`T` seconds (for E, `--cpu-limit`), and `htimeout` kills Vampire, Z3 and CVC4
-after `T + 5` seconds of wall time, so a prover that waits for a core under
-load can be killed after less than `T` seconds of CPU time; keep `--jobs` at
-or below the number of cores. Two limits keep a broken run from holding the
-runner: a process of the run still alive 2 s after `make` has exited is
-killed, with the processes it leaves, its time is counted, and the run's log
-says so; the run is then judged like any other. And when `make` has not
-exited after `max(60, 6 T)` seconds of wall time, the whole tree is killed
-and the cell is `infrastructure-missing`. That backstop cannot fire on a
-healthy run: the provers under `htimeout` end after `T + 5` s, and E, whose
-limit is CPU time, needs about `k T` s of wall time when `k` runs share a
-core, so up to six runs per core.
+process of the prover's command (`make`, its shell, `htimeout` and the
+prover with all its children, including the processes `htimeout` kills at
+its time limit), measured by `tools/measure-cpu.py` as a child subreaper.
+`make` and the shell add about 0.01 s to each run. Each prover is given its
+own limit of `T` seconds (for E, `--cpu-limit`), and `htimeout` kills
+Vampire, Z3 and CVC4 after `T + 5` seconds of wall time, so a prover that
+waits for a core under load can be killed after less than `T` seconds of CPU
+time; keep `--jobs` at or below the number of physical cores, the default:
+two prover runs on the two hardware threads of one core share that core, and
+neither gets `T` seconds of a core's work before its wall-time limit. Two
+limits keep a broken run from holding the runner: a process of the run still
+alive 2 s after `make` has exited is killed, with the processes it leaves,
+its time is counted, and the run's log says so; the run is then judged like
+any other. And when `make` has not exited after `max(60, 6 T)` seconds of
+wall time, the whole tree is killed and the cell is
+`infrastructure-missing`. That backstop cannot fire on a healthy run: the
+provers under `htimeout` end after `T + 5` s, and E, whose limit is CPU
+time, needs about `k T` s of wall time when `k` runs share a core, so up to
+six runs per core.
 
 ### Reconstruction
 
@@ -621,7 +702,9 @@ not exist, for a replay that stops on an error (such as a premise name that
 does not resolve), for a replay whose process is killed, and for a goal that
 is not a proposition, which has no problem. The directories
 `out/<prover>-<cell>/` are made for every prover and cell whether or not a
-result is written.
+result is written. The goal and the `<prover>-<cell>` of a result must be
+those of its path: a result that names another is not one, and makes its
+compilation infrastructure-missing (`parse_result`, `result_mismatches`).
 
 What the compilation printed tells the replays apart. The hook prints
 `Processing theorem <goal>...` for each goal, and `Reconstructing theorem
@@ -645,12 +728,12 @@ outputs, and its results are stored under its own name.
 `replays.tsv` has the columns `arm`, `round`, `file` (the source file, under
 the sources' `problems/`), `inputs_sha256`, `outputs_sha256`, `status`,
 `cpu_seconds`, `wall_seconds`, `replays`, `no_result` and
-`unreplayed_contradictory`. The inputs of a compilation are the expected
-cells of its arm and round whose goal is a goal of the file; every expected
-cell is an input of exactly one compilation of its arm. Its rows are
-appended and read like those of `runs.tsv` (one write each, made durable
-before the next; the last row of an arm, round and file counts; a partial
-last line is dropped):
+`unreplayed_contradictory` and `invocation` (as in `runs.tsv`). The inputs
+of a compilation are the expected cells of its arm and round whose goal is a
+goal of the file; every expected cell is an input of exactly one compilation
+of its arm. Its rows are appended and read like those of `runs.tsv` (one
+write each, made durable before the next; the last row of an arm, round and
+file counts; a partial last line is dropped):
 
 - `inputs_sha256`, what the compilation read: the sha256 of one line per
   input, in the byte order of the keys, `<cell> TAB <prover> TAB <goal> TAB
@@ -766,10 +849,12 @@ directory without `run.lock` was not written by the runner, and one whose
 lock a run holds is in use: both are refused. It reads `runs.tsv` and
 `replays.tsv` once, and judges and uses the same rows. It checks the
 directory as the runner does when it opens one (`inconsistency`): the
-problems and their sidecars against `problems.tsv`, the hooked sources
-against `sources.tsv`, and the last row of every expected cell against the
-sha256 of its problem in `problems.tsv`. It reads only a complete directory,
-one of which the runner's final line says `paired run complete`
+problems, their `.prov` and `.meta` against `problems.tsv`, each
+`generation.tsv` against its problems, the hooked sources against
+`sources.tsv`, the last row of every expected cell against the sha256 of its
+problem in `problems.tsv`, the invocations the rows name, and the goal and
+output that each result names against its path. It reads only a complete
+directory, one of which the runner's final line says `paired run complete`
 (`completeness`); an incomplete run is completed by rerunning the runner's
 command, not summarized. Any other directory, a directory without
 `manifest.json` or with one that is not JSON or lacks a field
@@ -905,6 +990,16 @@ digest, each file once (`hashing_each_file_once` of `paired_layout.py`):
 about 60 µs per cell for the outputs, so a few seconds for a run of
 three cells, four provers and three rounds of several arms on a list of 320
 goals.
+
+### The additional block of the decision rule
+
+The decision rule's additional block reruns the intermittent differences of
+a control and a candidate. It is run in a new output directory, with the two
+arms concerned, the same list, cells, provers and time limit, and three
+rounds, and is summarized on its own: the second block is read as a run of
+its own, not merged with the first. Raising `--rounds` on the first
+directory is not that block: it extends every arm of the directory, and the
+runner refuses it for a command that names only some of them.
 
 ## Extraction configurations
 

@@ -51,14 +51,23 @@ HEX = re.compile(r"[0-9a-f]{64}")
 # STUB_REPLAY_SLOW sleeps 0.6 s and burns 0.3 s of CPU time; on a goal,
 # STUB_REPLAY_SKIP makes no attempt and STUB_REPLAY_EXTRA prints an attempt
 # of an output of nbayes-1024 too; on "<goal> <prover>-<cell>",
-# STUB_REPLAY_RAISE prints the hook's error notice instead of a result and
-# STUB_REPLAY_KILL prints nothing more, as a killed child would.  With
+# STUB_REPLAY_RAISE prints the hook's error notice instead of a result,
+# STUB_REPLAY_KILL prints nothing more, as a killed child would, and
+# STUB_REPLAY_WRONG writes a result that names another goal.  With
 # STUB_REPLAY_PEAK, a file, it counts the compilations running at once there
-# ("<running> <peak>").  In gen-atp mode, a preamble "(* stub-orphan <name>
-# *)" makes it write the problems of a goal without a hook.  Like rocq c, it
+# ("<running> <peak>").  In gen-atp mode it prints the hook's lines too, but
+# for a legacy plugin, whose log is left without them: "Processing theorem"
+# for each goal and "Parameters: <cell>" before each cell; it runs the
+# predict of PATH once, and when that fails prints the hook's notice of a
+# failed prediction at the first cell of every goal and writes no problem.
+# A preamble "(* stub-orphan <name> *)" makes it write the problems of a goal
+# without a hook, "(* stub-bug <name> <cell> *)" print the notice of a bug of
+# the translation at that cell and stop the goal there, "(* stub-notprop
+# <name> *)" print that the goal is not a proposition, and "(* stub-silent
+# <name> *)" write no problem of the goal and say nothing.  Like rocq c, it
 # writes a .vo beside the file it compiles.
 STUB_ROCQ = r'''#!/usr/bin/env python3
-import fcntl, hashlib, json, os, re, sys, time
+import fcntl, hashlib, json, os, re, subprocess, sys, time
 args = sys.argv[1:]
 coqlib = args[args.index("-coqlib") + 1] if "-coqlib" in args else None
 if args == ["--version"]:
@@ -134,7 +143,8 @@ if mode[0] == "reconstr":
                     tactic = "stub-tactic"
                     if "STUB_TACTIC_DIGEST" in os.environ:
                         tactic += " " + hashlib.sha256(output.encode()).hexdigest()[:12]
-                    line = f"Failure {name} {where}" if prover == "cvc4" else f"Success {name} {where} {tactic}"
+                    named = "another_goal" if matches("STUB_REPLAY_WRONG", f"{name} {where}") else name
+                    line = f"Failure {named} {where}" if prover == "cvc4" else f"Success {named} {where} {tactic}"
                     with open(result, "w") as out:
                         out.write(line + "\n")
                     print(line)
@@ -142,9 +152,30 @@ if mode[0] == "reconstr":
 differ = set(re.findall(r"\(\* stub-differ (\S+) \*\)", text))
 contra = set(re.findall(r"\(\* stub-contra (\S+) \*\)", text))
 names += re.findall(r"\(\* stub-orphan (\S+) \*\)", text)
+bug = dict(re.findall(r"\(\* stub-bug (\S+) (\S+) \*\)", text))
+notprop = set(re.findall(r"\(\* stub-notprop (\S+) \*\)", text))
+silent = set(re.findall(r"\(\* stub-silent (\S+) \*\)", text))
+predicted = subprocess.run(["predict"]).returncode == 0
 preamble = hashlib.sha256("".join(re.findall(r"\(\*.*?\*\)", text)).encode()).hexdigest()
+def say(line):
+    if not legacy:
+        print(line)
 for name in names:
+    say(f"Processing theorem {name}...")
+    if name in notprop:
+        say("Goal not a proposition.")
+        continue
     for cell in cells:
+        say(f"Parameters: {cell}")
+        if not predicted:
+            say("Hammer error: Dependency prediction failed.")
+            say("Prediction command: predict stub")
+            break
+        if bug.get(name) == cell:
+            say("CoqHammer bug: please report: stub translation failure")
+            break
+        if name in silent:
+            continue
         lines = ["fof('$_lam_1', axiom, ![V]:(happ(c_24__lam__1, V) = cf(V))).",
                  "fof(cell, axiom, p(c" + cell.replace("-", "_2d") + "))."]
         if name in differ:
@@ -385,9 +416,15 @@ class PairedRunnerTest(unittest.TestCase):
         return subprocess.Popen(argv, cwd=cls.tmp, env=environment, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    def copy_base(self, name: str) -> Path:
+    def copy_base(self, name: str, jobs: int | None = None) -> Path:
+        """A copy of the base run; with JOBS, as if it had been run with
+        --jobs JOBS."""
         out = self.tmp / name
         shutil.copytree(self.base, out, symlinks=True)
+        if jobs is not None:
+            manifest = layout.read_manifest(out)
+            manifest["settings"]["jobs"] = jobs
+            layout.write_manifest(out, manifest)
         return out
 
     def calls(self, tag: str) -> list[list[str]]:
@@ -538,6 +575,10 @@ class PairedRunnerTest(unittest.TestCase):
         for row in tied:
             source = runs[(row["source_arm"], int(row["round"]), row["cell"], row["prover"], row["goal"])]
             self.assertNotEqual(row["prov_sha256"], source["prov_sha256"])
+        # Every problem has its .meta, and every row and every compilation
+        # was written by the base run's only invocation.
+        self.assertTrue(all(HEX.fullmatch(row["meta_sha256"]) for row in problems.values()))
+        self.assertEqual({row["invocation"] for row in [*rows, *self.replay_rows(self.base)]}, {"0"})
 
     def test_rounds_rotate_the_order_of_the_arms(self):
         self.assertIn("round 1: order a b ref;", self.base_stdout)
@@ -631,6 +672,68 @@ class PairedRunnerTest(unittest.TestCase):
         self.assert_incomplete(result, "stopped by the error above")
         self.assertIn("has no provenance sidecar", result.stderr)
         self.assertIsNone(layout.read_manifest(out)["arms"][0]["generation"])
+
+    def test_a_failed_prediction_fails_the_generation(self):
+        bin_dir = self.tmp / "bin-predict"
+        self.make_bin(bin_dir)
+        write_executable(bin_dir / "predict", "#!/bin/sh\nexit 1\n")
+        out = self.tmp / "predict"
+        result = self.run_runner(out, "predict", "--only-generate", arms=self.arms_one, path=bin_dir)
+        self.assert_incomplete(result, "stopped by the error above")
+        self.assertIn("generation of arm a failed: 2 cells of goals have no problem for a reason that is not "
+                      "the translation's: dep_cast_compose knn-32 infrastructure (Hammer error: Dependency "
+                      "prediction failed.), dep_cast_refl knn-32 infrastructure", result.stderr)
+        self.assertIsNone(layout.read_manifest(out)["arms"][0]["generation"])
+        reasons = layout.read_generation(out, "a")
+        self.assertEqual(reasons[("knn-128", "dep_cast_refl")]["reason"], layout.NOT_ATTEMPTED)
+        # Once predict works, the next command generates the arm again.
+        write_executable(bin_dir / "predict", "#!/bin/sh\n")
+        result = self.run_runner(out, "predict-again", "--only-generate", arms=self.arms_one, path=bin_dir)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.rocq_calls("predict-again", "gen-atp")), 1)
+        self.assertEqual({row["reason"] for row in layout.read_generation(out, "a").values()}, {layout.PROBLEM})
+        self.assertIn(f"arm a: 0 goals with a translation error; see {layout.generation_tsv(out, 'a')}",
+                      result.stdout)
+
+    def test_the_generation_records_why_a_goal_has_no_problem(self):
+        out = self.tmp / "reasons"
+        arms = self.write_arms("arms-reasons.tsv", (
+            "e\t(* stub-bug dep_cast_refl knn-128 *)\t\t\n"
+            "n\t(* stub-notprop dep_cast_refl *)\t\t\n"
+            f"old\t(* stub-notprop dep_cast_refl *)\t{self.prefix}\tlegacy\n"
+            "s\t(* stub-silent dep_cast_refl *)\t\t\n"))
+        cells = ("--cells", "knn-32 knn-128 knn-1024", "--only-generate")
+        result = self.run_runner(out, "reasons", *cells, arms=arms)
+        self.assert_incomplete(result, "stopped by the error above")
+        self.assertIn("generation of arm s failed: 3 cells of goals have no problem for a reason that is not "
+                      "the translation's: dep_cast_refl knn-32 unexplained", result.stderr)
+        self.assertIn(f"arm e: 1 goals with a translation error; see {layout.generation_tsv(out, 'e')}",
+                      result.stdout)
+        self.assertIn("arm n: 0 goals with a translation error", result.stdout)
+        self.assertEqual([entry["generation"] is not None for entry in layout.read_manifest(out)["arms"]],
+                         [True, True, True, False])
+        notice = "CoqHammer bug: please report: stub translation failure"
+        expected = {
+            # A translation error at the second cell: the third is not
+            # attempted.
+            "e": {"knn-32": (layout.PROBLEM, layout.NONE), "knn-128": (layout.TRANSLATION_ERROR, notice),
+                  "knn-1024": (layout.NOT_ATTEMPTED, notice)},
+            "n": dict.fromkeys(("knn-32", "knn-128", "knn-1024"), (layout.NOT_A_PROPOSITION, layout.NONE)),
+            # The stub's legacy log has no goal line: its plugin cannot say.
+            "old": dict.fromkeys(("knn-32", "knn-128", "knn-1024"), (layout.UNKNOWN, layout.NONE)),
+        }
+        for arm, reasons in expected.items():
+            rows = layout.read_generation(out, arm)
+            self.assertEqual(len(rows), 2 * 3)
+            for cell, reason in reasons.items():
+                self.assertEqual((rows[(cell, "dep_cast_refl")]["reason"], rows[(cell, "dep_cast_refl")]["notice"]),
+                                 reason, (arm, cell))
+                self.assertEqual(rows[(cell, "dep_cast_compose")]["reason"], layout.PROBLEM)
+        # A command without the failed arm drops it; the others are bound.
+        arms = self.write_arms("arms-reasons-bound.tsv", "".join(arms.read_text().splitlines(True)[:3]))
+        result = self.run_runner(out, "reasons-bound", *cells, arms=arms)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.rocq_calls("reasons-bound"), [])
 
     # -- reconstruction ------------------------------------------------------
 
@@ -794,7 +897,7 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(layout.replay_log_path(out, "b", 1, SAMPLE).read_text().count("== "), 3)
 
     def test_an_interrupted_replay_stage_resumes_with_the_missing_compilations(self):
-        out = self.copy_base("replay-interrupted")
+        out = self.copy_base("replay-interrupted", jobs=12)
         (out / layout.REPLAYS).unlink()
         # --jobs 12: the three compilations of round 1 at once.
         process = self.start_runner(out, "replay-interrupted", "--jobs", "12",
@@ -817,7 +920,7 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertEqual(list(out.glob("*/round*/replay-work")), [])
         self.assertEqual(sorted((row["arm"], row["round"]) for row in self.replay_rows(out)),
                          [("a", "1"), ("ref", "1")])
-        result = self.run_runner(out, "replay-resumed")
+        result = self.run_runner(out, "replay-resumed", "--jobs", "12")
         self.assert_complete(result, out)
         name = Path(SAMPLE).name
         self.assertEqual(self.replayed("replay-resumed"), [("a", 2, name), ("b", 1, name), ("b", 2, name),
@@ -854,7 +957,7 @@ class PairedRunnerTest(unittest.TestCase):
                             layout.stored_output(out, layout.last_runs(out)[("a", 2, "knn-32", "eprover", "dep_cast_refl")]).read_bytes())
 
     def test_replay_concurrency_and_times(self):
-        out = self.copy_base("replay-load")
+        out = self.copy_base("replay-load", jobs=8)
         (out / layout.REPLAYS).unlink()
         peak = self.tmp / "replay-peak"
         result = self.run_runner(out, "replay-load", "--jobs", "8",
@@ -873,8 +976,7 @@ class PairedRunnerTest(unittest.TestCase):
     def test_a_replay_that_raises_is_a_result_without_reconstruction(self):
         out = self.copy_base("replay-raises")
         (out / layout.REPLAYS).unlink()
-        result = self.run_runner(out, "replay-raises", "--jobs", "12",
-                                 env={"STUB_REPLAY_RAISE": "^dep_cast_refl vampire-knn-32$"})
+        result = self.run_runner(out, "replay-raises", env={"STUB_REPLAY_RAISE": "^dep_cast_refl vampire-knn-32$"})
         self.assert_complete(result, out)
         # b's dep_cast_refl outputs report Timeout and are not replayed.
         counts = {"a": ("16", "1"), "b": ("8", "0"), "ref": ("8", "1")}
@@ -903,7 +1005,7 @@ class PairedRunnerTest(unittest.TestCase):
         ):
             (out / layout.REPLAYS).unlink()
             tag = f"replay-unaccounted-{next(iter(env))}"
-            result = self.run_runner(out, tag, "--jobs", "12", env=env)
+            result = self.run_runner(out, tag, env=env)
             self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
             self.assertIn(f"{2 * len(unfinished)} of {3 * ROUNDS} replay compilations not finished, "
                           f"{2 * len(unfinished)} infrastructure-missing", result.stdout)
@@ -1106,6 +1208,9 @@ class PairedRunnerTest(unittest.TestCase):
             self.assertEqual((row["formulas"], row["lifted_symbols"], row["symbols_by_arity"]),
                              ("5", "3", "0:5 1:2 2:4"))
         self.assertEqual((out / "x" / layout.BASED_ON).read_text(), "a\n")
+        self.assertEqual({key: row["reason"] for key, row in layout.read_generation(out, "x").items()},
+                         {(cell, goal): layout.PROBLEM if goal == "dep_cast_refl" else layout.ABSENT
+                          for cell in CELLS.split() for goal in ("dep_cast_compose", "dep_cast_refl")})
         self.assertEqual(len(self.calls("external")), ROUNDS * 2 * 4)
         self.assertEqual(self.rows(out)[:len(self.rows(self.base))], self.rows(self.base))
         # A changed source is a changed definition; a source that is gone
@@ -1118,6 +1223,10 @@ class PairedRunnerTest(unittest.TestCase):
         result = self.run_runner(out, "external-gone", "--external-arm", f"x={source}")
         self.assert_complete(result, out)
         self.assertEqual(self.calls("external-gone"), [])
+        # More rounds name the external arm too.
+        result = self.run_runner(out, "external-rounds", "--rounds", "3")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("does not name its arms x;", result.stderr)
 
     def test_problems_are_verified_when_a_directory_is_opened(self):
         out = self.copy_base("verified")
@@ -1141,6 +1250,15 @@ class PairedRunnerTest(unittest.TestCase):
             self.assertIn(str(path), result.stderr)
         self.assertEqual(self.calls("verified"), [])
         self.assertEqual(self.rocq_calls("verified"), [])
+        # The selection metadata of a problem is bound too.
+        out = self.copy_base("meta-verified")
+        meta = layout.problems_dir(out, "a", "knn-32") / "dep_cast_refl.meta"
+        meta.write_text("d_size=2\n")
+        result = self.run_runner(out, "meta-verified")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"1 problem or source files of {out} are missing or differ from their problems.tsv, "
+                      f"generation.tsv or sources.tsv, so its results do not stand for them: {meta}",
+                      result.stderr)
 
     def test_rows_are_verified_against_problems_tsv_when_a_directory_is_opened(self):
         out = self.copy_base("rows-verified")
@@ -1149,7 +1267,7 @@ class PairedRunnerTest(unittest.TestCase):
         # do not.
         problem = layout.problems_dir(out, "b", "knn-32") / "dep_cast_refl.p"
         problem.write_text(problem.read_text() + "fof(more, axiom, p(cmore)).\n")
-        rows = [layout.problem_row(row["cell"], problem, row["prov_sha256"])
+        rows = [layout.problem_row(row["cell"], problem)
                 if (row["cell"], row["goal"]) == ("knn-32", "dep_cast_refl") else row
                 for row in layout.read_problems(out, "b")]
         layout.write_tsv(layout.problems_tsv(out, "b"), layout.PROBLEMS_COLUMNS, rows)
@@ -1159,6 +1277,14 @@ class PairedRunnerTest(unittest.TestCase):
                       result.stderr)
         self.assertIn("b round 1 knn-32 eprover dep_cast_refl", result.stderr)
         self.assertEqual(self.calls("rows-verified"), [])
+        # generation.tsv agrees with problems.tsv.
+        out = self.copy_base("reasons-verified")
+        table = layout.generation_tsv(out, "a")
+        rows = layout.read_tsv(table, layout.GENERATION_COLUMNS)
+        rows[0]["reason"] = layout.TRANSLATION_ERROR
+        layout.write_tsv(table, layout.GENERATION_COLUMNS, rows)
+        self.assertIn(f"{table}: {rows[0]['cell']} {rows[0]['goal']}: error",
+                      layout.inconsistency(out, layout.read_manifest(out), layout.read_tables(out)))
 
     # -- resuming ------------------------------------------------------------
 
@@ -1305,6 +1431,102 @@ class PairedRunnerTest(unittest.TestCase):
         self.assertIn(f"{3 * 3 * 2 * 2 * 4} cells of 3 arms in 3 rounds, 9 replay compilations", result.stdout)
         self.assertEqual(self.replayed("extended"), [(arm, 3, Path(SAMPLE).name) for arm in ("a", "b", "ref")])
 
+    def test_more_rounds_for_some_arms_are_refused(self):
+        out = self.copy_base("block")
+        manifest = (out / layout.MANIFEST).read_bytes()
+        arms = self.write_arms("arms-block.tsv", "a\t\t\t\nb\t(* stub-differ dep_cast_refl *)\t\t\n")
+        result = self.run_runner(out, "block", "--rounds", "3", arms=arms)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"{out} has 2 rounds of every arm, and --rounds 3 extends every arm, but this command "
+                      "does not name its arms ref; name every arm of the directory, or run a further block "
+                      "for some arms in a new output directory with those arms", result.stderr)
+        self.assertEqual((out / layout.MANIFEST).read_bytes(), manifest)
+        self.assertEqual((self.calls("block"), self.rocq_calls("block")), ([], []))
+        # The rounds it has, for some arms only.
+        result = self.run_runner(out, "block-same", arms=arms)
+        self.assert_complete(result, out)
+        self.assertEqual((self.calls("block-same"), self.rocq_calls("block-same")), ([], []))
+
+    def test_a_changed_harness_or_jobs_is_refused(self):
+        manifest = layout.read_manifest(self.base)
+        self.assertEqual(sorted(manifest["harness"]), sorted(layout.HARNESS_FILES))
+        self.assertTrue(all(HEX.fullmatch(digest) for digest in manifest["harness"].values()))
+        self.assertEqual(manifest["settings"]["harness_sha256"], layout.harness_digest(manifest["harness"]))
+        self.assertEqual(manifest["settings"]["jobs"], 4)
+        out = self.copy_base("harness")
+        manifest["harness"]["atp/Makefile"] = "0" * 64
+        manifest["settings"]["harness_sha256"] = layout.harness_digest(manifest["harness"])
+        layout.write_manifest(out, manifest)
+        recorded = (out / layout.MANIFEST).read_bytes()
+        result = self.run_runner(out, "harness")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"{out} was made by another harness: atp/Makefile of eval/ differ from the files its "
+                      "rows were made with", result.stderr)
+        out = self.copy_base("jobs")
+        result = self.run_runner(out, "jobs", "--jobs", "2")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"{out} was run with --jobs 4, this command gives 2: the measured times of a directory "
+                      "are comparable only under one load", result.stderr)
+        self.assertEqual((self.tmp / "harness" / layout.MANIFEST).read_bytes(), recorded)
+        self.assertEqual(self.calls("harness") + self.calls("jobs"), [])
+
+    def test_a_directory_of_another_layout_is_refused_in_one_line(self):
+        out = self.copy_base("other-layout")
+        manifest = layout.read_manifest(out)
+        del manifest["harness"]
+        layout.write_manifest(out, manifest)
+        result = self.run_runner(out, "other-layout")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(result.stderr, f"run-paired-eval.sh: {out / layout.MANIFEST}: no harness: not a "
+                         "manifest the paired runner wrote\n")
+
+    def test_rows_record_the_invocation_that_wrote_them(self):
+        out = self.copy_base("invocations")
+        arms = self.write_arms("arms-invocations.tsv", self.arms.read_text()
+                               + "c\t(* stub-differ dep_cast_compose *)\t\t\n")
+        result = self.run_runner(out, "invocations", arms=arms)
+        self.assert_complete(result, out)
+        invocations = layout.read_manifest(out)["invocations"]
+        self.assertEqual(len(invocations), 2)
+        self.assertTrue(all(isinstance(entry["worktree_modified"], bool) for entry in invocations))
+        last = layout.last_runs(out)
+        for key, row in last.items():
+            self.assertEqual(layout.invocation_of(row), 1 if key[0] == "c" else 0, row)
+            # c's tied cells copy a's runs of the first invocation.
+            self.assertEqual(layout.run_invocation(row, last), int(key[0] == "c" and row["kind"] == "run"), row)
+            if key[0] == "c":
+                other = last[("a", *key[1:])]
+                self.assertEqual(layout.same_invocation(row, other, last), row["kind"] == "tied", row)
+        self.assertEqual({(row["arm"] == "c", row["invocation"]) for row in self.replay_rows(out)},
+                         {(False, "0"), (True, "1")})
+
+    def test_a_result_of_another_goal_is_not_a_result(self):
+        out = self.copy_base("wrong-result")
+        (out / layout.REPLAYS).unlink()
+        result = self.run_runner(out, "wrong-result", env={"STUB_REPLAY_WRONG": "^dep_cast_refl vampire-knn-32$"})
+        self.assert_incomplete(result, "the same command runs the unfinished cells and compilations again")
+        rows = {(row["arm"], int(row["round"])): row["status"] for row in self.replay_rows(out)}
+        # b's dep_cast_refl outputs report Timeout and are not replayed.
+        self.assertEqual(rows, {(arm, r): layout.COMPILED if arm == "b" else layout.INFRASTRUCTURE_MISSING
+                                for arm in ("a", "b", "ref") for r in range(1, ROUNDS + 1)})
+        wrong = layout.result_path(out, "a", 1, "vampire", "knn-32", "dep_cast_refl")
+        self.assertIn(f"-- result {wrong}: not a result of the goal and the output of its path",
+                      layout.replay_log_path(out, "a", 1, SAMPLE).read_text())
+        result = self.run_runner(out, "wrong-result-again")
+        self.assert_complete(result, out)
+        # A compiled row that records such a result is an inconsistency for
+        # the runner and for a reader.
+        wrong.write_text("Success another_goal vampire-knn-32 stub-tactic\n")
+        manifest = layout.read_manifest(out)
+        replay = next(replay for replay in layout.expected_replays(out, manifest) if replay.key == ("a", 1, SAMPLE))
+        rows = [dict(row, outputs_sha256=layout.replay_outputs_digest(out, replay))
+                if layout.replay_key(row) == replay.key else row for row in self.replay_rows(out)]
+        layout.write_tsv(out / layout.REPLAYS, layout.REPLAYS_COLUMNS, rows)
+        self.assertIn(f"1 results of {out} do not name the goal and the output of their path: {wrong}",
+                      layout.inconsistency(out, manifest, layout.read_tables(out)))
+        result = self.run_runner(out, "wrong-result-refused")
+        self.assertEqual(result.returncode, 2, result.stdout)
+
     def test_an_unfinished_generation_does_not_bind_its_arm(self):
         out = self.tmp / "unbound"
         arms = self.write_arms("arms-unbound.tsv", "a\t\t\t\ny\t(* stub-fail *)\t\t\n"
@@ -1442,6 +1664,20 @@ class PairedRunnerTest(unittest.TestCase):
                 self.assertGreaterEqual(cpu, 0.5, row)
                 self.assertLess(cpu, 1.5, row)
                 self.assertEqual(row["status"], "Theorem" if row["prover"] == "eprover" else layout.NO_STATUS)
+
+
+class PhysicalCoresTest(unittest.TestCase):
+    def test_the_threads_of_a_core_count_once(self):
+        import paired_eval
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = Path(tmp)
+            for cpu in range(6):
+                topology = sysfs / f"cpu{cpu}" / "topology"
+                topology.mkdir(parents=True)
+                (topology / "thread_siblings_list").write_text(f"{cpu % 3},{cpu % 3 + 3}\n")
+            self.assertEqual(paired_eval.physical_cores(set(range(6)), sysfs), 3)
+            self.assertEqual(paired_eval.physical_cores({0, 3, 4}, sysfs), 2)
+            self.assertEqual(paired_eval.physical_cores({0, 7}, sysfs), os.cpu_count())
 
 
 if __name__ == "__main__":

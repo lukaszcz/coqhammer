@@ -87,12 +87,13 @@ class Tree:
                 for goal in sorted(g for a, c, g in self.problems if a == arm.name and c == cell):
                     path = layout.problems_dir(root, arm.name, cell) / f"{goal}.p"
                     path.write_text(self.problems[(arm.name, cell, goal)])
-                    prov = layout.ABSENT
                     if not (arm.legacy or arm.external):
                         path.with_suffix(".prov").write_text(f"# sha256 {layout.sha256_file(path)}\n")
-                        prov = layout.sha256_file(path.with_suffix(".prov"))
-                    rows.append(layout.problem_row(cell, path, prov))
+                    rows.append(layout.problem_row(cell, path))
             layout.write_tsv(layout.problems_tsv(root, arm.name), layout.PROBLEMS_COLUMNS, rows)
+            layout.write_tsv(layout.generation_tsv(root, arm.name), layout.GENERATION_COLUMNS,
+                             layout.generation_rows(self.goals, list(CELLS),
+                                                    {(row["cell"], row["goal"]) for row in rows}, None))
             if arm.external:
                 (layout.arm_dir(root, arm.name) / layout.BASED_ON).write_text(arm.based_on + "\n")
             else:
@@ -106,7 +107,7 @@ class Tree:
             "settings": {
                 "atp_time": LIMIT, "cells": list(CELLS), "provers": list(self.provers), "mode": "plain",
                 "list_sha256": layout.sha256_file(root / layout.LIST_COPY), "cells_env_sha256": "0" * 64,
-                "binaries": {},
+                "binaries": {}, "harness_sha256": layout.harness_digest({}), "jobs": 4,
             },
             "rounds": self.rounds,
             "list": {"path": "hand-made.txt", "goals": len(self.goals)},
@@ -118,7 +119,9 @@ class Tree:
                 "wall_seconds": 2.0, "cpu_seconds": self.generation_cpu[arm.name],
                 "plugin": {"digest": f"{arm.name}-digest-0123456789", "rocq_version": "The Rocq Prover"},
             }} for arm in self.arms],
-            "invocations": [],
+            "invocations": [{"argv": [], "commit": "0123456789abcdef", "started": "2026-01-01T00:00:00+00:00",
+                             "worktree_modified": False}],
+            "harness": {},
         }
         layout.write_manifest(root, manifest)
         rows = self._runs()
@@ -160,7 +163,7 @@ class Tree:
                     "problem_sha256": hashlib.sha256(self.problems[(arm, cell, goal)].encode()).hexdigest(),
                     "prov_sha256": prov, "output_sha256": layout.sha256_file(stored),
                     "status": spec["status"], "cpu_seconds": f"{spec['cpu']:.3f}", "kind": "run",
-                    "source_arm": arm,
+                    "source_arm": arm, "invocation": 0,
                 }
             if rows[key]["status"] in statuses and spec["result"] != "no_result":
                 result = layout.result_path(root, arm, r, prover, cell, goal)
@@ -190,7 +193,7 @@ class Tree:
                 "outputs_sha256": layout.replay_outputs_digest(root, replay), "status": layout.COMPILED,
                 "cpu_seconds": f"{self.replay_cpu.get((replay.arm, replay.round), 2.0):.3f}",
                 "wall_seconds": "1.000", "replays": count.replays, "no_result": count.no_result,
-                "unreplayed_contradictory": count.unreplayed_contradictory,
+                "unreplayed_contradictory": count.unreplayed_contradictory, "invocation": 0,
             })
         layout.write_tsv(root / layout.REPLAYS, layout.REPLAYS_COLUMNS, rows)
 
@@ -609,11 +612,11 @@ class SummaryTest(unittest.TestCase):
         root = self.copy("table-changed")
         problem = layout.problems_dir(root, "cand", "knn-128") / "g_dep.p"
         problem.write_text(problem.read_text() + "fof(more, axiom, more).\n")
-        rows = [layout.problem_row(row["cell"], problem, row["prov_sha256"])
+        rows = [layout.problem_row(row["cell"], problem)
                 if (row["cell"], row["goal"]) == ("knn-128", "g_dep") else row
                 for row in layout.read_problems(root, "cand")]
         layout.write_tsv(layout.problems_tsv(root, "cand"), layout.PROBLEMS_COLUMNS, rows)
-        self.assertIsNone(layout.inconsistency(root, layout.read_manifest(root), {}))
+        self.assertIsNone(layout.inconsistency(root, layout.read_manifest(root), layout.Tables({}, {}, {})))
         self.assert_refused(
             summarize(root), f"6 cells of {root} have a last row in runs.tsv whose problem_sha256 is not the sha256 "
             "of their problem in problems.tsv",

@@ -72,6 +72,8 @@ REPLAY_SECONDS = 2 * (1 + 12 * 5)
 # early leave fewer running, so a compilation uses 2 to 4 cores: the replay
 # stage runs --jobs // REPLAY_CORES compilations at a time.
 REPLAY_CORES = 4
+# Where Linux describes the CPUs and the threads that share a core.
+SYSFS_CPU = Path("/sys/devices/system/cpu")
 
 
 class Interrupted(Exception):
@@ -192,6 +194,21 @@ def tracked_unmodified(path: Path) -> bool:
     )
 
 
+def physical_cores(cpus: set[int] | None = None, sysfs: Path = SYSFS_CPU) -> int:
+    """The number of physical cores among CPUS, by default the CPUs this
+    process may run on (os.sched_getaffinity): the distinct sets of hardware
+    threads that share a core, topology/thread_siblings_list of each CPU
+    under SYSFS.  Where that cannot be read, the number of CPUs
+    (os.cpu_count)."""
+    try:
+        cpus = os.sched_getaffinity(0) if cpus is None else cpus
+        siblings = {(sysfs / f"cpu{cpu}" / "topology" / "thread_siblings_list").read_text().strip()
+                    for cpu in cpus}
+    except (OSError, AttributeError):
+        return os.cpu_count() or 1
+    return len(siblings) or os.cpu_count() or 1
+
+
 def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -295,6 +312,8 @@ class Config:
     cells_env: Path
     # The settings a result directory is bound to (see Run._check_settings).
     settings: dict = field(default_factory=dict)
+    # The sha256 of each file of the harness (paired_layout.harness_identity).
+    harness: dict = field(default_factory=dict)
 
 
 def positive(text: str) -> int:
@@ -310,15 +329,17 @@ def parse_args(argv: list[str]) -> Config:
         description="Generate the problems of arms over a goal list and run the "
         "provers on them in paired rounds (see eval/README.md, \"The paired runner\").",
     )
-    parser.add_argument("--list", required=True, type=Path, help="a goal list, such as eval/frozen/<list>.txt")
-    parser.add_argument("--arms", required=True, type=Path, help="ARMS.tsv: name, preamble, prefix, flag")
+    parser.add_argument("--list", required=True, type=Path,
+                        help="a goal list, such as eval/frozen/<list>.txt")
+    parser.add_argument("--arms", required=True, type=Path,
+                        help="ARMS.tsv: name, preamble, prefix, flag")
     parser.add_argument("--out", required=True, type=Path, help="the result directory")
     parser.add_argument("--rounds", type=positive, help="default: ROUNDS of cells.env")
     parser.add_argument("--cells", help="default: CELLS of cells.env")
     parser.add_argument("--provers", help='default: PROVERS of cells.env; "light" for PROVERS_LIGHT')
     parser.add_argument("--atp-time", type=positive, help="default: ATP_TIME of cells.env")
     parser.add_argument("--mode", choices=layout.MODES, default="plain")
-    parser.add_argument("--jobs", type=positive, default=os.cpu_count() or 1)
+    parser.add_argument("--jobs", type=positive, help="default: the number of physical cores")
     parser.add_argument("--only-generate", action="store_true")
     parser.add_argument("--external-arm", action="append", default=[], metavar="NAME=DIR")
     args = parser.parse_args(argv)
@@ -338,11 +359,13 @@ def parse_args(argv: list[str]) -> Config:
         raise LayoutError("--provers: no prover, or a prover given twice")
     for prover in provers:
         if prover not in layout.PROVER_BINARIES:
-            raise LayoutError(f"--provers: unknown prover {prover} (one of {' '.join(layout.PROVER_BINARIES)})")
+            raise LayoutError(
+                f"--provers: unknown prover {prover} (one of {' '.join(layout.PROVER_BINARIES)})")
 
     list_path = args.list.resolve()
     prepare, goals = layout.read_list(list_path)
-    arms = layout.parse_arms_tsv(args.arms) + [layout.parse_external_arm(spec) for spec in args.external_arm]
+    arms = layout.parse_arms_tsv(args.arms) + [
+        layout.parse_external_arm(spec) for spec in args.external_arm]
     names = [arm.name for arm in arms]
     if len(set(names)) != len(names):
         raise LayoutError("an arm name is given twice")
@@ -352,10 +375,12 @@ def parse_args(argv: list[str]) -> Config:
         if arm.prefix and not (prefix_path(arm) / "coq").is_dir():
             raise LayoutError(f"arm {arm.name}: no install prefix at {prefix_path(arm)} (no coq/ in it)")
     atp_time = args.atp_time or int(env["ATP_TIME"])
+    jobs = args.jobs or physical_cores()
     config = Config(
         argv, list_path, prepare, goals, args.out.resolve(), arms, cells, provers, atp_time,
-        args.rounds or int(env["ROUNDS"]), args.mode, args.jobs, args.only_generate, CELLS_ENV,
+        args.rounds or int(env["ROUNDS"]), args.mode, jobs, args.only_generate, CELLS_ENV,
     )
+    config.harness = layout.harness_identity()
     config.settings = {
         "list_sha256": layout.sha256_file(list_path),
         "cells_env_sha256": layout.sha256_file(CELLS_ENV),
@@ -364,6 +389,8 @@ def parse_args(argv: list[str]) -> Config:
         "atp_time": atp_time,
         "mode": args.mode,
         "binaries": prover_binaries(provers),
+        "harness_sha256": layout.harness_digest(config.harness),
+        "jobs": jobs,
     }
     return config
 
@@ -413,6 +440,9 @@ class Run:
         # The arms whose plugin was checked for the replays of this command.
         self.replay_plugins: set[str] = set()
         self.manifest = self._open()
+        # The index of this invocation in the manifest, which every row it
+        # writes records.
+        self.invocation = len(self.manifest["invocations"]) - 1
         self.names = [arm.name for arm in config.arms]
         for name in self.dropped:
             shutil.rmtree(layout.arm_dir(self.out, name), ignore_errors=True)
@@ -426,11 +456,7 @@ class Run:
         if (out / layout.MANIFEST).exists():
             manifest = layout.read_manifest(out)
             self._check_settings(manifest)
-            if config.rounds < layout.manifest_rounds(manifest):
-                raise LayoutError(
-                    f"{out} has {layout.manifest_rounds(manifest)} rounds, this command asks "
-                    f"for {config.rounds}; give --rounds {layout.manifest_rounds(manifest)} or more"
-                )
+            self._check_rounds(manifest)
             self._bind_arms(manifest)
             self._verify_problems(manifest)
             self._check_external_sources(manifest)
@@ -454,6 +480,7 @@ class Run:
                 },
                 "arms": [{"definition": arm.definition(), "generation": None} for arm in config.arms],
                 "invocations": [],
+                "harness": config.harness,
             }
         generators = {arm.name for arm in layout.manifest_arms(manifest) if not arm.external}
         for arm in config.arms:
@@ -467,25 +494,57 @@ class Run:
             shutil.copyfile(config.list_path, out / layout.LIST_COPY)
         manifest["rounds"] = config.rounds
         manifest["invocations"].append({
-            "argv": config.argv, "commit": head_commit(), "started": now(),
-            "rounds": config.rounds, "jobs": config.jobs,
+            "argv": config.argv, "commit": head_commit(), "worktree_modified": worktree_modified(),
+            "started": now(), "rounds": config.rounds, "jobs": config.jobs,
         })
         layout.write_manifest(out, manifest)
         return manifest
 
+    def _check_rounds(self, manifest: dict) -> None:
+        """Refuse fewer rounds than the recorded number, and more rounds
+        unless the command names every arm of the directory: the rounds are
+        those of every arm."""
+        rounds = layout.manifest_rounds(manifest)
+        if self.config.rounds < rounds:
+            raise LayoutError(
+                f"{self.out} has {rounds} rounds, this command asks for {self.config.rounds}; "
+                f"give --rounds {rounds} or more"
+            )
+        named = {arm.name for arm in self.config.arms}
+        missing = [name for name in layout.generated_arms(manifest) if name not in named]
+        if self.config.rounds > rounds and missing:
+            raise LayoutError(
+                f"{self.out} has {rounds} rounds of every arm, and --rounds {self.config.rounds} "
+                f"extends every arm, but this command does not name its arms {' '.join(missing)}; "
+                "name every arm of the directory, or run a further block for some arms in a new "
+                "output directory with those arms"
+            )
+
     def _check_settings(self, manifest: dict) -> None:
-        """Refuse a command whose settings differ from the recorded ones.  A
-        binary is compared by its identity; one that was not found when it
-        was recorded is recorded once it is found."""
+        """Refuse a command whose settings differ from the recorded ones: a
+        harness file, by its hash, and --jobs included.  A binary is
+        compared by its identity; one that was not found when it was
+        recorded is recorded once it is found."""
         recorded = manifest["settings"]
         for key, value in self.config.settings.items():
-            if key == "binaries":
+            if key == "binaries" or recorded[key] == value:
                 continue
-            if recorded[key] != value:
+            if key == "harness_sha256":
+                files = layout.harness_differences(manifest["harness"], self.config.harness)
                 raise LayoutError(
-                    f"{self.out} was run with {key} {recorded[key]!r}, "
-                    f"this command gives {value!r}; use another --out"
+                    f"{self.out} was made by another harness: {' '.join(files)} of eval/ differ from "
+                    "the files its rows were made with; use another --out"
                 )
+            if key == "jobs":
+                raise LayoutError(
+                    f"{self.out} was run with --jobs {recorded[key]}, this command gives {value}: the "
+                    f"measured times of a directory are comparable only under one load; give --jobs "
+                    f"{recorded[key]} or use another --out"
+                )
+            raise LayoutError(
+                f"{self.out} was run with {key} {recorded[key]!r}, "
+                f"this command gives {value!r}; use another --out"
+            )
         for name, identity in self.config.settings["binaries"].items():
             before = recorded["binaries"].get(name)
             if before is None:
@@ -539,7 +598,7 @@ class Run:
         """Refuse a result directory whose problems or hooked sources are not
         those its rows were run on and replayed with."""
         start = time.monotonic()
-        problem = layout.inconsistency(self.out, manifest, layout.last_runs(self.out))
+        problem = layout.inconsistency(self.out, manifest, layout.read_tables(self.out))
         if problem:
             raise LayoutError(f"{problem}; use another --out")
         print(f"verified the problems and sources of {len(layout.generated_arms(manifest))} arms in "
@@ -551,7 +610,8 @@ class Run:
         generated = set(layout.generated_arms(manifest))
         for arm in self.config.arms:
             if arm.external and arm.name in generated and Path(arm.source).is_dir():
-                if self.entry_of(manifest, arm.name)["generation"]["source_digest"] != self._external_digest(arm):
+                recorded = self.entry_of(manifest, arm.name)["generation"]["source_digest"]
+                if recorded != self._external_digest(arm):
                     raise LayoutError(
                         f"external arm {arm.name}: the problems of {arm.source} changed since "
                         "they were copied; give the changed problems a new arm name"
@@ -562,7 +622,8 @@ class Run:
         arm was generated with a different one."""
         pending = [
             arm for arm in self.config.arms
-            if not arm.external and not arm.prefix and self.entry_of(manifest, arm.name)["generation"] is None
+            if not arm.external and not arm.prefix
+            and self.entry_of(manifest, arm.name)["generation"] is None
         ]
         finished = [
             (entry["definition"]["name"], entry["generation"]["plugin"]) for entry in manifest["arms"]
@@ -598,34 +659,67 @@ class Run:
     # Generation
 
     def generate(self) -> None:
-        for arm in self.config.arms:
-            if self.generated(arm.name):
-                continue
-            print(f"generating arm {arm.name}", flush=True)
-            directory = layout.arm_dir(self.out, arm.name)
-            if directory.exists():
-                shutil.rmtree(directory)
-            directory.mkdir()
-            record = self._copy_external(arm) if arm.external else self._generate(arm)
-            rows = self._problem_rows(arm)
-            layout.write_tsv(layout.problems_tsv(self.out, arm.name), layout.PROBLEMS_COLUMNS, rows)
-            if not arm.external:
-                layout.write_tsv(layout.sources_tsv(self.out, arm.name), layout.SOURCES_COLUMNS,
-                                 layout.source_rows(layout.work_dir(self.out, arm.name)))
-            unhooked = layout.unhooked_goals(self.out, arm.name, layout.replay_source(arm))
-            if unhooked:
-                raise LayoutError(
-                    f"arm {arm.name}: {len(unhooked)} goals of its problems have no hook in the sources "
-                    f"of arm {layout.replay_source(arm)}, so no compilation would replay their outputs: "
-                    f"{' '.join(unhooked[:layout.NAMED_CELLS])}{' ...' if len(unhooked) > layout.NAMED_CELLS else ''}"
-                )
-            record.update({
-                "commit": head_commit(), "worktree_modified": worktree_modified(),
-                "finished": now(), "problems": len(rows),
-            })
-            self.entry(arm.name)["generation"] = record
-            layout.write_manifest(self.out, self.manifest)
-            print(f"generated arm {arm.name}: {len(rows)} problems", flush=True)
+        errors: dict[str, int] = {}
+        try:
+            for arm in self.config.arms:
+                if not self.generated(arm.name):
+                    errors[arm.name] = self._generate_arm(arm)
+        finally:
+            for name, count in errors.items():
+                print(f"arm {name}: {count} goals with a translation error; see "
+                      f"{layout.generation_tsv(self.out, name)}", flush=True)
+
+    def _generate_arm(self, arm: Arm) -> int:
+        """Generate ARM, or copy it if external, and bind it: the number of
+        its goals with a translation error."""
+        print(f"generating arm {arm.name}", flush=True)
+        directory = layout.arm_dir(self.out, arm.name)
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir()
+        record = self._copy_external(arm) if arm.external else self._generate(arm)
+        rows = self._problem_rows(arm)
+        layout.write_tsv(layout.problems_tsv(self.out, arm.name), layout.PROBLEMS_COLUMNS, rows)
+        if not arm.external:
+            layout.write_tsv(layout.sources_tsv(self.out, arm.name), layout.SOURCES_COLUMNS,
+                             layout.source_rows(layout.work_dir(self.out, arm.name)))
+        unhooked = layout.unhooked_goals(self.out, arm.name, layout.replay_source(arm))
+        if unhooked:
+            raise LayoutError(
+                f"arm {arm.name}: {len(unhooked)} goals of its problems have no hook in the sources "
+                f"of arm {layout.replay_source(arm)}, so no compilation would replay their outputs: "
+                f"{layout.named(unhooked)}"
+            )
+        errors = self._record_reasons(arm, rows)
+        record.update({
+            "commit": head_commit(), "worktree_modified": worktree_modified(),
+            "finished": now(), "problems": len(rows),
+        })
+        self.entry(arm.name)["generation"] = record
+        layout.write_manifest(self.out, self.manifest)
+        print(f"generated arm {arm.name}: {len(rows)} problems", flush=True)
+        return errors
+
+    def _record_reasons(self, arm: Arm, rows: list[dict]) -> int:
+        """Write ARM's generation.tsv, the reason of every goal of the list
+        and cell from the problems ROWS and the logs of the compilations,
+        and fail the generation when a reason is one of FAILED_GENERATION:
+        the number of goals with a translation error."""
+        logs = None if arm.external else layout.arm_goal_logs(self.out, arm.name)
+        reasons = layout.generation_rows(self.config.goals, self.config.cells,
+                                         {(row["cell"], row["goal"]) for row in rows}, logs, arm.legacy)
+        table = layout.generation_tsv(self.out, arm.name)
+        layout.write_tsv(table, layout.GENERATION_COLUMNS, reasons)
+        failed = [f"{row['goal']} {row['cell']} {row['reason']}"
+                  + (f" ({row['notice']})" if row["notice"] != layout.NONE else "")
+                  for row in reasons if row["reason"] in layout.FAILED_GENERATION]
+        if failed:
+            raise LayoutError(
+                f"generation of arm {arm.name} failed: {len(failed)} cells of goals have no problem for "
+                f"a reason that is not the translation's: {layout.named(failed)}; see {table} and "
+                f"{layout.work_dir(self.out, arm.name) / 'logs' / 'atp'}"
+            )
+        return len({row["goal"] for row in reasons if row["reason"] == layout.TRANSLATION_ERROR})
 
     def _environment(self, arm: Arm) -> dict[str, str]:
         env = dict(os.environ)
@@ -686,7 +780,8 @@ class Run:
         generated = work / "atp" / "problems"
         present = {path.name for path in generated.iterdir()} if generated.is_dir() else set()
         if not arm.legacy and present - set(config.cells):
-            raise LayoutError(f"arm {arm.name}: the hook wrote cells it was not given: {sorted(present - set(config.cells))}")
+            raise LayoutError(f"arm {arm.name}: the hook wrote cells it was not given: "
+                              f"{sorted(present - set(config.cells))}")
         for cell in config.cells:
             destination = layout.problems_dir(self.out, arm.name, cell)
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -735,14 +830,10 @@ class Run:
         rows = []
         for cell in self.config.cells:
             for path in sorted(layout.problems_dir(self.out, arm.name, cell).glob("*.p")):
-                sidecar = path.with_suffix(".prov")
-                if sidecar.is_file():
-                    prov = layout.sha256_file(sidecar)
-                elif arm.legacy or arm.external:
-                    prov = layout.ABSENT
-                else:
+                row = layout.problem_row(cell, path)
+                if row["prov_sha256"] == layout.ABSENT and not (arm.legacy or arm.external):
                     raise LayoutError(f"arm {arm.name}: {path} has no provenance sidecar")
-                rows.append(layout.problem_row(cell, path, prov))
+                rows.append(row)
         return rows
 
     # -----------------------------------------------------------------------
@@ -807,14 +898,13 @@ class Run:
                         if problem is not None:
                             groups.setdefault(problem["sha256"], []).append(name)
                     for sha, members in groups.items():
-                        rows = {name: finished.get((name, round_number, cell, prover, goal)) for name in members}
+                        rows = {name: finished.get((name, round_number, cell, prover, goal))
+                                for name in members}
                         pending = [name for name in members if name in scheduled and rows[name] is None]
                         if not pending:
                             continue
-                        source = next(
-                            (rows[name] for name in members if rows[name] is not None and rows[name]["kind"] == "run"),
-                            None,
-                        )
+                        source = next((rows[name] for name in members
+                                       if rows[name] is not None and rows[name]["kind"] == "run"), None)
                         if source is not None:
                             ties += [(name, source) for name in pending]
                         else:
@@ -896,10 +986,12 @@ class Run:
             "prov_sha256": self.problems[job.arm][(job.cell, job.goal)]["prov_sha256"],
             "output_sha256": layout.NONE, "status": layout.INFRASTRUCTURE_MISSING,
             "cpu_seconds": layout.NONE, "kind": "run", "source_arm": job.arm,
+            "invocation": self.invocation,
         }
         stored = layout.output_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
         stored.unlink(missing_ok=True)
-        missing = [binary for binary in ("make", *layout.PROVER_BINARIES[job.prover]) if shutil.which(binary) is None]
+        missing = [binary for binary in ("make", *layout.PROVER_BINARIES[job.prover])
+                   if shutil.which(binary) is None]
         if missing:
             log = layout.run_log_path(self.out, job.arm, job.round, job.prover, job.cell, job.goal)
             keep_log(log, f"not on PATH: {' '.join(missing)}\n", False)
@@ -936,8 +1028,9 @@ class Run:
         """Record NAME's cell as tied to the run SOURCE, with a copy of its
         output: the output hash, the status and the CPU time are the
         source's, the problem hash is equal, and the sidecar hash is that of
-        NAME's own sidecar.  A cell tied to an infrastructure-missing run is
-        infrastructure-missing too, and has no output."""
+        NAME's own sidecar.  The row records the invocation that writes it.
+        A cell tied to an infrastructure-missing run is infrastructure-missing
+        too, and has no output."""
         stored = layout.output_path(self.out, name, int(source["round"]), source["prover"],
                                     source["cell"], source["goal"])
         if source["status"] == layout.INFRASTRUCTURE_MISSING:
@@ -948,7 +1041,8 @@ class Run:
             shutil.copyfile(layout.stored_output(self.out, source), tmp)
             os.replace(tmp, stored)
         own = self.problems[name][(source["cell"], source["goal"])]
-        self.append(dict(source, arm=name, prov_sha256=own["prov_sha256"], kind="tied", source_arm=source["arm"]))
+        self.append(dict(source, arm=name, prov_sha256=own["prov_sha256"], kind="tied",
+                         source_arm=source["arm"], invocation=self.invocation))
 
     # -----------------------------------------------------------------------
     # Reconstruction
@@ -965,12 +1059,13 @@ class Run:
         self.replays_fd = self._open_table(layout.REPLAYS, layout.REPLAYS_COLUMNS)
         try:
             for round_number in range(1, layout.manifest_rounds(self.manifest) + 1):
-                self.replay_round(round_number, [replay for replay in expected if replay.round == round_number],
-                                  cells)
+                self.replay_round(
+                    round_number, [replay for replay in expected if replay.round == round_number], cells)
         finally:
             os.close(self.replays_fd)
 
-    def replay_round(self, round_number: int, expected: list[layout.Replay], cells: dict[tuple, list[tuple]]) -> None:
+    def replay_round(self, round_number: int, expected: list[layout.Replay],
+                     cells: dict[tuple, list[tuple]]) -> None:
         if self.processes.stopping.is_set():
             raise Interrupted
         last = layout.last_runs(self.out)
@@ -1091,7 +1186,10 @@ class Run:
                 ("attempted, but not an output of the file the run gives the plugin, or attempted twice",
                  count.unexpected),
             ):
-                text += "".join(f"-- replay {prover}-{cell}/{goal}: {what}\n" for prover, cell, goal in names)
+                text += "".join(f"-- replay {prover}-{cell}/{goal}: {what}\n"
+                                for prover, cell, goal in names)
+            text += "".join(f"-- result {path}: not a result of the goal and the output of its path\n"
+                            for path in count.mismatched)
         keep_log(log, text, compiled)
         row = {
             "arm": replay.arm, "round": replay.round, "file": replay.file,
@@ -1099,6 +1197,7 @@ class Run:
             "outputs_sha256": layout.NONE, "status": layout.INFRASTRUCTURE_MISSING,
             "cpu_seconds": layout.NONE, "wall_seconds": layout.NONE,
             "replays": layout.NONE, "no_result": layout.NONE, "unreplayed_contradictory": layout.NONE,
+            "invocation": self.invocation,
         }
         if compiled:
             row.update({
