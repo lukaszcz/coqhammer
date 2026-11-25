@@ -131,8 +131,9 @@ alone, not on the other cells of `COQHAMMER_HOOK_CELLS` or their order, nor
 on the other goals of the list: a generation of some of the cells, in any
 order, or of a list of some of the goals, writes for each of its goals and
 cells the bytes a generation of the whole list at the `CELLS` of
-`cells.env` writes, and its `knn-128` problems, rewritten as below, match
-the `input_sha256` of the rows files below.
+`cells.env` writes. Under the baseline translation defined below, its
+`knn-128` problems, rewritten as below, match the `input_sha256` of the rows
+files below.
 
 No record of the hashes of a list's problems is kept in this directory or
 elsewhere in the repository; one is made when needed. From `eval/`, with
