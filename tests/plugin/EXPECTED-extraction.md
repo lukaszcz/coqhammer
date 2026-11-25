@@ -137,8 +137,19 @@ structural assertions that hold with the current translator:
   pruning keeps the leaf equation and omits the impossible node equation.
 - Indexed-family fixtures from `extraction_indexed.v`: declaration inversion
   axioms for `breflect`, `tagged`, `okp`, and `vec` are checked by parsing their
-  fresh binders and correlating those exact identifiers across typing guards,
-  constructor parameters and payloads, and residual index equations. `untag`
+  fresh binders and correlating those exact identifiers across the guard of
+  the subject, constructor parameters and payloads, and residual index
+  equations. With `Hammer InversionGuardOmission` at its default these
+  inverses, and those of `isT` and `istrue`, carry no outer typing guard on a
+  parameter or an index: each begins with its family atom (the guard of the
+  subject of a data family, the premise of a predicate), and the typing
+  guards of the parameters and indices, the `Prop` guard of the `breflect`
+  proposition and the expanded `bool` guards included, are absent. The output
+  ends with the same six inverses translated once more with the option unset,
+  in a section of its own after the line `extraction_transl: guarded
+  inverses`; there the guarded forms are checked: the typing guards of the
+  parameters and indices are present, and where the chain of antecedents is
+  pinned they come before the family atom. `untag`
   fords the constructor's solved index to the occurrence index without a
   premise, so its equation binds that index once; `ibval` erases the
   `IBounded` package to its carrier and expands the `k < n` payload in its type
@@ -251,6 +262,87 @@ is proved from one proved before it. The answering prover and the winning
 tactic within a batch vary between runs, and no batch number is asserted.
 Batch 8 is the batch of the `dep: on` tactics.
 
+`spec_replay.v` also replays E's cores of `p01` and `g08` on problems of 1024
+predictions whose inverses carry no outer typing guard, the default of
+`Hammer InversionGuardOmission` (`cores/p01-eprover.omission.out`,
+`cores/g08-eprover.omission.out`). Both close with `Qed`, `g08` in the batch
+of the `dep: on` tactics; on the problems of the same goals with the option
+unset E finds no proof within 20 s.
+
 ### Documented deviations
 
 No probe goal is wrapped in `Fail`: all fifteen lemmas close.
+
+## guard_omission
+
+### Enforced now
+
+`guard_omission_transl.v` prints the declarations of its fixtures with
+`Hammer_transl` in four parts, by default, with `Hammer InversionGuardOmission`
+unset, and under `Set Hammer ClosureGuards` with the option unset and set, and
+dumps one goal three times; `check-guard-omission-transl.sh` asserts on the
+output and the dumps:
+
+- The inverses of `vec`, `fin`, `ev`, `list`, the polymorphic predicate
+  `holds` (a parameter of product type and an index at its type variable),
+  `below` (a proof parameter), `flagged` (a `bool` index), `packet` (an erased
+  proof field) and the mixed-arity `List.Add`: by default the chain of
+  antecedents under the outer binders is exactly the propositional premises
+  and the family atom; with the option unset it is the typing guard of every
+  parameter and index (the lifted arrow of a product, the expanded `bool`
+  disjunction) followed by the same premises and atom. The consequent is the
+  same in both up to fresh identifiers; for `packet` it keeps the proposition
+  of the erased field and the guards of the other fields.
+- `$_typeof_vcons`, its lifted product type and the polymorphic lemma
+  `vec_poly` keep their `Type` and `nat` guards and are the same with the
+  option unset.
+- Under `Set Hammer ClosureGuards` the inverses of `vec` and `ev` are the same
+  with the option unset and set, every variable guarded where it is bound.
+- The problem of a `fin` goal dumped with the option set, unset and set again
+  in one process: the conjecture is the same in the three, the two problems
+  with the option set agree up to fresh identifiers, and the inverse of `fin`
+  with the option unset, under the same name, is the default one with the
+  guard of its index inserted after the binders.
+
+## prop_param
+
+### Enforced now
+
+`prop_param_transl.v` dumps goals with a proof in the slot of `vec` typed by
+its parameter; `check-prop-param-transl.sh` asserts on the dumps:
+
+- A closed proof is erased from the constructor term (`vcons` with three
+  arguments), in `vec` and in the library `cons`.
+- A proof named by a hypothesis is kept (`vcons` with four arguments), as is
+  the payload at a data instance.
+- The inverse of `vec` by default has no guard on its parameter or its index,
+  and the one dumped in the same process with the option unset is the default
+  one with exactly those two guards inserted after the binders.
+
+## omission_limit
+
+### Enforced now
+
+`check-omission-limits.sh` translates the false goals of
+`omission_limit_ext.v` (an index of a sealed type, with functional and
+propositional extensionality), `omission_limit_sealed_goal.v` (an index of a
+sealed primitive record whose only field the translation erases, over
+`omission_limit_sealed.v`) and `omission_limit_poly.v` (the same at a
+polymorphic predicate) with `Hammer InversionGuardOmission` unset and set.
+These are the documented limits of the omission, not regressions: the
+inverse without its outer typing guards is not implied by the guarded one,
+and on these goals the ATPs refute the problem with the option set.
+
+- The two problems of each fixture differ, and only in their `$_inversion_`
+  axioms up to fresh identifiers.
+- E and Vampire run for 15 s on each problem. A proof with the option unset
+  fails the test, and so does a countermodel with the option set.
+
+### Documented deviations
+
+With the option set a refutation is expected, but a timeout or any other
+answer that is neither a proof nor a countermodel is reported as a note and
+does not fail the test. A prover that is not on `PATH` is skipped, and the
+test fails when neither is. `omission_limit_sealed_goal.v` and
+`omission_limit_poly.v` write their problems with `hammer`, which writes none
+when it finds no ATP; their checks are then skipped.

@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-out=${1:-extraction_transl.out}
+all=${1:-extraction_transl.out}
 assert_context=extraction_transl
 # shellcheck source=tests/plugin/transl-assert-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-assert-lib.sh"
+
+# The output ends with the inverses of six families translated again with
+# Hammer InversionGuardOmission unset, after the line printed below.  Every
+# assertion but the last group's reads the output before that line.
+guarded_marker='extraction_transl: guarded inverses'
+make_scratch_dir
+awk -v marker="$guarded_marker" '$0 == marker { exit } { print }' "$all" > "$scratch/main"
+out=$scratch/main
 
 # These assertions match an extended regular expression anywhere in a line; the
 # require_line/forbid_line of the shared library match a literal line prefix.
@@ -361,8 +369,10 @@ parse_binders "breflect inversion" "$breflect_line" universal 3 breflect_binders
 breflect_p=${breflect_binders[0]}
 breflect_index=${breflect_binders[1]}
 breflect_value=${breflect_binders[2]}
-require_text "breflect inversion types its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
-require_text "breflect inversion admits exactly the boolean result indices" "$breflect_line" "((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+breflect_index_guard="((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+require_text "breflect inversion begins with the guard of its subject" "$breflect_line" "![$breflect_value : \$Any]: (((=> @ ((| @ ((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p)))"
+forbid_text "breflect inversion does not type its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
+forbid_text "breflect inversion does not guard its boolean index" "$breflect_line" "$breflect_index_guard"
 require_text_count_exact "breflect ReflectT forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))) @ ((& @ $breflect_p) @ ($breflect_index = Corelib.Init.Datatypes.true)))" 1
 require_text_count_exact "breflect ReflectT reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ $breflect_p) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))))" 1
 require_text_count_exact "breflect ReflectF forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))) @ ((& @ (~ @ $breflect_p)) @ ($breflect_index = Corelib.Init.Datatypes.false)))" 1
@@ -374,16 +384,17 @@ parse_binders "tagged inversion constructor" "$tagged_line" existential 1 tagged
 tagged_index=${tagged_outer_binders[0]}
 tagged_value=${tagged_outer_binders[1]}
 tagged_n=${tagged_constructor_binders[0]}
-require_text "tagged inversion correlates its outer guard and constructor" "$tagged_line" "((=> @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
+require_text "tagged inversion begins with the guard of its subject" "$tagged_line" "![$tagged_value : \$Any]: (((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
+forbid_text "tagged inversion does not type its index" "$tagged_line" "(\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)"
 require_text_count_exact "tagged inversion correlates its solved index, RHS, and constructor typing" "$tagged_line" "?[$tagged_n : \$Any]: (((& @ ((\$HasType @ $tagged_n) @ Corelib.Init.Datatypes.nat)) @ ((& @ ($tagged_index = $tagged_n)) @ ($tagged_value = (extraction_indexed.tg @ $tagged_n))))" 1
 
 okp_line=$(get_unique_line "okp inversion" '$_inversion_extraction_indexed.okp:')
 parse_binders "okp inversion" "$okp_line" universal 2 okp_binders
 okp_n=${okp_binders[0]}
 okp_index=${okp_binders[1]}
-require_text "okp inversion types its parameter" "$okp_line" "\$HasType @ $okp_n) @ Corelib.Init.Datatypes.nat"
-require_text "okp inversion types its result index" "$okp_line" "\$HasType @ $okp_index) @ Corelib.Init.Datatypes.nat"
-require_text_count_exact "okp inversion correlates its family parameters and successor index" "$okp_line" "((=> @ ((extraction_indexed.okp @ $okp_n) @ $okp_index)) @ ($okp_index = (Corelib.Init.Datatypes.S @ $okp_n)))" 1
+forbid_text "okp inversion does not type its parameter" "$okp_line" "\$HasType @ $okp_n) @ Corelib.Init.Datatypes.nat"
+forbid_text "okp inversion does not type its result index" "$okp_line" "\$HasType @ $okp_index) @ Corelib.Init.Datatypes.nat"
+require_text_count_exact "okp inversion correlates its family parameters and successor index" "$okp_line" "![$okp_index : \$Any]: (((=> @ ((extraction_indexed.okp @ $okp_n) @ $okp_index)) @ ($okp_index = (Corelib.Init.Datatypes.S @ $okp_n)))" 1
 
 vec_line=$(get_unique_line "vec inversion" '$_inversion_extraction_indexed.vec:')
 parse_binders "vec inversion outer" "$vec_line" universal 3 vec_outer_binders
@@ -394,7 +405,9 @@ vec_value=${vec_outer_binders[2]}
 vec_n=${vec_constructor_binders[0]}
 vec_payload=${vec_constructor_binders[1]}
 vec_tail=${vec_constructor_binders[2]}
-require_text "vec inversion correlates its outer typing guards" "$vec_line" "((=> @ ((\$HasType @ $vec_a) @ Type)) @ ((=> @ ((\$HasType @ $vec_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((\$HasType @ $vec_value) @ ((extraction_indexed.vec @ $vec_a) @ $vec_index)))"
+require_text "vec inversion begins with the guard of its subject" "$vec_line" "![$vec_value : \$Any]: (((=> @ ((\$HasType @ $vec_value) @ ((extraction_indexed.vec @ $vec_a) @ $vec_index))) @ ((| @ "
+forbid_text "vec inversion does not type its parameter" "$vec_line" "(\$HasType @ $vec_a) @ Type)"
+forbid_text "vec inversion does not type its index" "$vec_line" "(\$HasType @ $vec_index) @ Corelib.Init.Datatypes.nat)"
 require_text_count_exact "vec inversion correlates its vnil parameter and zero index" "$vec_line" "((& @ ($vec_index = Corelib.Init.Datatypes.O)) @ ($vec_value = (extraction_indexed.vnil @ $vec_a)))" 1
 require_text "vec inversion types its vcons index" "$vec_line" "?[$vec_n : \$Any]: (((& @ ((\$HasType @ $vec_n) @ Corelib.Init.Datatypes.nat))"
 require_text "vec inversion types its payload at the exact family parameter" "$vec_line" "?[$vec_payload : \$Any]: (((& @ ((\$HasType @ $vec_payload) @ $vec_a))"
@@ -559,7 +572,7 @@ forbid_pattern "dheight2 successor equation is unconditional" '^\$_def_extractio
 isT_line=$(get_unique_line "isT inversion" '$_inversion_extraction_indexed.isT:')
 parse_binders "isT inversion" "$isT_line" universal 1 isT_binders
 isT_index=${isT_binders[0]}
-require_text_count_exact "isT inversion correlates its typing guard, premise, and index" "$isT_line" "((=> @ ((\$HasType @ $isT_index) @ Type)) @ ((=> @ (extraction_indexed.isT @ $isT_index)) @ ($isT_index = Corelib.Init.Datatypes.nat)))" 1
+require_text_count_exact "isT inversion correlates its premise and index" "$isT_line" "![$isT_index : \$Any]: (((=> @ (extraction_indexed.isT @ $isT_index)) @ ($isT_index = Corelib.Init.Datatypes.nat)))" 1
 
 fromisT_line=$(get_unique_line "fromisT definition" '$_def_extraction_indexed.fromisT:')
 parse_binders "fromisT definition" "$fromisT_line" universal 1 fromisT_binders
@@ -576,7 +589,8 @@ istrue_line=$(get_unique_line "istrue inversion" '$_inversion_extraction_indexed
 parse_binders "istrue inversion" "$istrue_line" universal 1 istrue_binders
 istrue_index=${istrue_binders[0]}
 istrue_enum="((| @ ((& @ ($istrue_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($istrue_index = Corelib.Init.Datatypes.false)) @ \$True))"
-require_text_count_exact "istrue inversion correlates its enum guard, premise, and index" "$istrue_line" "((=> @ $istrue_enum) @ ((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
+require_text_count_exact "istrue inversion correlates its premise and index" "$istrue_line" "![$istrue_index : \$Any]: (((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
+forbid_text "istrue inversion does not guard its boolean index" "$istrue_line" "$istrue_enum"
 
 fromtrue_line=$(get_unique_line "fromtrue definition" '$_def_extraction_indexed.fromtrue:')
 parse_binders "fromtrue definition" "$fromtrue_line" universal 1 fromtrue_binders
@@ -738,5 +752,48 @@ memo_prop_r=${memo_prop_binders[0]}
 require_text "memo_ref at an informative parameter keeps its plain typing atom" "$memo_set_line" "((\$HasType @ $memo_set_r) @ ((extraction_transl.memo_ref @ Corelib.Init.Datatypes.nat) @ Hp))"
 require_text "memo_ref at a propositional parameter expands to carrier and payload" "$memo_prop_line" "((& @ ((\$HasType @ $memo_prop_r) @ Corelib.Init.Datatypes.nat)) @ (Hp @ $memo_prop_r))"
 forbid_text "memo_ref at a propositional parameter does not replay the preceding goal's verdict" "$memo_prop_line" 'extraction_transl.memo_ref'
+
+# With Hammer InversionGuardOmission unset, the same six inverses carry the
+# typing guards of their parameters and indices before the guard of their
+# subject.
+select_section "$all" "extraction_transl: " "guarded inverses"
+
+breflect_line=$(get_unique_line "guarded breflect inversion" '$_inversion_extraction_indexed.breflect:')
+parse_binders "guarded breflect inversion" "$breflect_line" universal 3 breflect_binders
+breflect_p=${breflect_binders[0]}
+breflect_index=${breflect_binders[1]}
+require_text "guarded breflect inversion types its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
+require_text "guarded breflect inversion admits exactly the boolean result indices" "$breflect_line" "((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+
+tagged_line=$(get_unique_line "guarded tagged inversion" '$_inversion_extraction_indexed.tagged:')
+parse_binders "guarded tagged inversion" "$tagged_line" universal 2 tagged_outer_binders
+tagged_index=${tagged_outer_binders[0]}
+tagged_value=${tagged_outer_binders[1]}
+require_text "guarded tagged inversion correlates its outer guard and constructor" "$tagged_line" "((=> @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
+
+okp_line=$(get_unique_line "guarded okp inversion" '$_inversion_extraction_indexed.okp:')
+parse_binders "guarded okp inversion" "$okp_line" universal 2 okp_binders
+okp_n=${okp_binders[0]}
+okp_index=${okp_binders[1]}
+require_text "guarded okp inversion types its parameter" "$okp_line" "\$HasType @ $okp_n) @ Corelib.Init.Datatypes.nat"
+require_text "guarded okp inversion types its result index" "$okp_line" "\$HasType @ $okp_index) @ Corelib.Init.Datatypes.nat"
+
+vec_line=$(get_unique_line "guarded vec inversion" '$_inversion_extraction_indexed.vec:')
+parse_binders "guarded vec inversion" "$vec_line" universal 3 vec_outer_binders
+vec_a=${vec_outer_binders[0]}
+vec_index=${vec_outer_binders[1]}
+vec_value=${vec_outer_binders[2]}
+require_text "guarded vec inversion correlates its outer typing guards" "$vec_line" "((=> @ ((\$HasType @ $vec_a) @ Type)) @ ((=> @ ((\$HasType @ $vec_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((\$HasType @ $vec_value) @ ((extraction_indexed.vec @ $vec_a) @ $vec_index)))"
+
+isT_line=$(get_unique_line "guarded isT inversion" '$_inversion_extraction_indexed.isT:')
+parse_binders "guarded isT inversion" "$isT_line" universal 1 isT_binders
+isT_index=${isT_binders[0]}
+require_text_count_exact "guarded isT inversion correlates its typing guard, premise, and index" "$isT_line" "((=> @ ((\$HasType @ $isT_index) @ Type)) @ ((=> @ (extraction_indexed.isT @ $isT_index)) @ ($isT_index = Corelib.Init.Datatypes.nat)))" 1
+
+istrue_line=$(get_unique_line "guarded istrue inversion" '$_inversion_extraction_indexed.istrue:')
+parse_binders "guarded istrue inversion" "$istrue_line" universal 1 istrue_binders
+istrue_index=${istrue_binders[0]}
+istrue_enum="((| @ ((& @ ($istrue_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($istrue_index = Corelib.Init.Datatypes.false)) @ \$True))"
+require_text_count_exact "guarded istrue inversion correlates its enum guard, premise, and index" "$istrue_line" "((=> @ $istrue_enum) @ ((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
 
 printf 'extraction_transl assertions passed\n'

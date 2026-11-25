@@ -827,15 +827,25 @@ let mk_prop_inversion params indname args constrs =
     | [] -> Const("$False")
     | _ -> join_right mk_or disjs
 
-let rec mk_guards ctx vars tm =
+(* The guards of [vars] before [tm]: a variable of propositional type is the
+   premise of its type, any other variable the premise $HasType(name, type).
+   With [subject_only], only the last variable of [vars], the subject of an
+   inversion axiom, has its typing guard; the propositional premises stay. *)
+let rec mk_guards ~subject_only ctx vars tm =
   match vars with
   | (name, ty) :: vars2 ->
+     let ctx2 = (name, ty) :: ctx
+     in
      if Coq_typing.check_prop ctx ty then
        (mk_impl ty
-          (mk_guards ((name, ty) :: ctx) vars2 (subst_proof name ty tm)))
+          (mk_guards ~subject_only ctx2 vars2 (subst_proof name ty tm)))
      else
-       (mk_impl (App(App(Const("$HasType"), Var(name)), ty))
-          (mk_guards ((name, ty) :: ctx) vars2 tm))
+       let tm2 = mk_guards ~subject_only ctx2 vars2 tm
+       in
+       if subject_only && vars2 <> [] then
+         tm2
+       else
+         (mk_impl (App(App(Const("$HasType"), Var(name)), ty)) tm2)
   | [] ->
      tm
 
@@ -1019,7 +1029,12 @@ let rec add_inversion_axioms0 mkinv indname axname fvars lvars constrs matched_t
          in
          let vars1 = get_fvars ctx matched_term
          in
-         make_fol_forall [] vars (mk_guards [] vars1 inv)
+         (* The closure and lambda guards above take precedence over the
+            omission of the outer typing guards. *)
+         let subject_only =
+           !opt_inversion_guard_omission && opt_dependent_types
+         in
+         make_fol_forall [] vars (mk_guards ~subject_only [] vars1 inv)
      in
      m >>= fun tm -> add_axiom (mk_axiom axname tm)
 

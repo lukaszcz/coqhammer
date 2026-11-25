@@ -230,3 +230,18 @@ Proof.
   intros Hp.
   hammer_transl.
 Abort.
+
+(* The inverses of six indexed families once more, with Hammer
+   InversionGuardOmission unset, so that they carry the typing guards of their
+   parameters and indices.  check-extraction-transl.sh asserts on these lines
+   apart from the rest of the output. *)
+Goal True. idtac "extraction_transl: guarded inverses". exact I. Qed.
+
+Unset Hammer InversionGuardOmission.
+Hammer_cleanup.
+Hammer_transl "breflect".
+Hammer_transl "tagged".
+Hammer_transl "okp".
+Hammer_transl "vec".
+Hammer_transl "isT".
+Hammer_transl "istrue".

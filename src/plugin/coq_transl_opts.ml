@@ -7,6 +7,14 @@ let opt_debug_level = 0
 let opt_closure_guards = ref false
 (* should guards be generated from types of lambda-bound variables? *)
 let opt_lambda_guards = false
+(* should the generic inversion axiom of an inductive family omit the typing
+   guards of its parameters and indices?  The axiom keeps its family atom (the
+   guard of the subject), its propositional premises and its whole consequent.
+   This is an ATP heuristic: the axiom without its guards is not implied by the
+   axiom with them, so an ATP proof may rely on it and fail to reconstruct;
+   unsetting Hammer InversionGuardOmission restores the guards.  Closure guards
+   and lambda guards take precedence. *)
+let opt_inversion_guard_omission = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

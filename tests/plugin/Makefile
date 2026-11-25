@@ -1,16 +1,17 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo omission_limit_poly.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
 # but only trivial ones the sauto pretactic phase closes before any ATP is
 # consulted; erasure_blacklist.vo, arrow_transl.vo, type_sharing_transl.vo,
-# membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo and
-# singleton_premises.vo assert on the axioms the translation emits and prove
-# nothing -- arrow_transl.vo,
-# type_sharing_transl.vo and lambda_reuse_transl.vo also dump problems for
+# membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
+# singleton_premises.vo, guard_omission_transl.vo and prop_param_transl.vo
+# assert on the axioms the translation emits and prove nothing --
+# arrow_transl.vo, type_sharing_transl.vo, lambda_reuse_transl.vo,
+# guard_omission_transl.vo and prop_param_transl.vo also dump problems for
 # aborted goals, the rest only translate declarations.
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
 # hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
@@ -29,7 +30,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -123,6 +124,36 @@ erasure_blacklist.vo: erasure_blacklist.v check-erasure-blacklist.sh transl-asse
 	bash ./check-erasure-blacklist.sh erasure_blacklist.out "$$tmp/constructor-codes.p" || { \
 	  cat erasure_blacklist.out; rm -f erasure_blacklist.vo erasure_blacklist.out; exit 1; }; \
 	rm -f erasure_blacklist.out
+
+guard_omission_transl.vo: guard_omission_transl.v check-guard-omission-transl.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) guard_omission_transl.v > guard_omission_transl.out 2>&1 && \
+	bash ./check-guard-omission-transl.sh guard_omission_transl.out "$$tmp" || { \
+	  cat guard_omission_transl.out; rm -f guard_omission_transl.vo guard_omission_transl.out; exit 1; }; \
+	rm -f guard_omission_transl.out
+
+prop_param_transl.vo: prop_param_transl.v check-prop-param-transl.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) prop_param_transl.v > prop_param_transl.out 2>&1 && \
+	bash ./check-prop-param-transl.sh "$$tmp" || { \
+	  cat prop_param_transl.out; rm -f prop_param_transl.vo prop_param_transl.out; exit 1; }; \
+	rm -f prop_param_transl.out
+
+# The omission_limit_*.v fixtures are compiled in a temporary directory by
+# check-omission-limits.sh, which runs the ATPs on the problems they write
+# there.  The target is the object of the last fixture.
+omission_limit_poly.vo: omission_limit_ext.v omission_limit_sealed.v omission_limit_sealed_goal.v omission_limit_poly.v check-omission-limits.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQC="$(COQC)" bash ./check-omission-limits.sh "$$tmp" || { \
+	  for log in "$$tmp"/*.log; do echo "== $$log"; cat "$$log"; done; \
+	  rm -f omission_limit_poly.vo; exit 1; }; \
+	cp "$$tmp/omission_limit_poly.vo" omission_limit_poly.vo
 
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v

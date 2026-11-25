@@ -80,6 +80,52 @@ require_exact_line() {
   [ "$unique_line" = "$expected" ] || fail "$label ($unique_line; expected: $expected)"
 }
 
+# The single output line beginning with <prefix> matches the extended regular
+# expression <regex>.
+require_line_matching() {
+  local label=$1
+  local prefix=$2
+  local regex=$3
+  read_unique_line "$label" "$prefix"
+  printf '%s\n' "$unique_line" | grep -Eq -- "$regex" ||
+    fail "$label ($unique_line; expected to match: $regex)"
+}
+
+# Reads the first universal binder list of the TPTP line <line>: the text up
+# to and including "![<variables>]:(" into tptp_prefix, and its variables, in
+# order, into the array tptp_binders.
+read_tptp_binders() {
+  local label=$1
+  local line=$2
+  tptp_prefix=$(printf '%s\n' "$line" | grep -Eo '^[^[]*!\[[^]]*\]:\(') ||
+    fail "$label (no universal binder list in: $line)"
+  IFS=, read -r -a tptp_binders <<< "$(printf '%s\n' "$tptp_prefix" | sed -E 's/^[^[]*!\[([^]]*)\]:\($/\1/')"
+}
+
+# The TPTP line <guarded> is the line <unguarded> with the formulas <guard>...
+# as antecedents, in order, of the formula under its first universal binder
+# list: each guard g is inserted as "g => (" after the binder list, and closed
+# by a parenthesis before the final period.
+require_guards_inserted() {
+  local label=$1
+  local unguarded=$2
+  local guarded=$3
+  shift 3
+  local guard antecedents= closing= expected
+  read_tptp_binders "$label" "$unguarded"
+  for guard in "$@"; do
+    antecedents+="$guard => ("
+    closing+=")"
+  done
+  expected=${unguarded/#"$tptp_prefix"/"$tptp_prefix$antecedents"}
+  expected="${expected%.}$closing."
+  [ "$guarded" = "$expected" ] ||
+    fail "$label (expected:
+$expected
+found:
+$guarded)"
+}
+
 # At least one output line begins with the given literal prefix.
 require_line() {
   local label=$1
@@ -135,6 +181,33 @@ parse_binders() {
   mapfile -t "$result_name" < <(
     [ "${#parsed[@]}" -eq 0 ] || printf '%s\n' "${parsed[@]}"
   )
+}
+
+# Each line of stdin with its fresh identifiers renamed by order of first
+# occurrence, so that two outputs that differ only in fresh identifiers print
+# the same.  A fresh identifier is a whole identifier ending in a number from
+# the translator's counter: a binder of Hammer_transl output (var_0_A_6,
+# var_565, X8), a lifted symbol ($_type_12), a variable of a dumped problem
+# (Vvar__0__A__76, VX78) or its lifted symbol (c_24__prop__24).  With
+# "line", the numbering starts again on each line; with "file", it runs
+# through the whole input.
+canonical_ids() {
+  local scope=$1
+  awk -v scope="$scope" '
+    scope == "line" { delete id; n = 0 }
+    {
+      rest = $0; res = ""
+      while (match(rest, /[A-Za-z0-9_$.\047]+/)) {
+        tok = substr(rest, RSTART, RLENGTH)
+        if (tok ~ /^(var_[0-9]+_.*_[0-9]+|var_[0-9]+|X[0-9]+|\$_[a-z]+_[0-9]+|V.*__[0-9]+|VX[0-9]+|c_24__[a-z]+__[0-9]+)$/) {
+          if (!(tok in id)) id[tok] = "#" (++n)
+          tok = id[tok]
+        }
+        res = res substr(rest, 1, RSTART - 1) tok
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+      print res rest
+    }'
 }
 
 require_text() {

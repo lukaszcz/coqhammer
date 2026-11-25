@@ -120,6 +120,28 @@ Proof.
 Qed.
 Print Assumptions p01_vampire.
 
+(* E's proofs of p01 and g08 on problems of 1024 predictions whose inverses
+   have no outer typing guard, the default of Hammer InversionGuardOmission:
+   the inverse of ev or fin in each core has the family atom as its only
+   typing antecedent.  With the guards, E finds no proof of either problem
+   within 20 s. *)
+Lemma p01_eprover_omission : forall n, spec_defs.ev (S (S n)) -> ev n.
+Proof.
+  idtac "spec_replay: begin p01_eprover_omission".
+  intros n h.
+  hammer_replay "eprover" "cores/p01-eprover.omission.out".
+Qed.
+Print Assumptions p01_eprover_omission.
+
+Lemma g08_eprover_omission :
+  forall n (x : spec_defs.fin (S n)), x = F1 n \/ exists y, x = FS n y.
+Proof.
+  idtac "spec_replay: begin g08_eprover_omission".
+  intros n x.
+  hammer_replay "eprover" "cores/g08-eprover.omission.out".
+Qed.
+Print Assumptions g08_eprover_omission.
+
 (* The status gate accepts only Theorem and ContradictoryAxioms: E's proof
    records for g05 under the status Timeout are refused before any
    reconstruction.  An unknown format and a missing file are errors too. *)

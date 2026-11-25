@@ -177,9 +177,8 @@ for cell in knn-32 knn-64; do
   read_unique_line "gen_intros $cell: the typing axiom of n" "fof('\$_typeof_n', axiom, "
   require_text "gen_intros $cell: the typing axiom of n" "$unique_line" "(cn)"
   read_unique_line "gen_intros $cell: the axiom of H" "fof('H', axiom, "
-  read_unique_line "gen_intros $cell: the conjecture" "fof('_HAMMER_GOAL', conjecture, "
-  [[ $unique_line =~ $atom_over_n ]] ||
-    fail "gen_intros $cell: the conjecture ($unique_line; expected an atom over cn)"
+  require_line_matching "gen_intros $cell: the conjecture is an atom over cn" \
+    "fof('_HAMMER_GOAL', conjecture, " "$atom_over_n"
   in_file gen_intros "atp/problems/$cell/p01.prov"
   require_exact_line "gen_intros $cell: the origin of the typing of n" "\$_typeof_n"$'\t' \
     "\$_typeof_n"$'\t'"hyp:n"

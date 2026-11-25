@@ -87,6 +87,14 @@ htimeout 21 z3_tptp -c -t:20 -file:g01.p 2>/dev/null > g01-z3.out
 
 On the dumps of g03 and g05, `z3_tptp` found no proof within that limit.
 
+`p01-eprover.omission.out` and `g08-eprover.omission.out` were captured on
+top of `7df4d61`, with the translation that omits the outer typing guards of
+inversion axioms (`Hammer InversionGuardOmission`, on by default), from dumps
+at `Set Hammer Predictions 1024` with the E command line above.  g08 is
+`forall n (x : fin (S n)), x = F1 n \/ exists y, x = FS n y` (`n x`).  E
+proves both in under a second; on the dumps of the same goals with `Unset
+Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
+
 ## Files
 
 | file | goal (intros) | format | prover | premises | status |
@@ -110,6 +118,8 @@ On the dumps of g03 and g05, `z3_tptp` found no proof within that limit.
 | `g07-vampire.out` | g07 (`k h`) | `vampire` | Vampire 5.0.1 | 394 | `Theorem`, real |
 | `p01-eprover.out` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `eprover` | E 3.5.11 | 296 | `Theorem`, real |
 | `p01-vampire.out` | p01 (`n h`) | `vampire` | Vampire 5.0.1 | 296 | `Theorem`, real |
+| `p01-eprover.omission.out` | p01 (`n h`) | `eprover` | E 3.5.11 | 2708 | `Theorem`, real; inverses without outer typing guards |
+| `g08-eprover.omission.out` | g08 `forall n (x : fin (S n)), x = F1 n \/ exists y, x = FS n y` (`n x`) | `eprover` | E 3.5.11 | 2743 | `Theorem`, real; inverses without outer typing guards |
 | `p01-introduced.out` | p01, introduced by `hammer_hook` in the mode `reconstr intros` (`n H`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev`, `$_typeof_n`, the bare proof hypothesis `H` and the conjecture |
 | `p01-introduced-unnamed.out` | p01 (`n H`), as for `p01-introduced.out` | `cvc4` | none, hand-written | — | **synthetic**, a negative: `p01-introduced.out` without `H`, which reconstruction then clears |
 | `owner-unicode.out` | `forall n (δ : n = 0) (u : bool), n = 0` (`n δ u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `δ`, encoded as `tptp_out` writes it (`'~ce~b4'`), only |

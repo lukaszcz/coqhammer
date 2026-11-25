@@ -255,10 +255,17 @@ require_kept g01_z3 h
 require_replay_closed g03_eprover
 require_replay_closed p01_eprover
 require_replay_closed p01_vampire
-for lemma in p01_eprover p01_vampire p01_eprover_dep_routing p01_vampire_dep_routing; do
+for lemma in p01_eprover p01_vampire p01_eprover_dep_routing p01_vampire_dep_routing \
+             p01_eprover_omission; do
   replay_section "$lemma"
   forbid_text "$lemma assumptions" "$(cat "$out")" eq_rect_eq
 done
+# The cores of p01 and g08 found with the outer typing guards of the inverses
+# omitted.  g08, on fin, closes in the last batch, that of the "dep: on"
+# tactics.
+require_replay_closed p01_eprover_omission
+require_replay_closed g08_eprover_omission
+require_value g08_eprover_omission batch "$control_batches"
 
 require_replay_closed owner_inverted
 require_context owner_inverted keeps h drops u
@@ -280,7 +287,8 @@ require_context hinv_equality keeps h e drops u
 # Both options off: the batch count of every attempt.
 for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
              g05_vampire_contradictory g05_eprover_contradictory g07_vampire \
-             g07_eprover g03_eprover p01_eprover p01_vampire owner_inverted \
+             g07_eprover g03_eprover p01_eprover p01_vampire \
+             p01_eprover_omission g08_eprover_omission owner_inverted \
              owner_unicode owner_local_def owner_qualified_global \
              owner_bare_hypothesis inversion_ordinal hinv_equality eqb_vec \
              g01_vampire_unretained g01_eprover_unretained \
