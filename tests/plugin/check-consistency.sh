@@ -2,6 +2,9 @@
 set -eu
 
 TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
+# The limit of the positive canary at 1024 premises, which Vampire proves in
+# about 30 s.
+LARGE_TIMEOUT=${CONSISTENCY_LARGE_TIMEOUT:-60}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
 # The statuses `timeout` reports when it has to kill the command it wraps: 124
@@ -160,8 +163,9 @@ start_job() {
   mode=$1
   prover=$2
   problem=$3
-  label=$4
-  out=$5
+  timeout=$4
+  label=$5
+  out=$6
 
   job_dir="$tmpdir/jobs/$next_job_id"
   next_job_id=$((next_job_id + 1))
@@ -170,7 +174,7 @@ start_job() {
   printf '%s\n' "$label" >"$job_dir/label"
   [ -n "$out" ] || out="$job_dir/$prover.out"
 
-  run_job "$mode" "$prover" "$problem" "$TIMEOUT" "$label" "$out" &
+  run_job "$mode" "$prover" "$problem" "$timeout" "$label" "$out" &
   job_pids="$job_pids $!:$job_dir"
   job_count=$((job_count + 1))
   if [ "$job_count" -ge "$WORKERS" ]; then
@@ -534,16 +538,16 @@ assert_unprovable_problem() {
   label=$3
   [ -f "$problem" ] || fail "missing dumped problem $problem"
   if [ "$have_eprover" -eq 1 ]; then
-    start_job negative E "$problem" "$label" ""
+    start_job negative E "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_vampire" -eq 1 ]; then
-    start_job negative Vampire "$problem" "$label" ""
+    start_job negative Vampire "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_z3" -eq 1 ]; then
-    start_job negative Z3 "$problem" "$label" ""
+    start_job negative Z3 "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_cvc4" -eq 1 ]; then
-    start_job negative CVC4 "$problem" "$label" ""
+    start_job negative CVC4 "$problem" "$timeout" "$label" ""
   fi
 }
 
@@ -612,39 +616,117 @@ make_bad_successor_problem() {
   ' "$source_problem" >"$bad_problem"
 }
 
+# Whether the prover <name> (E, Vampire, Z3 or CVC4) is installed.
+have_prover() {
+  case "$1" in
+    E) [ "$have_eprover" -eq 1 ] ;;
+    Vampire) [ "$have_vampire" -eq 1 ] ;;
+    Z3) [ "$have_z3" -eq 1 ] ;;
+    CVC4) [ "$have_cvc4" -eq 1 ] ;;
+    *) fail "unknown prover $1" ;;
+  esac
+}
+
+# Runs the installed provers among <provers> on <problem> for <timeout>
+# seconds each and sets job_successes to the number of them that proved it;
+# each prover's output is left in $tmpdir/jobs/positive-<prover>.out.  No
+# other job may be pending, since reap_jobs counts every job it reaps.
+run_provable() {
+  problem=$1
+  timeout=$2
+  label=$3
+  provers=$4
+  job_successes=0
+
+  [ -f "$problem" ] || fail "missing dumped problem $problem"
+  for prover in $provers; do
+    if have_prover "$prover"; then
+      start_job positive "$prover" "$problem" "$timeout" "$label" \
+        "$tmpdir/jobs/positive-$prover.out"
+    fi
+  done
+  if [ "$job_count" -gt 0 ]; then
+    reap_jobs
+  fi
+}
+
+# Fails unless one of the installed provers among <provers> (all four by
+# default) proves <problem> within <timeout> seconds.
 assert_provable() {
   problem=$1
   timeout=$2
   label=$3
-  job_successes=0
-  positive_eprover_out="$tmpdir/jobs/positive-eprover.out"
-  positive_vampire_out="$tmpdir/jobs/positive-vampire.out"
-  positive_z3_out="$tmpdir/jobs/positive-z3.out"
-  positive_cvc4_out="$tmpdir/jobs/positive-cvc4.out"
+  provers=${4:-E Vampire Z3 CVC4}
+
+  run_provable "$problem" "$timeout" "$label" "$provers"
+  if [ "$job_successes" -eq 0 ]; then
+    for prover in $provers; do
+      if have_prover "$prover"; then
+        show_prover_output "$prover" "$tmpdir/jobs/positive-$prover.out" "$label"
+      fi
+    done
+    fail "no available prover among $provers reported a proving status for $label"
+  fi
+}
+
+# Prints, for each installed prover among <provers>, whether it proves
+# <problem> within <timeout> seconds, and asserts nothing.
+report_provable() {
+  problem=$1
+  timeout=$2
+  label=$3
+  provers=$4
+
+  run_provable "$problem" "$timeout" "$label" "$provers"
+  for prover in $provers; do
+    if have_prover "$prover"; then
+      if grep -Eq 'SZS status Theorem' "$tmpdir/jobs/positive-$prover.out"; then
+        echo "REPORT: $prover proves $label"
+      else
+        echo "REPORT: $prover does not prove $label"
+      fi
+    fi
+  done
+}
+
+# Fails unless <problem> has a line beginning with <prefix>.
+require_problem_line() {
+  problem=$1
+  prefix=$2
+  label=$3
 
   [ -f "$problem" ] || fail "missing dumped problem $problem"
-  if [ "$have_eprover" -eq 1 ]; then
-    start_job positive E "$problem" "$label" "$positive_eprover_out"
-  fi
-  if [ "$have_vampire" -eq 1 ]; then
-    start_job positive Vampire "$problem" "$label" "$positive_vampire_out"
-  fi
-  if [ "$have_z3" -eq 1 ]; then
-    start_job positive Z3 "$problem" "$label" "$positive_z3_out"
-  fi
-  if [ "$have_cvc4" -eq 1 ]; then
-    start_job positive CVC4 "$problem" "$label" "$positive_cvc4_out"
-  fi
-  if [ "$job_count" -gt 0 ]; then
-    reap_jobs
-  fi
-  if [ "$job_successes" -eq 0 ]; then
-    [ "$have_eprover" -eq 1 ] && show_prover_output "E" "$positive_eprover_out" "$label"
-    [ "$have_vampire" -eq 1 ] && show_prover_output "Vampire" "$positive_vampire_out" "$label"
-    [ "$have_z3" -eq 1 ] && show_prover_output "Z3" "$positive_z3_out" "$label"
-    [ "$have_cvc4" -eq 1 ] && show_prover_output "CVC4" "$positive_cvc4_out" "$label"
-    fail "no available prover reported a proving status for $label"
-  fi
+  awk -v prefix="$prefix" 'index($0, prefix) == 1 { found = 1 } END { exit !found }' \
+    "$problem" || fail "$problem lacks $label (a line beginning with: $prefix)"
+}
+
+# Fails unless <problem> holds a membership bridge whose left side is the
+# typing atom that begins with <atom>.
+require_problem_bridge() {
+  problem=$1
+  atom=$2
+  label=$3
+
+  [ -f "$problem" ] || fail "missing dumped problem $problem"
+  awk -v atom="$atom" '
+    index($0, "fof(\047$_member_") == 1 {
+      sub(/^[^!]*![[][^]]*[]]:[(]/, "")
+      if (index($0, atom) == 1) found = 1
+    }
+    END { exit !found }' "$problem" ||
+    fail "$problem lacks $label (a \$_member_ axiom whose left side begins with: $atom)"
+}
+
+# The statement of q_all, which every membership bridge canary has among its
+# hypotheses, and the typing atom of bool.
+bridge_q_all="fof('q_all', axiom, ![V0__A]:(cType___24t(V0__A) => ![V1__a]:(t(V1__a, V0__A) => cconsistency__canaries_2eQ___24a2(V0__A,V1__a))))."
+bridge_bool_atom=cCorelib_2eInit_2eDatatypes_2ebool___24t\(
+
+# Fails unless the membership bridge canary <problem> holds the statement of
+# q_all and the bridge of its type, whose typing atom begins with <atom>.
+require_bridge_canary() {
+  require_problem_line "$1" "$bridge_q_all" "the statement of q_all"
+  require_problem_bridge "$1" "$2" "the membership bridge of its type"
 }
 
 # Generate the canary problem dumps into the private temp directory (kept out
@@ -656,6 +738,30 @@ COQHAMMER_DUMP_DIR="$tmpdir" $COQC consistency_canaries.v >"$tmpdir/gen.log" 2>&
   || { cat "$tmpdir/gen.log" >&2; fail "compiling consistency_canaries.v"; }
 
 assert_provable "$tmpdir/transport-tr-refl.p" "$TIMEOUT" "transport tr reflexivity"
+
+# A polymorphic lemma used at an enumeration or a subset type, through the
+# membership bridge of that type.  Each problem must hold q_all and that
+# bridge before the provers are asked; the predicate of the subset type is the
+# symbol its conjecture has.
+for problem in bridge-bool-true bridge-bool-var bridge-bool-var-1024; do
+  require_bridge_canary "$tmpdir/$problem.p" "$bridge_bool_atom"
+done
+subset_predicate=$(sed -n "s/^fof('_HAMMER_GOAL', conjecture, .*sig___24a2(cCorelib_2eInit_2eDatatypes_2enat,\(c_24__lam__[0-9]*\)).*/\1/p" \
+  "$tmpdir/bridge-subset.p")
+[ -n "$subset_predicate" ] ||
+  fail "$tmpdir/bridge-subset.p (no subset of nat in its conjecture)"
+require_bridge_canary "$tmpdir/bridge-subset.p" \
+  "cCorelib_2eInit_2eSpecif_2esig___24t(cCorelib_2eInit_2eDatatypes_2enat,$subset_predicate,"
+
+assert_provable "$tmpdir/bridge-bool-true.p" "$TIMEOUT" \
+  "membership bridge: Q bool true, 16 premises" "E Vampire"
+assert_provable "$tmpdir/bridge-bool-var.p" "$TIMEOUT" \
+  "membership bridge: Q bool b, 16 premises" "E Vampire"
+assert_provable "$tmpdir/bridge-bool-var-1024.p" "$LARGE_TIMEOUT" \
+  "membership bridge: Q bool b, 1024 premises" "E Vampire"
+report_provable "$tmpdir/bridge-subset.p" "$TIMEOUT" \
+  "membership bridge: Q {n : nat | n = 0} (exist _ 0 eq_refl), 16 premises" \
+  "E Vampire"
 
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
@@ -684,6 +790,12 @@ assert_unprovable "$tmpdir/consistency-eq-rect.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-nat-add.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-prop-or-match.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-false-case-prop.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-empty-codomain.p" "$TIMEOUT"
+# A statement about a family at a variable proposition next to a fact about
+# its instance at nat.
+require_problem_line "$tmpdir/consistency-wrap-prop-variable.p" \
+  "fof('consistency_canaries.wrap_neq', axiom, " "wrap_neq"
+assert_unprovable "$tmpdir/consistency-wrap-prop-variable.p" "$TIMEOUT"
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs

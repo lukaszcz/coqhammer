@@ -15,6 +15,15 @@ let opt_lambda_guards = false
    unsetting Hammer InversionGuardOmission restores the guards.  Closure guards
    and lambda guards take precedence. *)
 let opt_inversion_guard_omission = ref true
+(* should every inductive enumeration, subset or empty type that occurs as a
+   term, with no free variable that stands for a type or a type family, get a
+   membership bridge?  A guard at such a type is stated by its expansion, so
+   without the bridge nothing relates the expansion to the atom
+   [$HasType(x, T)] that a polymorphic guard instantiated at [T] produces.  The
+   bridge is the axiom [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the
+   expanded guard; it is shared by every declaration that mentions the type
+   instance.  Unsetting Hammer MembershipBridge emits none. *)
+let opt_membership_bridge = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

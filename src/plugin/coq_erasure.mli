@@ -207,6 +207,12 @@ val saturated_occurrence : coqterm -> (string * coqterm list * coqterm list) opt
     the budgeted head reduction of [opt_whnf_budget], which exposes an
     inductive head without risking the type-level unfolding blow-up. *)
 
+val context_slice : coqcontext -> coqterm list -> coqcontext
+(** [context_slice ctx tms] is the part of [ctx] that [tms] depend on: the
+    bindings of their free variables, closed under the free variables of the
+    bound types, in the order of [ctx].  The classification of an occurrence
+    is keyed on the slice of its parameters. *)
+
 val occurrence_indices : string -> coqterm -> coqterm list option
 (** [occurrence_indices indname ty] recovers the indices of [ty] as a
     [saturated_occurrence] of [indname].  An inductive declaring no index is exempt from that validation

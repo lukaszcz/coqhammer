@@ -724,6 +724,81 @@ let proof_like_after_erasure ctx tm =
           false
      | _ -> false
 
+(* The occurrence parameters, indices and class of a type [ty] at which
+   [guard_leaf] expands a guard, or [None] for a type it states by the typing
+   atom.  An inductive, constructor or telescope which is unavailable or
+   malformed simply carries no refinement structure, and such a leaf
+   legitimately degrades to plain typing; the declaration lookups of
+   [saturated_occurrence] are therefore the only failures allowed to mean "no
+   refinement here".  That same helper decides exact saturation, which the case
+   path reads too: a partial family application is a type former and must
+   retain its complete ordinary typing atom. *)
+let expanded_occurrence ctx ty =
+  let classify ty =
+    match Coq_erasure.saturated_occurrence ty with
+    | Some (indname, params, indices) ->
+       begin match Coq_erasure.classify ctx indname params with
+       | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
+          Coq_erasure.CEmpty) as cls ->
+          Some (params, indices, cls)
+       | Coq_erasure.CPropSingleton | Coq_erasure.CRegular -> None
+       end
+    | None -> None
+  in
+  if opt_dependent_types then
+    try classify ty with _ -> None
+  else
+    None
+
+(* Whether the term [ty] may get a membership bridge, as far as its head
+   tells: the switch is on and the head, as written, is an inductive type of
+   objects, whose arity ends in [Set] or [Type].  A proposition is a formula,
+   whose inhabitants are erased proofs, so no membership atom ranges over it.
+   A type definition gets none: its unfolding axiom states the equivalence of
+   its membership and the guard at its body.  The head is read from its
+   declaration before anything is reduced, so the cache of
+   [add_membership_bridge] is consulted for inductive types only and not at
+   every application a translation meets. *)
+let is_membership_candidate ty =
+  !opt_membership_bridge &&
+  match flatten_app ty with
+  | Const c, _ ->
+     begin match Coq_erasure.get_inductive c with
+     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
+     | None -> false
+     end
+  | _ -> false
+
+(* Whether the occurrence [ty] in [ctx] of an [is_membership_candidate] gets a
+   membership bridge: [guard_leaf] expands a guard at it, and no free variable
+   of the occurrence stands for a type or a type family, that is, no variable
+   of its context slice has a type whose target is a sort.  The class of an
+   instance is decided in [ctx], which fixes the sort of such a variable:
+   [wrap R] for [R : Prop] is an enumeration, since the field of [Wrap] is a
+   proof there.  The bridge quantifies the variable over every object, and its
+   typing atom is the one of every instance of the family, so it would speak
+   for [wrap nat] as well, where [Wrap 0] and [Wrap 1] differ; a variable
+   [A : Type] stands for a proposition too, by cumulativity.  A variable that
+   is a term of a data type, such as [n] in [{m : nat | m < n}], does not
+   decide the class, and the bridge is closed over it. *)
+let has_membership_bridge ctx ty =
+  not (List.exists
+         (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
+         (Coq_erasure.context_slice ctx [ty])) &&
+  expanded_occurrence ctx ty <> None
+
+(* The stack of the types whose guards [guard_leaf] is expanding, innermost
+   first, each as the canonical form of the type in the slice of the context
+   it depends on.  [guard_leaf] pushes a type before it expands the guard and
+   pops it when the expansion returns or raises, so the stack is empty
+   whenever no guard is being expanded, and in particular between two
+   translations. *)
+let expanding_guards = ref []
+
+let guard_key ctx ty =
+  let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
+  (Hashing.key_context key, Hashing.key_term key)
+
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
 
@@ -2155,8 +2230,22 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
 (* Convert definitions to axioms *)
 
 (* Invariant: there is no variable covering in `tm'; the variables
-   from ctx are pairwise distinct and they do not occur bound in `tm' *)
+   from ctx are pairwise distinct and they do not occur bound in `tm'.
+   An [is_membership_candidate] is translated by [convert_unbridged] as any
+   other term, and the axioms of its membership bridge, if it gets one, are
+   added to that translation.  The operands of [>>] are evaluated right to
+   left, so the type is converted before the bridge is built.  The order is
+   immaterial: the bridge converts the type again, and the two conversions
+   share their lifts through the cache whichever runs first. *)
 and convert ctx tm =
+  match tm with
+  | App(_) | Const(_) when is_membership_candidate tm ->
+     add_membership_bridge ctx tm >>
+     convert_unbridged ctx tm
+  | _ ->
+     convert_unbridged ctx tm
+
+and convert_unbridged ctx tm =
   debug 3 (fun () -> print_header "convert" tm ctx);
   match tm with
   | Quant(op, binder) ->
@@ -2427,11 +2516,39 @@ and prop_to_formula ctx tm =
   | _ ->
     convert ctx tm
 
-(* `x' does not get converted *)
+(* `x' does not get converted.  A guard at a type is expanded at most once on
+   any path of the translation, by [expanding_guards]: the expansion of a guard
+   can reach a guard at the same type again through a variable of that type
+   which a lift in its payload closes over -- the match of
+   [{b : bool | if b then A else B}], lifted with the variable whose guard is
+   being expanded -- and expanding it there would never end.  A guard at a
+   type on the stack is the typing atom [$HasType(x, T)], which states the same
+   membership as the expansion. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
+  match expanded_occurrence ctx ty with
+  | Some _ as occurrence ->
+     let key = guard_key ctx ty in
+     if List.mem key !expanding_guards then
+       expand_guard_leaf ctx ty x None
+     else begin
+       expanding_guards := key :: !expanding_guards;
+       Fun.protect
+         ~finally:(fun () -> expanding_guards := List.tl !expanding_guards)
+         (fun () -> expand_guard_leaf ctx ty x occurrence)
+     end
+  | None ->
+     expand_guard_leaf ctx ty x None
+
+(* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of [ty],
+   or the typing atom when that is [None].  The type of the atom is converted
+   without the hook of [convert].  A type that is not expanded would get no
+   bridge from it; for a type on [expanding_guards], the hook would build its
+   bridge, whose expansion meets the type on the stack and converts it again,
+   without end.  A type gets its bridge where it occurs as a term. *)
+and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
-    convert ctx ty >>= fun ty1 ->
+    convert_unbridged ctx ty >>= fun ty1 ->
     return (mk_hastype x ty1)
   in
   let rec formulas ctx = function
@@ -2503,30 +2620,10 @@ and guard_leaf ctx ty x =
            (prepare_term formals indices env pattern))
       eqs
   in
-  (* Decide the shape of the guard before building any formula.  An inductive,
-     constructor or telescope which is unavailable or malformed simply carries
-     no refinement structure, and such a leaf legitimately degrades to plain
-     typing; the declaration lookups of [saturated_occurrence] are therefore
-     the only failures allowed to mean "no refinement here".  Payload
+  (* The shape of the guard is decided before any formula is built.  Payload
      translation is kept outside, so a bug in it surfaces instead of quietly
-     weakening the guard.  That same helper decides exact saturation, which the
-     case path reads too: a partial family application is a type former and
-     must retain its complete ordinary typing atom. *)
-  let classify_leaf ty =
-    match Coq_erasure.saturated_occurrence ty with
-    | Some (indname, params, indices) ->
-       begin match Coq_erasure.classify ctx indname params with
-       | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
-          Coq_erasure.CEmpty) as cls ->
-          Some (params, indices, cls)
-       | Coq_erasure.CPropSingleton | Coq_erasure.CRegular -> None
-       end
-    | None -> None
-  in
-  if not opt_dependent_types then
-    fallback ()
-  else
-    match (try classify_leaf ty with _ -> None) with
+     weakening the guard. *)
+  match occurrence with
     | None ->
        fallback ()
     | Some (_, indices, Coq_erasure.CSubset {
@@ -3070,11 +3167,12 @@ and add_type_unfolding_axiom axname fvars ty subject =
 
          All of that is about *products*.  [remove_type] is only ever reached on
          a product, so a non-product [ty] here is the body of a transparent
-         type definition, and then [type_to_guard] falls through to
-         [guard_leaf]: the guard is not an extensional unfolding but another
-         membership statement -- plain typing at the body, or the subset/enum/
-         empty description of the very same type.  [tp] and [ty] are convertible
-         by delta, so the two memberships are equivalent by conversion and there
+         type definition or the type of a membership bridge, and then
+         [type_to_guard] falls through to [guard_leaf]: the guard is not an
+         extensional unfolding but another membership statement -- plain typing
+         at the body, or the subset/enum/empty description of the very same
+         type.  [tp] and [ty] are convertible (by delta, or [tp] is the
+         translation of [ty]), so the two memberships are equivalent and there
          is no domain to be empty.  951862d weakened this case only as collateral
          damage. *)
       let connective =
@@ -3089,6 +3187,42 @@ and add_type_unfolding_axiom axname fvars ty subject =
       return fla
     end >>= fun r ->
   add_axiom (mk_axiom axname r)
+
+(* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
+   [ty] that [has_membership_bridge] accepts, or nothing for another
+   [is_membership_candidate]: [G] is the expansion of [guard_leaf] at [ty], and
+   [fv] are the free variables of the occurrence.  It is the unfolding axiom
+   of a type that is not a product, an equivalence.  [T] is converted without
+   the hook of [convert], which would ask for this bridge again.
+
+   One type instance has one bridge, shared through the hash-consing of
+   lifted types, and the cached axioms travel with every declaration that
+   mentions the instance.  The key is the type in the slice of the context it
+   depends on: [Hashing.canonical_key] would keep a variable that occurs only
+   in the type of an unrelated binder, and a closed type would then get a
+   second bridge, quantified over that variable.  The verdict depends on the
+   key alone, so it is cached as well, and each type in each slice is
+   classified once: a type that gets no bridge is cached with no axioms.  The
+   cached term is a marker which the caller discards: the bridge's own symbol,
+   or the type itself when it gets none.  The [$_] head of the symbol is what
+   makes [with_lift_dependencies] record the structural dependencies collected
+   while the bridge was built under that symbol, so that a cache hit delivers
+   them as the miss did. *)
+and add_membership_bridge ctx ty =
+  with_lift_dependencies (fun () ->
+    Hashing.find_or_insert_keyed "member" coqterm_hash
+      (Coq_erasure.context_slice ctx [ty]) ty
+      begin fun cctx cty ->
+        if has_membership_bridge cctx cty then
+          let name = "$_member_" ^ unique_id ()
+          and vars = ctx_to_vars cctx
+          in
+          add_type_unfolding_axiom name vars cty
+            (convert_unbridged (vars_to_ctx vars) cty) >>
+          return (Const(name))
+        else
+          return cty
+      end)
 
 and add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));

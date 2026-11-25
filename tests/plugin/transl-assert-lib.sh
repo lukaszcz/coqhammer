@@ -183,28 +183,49 @@ parse_binders() {
   )
 }
 
-# Each line of stdin with its fresh identifiers renamed by order of first
+# Each line of stdin with its fresh identifiers renumbered by order of first
 # occurrence, so that two outputs that differ only in fresh identifiers print
-# the same.  A fresh identifier is a whole identifier ending in a number from
-# the translator's counter: a binder of Hammer_transl output (var_0_A_6,
-# var_565, X8), a lifted symbol ($_type_12), a variable of a dumped problem
-# (Vvar__0__A__76, VX78) or its lifted symbol (c_24__prop__24).  With
-# "line", the numbering starts again on each line; with "file", it runs
-# through the whole input.
+# the same.  A fresh identifier is a number from the translator's counter in an
+# identifier of one of these forms, where N is that number: a binder of
+# Hammer_transl output (var_0_A_N, var_N, XN), a lifted symbol ($_type_N,
+# $_case_Corelib.Init.Datatypes.bool$N) or an axiom named after it, which
+# continues with one or more "$" suffixes ($_lam_N$lower, $_lam_N$O,
+# $_case_Corelib.Init.Specif.sumor$N$inleft$left), a variable of a dumped
+# problem (Vvar__0__A__N, VXN) or its lifted symbol (c_24__prop__N).  Only the
+# number is renumbered, and the rest of the identifier is kept, so that two
+# lifts over different inductives, or a lift and an axiom of another lift,
+# print differently.  Each number has one replacement, so that identifiers
+# made from one number stay related.  With "line", the numbering starts again
+# on each line; with "file", it runs through the whole input.
 canonical_ids() {
   local scope=$1
   awk -v scope="$scope" '
+    # The end of the fresh number in the identifier tok, or 0 when tok is not
+    # of a fresh form.
+    function fresh_end(tok,   len) {
+      if (match(tok, /^\$_case_[^$]+\$[0-9]+/) || match(tok, /^\$_[a-z]+_[0-9]+/)) {
+        len = RLENGTH
+        return (len == length(tok) || substr(tok, len + 1, 1) == "$") ? len : 0
+      }
+      if (tok ~ /^(var_[0-9]+_.*_[0-9]+|var_[0-9]+|X[0-9]+|V.*__[0-9]+|VX[0-9]+|c_24__[a-z]+__[0-9]+)$/)
+        return length(tok)
+      return 0
+    }
     scope == "line" { delete id; n = 0 }
     {
       rest = $0; res = ""
       while (match(rest, /[A-Za-z0-9_$.\047]+/)) {
         tok = substr(rest, RSTART, RLENGTH)
-        if (tok ~ /^(var_[0-9]+_.*_[0-9]+|var_[0-9]+|X[0-9]+|\$_[a-z]+_[0-9]+|V.*__[0-9]+|VX[0-9]+|c_24__[a-z]+__[0-9]+)$/) {
-          if (!(tok in id)) id[tok] = "#" (++n)
-          tok = id[tok]
-        }
-        res = res substr(rest, 1, RSTART - 1) tok
+        before = substr(rest, 1, RSTART - 1)
         rest = substr(rest, RSTART + RLENGTH)
+        len = fresh_end(tok)
+        if (len > 0) {
+          match(substr(tok, 1, len), /[0-9]+$/)
+          num = substr(tok, RSTART, RLENGTH)
+          if (!(num in id)) id[num] = "#" (++n)
+          tok = substr(tok, 1, RSTART - 1) id[num] substr(tok, len + 1)
+        }
+        res = res before tok
       }
       print res rest
     }'

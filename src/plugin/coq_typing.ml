@@ -350,7 +350,9 @@ let check_proof_var ctx name =
   in
   pom ctx
 
-let check_type_target_is_prop ty =
+(* Whether the target of the type [ty], after its products, is a term that
+   satisfies [p]. *)
+let check_type_target p ty =
   let rec hlp v =
     match v with
     | PROD(_, (name, _, f)) ->
@@ -358,27 +360,19 @@ let check_type_target_is_prop ty =
     | FIX(_, v2, _) ->
       hlp (Lazy.force v2)
     | N (TERM tm) ->
-      Lazy.force tm = SortProp
+      p (Lazy.force tm)
     | _ ->
       false
   in
   hlp (eval ty)
 
-let check_type_target_is_type ty =
-  let rec hlp v =
-    match v with
-    | PROD(_, (name, _, f)) ->
-      hlp (f (lazy (N (VAR name))))
-    | FIX(_, v2, _) ->
-      hlp (Lazy.force v2)
-    | N (TERM tm) ->
-      let tm2 = Lazy.force tm
-      in
-      tm2 = SortSet || tm2 = SortType
-    | _ ->
-      false
-  in
-  hlp (eval ty)
+let check_type_target_is_prop = check_type_target (fun tm -> tm = SortProp)
+
+let check_type_target_is_type =
+  check_type_target (fun tm -> tm = SortSet || tm = SortType)
+
+let check_type_target_is_sort =
+  check_type_target (fun tm -> tm = SortProp || tm = SortSet || tm = SortType)
 
 let destruct_type_eval ty =
   let rec hlp v acc =

@@ -179,3 +179,78 @@ Abort.
 Goal 2 + 2 = 4.
   hammer_dump "consistency-nat-add.p".
 Abort.
+
+(* Membership bridges.  The guard of q_all at bool, or at a subset type, is the
+   typing atom [$HasType(a, A)] instantiated there, while every other guard at
+   such a type is its expansion; only the bridge of the type relates the two.
+   Each goal has q_all among its hypotheses, so that its statement is in the
+   problem whatever premises are selected.  check-consistency.sh checks that
+   each problem holds q_all and the bridge of the type, asserts that E or
+   Vampire proves the goals at bool, and reports, without asserting, whether
+   they prove the one at the subset type. *)
+Parameter Q : forall A : Type, A -> Prop.
+
+Set Hammer Predictions 16.
+
+Goal (forall (A : Type) (a : A), Q A a) -> Q bool true.
+  intro q_all.
+  hammer_dump "bridge-bool-true.p".
+Abort.
+
+Goal (forall (A : Type) (a : A), Q A a) -> forall b : bool, Q bool b.
+  intros q_all b.
+  hammer_dump "bridge-bool-var.p".
+Abort.
+
+Goal (forall (A : Type) (a : A), Q A a) ->
+     Q {n : nat | n = 0} (exist _ 0 eq_refl).
+  intro q_all.
+  hammer_dump "bridge-subset.p".
+Abort.
+
+Set Hammer Predictions 1024.
+
+Goal (forall (A : Type) (a : A), Q A a) -> forall b : bool, Q bool b.
+  intros q_all b.
+  hammer_dump "bridge-bool-var-1024.p".
+Abort.
+
+(* A function into an empty type, from a domain nothing inhabits.  The typing
+   of [f], whose codomain guard is expanded to [$False], says that the domain
+   is empty, and the bridge of Empty_set says that nothing is a member of
+   Empty_set; both are consistent as long as nothing puts a term in the
+   domain. *)
+Section EmptyCodomain.
+
+Variable A : Type.
+Variable f : A -> Empty_set.
+
+Definition from_f (a : A) : nat := match f a with end.
+
+Lemma f_any : forall (a : A) (e : Empty_set), f a = e.
+Proof. intros a e. destruct (f a). Qed.
+
+Goal forall a b : A, from_f a = from_f b.
+  hammer_dump "consistency-empty-codomain.p".
+Abort.
+
+End EmptyCodomain.
+
+(* A family that is an enumeration at a proposition, where the field of its
+   constructor is a proof, and regular at a data type.  The statement of
+   wrap_prop_inhabited and the goal have [wrap R] as a term for a variable
+   [R : Prop], and [Wrap nat 0] and [Wrap nat 1] differ: nothing stated of
+   [wrap R] may hold of [wrap nat], whose typing atom is the same. *)
+Inductive wrap (A : Type) : Type := Wrap : A -> wrap A.
+
+Lemma wrap_prop_inhabited : forall R : Prop, R -> inhabited (wrap R).
+Proof. intros R r. exact (inhabits (Wrap R r)). Qed.
+
+Lemma wrap_neq : Wrap nat 0 <> Wrap nat 1.
+Proof. discriminate. Qed.
+
+Set Hammer Predictions 16.
+
+Goal forall R : Prop, R -> inhabited (wrap R) /\ Wrap nat 0 <> Wrap nat 1.
+  hammer_dump "consistency-wrap-prop-variable.p".
+Abort.

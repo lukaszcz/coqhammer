@@ -16,6 +16,8 @@ val check_prop : coqcontext -> coqterm -> bool
 val check_proof_var : coqcontext -> string (* variable name *) -> bool
 val check_type_target_is_prop : coqterm (* type *) -> bool
 val check_type_target_is_type : coqterm (* type *) -> bool
+(* whether the target of a type, after its products, is [Prop], [Set] or [Type] *)
+val check_type_target_is_sort : coqterm (* type *) -> bool
 
 (* In e.g. Pi x : alpha. Pi y : beta . c x y: args = [(x, alpha); (y, beta)]; target = c x y;
    app target = c; targs = [x; y] *)

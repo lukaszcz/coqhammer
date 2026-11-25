@@ -100,6 +100,37 @@ Each group keeps its relevant definition/typing formulas as axioms, so replacing
 the conjecture by `$false` checks the emitted theory rather than merely deleting
 the exercised shape.
 
+Membership bridges have canaries of both kinds in `consistency_canaries.v`.
+The statement `q_all : forall A (a : A), Q A a` is a hypothesis of each
+positive one, so it is in the problem whatever the premises selected, and the
+checker requires it, and the bridge of the type concerned, in the problem
+before it asks the provers:
+
+- `bridge-bool-true.p`, `bridge-bool-var.p` and `bridge-bool-var-1024.p`:
+  `Q bool true` and `b : bool ⊢ Q bool b` from `q_all` at 16 premises, and the
+  second at 1024. E or Vampire must prove each, the last within 60 s and the
+  others within the limit of the other canaries: the guard of `q_all` at
+  `bool` is the typing atom, which only the bridge of `bool` relates to the
+  expanded guard of `b` and to the typing of `true`.
+- `bridge-subset.p`: `Q {n : nat | n = 0} (exist _ 0 eq_refl)` from `q_all`
+  at 16 premises. Whether E and Vampire prove it is printed on `REPORT:` lines
+  and not asserted. The guard of `q_all` at the type `A` is `Type(A)`, and no
+  formula of the problem types the lifted predicate of the subset as
+  `nat -> Prop`, so `Type(sig nat P)` is not derivable.
+- `consistency-empty-codomain.p`: in a section with `A : Type` and
+  `f : A -> Empty_set`, a goal whose premises include a lemma about `f`. The
+  typing of `f`, through the expanded guard `forall v. A(v) -> $False` of its
+  codomain, says that `A` is empty, and the bridge of `Empty_set` adds
+  `Empty_set(x) <=> $False`; nothing contradicts either, and with the
+  conjecture replaced by `$false` no prover may refute it.
+- `consistency-wrap-prop-variable.p`: the goal
+  `forall R : Prop, R -> inhabited (wrap R) /\ Wrap nat 0 <> Wrap nat 1` with
+  the lemmas `wrap_prop_inhabited` and `wrap_neq`, the latter required in the
+  problem. A bridge of `wrap R` at a variable `R : Prop` would say that every
+  member of `wrap R` is `Wrap R`, the proof in its field being erased, which at
+  `R := nat` contradicts `wrap_neq`; with the conjecture replaced by `$false`
+  no prover may refute it.
+
 ### Documented deviations
 
 No dependent-types extraction goals remain wrapped. The `canary`
@@ -303,6 +334,53 @@ output and the dumps:
   with the option set agree up to fresh identifiers, and the inverse of `fin`
   with the option unset, under the same name, is the default one with the
   guard of its index inserted after the binders.
+
+## membership_bridge
+
+### Enforced now
+
+`membership_bridge_transl.v` prints the bundles of its fixtures with
+`Hammer_transl` by default, after `Hammer_cleanup`, with
+`Hammer MembershipBridge` unset and under `Set Hammer ClosureGuards`, and
+dumps two goals; `check-membership-bridge-transl.sh` asserts on the output and
+the dumps. A bridge is the axiom `$_member_<n>: forall fv x. $HasType(x, T) <=>
+G(x, T)`, with `G` the expanded guard at `T`; the shapes are compared up to
+fresh identifiers.
+
+- `Q bool true`, `Q {n : nat | n = 0} _` and `Q Empty_set x` each carry
+  exactly one bridge, closed: `bool` the disjunction of its constructors, the
+  subset the `nat` guard and `x = 0`, `Empty_set` the formula `$False`. The
+  subset in `q_zero` is stated with the lifted predicate of its bridge.
+- `Q flag true` (with `flag := bool`) and the bundle of `flag` carry no
+  bridge: the head of a bridged type is an inductive as written, and the
+  unfolding axiom `$_def_flag` of `flag` is the equivalence of its membership
+  with the disjunction of the constructors of `bool`, which is pinned.
+- `bools0 : list bool` and `bools1 : list bool -> list bool` carry the bridge
+  of `bool` under the name of the bridge of `q_bool`. After `Hammer_cleanup`
+  the bundle of `bools0` makes it again, and the dumped bundle of `bools1`
+  (`bridge-hit.p`) carries that very bridge.
+- `guard_only`, where `bool` is only the type of a binder, and `q_wrap_nat`,
+  where `wrap nat` is regular, carry no bridge. No bridge is made for a type
+  with a variable of its context whose type ends in a sort: `wrap R` with
+  `R : Prop`, whose bridge would hold at `wrap nat` through any `R`,
+  `{x : A | x = a}` with `A : Type`, `{x : F 0 | True}` with
+  `F : nat -> Type` and `{m : nat | p m}` with `p : nat -> Prop`. A variable
+  that is a term does not stop it: `{m : nat | m < n}` with `n : nat` has one
+  bridge, quantified over `n`, whose formula is pinned, by default and under
+  ClosureGuards, where `n` is guarded by `nat`. The bridge of `bool` is the
+  same under ClosureGuards, and `wrap R` and `{x : A | x = a}` have none.
+- `q_self`, a variable of `{b : bool | if b then True else False}`: by
+  default the subset type has one bridge; by default and with the switch
+  unset, the lifted match of its predicate guards the variable it closes over
+  by the typing atom, the guard being expanded once on each path.
+- With the switch unset, every bundle has no bridge and is the default one
+  without its bridges.
+- `bridge-both.p`, the problem of a goal about `bools0` and `bools1`, holds
+  both declarations and one bridge of `bool`.
+- The problem of `b : bool ⊢ Q bool b` dumped with the switch on, off and on
+  again, by default and under ClosureGuards: the two problems with the switch
+  on are identical, each has one bridge of `bool`, whose dumped formula is
+  pinned, and the problem with the switch off has none.
 
 ## prop_param
 
