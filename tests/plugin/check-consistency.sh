@@ -1,10 +1,28 @@
 #!/bin/sh
+# Compiles the canary sources consistency_canaries.v, applied_typing_defs.v
+# and applied_typing_canaries.v in this directory, with their problems dumped
+# to a temporary directory, checks that each problem holds the formulas its
+# canary is about, and runs the ATPs on the problems.
+#
+# Usage: check-consistency.sh [shapes].  With "shapes", only the applied
+# typing canaries, whose dumps need no prover, are compiled, and only the
+# assertions on the text of their problems are made: no prover is run.
+# consistency_canaries.v requires extraction_deptypes.vo, whose compilation
+# runs the ATPs, so the assertions on its problems are made with the provers.
 set -eu
 
+mode=${1:-all}
+case "$mode" in
+  all|shapes) ;;
+  *) echo "consistency canary FAILED: unknown mode $mode (expected all or shapes)" >&2; exit 1 ;;
+esac
+
 TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
-# The limit of the positive canaries at 1024 premises that Vampire proves in
-# about 13 s and 30 s.
-LARGE_TIMEOUT=${CONSISTENCY_LARGE_TIMEOUT:-60}
+# The limit of the positive canaries at 1024 premises that E gives up on,
+# where Vampire is the only prover asked: three times the longest Vampire
+# takes on them, so that a slower or a loaded machine does not fail them.  The
+# job ends when Vampire answers, so the limit costs time only when it fails.
+LARGE_TIMEOUT=${CONSISTENCY_LARGE_TIMEOUT:-100}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
 # The statuses `timeout` reports when it has to kill the command it wraps: 124
@@ -41,6 +59,9 @@ fail() {
   echo "consistency canary FAILED: $*" >&2
   exit 1
 }
+
+# shellcheck source=tests/plugin/atp-lib.sh
+. "$(dirname "$0")/atp-lib.sh"
 
 show_prover_output() {
   prover=$1
@@ -98,9 +119,6 @@ detect_workers() {
     echo "$cores"
   fi
 }
-
-WORKERS=$(detect_workers)
-echo "INFO: using $WORKERS ATP workers"
 
 next_job_id=0
 job_pids=
@@ -230,64 +248,13 @@ note_nonzero_exit() {
   return 0
 }
 
-have_eprover=0
-have_vampire=0
-have_z3=0
-have_cvc4=0
-z3_bin=
-z3_style=
-
-if command -v eprover >/dev/null 2>&1; then
-  have_eprover=1
-else
-  echo "SKIP: eprover not found; skipping E consistency checks"
-fi
-if command -v vampire >/dev/null 2>&1; then
-  have_vampire=1
-else
-  echo "SKIP: vampire not found; skipping Vampire consistency checks"
-fi
-
-z3_detect_problem=$tmpdir/z3-detect.p
-printf '%s\n' 'fof(coqhammer_z3_detect, conjecture, $true).' >"$z3_detect_problem"
-if command -v z3_tptp >/dev/null 2>&1 &&
-   z3_tptp -c -t:1 -file:"$z3_detect_problem" >/dev/null 2>&1; then
-  have_z3=1
-  z3_bin=z3_tptp
-  z3_style=z3_tptp
-elif command -v z3 >/dev/null 2>&1 &&
-     z3 -tptp -t:1000 "$z3_detect_problem" >/dev/null 2>&1; then
-  have_z3=1
-  z3_bin=z3
-  z3_style=z3
-else
-  echo "SKIP: z3 with TPTP support not found; skipping Z3 consistency checks"
-fi
-
-if command -v cvc4 >/dev/null 2>&1; then
-  have_cvc4=1
-else
-  echo "SKIP: cvc4 not found; skipping CVC4 consistency checks"
-fi
-
-if command -v timeout >/dev/null 2>&1; then
-  have_timeout=1
-else
-  have_timeout=0
-  echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
-fi
-
-if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
-   [ "$have_z3" -eq 0 ] && [ "$have_cvc4" -eq 0 ]; then
-  fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
-fi
-
 check_unprovable_status() {
   prover=$1
   out=$2
   label=$3
+  answer=$(atp_answer "$out")
 
-  if grep -Eq 'SZS status (Theorem|Unsatisfiable|ContradictoryAxioms)|^unsat$' "$out"; then
+  if [ "$answer" = proof ]; then
     show_prover_output "$prover" "$out" "$label"
     fail "$prover proved a false consistency canary for $label"
   fi
@@ -302,7 +269,7 @@ check_unprovable_status() {
     return 0
   fi
 
-  if grep -Eq 'SZS status (CounterSatisfiable|Satisfiable)|^sat$' "$out"; then
+  if [ "$answer" = countermodel ]; then
     return 0
   fi
 
@@ -331,7 +298,7 @@ run_eprover() {
   out=$4
 
   echo "CHECK: E consistency on $label"
-  if eprover -s --cpu-limit="$timeout" --auto-schedule -R --print-statistics -p --tstp-format "$problem" >"$out" 2>&1; then
+  if run_eprover_on "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -349,7 +316,7 @@ run_vampire() {
   out=$4
 
   echo "CHECK: Vampire consistency on $label"
-  if vampire --mode casc -t "$timeout" --proof tptp --output_axiom_names on "$problem" >"$out" 2>&1; then
+  if run_vampire_on "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -437,7 +404,7 @@ try_eprover_theorem() {
   out=$4
 
   echo "CHECK: E proves $label"
-  if eprover -s --cpu-limit="$timeout" --auto-schedule -R --print-statistics -p --tstp-format "$problem" >"$out" 2>&1; then
+  if run_eprover_on "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -455,7 +422,7 @@ try_vampire_theorem() {
   out=$4
 
   echo "CHECK: Vampire proves $label"
-  if vampire --mode casc -t "$timeout" --proof tptp --output_axiom_names on "$problem" >"$out" 2>&1; then
+  if run_vampire_on "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -556,14 +523,9 @@ assert_unprovable() {
   source_problem=$1
   timeout=$2
 
-  [ -f "$source_problem" ] || fail "missing dumped problem $source_problem"
   false_problem=$tmpdir/false-$check_index.p
   check_index=$((check_index + 1))
-
-  conjectures=$(grep -Ec '^fof\(.*,[[:space:]]*conjecture,[[:space:]]*' "$source_problem" || true)
-  [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_problem, found $conjectures"
-  sed 's/^fof(.*,[[:space:]]*conjecture,[[:space:]]*.*$/fof(goal, conjecture, $false)./' \
-    "$source_problem" >"$false_problem"
+  write_false_variant "$source_problem" "$false_problem"
 
   assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
 }
@@ -573,9 +535,7 @@ make_bad_successor_problem() {
   bad_problem=$2
   label=$3
 
-  [ -f "$source_problem" ] || fail "missing dumped problem $source_problem"
-  conjectures=$(grep -Ec '^fof\(.*,[[:space:]]*conjecture,[[:space:]]*' "$source_problem" || true)
-  [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_problem, found $conjectures"
+  require_one_conjecture "$source_problem"
 
   goal_line=$(grep '^fof(.*,[[:space:]]*conjecture,[[:space:]]*' "$source_problem")
   lhs=$(printf '%s\n' "$goal_line" |
@@ -742,20 +702,107 @@ require_problem_typing_pairs() {
   done
 }
 
-# Generate the canary problem dumps into the private temp directory (kept out
-# of the source tree via COQHAMMER_DUMP_DIR), rather than littering the
-# working directory.
+# Compiles the canary sources <fixture>.v... in this directory, in order, with
+# their problems dumped into the private temporary directory (kept out of the
+# source tree via COQHAMMER_DUMP_DIR).
 COQC=${COQC:-rocq c}
-echo "GEN: dumping consistency canaries into $tmpdir"
-COQHAMMER_DUMP_DIR="$tmpdir" $COQC consistency_canaries.v >"$tmpdir/gen.log" 2>&1 \
-  || { cat "$tmpdir/gen.log" >&2; fail "compiling consistency_canaries.v"; }
-# The applied typing canaries and their definitions are compiled in the
-# temporary directory, which receives their objects.
-for fixture in applied_typing_defs applied_typing_canaries; do
-  cp "$fixture.v" "$tmpdir/"
-  (cd "$tmpdir" && COQHAMMER_DUMP_DIR="$tmpdir" $COQC "$fixture.v" >"$fixture.log" 2>&1) \
-    || { cat "$tmpdir/$fixture.log" >&2; fail "compiling $fixture.v"; }
-done
+compile_canaries() {
+  for fixture in "$@"; do
+    echo "GEN: dumping the canaries of $fixture.v into $tmpdir"
+    COQHAMMER_DUMP_DIR="$tmpdir" $COQC "$fixture.v" >"$tmpdir/$fixture.log" 2>&1 \
+      || { cat "$tmpdir/$fixture.log" >&2; fail "compiling $fixture.v"; }
+  done
+}
+
+# Applied typing, with every guard of the inversion axioms present.  Each
+# problem must hold the formulas its proof needs before the provers are
+# asked: the inverse of vec at a compound type parameter, whose guard at that
+# parameter follows from the applied typing of the type formers; vlen_spec,
+# applied at the index of an application of vapp; q_all, whose guards at
+# list bool and b :: l follow from the typing of bool, the bridge of bool and
+# the applied typing of list and cons.
+at_defs=applied_typing_defs
+dt=Corelib.Init.Datatypes
+at_vec_inverse="fof('\$_inversion_$at_defs.vec', axiom, "
+nat_typing="fof('\$_typeof_$dt.nat', axiom, "
+bool_typing="fof('\$_typeof_$dt.bool', axiom, "
+
+compile_canaries applied_typing_defs applied_typing_canaries
+require_problem_line "$tmpdir/applied-typing-m01.p" "$at_vec_inverse" "the inverse of vec"
+require_problem_typing_pairs "$tmpdir/applied-typing-m01.p" "$at_defs.vec" "$dt.S"
+require_problem_line "$tmpdir/applied-typing-m02.p" "$at_vec_inverse" "the inverse of vec"
+require_problem_line "$tmpdir/applied-typing-m02.p" "$nat_typing" "the typing of nat"
+require_problem_typing_pairs "$tmpdir/applied-typing-m02.p" "$at_defs.vec" "$dt.list" "$dt.S"
+require_problem_line "$tmpdir/applied-typing-f01.p" \
+  "fof('$at_defs.vlen_spec', axiom, " "vlen_spec"
+require_problem_typing_pairs "$tmpdir/applied-typing-f01.p" "$at_defs.vapp" Corelib.Init.Nat.add
+
+if [ "$mode" = shapes ]; then
+  echo "consistency canary shapes passed"
+  exit 0
+fi
+
+# The remaining canaries are checked by the provers.
+WORKERS=$(detect_workers)
+echo "INFO: using $WORKERS ATP workers"
+
+have_eprover=0
+have_vampire=0
+have_z3=0
+have_cvc4=0
+z3_bin=
+z3_style=
+
+if command -v eprover >/dev/null 2>&1; then
+  have_eprover=1
+else
+  echo "SKIP: eprover not found; skipping E consistency checks"
+fi
+if command -v vampire >/dev/null 2>&1; then
+  have_vampire=1
+else
+  echo "SKIP: vampire not found; skipping Vampire consistency checks"
+fi
+
+z3_detect_problem=$tmpdir/z3-detect.p
+printf '%s\n' 'fof(coqhammer_z3_detect, conjecture, $true).' >"$z3_detect_problem"
+if command -v z3_tptp >/dev/null 2>&1 &&
+   z3_tptp -c -t:1 -file:"$z3_detect_problem" >/dev/null 2>&1; then
+  have_z3=1
+  z3_bin=z3_tptp
+  z3_style=z3_tptp
+elif command -v z3 >/dev/null 2>&1 &&
+     z3 -tptp -t:1000 "$z3_detect_problem" >/dev/null 2>&1; then
+  have_z3=1
+  z3_bin=z3
+  z3_style=z3
+else
+  echo "SKIP: z3 with TPTP support not found; skipping Z3 consistency checks"
+fi
+
+if command -v cvc4 >/dev/null 2>&1; then
+  have_cvc4=1
+else
+  echo "SKIP: cvc4 not found; skipping CVC4 consistency checks"
+fi
+
+if command -v timeout >/dev/null 2>&1; then
+  have_timeout=1
+else
+  have_timeout=0
+  echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
+fi
+
+if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
+   [ "$have_z3" -eq 0 ] && [ "$have_cvc4" -eq 0 ]; then
+  fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
+fi
+
+compile_canaries consistency_canaries
+
+require_bridge_canary "$tmpdir/applied-typing-list-bool.p" "$bridge_bool_atom"
+require_problem_line "$tmpdir/applied-typing-list-bool.p" "$bool_typing" "the typing of bool"
+require_problem_typing_pairs "$tmpdir/applied-typing-list-bool.p" "$dt.cons" "$dt.list"
 
 assert_provable "$tmpdir/transport-tr-refl.p" "$TIMEOUT" "transport tr reflexivity"
 
@@ -777,35 +824,12 @@ assert_provable "$tmpdir/bridge-bool-true.p" "$TIMEOUT" \
   "membership bridge: Q bool true, 16 premises" "E Vampire"
 assert_provable "$tmpdir/bridge-bool-var.p" "$TIMEOUT" \
   "membership bridge: Q bool b, 16 premises" "E Vampire"
+# Vampire alone: E gives up without a result.
 assert_provable "$tmpdir/bridge-bool-var-1024.p" "$LARGE_TIMEOUT" \
-  "membership bridge: Q bool b, 1024 premises" "E Vampire"
+  "membership bridge: Q bool b, 1024 premises" "Vampire"
 report_provable "$tmpdir/bridge-subset.p" "$TIMEOUT" \
   "membership bridge: Q {n : nat | n = 0} (exist _ 0 eq_refl), 16 premises" \
   "E Vampire"
-
-# Applied typing, with every guard of the inversion axioms present.  Each
-# problem must hold the formulas its proof needs before the provers are
-# asked: the inverse of vec at a compound type parameter, whose guard at that
-# parameter follows from the applied typing of the type formers; vlen_spec,
-# applied at the index of an application of vapp; q_all, whose guards at
-# list bool and b :: l follow from the typing of bool, the bridge of bool and
-# the applied typing of list and cons.
-at_defs=applied_typing_defs
-dt=Corelib.Init.Datatypes
-at_vec_inverse="fof('\$_inversion_$at_defs.vec', axiom, "
-nat_typing="fof('\$_typeof_$dt.nat', axiom, "
-bool_typing="fof('\$_typeof_$dt.bool', axiom, "
-require_problem_line "$tmpdir/applied-typing-m01.p" "$at_vec_inverse" "the inverse of vec"
-require_problem_typing_pairs "$tmpdir/applied-typing-m01.p" "$at_defs.vec" "$dt.S"
-require_problem_line "$tmpdir/applied-typing-m02.p" "$at_vec_inverse" "the inverse of vec"
-require_problem_line "$tmpdir/applied-typing-m02.p" "$nat_typing" "the typing of nat"
-require_problem_typing_pairs "$tmpdir/applied-typing-m02.p" "$at_defs.vec" "$dt.list" "$dt.S"
-require_problem_line "$tmpdir/applied-typing-f01.p" \
-  "fof('$at_defs.vlen_spec', axiom, " "vlen_spec"
-require_problem_typing_pairs "$tmpdir/applied-typing-f01.p" "$at_defs.vapp" Corelib.Init.Nat.add
-require_bridge_canary "$tmpdir/applied-typing-list-bool.p" "$bridge_bool_atom"
-require_problem_line "$tmpdir/applied-typing-list-bool.p" "$bool_typing" "the typing of bool"
-require_problem_typing_pairs "$tmpdir/applied-typing-list-bool.p" "$dt.cons" "$dt.list"
 
 assert_provable "$tmpdir/applied-typing-m01.p" "$TIMEOUT" \
   "applied typing: w : vec (vec A m) (S n), 1024 premises" "E Vampire"
@@ -813,7 +837,7 @@ assert_provable "$tmpdir/applied-typing-m02.p" "$TIMEOUT" \
   "applied typing: w : vec (list nat) (S n), 1024 premises" "E Vampire"
 assert_provable "$tmpdir/applied-typing-f01.p" "$TIMEOUT" \
   "applied typing: vlen (vapp u v) = n + m, 1024 premises" "E Vampire"
-# Vampire alone: E reaches the limit without a result.
+# Vampire alone: E gives up without a result at the limit.
 assert_provable "$tmpdir/applied-typing-list-bool.p" "$LARGE_TIMEOUT" \
   "applied typing: Q (list bool) (b :: l), 1024 premises" "Vampire"
 

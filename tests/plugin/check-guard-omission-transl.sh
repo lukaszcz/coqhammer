@@ -23,18 +23,17 @@ part() {
 }
 
 # Reads, from the current part, the line of the axiom <name> into $line, its
-# leading universal binders into the array binders, and the formula under
-# them into $body.
+# leading universal binders, which must be <nbinders>, into the array
+# binders, and the formula under them into $body.
 read_axiom() {
   local name=$1
+  local nbinders=$2
   local prefix
   read_unique_line "$name in $current_part" "$name: "
   line=$unique_line
   prefix=$(printf '%s\n' "$line" | grep -Eo '^[^ ]+: (!\[[^ ]+ : \$Any\]: \()*')
   body=${line#"$prefix"}
-  mapfile -t binders < <(
-    printf '%s\n' "$prefix" | grep -Eo '!\[[^ ]+ : ' | sed -E 's/^!\[(.*) : $/\1/'
-  )
+  parse_binders "$name in $current_part" "$prefix" universal "$nbinders" binders
 }
 
 # The text with <k> replaced by the k-th binder of the axiom read last.
@@ -60,9 +59,7 @@ require_inverse() {
   shift 3
   local chain= antecedent rest
   part "$name"
-  read_axiom "\$_inversion_$family"
-  [ "${#binders[@]}" -eq "$nbinders" ] ||
-    fail "$family inverse in $name (expected $nbinders outer binders; found ${#binders[@]})"
+  read_axiom "\$_inversion_$family" "$nbinders"
   for antecedent in "$@"; do
     chain+="((=> @ $(instantiate "$antecedent")) @ "
   done
@@ -151,7 +148,7 @@ require_omitted "$m.packet" 2 \
   "((\$HasType @ <1>) @ $nat)" \
   "((\$HasType @ <2>) @ ($m.packet @ <1>))"
 part default
-read_axiom "\$_inversion_$m.packet"
+read_axiom "\$_inversion_$m.packet" 2
 parse_binders "packet inverse fields" "$line" existential 3 packet_fields
 require_text "packet inverse keeps the proposition of the erased field" "$line" \
   "((& @ ((Corelib.Init.Peano.lt @ Corelib.Init.Datatypes.O) @ ${packet_fields[0]}))"
@@ -213,10 +210,10 @@ for family in vec ev; do
     fail "$family closure inverse (differs with the omission on)"
 done
 part closure-on
-read_axiom "\$_inversion_$m.vec"
+read_axiom "\$_inversion_$m.vec" 1
 require_text "vec closure inverse guards its parameter" "$body" \
   "((=> @ ((\$HasType @ ${binders[0]}) @ Type))"
-read_axiom "\$_inversion_$m.ev"
+read_axiom "\$_inversion_$m.ev" 1
 require_text "ev closure inverse guards its index" "$body" \
   "((=> @ ((\$HasType @ ${binders[0]}) @ $nat))"
 

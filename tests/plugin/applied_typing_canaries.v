@@ -1,7 +1,7 @@
 (* Positive canaries of applied typing, over the definitions of
-   applied_typing_defs.v.  check-consistency.sh compiles both files in its
-   temporary directory, checks that each problem holds the formulas its proof
-   needs, and asserts that E or Vampire proves it.  Each goal is dumped with
+   applied_typing_defs.v.  check-consistency.sh compiles both files in this
+   directory, checks that each problem holds the formulas its proof needs,
+   also with no prover, and asserts that E or Vampire proves it.  Each goal is dumped with
    every guard of the inversion axioms present.
 
    A type parameter instantiated with a compound type: the inverse of vec is

@@ -108,10 +108,11 @@ before it asks the provers:
 
 - `bridge-bool-true.p`, `bridge-bool-var.p` and `bridge-bool-var-1024.p`:
   `Q bool true` and `b : bool ⊢ Q bool b` from `q_all` at 16 premises, and the
-  second at 1024. E or Vampire must prove each, the last within 60 s and the
-  others within the limit of the other canaries: the guard of `q_all` at
-  `bool` is the typing atom, which only the bridge of `bool` relates to the
-  expanded guard of `b` and to the typing of `true`.
+  second at 1024. E or Vampire must prove each of the first two within the
+  limit of the other canaries, and Vampire the last within 100 s; E is not
+  asked on the last, as it gives up on it without a result. The guard of
+  `q_all` at `bool` is the typing atom, which only the bridge of `bool` relates
+  to the expanded guard of `b` and to the typing of `true`.
 - `bridge-subset.p`: `Q {n : nat | n = 0} (exist _ 0 eq_refl)` from `q_all`
   at 16 premises. Whether E and Vampire prove it is printed on `REPORT:` lines
   and not asserted. The guard of `q_all` at the type `A` is `Type(A)`, and no
@@ -134,11 +135,10 @@ before it asks the provers:
 Applied typing has positive canaries at 1024 premises, each dumped with
 `Hammer InversionGuardOmission` unset, so that the inverses keep the typing
 guards of their parameters and indices. Three are in
-`applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`,
-which the checker compiles in its temporary directory; the fourth is the last
-goal of `consistency_canaries.v`. The checker requires in each problem the
-formulas its proof needs, among them the typing axiom and the `$applied`
-axiom of each constant concerned, before it asks the provers:
+`applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`;
+the fourth is the last goal of `consistency_canaries.v`. The checker requires
+in each problem the formulas its proof needs, among them the typing axiom and
+the `$applied` axiom of each constant concerned, before it asks the provers:
 
 - `applied-typing-m01.p` and `applied-typing-m02.p`: `w : vec (vec A m) (S n)`
   and `w : vec (list nat) (S n)` each `w = vcons r t` for some `r` and `t`.
@@ -154,8 +154,16 @@ axiom of each constant concerned, before it asks the provers:
   (b :: l)` from the hypothesis `q_all`, with the bridge of `bool` and the
   typing of `bool` required in the problem: the guards `Type(list bool)` and
   `list bool(b :: l)` of `q_all` follow from the applied typing of `list` and
-  `cons`. Vampire must prove it within 60 s; E is not asked, as it reaches
-  that limit without a result.
+  `cons`. Vampire must prove it within 100 s; E is not asked, as it gives up
+  on it without a result at that limit.
+
+`check-consistency.sh` compiles the three canary sources in the test
+directory and dumps their problems to a temporary directory. The problems of
+`applied_typing_canaries.v` need no prover, and the assertions on their text
+are also made with no prover, by `check-consistency.sh shapes`, the rule of
+`applied_typing_canaries.vo` in `test-no-provers`. `consistency_canaries.v`
+requires `extraction_deptypes.vo`, whose compilation runs the ATPs, so the
+assertions on its problems are made only with the provers.
 
 ### Documented deviations
 
@@ -536,18 +544,25 @@ sealed primitive record whose only field the translation erases, over
 polymorphic predicate) with `Hammer InversionGuardOmission` unset and set.
 These are the documented limits of the omission, not regressions: the
 inverse without its outer typing guards is not implied by the guarded one,
-and on these goals the ATPs refute the problem with the option set.
+and with the option set the axioms of each of these problems alone are
+contradictory, so that an ATP proves any goal whose premises include these
+declarations, whatever it states, and only the reconstruction in Rocq rejects
+it.
 
 - The two problems of each fixture differ, and only in their `$_inversion_`
-  axioms up to fresh identifiers.
-- E and Vampire run for 15 s on each problem. A proof with the option unset
-  fails the test, and so does a countermodel with the option set.
+  axioms up to fresh identifiers. For `omission_limit_ext.v`, whose problems
+  `hammer_dump` writes, this is also asserted with no prover, by
+  `check-omission-limits.sh <directory> shapes`, the rule of
+  `omission_limit_ext.vo` in `test-no-provers`.
+- E and Vampire run for 15 s on the variant of each problem whose conjecture
+  is `$false`, and on the problem with the option unset. With the option set
+  each prover must refute the axioms; any other answer fails the test. With
+  the option unset, a refutation of the axioms or a proof of the false goal
+  fails the test.
 
 ### Documented deviations
 
-With the option set a refutation is expected, but a timeout or any other
-answer that is neither a proof nor a countermodel is reported as a note and
-does not fail the test. A prover that is not on `PATH` is skipped, and the
-test fails when neither is. `omission_limit_sealed_goal.v` and
-`omission_limit_poly.v` write their problems with `hammer`, which writes none
-when it finds no ATP; their checks are then skipped.
+A prover that is not on `PATH` is skipped, and the test fails when neither
+is. `omission_limit_sealed_goal.v` and `omission_limit_poly.v` write their
+problems with `hammer`, which writes none when it finds no ATP; their checks
+are then skipped, and the shapes mode does not compile them.

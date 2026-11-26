@@ -5,9 +5,9 @@
    of its index, the inverse of marked holds at every object, and every
    object equals One.k, the truth values included.
    check-omission-limits.sh dumps a false goal over these definitions with
-   Hammer InversionGuardOmission off and on and runs the ATPs on both
-   problems.  It is a documented limit of the omission, not a regression:
-   with the switch on the ATPs refute the problem. *)
+   Hammer InversionGuardOmission off and on, and asks the ATPs to refute the
+   axioms of each problem alone.  It is a documented limit of the omission,
+   not a regression: with the switch on those axioms are contradictory. *)
 
 From Hammer Require Import Hammer.
 From Stdlib Require Import FunctionalExtensionality PropExtensionality.

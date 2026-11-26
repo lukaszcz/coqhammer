@@ -164,6 +164,20 @@ let () =
   check_strings "applied typed names" [ "Foo.f"; "x" ]
     (Atp_names.get_typed_names applied_only)
 
+(* A membership bridge, the unfolding of the membership in a type, belongs
+   to no declaration: like a lifted symbol it names nothing, and the theory
+   it was built with travels with the declarations that mention the type. *)
+let () =
+  let bridge = [ "$_member_12" ] in
+  check_strings "bridge deps" [] (Atp_names.get_deps bridge);
+  check_strings "bridge owners" [] (Atp_names.get_owners bridge);
+  check_strings "bridge typings" [] (Atp_names.get_typings bridge);
+  check_strings "bridge typed names" [] (Atp_names.get_typed_names bridge);
+  check_strings "bridge definitions" [] (Atp_names.get_defs bridge);
+  check_strings "bridge inversions" [] (Atp_names.get_inversions bridge);
+  check_strings "bridge beside a premise" [ "Foo.lemma" ]
+    (Atp_names.get_owners ("Foo.lemma" :: bridge))
+
 (* A family named only by a local fact is a hint, not a premise to keep: the
    fact travels with its hypothesis. *)
 let () =

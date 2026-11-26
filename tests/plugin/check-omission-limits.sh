@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The documented limits of Hammer InversionGuardOmission, not regressions.
 # Without the typing guards of its parameters and indices, the inversion axiom
-# of a family is not implied by the guarded one, and on these three false
-# goals it lets the ATPs refute the problem:
+# of a family is not implied by the guarded one, and with the switch on the
+# axioms of the problem of each of these three false goals are by themselves
+# contradictory, so that the ATPs prove any conjecture from them:
 #
 #   omission_limit_ext.v          an index of a sealed type, with functional
 #                                 and propositional extensionality;
@@ -16,39 +17,38 @@
 # up to fresh identifiers.  omission_limit_ext.v writes its problems with
 # hammer_dump, which needs no prover; the other two fixtures with hammer,
 # which writes no problem when it finds no ATP, and their checks are then
-# skipped.  E and Vampire run for 15 s on each problem.  With the switch off
-# a countermodel or no proof is expected, and a proof fails the test.  With
-# the switch on a proof is expected: a countermodel fails the test, and a
-# timeout or any other answer is reported as a note, which does not fail the
-# test.  A prover that is not on PATH is skipped, and the test fails if
-# neither is.
+# skipped.
 #
-# Usage: check-omission-limits.sh <directory>.  The fixtures are compiled in
-# the given directory, which also receives their problems and the answers of
-# the provers.
+# E and Vampire then run for 15 s on the variant of each problem whose
+# conjecture is $false, and on the problem with the switch off.  With the
+# switch on each prover must refute the axioms: any other answer fails the
+# test.  With the switch off a prover that refutes the axioms or proves the
+# false goal fails the test.  A prover that is not on PATH is skipped, and the
+# test fails if neither is.
+#
+# Usage: check-omission-limits.sh <directory> [shapes].  The fixtures are
+# compiled in the given directory, which also receives their problems and the
+# answers of the provers.  With "shapes", only omission_limit_ext.v is
+# compiled, and only the assertions on the text of its problems are made: no
+# prover is run.
 set -euo pipefail
 
 dir=$1
+mode=${2:-all}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 COQC=${COQC:-rocq c}
 limit=15
 assert_context="omission limits"
 # shellcheck source=tests/plugin/transl-assert-lib.sh
 . "$here/transl-assert-lib.sh"
+# shellcheck source=tests/plugin/atp-lib.sh
+. "$here/atp-lib.sh"
 
-provers=()
-if command -v eprover >/dev/null 2>&1; then
-  provers+=(eprover)
-else
-  echo "SKIP: eprover not found; skipping E omission limit checks"
-fi
-if command -v vampire >/dev/null 2>&1; then
-  provers+=(vampire)
-else
-  echo "SKIP: vampire not found; skipping Vampire omission limit checks"
-fi
-
-fixtures=(omission_limit_ext omission_limit_sealed omission_limit_sealed_goal omission_limit_poly)
+case "$mode" in
+  all) fixtures=(omission_limit_ext omission_limit_sealed omission_limit_sealed_goal omission_limit_poly) ;;
+  shapes) fixtures=(omission_limit_ext) ;;
+  *) fail "unknown mode $mode (expected all or shapes)" ;;
+esac
 for fixture in "${fixtures[@]}"; do
   cp "$here/$fixture.v" "$dir/"
 done
@@ -87,15 +87,10 @@ written_problems() {
   checked+=("$fixture")
 }
 
-written_problems omission_limit_sealed_goal
-written_problems omission_limit_poly
-
-problems=()
-for fixture in "${checked[@]}"; do
-  for setting in off on; do
-    problems+=("$fixture-$setting")
-  done
-done
+if [ "$mode" = all ]; then
+  written_problems omission_limit_sealed_goal
+  written_problems omission_limit_poly
+fi
 
 # The lines of a problem, its $_inversion_ axioms left out, with its fresh
 # identifiers renamed.
@@ -120,50 +115,56 @@ for fixture in "${checked[@]}"; do
   echo "omission limits: $fixture: the problems with the switch off and on differ only in their \$_inversion_ axioms"
 done
 
+if [ "$mode" = shapes ]; then
+  echo "omission limit shape assertions passed"
+  exit 0
+fi
+
+provers=()
+if command -v eprover >/dev/null 2>&1; then
+  provers+=(eprover)
+else
+  echo "SKIP: eprover not found; skipping E omission limit checks"
+fi
+if command -v vampire >/dev/null 2>&1; then
+  provers+=(vampire)
+else
+  echo "SKIP: vampire not found; skipping Vampire omission limit checks"
+fi
 [ "${#provers[@]}" -gt 0 ] ||
   fail "no supported ATP binary found; the omission limit problems were not ATP-checked"
 
+problems=()
+for fixture in "${checked[@]}"; do
+  for setting in off on; do
+    write_false_variant "$dir/$fixture-$setting.p" "$dir/$fixture-$setting-false.p"
+  done
+  problems+=("$fixture-off" "$fixture-off-false" "$fixture-on-false")
+done
+
 for problem in "${problems[@]}"; do
   for prover in "${provers[@]}"; do
-    case "$prover" in
-      eprover)
-        timeout $((limit * 2)) eprover -s --cpu-limit=$limit --auto-schedule -R \
-          --tstp-format "$dir/$problem.p" > "$dir/$problem.eprover" 2>&1 & ;;
-      vampire)
-        timeout $((limit * 2)) vampire --mode casc -t $limit \
-          "$dir/$problem.p" > "$dir/$problem.vampire" 2>&1 & ;;
-    esac
+    "run_${prover}_on" "$dir/$problem.p" "$limit" "$dir/$problem.$prover" &
   done
 done
 wait
 
-# proof, countermodel, or the status the prover gave, if any.
-answer() {
-  local status
-  status=$(sed -nE 's/.*SZS status ([A-Za-z]+).*/\1/p' "$1" | head -n 1)
-  case "$status" in
-    Theorem|Unsatisfiable|ContradictoryAxioms) echo proof ;;
-    CounterSatisfiable|Satisfiable) echo countermodel ;;
-    '') echo "no answer" ;;
-    *) echo "no proof ($status)" ;;
-  esac
-}
-
 failed=0
 for problem in "${problems[@]}"; do
   for prover in "${provers[@]}"; do
-    result=$(answer "$dir/$problem.$prover")
+    result=$(atp_answer "$dir/$problem.$prover")
     echo "omission limits: $problem $prover: $result"
     case "$problem:$result" in
       *-off:proof)
         echo "omission limits FAILED: $prover proves the false goal of $problem"
         failed=1 ;;
-      *-on:countermodel)
-        echo "omission limits FAILED: $prover finds a countermodel of $problem"
+      *-off-false:proof)
+        echo "omission limits FAILED: $prover refutes the axioms of $problem"
         failed=1 ;;
-      *-on:proof|*-off:*) ;;
-      *-on:*)
-        echo "omission limits NOTE: $prover does not refute $problem within $limit s" ;;
+      *-on-false:proof|*-off:*|*-off-false:*) ;;
+      *-on-false:*)
+        echo "omission limits FAILED: $prover does not refute the axioms of $problem ($result)"
+        failed=1 ;;
     esac
   done
 done

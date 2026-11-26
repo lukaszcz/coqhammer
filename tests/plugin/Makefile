@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -22,7 +22,11 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # spec_defs.vo only declares.  fake_provers.vo runs hammer live, but with the
 # fakes of fakebin/ in place of the provers, serving fixed outputs from cores/.
 # hook_modes.vo runs the evaluation hook, whose reconstruction mode replays
-# fixed outputs from cores/.
+# fixed outputs from cores/.  omission_limit_ext.vo and
+# applied_typing_canaries.vo make the assertions of check-omission-limits.sh
+# and check-consistency.sh on the text of the problems that dump with no
+# prover, and run none; those checkers make them again with the rest of their
+# assertions in test-extraction.
 # premise_isolation.vo dumps problems too and needs no prover either, but its
 # goal is an Equations-generated function, and coq-equations is not a test
 # dependency of coq-hammer; like extraction_deptypes.vo it is therefore reached
@@ -32,7 +36,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -173,7 +177,7 @@ switches_off_transl.vo: switches_off_transl.v check-switches-off-transl.sh trans
 # The omission_limit_*.v fixtures are compiled in a temporary directory by
 # check-omission-limits.sh, which runs the ATPs on the problems they write
 # there.  The target is the object of the last fixture.
-omission_limit_poly.vo: omission_limit_ext.v omission_limit_sealed.v omission_limit_sealed_goal.v omission_limit_poly.v check-omission-limits.sh transl-assert-lib.sh
+omission_limit_poly.vo: omission_limit_ext.v omission_limit_sealed.v omission_limit_sealed_goal.v omission_limit_poly.v check-omission-limits.sh transl-assert-lib.sh atp-lib.sh
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
@@ -181,6 +185,24 @@ omission_limit_poly.vo: omission_limit_ext.v omission_limit_sealed.v omission_li
 	  for log in "$$tmp"/*.log; do echo "== $$log"; cat "$$log"; done; \
 	  rm -f omission_limit_poly.vo; exit 1; }; \
 	cp "$$tmp/omission_limit_poly.vo" omission_limit_poly.vo
+
+# The same checker in its shapes mode, which runs no prover:
+# omission_limit_ext.v alone, whose problems hammer_dump writes, and the
+# assertions on their text.
+omission_limit_ext.vo: omission_limit_ext.v check-omission-limits.sh transl-assert-lib.sh atp-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQC="$(COQC)" bash ./check-omission-limits.sh "$$tmp" shapes || { \
+	  cat "$$tmp/omission_limit_ext.log"; rm -f omission_limit_ext.vo; exit 1; }; \
+	cp "$$tmp/omission_limit_ext.vo" omission_limit_ext.vo
+
+# check-consistency.sh compiles the canary sources here and dumps their
+# problems to a temporary directory.  In its shapes mode, which runs no
+# prover, it compiles the applied typing canaries alone, whose problems
+# hammer_dump writes, and makes the assertions on their text.
+applied_typing_canaries.vo: applied_typing_canaries.v applied_typing_defs.v check-consistency.sh atp-lib.sh
+	COQC="$(COQC)" ./check-consistency.sh shapes || { rm -f applied_typing_canaries.vo; exit 1; }
 
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v

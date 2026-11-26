@@ -7,7 +7,8 @@
    arrow type, which shares the unfolding axiom of [nat -> nat] with the
    globals of that type, and a function [f] the hypotheses [e] and [q] apply
    to one and to two arguments, so that the TPTP writer defines two arity
-   variants of [f]. *)
+   variants of [f], and a hypothesis [l : list bool], whose type has [bool]
+   as a term, so that the problem has the membership bridge of [bool]. *)
 
 From Hammer Require Import Hammer.
 
@@ -24,9 +25,10 @@ Proof. intros n _ p. constructor. exact p. Qed.
 Set Hammer Predictions 64.
 
 Lemma dumped : forall n (h : packet n) (p : P n) (g : nat -> nat)
-    (f : nat -> nat -> nat) (e : f n = f 0) (q : f n 0 = n), P (S n).
+    (f : nat -> nat -> nat) (e : f n = f 0) (q : f n 0 = n) (l : list bool),
+    P (S n).
 Proof.
-  intros n h p g f e q.
+  intros n h p g f e q l.
   pose (d := S n).
   hammer_dump "provenance.p".
   exact (packet_step n h p).

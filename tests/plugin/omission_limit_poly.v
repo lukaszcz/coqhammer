@@ -5,9 +5,9 @@
    its problem to a file under TMPDIR and names it in the debug output, the
    first with the switch off and the second with it on.
    check-omission-limits.sh dumps a false goal over these definitions with
-   Hammer InversionGuardOmission off and on and runs the ATPs on both
-   problems.  It is a documented limit of the omission, not a regression:
-   with the switch on the ATPs refute the problem. *)
+   Hammer InversionGuardOmission off and on, and asks the ATPs to refute the
+   axioms of each problem alone.  It is a documented limit of the omission,
+   not a regression: with the switch on those axioms are contradictory. *)
 
 From Hammer Require Import Hammer.
 

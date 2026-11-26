@@ -186,8 +186,9 @@ Abort.
    Each goal has q_all among its hypotheses, so that its statement is in the
    problem whatever premises are selected.  check-consistency.sh checks that
    each problem holds q_all and the bridge of the type, asserts that E or
-   Vampire proves the goals at bool, and reports, without asserting, whether
-   they prove the one at the subset type. *)
+   Vampire proves the goals at bool, only Vampire being asked at 1024
+   premises, and reports, without asserting, whether they prove the one at
+   the subset type. *)
 Parameter Q : forall A : Type, A -> Prop.
 
 Set Hammer Predictions 16.

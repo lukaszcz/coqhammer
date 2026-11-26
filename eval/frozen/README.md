@@ -137,22 +137,29 @@ files below.
 
 No record of the hashes of a list's problems is kept in this directory or
 elsewhere in the repository; one is made when needed. From `eval/`, with
-`ARMS.tsv` holding one arm of an empty preamble, the line `base` followed by
-three TABs,
+`ARMS.tsv` holding one arm `ARM`,
 
 ```bash
 ./run-paired-eval.sh --list frozen/<list>.txt --arms ARMS.tsv --out DIR --only-generate
 ```
 
 generates the list's problems at the frozen cells and writes
-`DIR/base/problems.tsv`: a row per problem with its goal, its cell, the
+`DIR/ARM/problems.tsv`: a row per problem with its goal, its cell, the
 sha256 of the problem, of its `.prov` and of its `.meta`, and statistics
-read from the problem's bytes (`../README.md`, "The paired runner"). A
-later generation, made the same way into another directory `LATER`, is
-checked against that record by
+read from the problem's bytes (`../README.md`, "The paired runner"). The
+arm of an empty preamble, the line `base` followed by three TABs, gives the
+default translation. The arm `baseline` gives the baseline translation (see
+"The consistency lists"): its line is the name, a TAB, the preamble
+
+```text
+Unset Hammer InversionGuardOmission. Unset Hammer MembershipBridge. Unset Hammer AppliedTyping.
+```
+
+and two TABs. A later generation, made the same way with the same arm into
+another directory `LATER`, is checked against that record by
 
 ```bash
-grep -vxFf DIR/base/problems.tsv LATER/base/problems.tsv
+grep -vxFf DIR/ARM/problems.tsv LATER/ARM/problems.tsv
 ```
 
 which prints the rows of the later table that are not rows of the recorded
@@ -224,7 +231,10 @@ Reconstruction runs at the plugin's defaults; the last comment of
 `<list>.txt`: the goals whose problem, with its conjecture replaced by
 `$false`, the consistency runs on that list expect no prover to refute.
 Below, the baseline is the translation whose problems the rows of the
-curated lists were made from.
+curated lists were made from: the translation with `Hammer
+InversionGuardOmission`, `Hammer MembershipBridge` and `Hammer AppliedTyping`
+unset, which the arm `baseline` above generates. The arm of an empty
+preamble generates the default translation, in which the three are set.
 
 | List | Source | Entries |
 |---|---|---|
@@ -276,7 +286,8 @@ that limit, and no prover refutes any.
 ### The curated lists
 
 The two stdlib tuning lists were curated from the problems of their frozen
-list at the cell `knn-128`, generated as above, by running in `eval/`
+list at the cell `knn-128`, generated as above with the arm `baseline`, by
+running in `eval/`
 
 ```bash
 tools/curate-consistency-lemmas.sh --refuters "z3 cvc4" atp/problems/knn-128 OUT 30

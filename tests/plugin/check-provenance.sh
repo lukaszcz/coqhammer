@@ -65,3 +65,11 @@ misattributed=$(grep -E "^\\\$[at]def_" "$out" | grep -Evc "$tab(background)\$" 
 shared=$(grep -Ec "^\\\$_arrow_[0-9]+$tab([^$tab]*,)?global:Corelib\\.Init\\.Datatypes\\.S,([^$tab]*,)?hyp:g(,|\$)" "$out" || true)
 [ "$shared" -ge 1 ] ||
   fail "no arrow unfolding axiom lists both global:Corelib.Init.Datatypes.S and hyp:g"
+
+# A membership bridge is in the bundle of each declaration whose type has
+# the bridged type as a term: the bridge of bool is in that of l.
+bridges=$(grep -Ec "^\\\$_member_[0-9]+$tab" "$out" || true)
+[ "$bridges" -eq 1 ] ||
+  fail "expected one membership bridge (\$_member_) in the sidecar; found $bridges"
+bridged=$(grep -Ec "^\\\$_member_[0-9]+$tab([^$tab]*,)?hyp:l(,|\$)" "$out" || true)
+[ "$bridged" -eq 1 ] || fail "the membership bridge of bool does not list hyp:l"

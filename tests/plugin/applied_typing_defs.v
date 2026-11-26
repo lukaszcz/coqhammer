@@ -1,6 +1,6 @@
 (* The definitions of the positive applied typing canaries of
    applied_typing_canaries.v, which check-consistency.sh compiles with this
-   file in its temporary directory. *)
+   file in this directory. *)
 
 Inductive vec (A : Type) : nat -> Type :=
 | vnil : vec A 0
