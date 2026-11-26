@@ -26,8 +26,6 @@ from szs_status import REPLAY_STATUSES  # noqa: E402
 
 # The stratum of the goals of the list that a strata file does not name.
 UNLABELLED = "unlabelled"
-# The number of paired rounds the decision rule takes.
-DECISION_ROUNDS = 3
 # How many characters of a commit or a digest the summary shows.
 SHORT = 12
 
@@ -125,17 +123,7 @@ class Report:
 
     def header(self) -> None:
         run = self.run
-        rounds = len(run.rounds)
-        lines = summary.run_lines(
-            run, self.directory,
-            f"A stable gain or loss below is a goal reconstructed in all {rounds} "
-            "rounds of one arm and in none of the other; the decision rule takes "
-            f"{DECISION_ROUNDS} paired rounds ({DECISION_ROUNDS}/{DECISION_ROUNDS} against "
-            f"0/{DECISION_ROUNDS}) and reruns its intermittent differences in one additional block of "
-            f"{DECISION_ROUNDS} rounds, run in a new output directory with the two arms (the runner "
-            "refuses to raise `--rounds` for some of a directory's arms) and read on its own, "
-            + ("so these are its stable differences." if rounds == DECISION_ROUNDS
-               else f"so with {rounds} rounds these are not its stable differences."))
+        lines = summary.run_lines(run, self.directory, summary.stable_rounds(run, "A stable gain or loss below"))
         rows = []
         for name, arm in run.arms.items():
             if arm.external:
@@ -181,18 +169,7 @@ class Report:
             table(["invocation", "commit", "jobs", "worktree"], rows, align="rlrl"),
         ]
         if self.pair:
-            control, candidate = self.pair
-            apart, shared = summary.unpaired_in_time(run, control, candidate)
-            if apart:
-                parts.append(
-                    f"{apart} of the {shared} cells of goals of the list that both `{self.label(control)}` "
-                    f"and `{self.label(candidate)}` have, by round, cell, prover and goal, were run by two "
-                    "invocations, a tied cell counting by the run it copied. Such cells are not paired in "
-                    "time: this matters for the cost and for the results near the time limit, not for the "
-                    "ties, which are exact by bytes.")
-            else:
-                parts.append(f"Every cell of the pair `{self.label(control)}` and `{self.label(candidate)}` "
-                             "was run in one invocation.")
+            parts.append(summary.time_caveat(run, list(self.pair), self.label))
         self.add(*parts)
 
     # -- The endpoint -------------------------------------------------------

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Read a complete result directory of the paired runner by kind of guard, as
-Markdown on standard output: per kind, the goals gained by omitting its
-guards and those on the side of keeping them, with their attribution, the
-goals that follow the kind and the intermittent ones; the stable
-differences of null against sound; and the rounds of every goal counted in
-every arm.  With --differing, write the goals of a list whose reconstructed
-rounds differ between sound and core.  eval/README.md ("Reading a run by
-kind of guard") defines every term; kinds_summary.py computes them."""
+Markdown on standard output: per kind, the size of its affected subset, the
+goals gained by omitting its guards and those on the side of keeping them,
+with their attribution, the goals that follow the kind and the intermittent
+ones; the stable differences of null against sound; the rounds of every
+goal counted in every arm; and the goals not paired, which are left out.
+With --differing, write the goals of a list whose reconstructed rounds
+differ between sound and core over all cells or at one premise count.
+eval/README.md ("Reading a run by kind of guard") defines every term;
+kinds_summary.py computes them."""
 
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import inversions  # noqa: E402
 import kinds_summary as kinds  # noqa: E402
 import paired_layout as layout  # noqa: E402
 import paired_summary as summary  # noqa: E402
@@ -32,15 +35,14 @@ class Report:
     def __init__(self, run: summary.PairedRun, directory: str) -> None:
         self.run = run
         self.directory = directory
-        self.arms = [*kinds.KIND_ARMS, *([kinds.CORE] if kinds.CORE in run.arms else [])]
+        self.arms = kinds.reading_arms(run)
         self.attribution = kinds.Attribution(run)
         self.parts: list[str] = []
 
     def text(self) -> str:
         self.header()
-        self.scope("## Over all cells", None)
-        for cell in self.run.cells:
-            self.scope(f"## Premise count `{cell}`", [cell])
+        for cells in kinds.scopes(self.run):
+            self.scope("## Over all cells" if cells is None else f"## Premise count `{cells[0]}`", cells)
         self.unreadable()
         self.unpaired()
         return "\n\n".join(self.parts) + "\n"
@@ -52,29 +54,54 @@ class Report:
         lines = summary.run_lines(
             run, self.directory,
             "A goal is reconstructed in an arm and a round when an output of an allowed cell "
-            f"reconstructs it, as in the endpoint of `summarize-paired.py`. {core}")
+            f"reconstructs it, as in the endpoint of `summarize-paired.py`. {core} "
+            + summary.stable_rounds(run, "A stable difference below (gained by omitting a kind, or on the side "
+                                         "of keeping it)"))
         rows = [[f"`{kind}`", " ".join(kinds.holding(kind)), " ".join(kinds.lacking(run, kind))]
                 for kind in kinds.KINDS]
-        self.parts += ["# Run by kind of guard", "## Run", lines,
+        self.parts += ["# Run by kind of guard", "## Run", lines, summary.time_caveat(run, self.arms),
                        table(["kind", "arms that hold its guards", "arms that lack them"], rows, align="lll")]
+        self.left_out()
+
+    def left_out(self) -> None:
+        run = self.run
+        found = kinds.patterns(run, None)
+        rows = [[f"`{goal}`", " ".join(without), " ".join(f"`{kind}`" for kind in by_kind) or "none",
+                 *(summary.pattern_text(found[arm][goal]) for arm in self.arms)]
+                for goal, without, by_kind in kinds.left_out(run)]
+        self.parts += [
+            "### Goals not paired",
+            "Goals of the list with a problem in some cell in some arm and in no cell in another. Each is left "
+            "out of `follow it` and of the intermittent toward following of every kind, of `Null against "
+            "sound` when one of those two arms has a problem of it and the other none, and of the gains, "
+            "the side of keeping and the intermittent toward a gain of the kinds `K` named, those for which "
+            "one of `all` and `keep-K` has a problem of it and the other none. Rounds over all cells.",
+            table(["goal", "arms without a problem", "kinds left out", *self.arms], rows, align="lll")
+            if rows else "None.",
+        ]
 
     def scope(self, title: str, cells: list[str] | None) -> None:
         run = self.run
         found = kinds.patterns(run, cells)
         terms = {kind: kinds.kind_terms(run, found, self.attribution, kind, cells) for kind in kinds.KINDS}
-        rows = [[f"`{kind}`", len(t.gained), len(t.gained_attributed), len(t.kept), len(t.kept_attributed),
-                 len(t.follows), len(t.toward_following), len(t.toward_gain)]
+        rows = [[f"`{kind}`", t.affected, len(t.gained), len(t.gained_attributed), len(t.kept),
+                 len(t.kept_attributed), len(t.follows), len(t.toward_following), len(t.toward_gain)]
                 for kind, t in terms.items()]
-        noise = summary.compare(run, kinds.SOUND, kinds.NULL, run.goals, cells)
+        noise = summary.compare(run, kinds.SOUND, kinds.NULL, [
+            goal for goal in run.goals if goal in kinds.paired_in(run, [kinds.SOUND, kinds.NULL])], cells)
         self.parts += [
             title, "### By kind",
-            table(["kind", "gained by omitting it", "attributed", "on the side of keeping it", "attributed",
-                   "follow it", "intermittent toward following", "intermittent toward a gain"], rows),
-            "`gained by omitting it`: reconstructed in every round under `all` and in none under `keep-K`; "
-            "`on the side of keeping it`: the reverse, and `follow it` those of them reconstructed in every "
-            "round of every arm that holds the guards and in none of any arm that lacks them. `attributed`: "
-            "an output that reconstructs the goal in the winning arm cites an inversion axiom that `all` and "
-            "`keep-K` state differently. The intermittent goals are counted apart from these.",
+            table(["kind", "affected", "gained by omitting it", "attributed", "on the side of keeping it",
+                   "attributed", "follow it", "intermittent toward following", "intermittent toward a gain"], rows),
+            "`affected`: the goals paired in `all` and `keep-K` with at least one cell of the scope whose "
+            "problem differs between the two arms, the population of the counts after it. `gained by omitting "
+            "it`: reconstructed in every round under `all` and in none under `keep-K`; `on the side of keeping "
+            "it`: the reverse, and `follow it` those of them reconstructed in every round of every arm that "
+            "holds the guards and in none of any arm that lacks them. `attributed`: some output that "
+            "reconstructs the goal in the winning arm, in some round and cell of the scope, cites an "
+            "inversion axiom that `all` and `keep-K` state differently at its cell; `Goals` gives how many "
+            "of those outputs do (`yes (K of N)`). The intermittent goals are counted apart from these. A "
+            "goal not paired is left out (see Run).",
             "### Null against sound",
             f"Reconstructed in every round under `null` and in none under `sound`: {len(noise.gains)} "
             f"({goal_list(noise.gains)}); the reverse: {len(noise.losses)} ({goal_list(noise.losses)}).",
@@ -93,8 +120,10 @@ class Report:
                     ("toward following", t.toward_following), ("toward a gain", t.toward_gain)) if goal in goals]
                 if not readings:
                     continue
-                attributed = ("yes" if goal in t.gained_attributed + t.kept_attributed else "no"
-                              if goal in t.gained + t.kept else "—")
+                attributed = "—"
+                if goal in t.outputs:
+                    cites, outputs = t.outputs[goal]
+                    attributed = f"{'yes' if cites else 'no'} ({cites} of {outputs})"
                 rows.append([f"`{kind}`", f"`{goal}`", ", ".join(readings), attributed,
                              *(summary.pattern_text(found[arm][goal]) for arm in self.arms)])
         for label, goals in (("null only", noise.gains), ("sound only", noise.losses)):
@@ -113,7 +142,6 @@ class Report:
                        "These outputs reconstruct a goal counted above; their cores could not be read, so "
                        "they cite nothing in the attribution.",
                        table(["arm round cell prover goal", "reason"], rows, align="ll")]
-
 
     def unpaired(self) -> None:
         outputs = self.attribution.unpaired
@@ -136,7 +164,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("dir", metavar="DIR", help="the result directory")
     parser.add_argument("--differing", action="store_true",
-                        help="write the goals of --list whose reconstructed rounds differ between sound and core")
+                        help="write the goals of --list whose reconstructed rounds differ between sound and core, "
+                             "over all cells or at one premise count")
     parser.add_argument("--list", metavar="LIST", type=Path, help="with --differing: the goal list")
     parser.add_argument("--out", metavar="FILE", type=Path, help="with --differing: the list file to write")
     args = parser.parse_args(argv)
@@ -160,7 +189,7 @@ def main(argv: list[str]) -> int:
             else:
                 kinds.require_arms(run, kinds.KIND_ARMS)
                 text = Report(run, args.dir).text()
-    except (LayoutError, OSError) as error:
+    except (LayoutError, OSError, inversions.InversionError) as error:
         print(f"summarize-kinds.py: {layout.describe(error)}", file=sys.stderr)
         return 2
     sys.stdout.write(text)

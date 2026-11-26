@@ -202,6 +202,12 @@ class CompareTest(unittest.TestCase):
         result = compare(left, self.root)
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertIn("are not two problem files or two directories", result.stderr)
+        for name in ("a/knn-32", "b"):
+            (self.root / name).mkdir(parents=True)
+        self.write("a/knn-32/g.prov", "not a problem")
+        result = compare(self.root / "a", self.root / "b")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn("hold no problem file *.p", result.stderr)
         (self.root / "bad.p").write_bytes(b"\xff\n")
         result = compare(self.root / "bad.p", left)
         self.assertEqual((result.returncode, result.stdout), (2, ""))

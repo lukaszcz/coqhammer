@@ -13,9 +13,10 @@ normal form of each side's record, or "absent"; then a last line counts the
 problems, the inversion axioms (the names either side of a problem has) and
 the differences.
 
-Exit status: 0 without a difference, 1 with one, 2 for a usage error, a
-file that cannot be read or a line that begins as an inversion axiom and is
-not a one-line record (inversions.InversionError)."""
+Exit status: 0 without a difference, 1 with one, 2 for a usage error, two
+directories that hold no *.p file, a file that cannot be read or a line
+that begins as an inversion axiom and is not a one-line record
+(inversions.InversionError)."""
 
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import inversions  # noqa: E402
+from paired_layout import LayoutError  # noqa: E402
 
 
 def problem_files(root: Path) -> set[Path]:
@@ -42,16 +44,11 @@ def pairs(left: Path, right: Path) -> list[tuple[str, Path | None, Path | None]]
         return [(f"{left} {right}", left, right)]
     if left.is_dir() and right.is_dir():
         ours, theirs = problem_files(left), problem_files(right)
+        if not ours | theirs:
+            raise OSError(f"{left} and {right} hold no problem file *.p")
         return [(str(path), left / path if path in ours else None, right / path if path in theirs else None)
                 for path in sorted(ours | theirs)]
     raise OSError(f"{left} and {right} are not two problem files or two directories")
-
-
-def axioms_of(path: Path) -> dict[str, list[str]]:
-    try:
-        return inversions.inversion_axioms(path.read_text(encoding="utf-8"))
-    except inversions.InversionError as error:
-        raise inversions.InversionError(f"{path}: {error}") from None
 
 
 def side(forms: tuple[str, ...]) -> str:
@@ -74,14 +71,14 @@ def main(argv: list[str]) -> int:
                 found += 1
                 print(f"{shown}: only under {args.left if right is None else args.right}")
                 continue
-            result = inversions.compare(axioms_of(left), axioms_of(right))
+            result = inversions.compare(inversions.read_axioms(left), inversions.read_axioms(right))
             axioms += result.axioms
             for difference in result.differences:
                 found += 1
                 print(f"{shown}: {difference.name} differs")
                 print(f"  left:  {side(difference.left)}")
                 print(f"  right: {side(difference.right)}")
-    except (OSError, UnicodeDecodeError, inversions.InversionError) as error:
+    except (OSError, LayoutError, inversions.InversionError) as error:
         print(f"compare-inversions.py: {error}", file=sys.stderr)
         return 2
     print(f"compared {problems} problems, {axioms} inversion axioms: {found} differences")

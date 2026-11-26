@@ -12,7 +12,11 @@ with unique_id for each constant of these forms, written here as the Rocq
 name that the writer's constant spells (tptp_stats.rocq_name), N a minted
 number:
 
-  $_type_N, $_type_<constant>_N   a lifted type, the lifted type of a constant;
+  $_type_N                        a lifted type;
+  $_type_<constant>_N             the lifted type of a constant, minted only
+                                  with opt_type_optimization (false in
+                                  coq_transl_opts.ml); a number minted in
+                                  <constant> itself is read as part of a name;
   $_lam_N, $_prop_N, $_cast_N     a lifted lambda, proposition, cast;
   $_case_<ind>$N                  a lifted match on the inductive <ind>;
   $_fix_N_<binder>                a function of a lifted fixpoint;
@@ -29,7 +33,8 @@ renamed by refresh_varname, whose N is minted too.  Every other run of
 digits is part of a name: of a constant, of an inductive, the depth k of a
 binder or the index k of a canonical one.
 
-The normal form of a formula has every variable (an upper word) renamed V1,
+The tokens of a formula are those of tptp_stats (its _TOKEN_RE); the
+normal form of a formula has every variable (an upper word) renamed V1,
 V2, ... in the order of its first occurrence, and every minted number of a
 constant renamed #1, #2, ... in the same way, one name per number.  So two
 records are equal up to numbering when one is the other with its variables
@@ -48,8 +53,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
-from tptp_stats import LIFTED_PREFIXES, rocq_name
+from paired_layout import read_text
+from tptp_stats import _TOKEN_RE, LIFTED_PREFIXES, rocq_name
 
 INVERSION_PREFIX = "$_inversion_"
 # A record of a problem the plugin writes: one line, the name a quoted atom.
@@ -59,7 +66,6 @@ FIX = "$_fix_"
 LET = "$_let_"
 MINTED_PREFIXES = (*LIFTED_PREFIXES, "$_member_", "unsupported__")
 REFRESHED = "var_"
-_TOKEN_RE = re.compile(r"'(?:[^'\\]|\\.)*'|[A-Za-z0-9_$]+|[^A-Za-z0-9_$']+")
 _LEADING_RE = re.compile(r"[0-9]+")
 _TRAILING_RE = re.compile(r"[0-9]+$")
 
@@ -81,6 +87,16 @@ def inversion_axioms(text: str) -> dict[str, list[str]]:
             raise InversionError(f"line {number} is not a one-line inversion axiom: {line[:80]}")
         found.setdefault(match.group(1), []).append(match.group(3))
     return found
+
+
+def read_axioms(path: Path) -> dict[str, list[str]]:
+    """The inversion axioms of the problem file PATH (inversion_axioms):
+    paired_layout.LayoutError for a file that cannot be read as UTF-8 text,
+    InversionError naming PATH for a line that is not one record."""
+    try:
+        return inversion_axioms(read_text(path))
+    except InversionError as error:
+        raise InversionError(f"{path}: {error}") from None
 
 
 def constant(token: str) -> tuple[str, str] | None:
@@ -133,19 +149,21 @@ def normal_form(formula: str) -> str:
     their first occurrence."""
     variables: dict[str, str] = {}
     numbers: dict[str, str] = {}
-    parts = []
-    for token in _TOKEN_RE.findall(formula):
+
+    def rename(match: re.Match) -> str:
+        token = match.group()
         if token[0].isupper():
-            token = variables.setdefault(token, f"V{len(variables) + 1}")
-        elif (written := constant(token)) is not None and (spans := minted_numbers(written[0])):
+            return variables.setdefault(token, f"V{len(variables) + 1}")
+        if (written := constant(token)) is not None and (spans := minted_numbers(written[0])):
             name, suffix = written
             pieces, last = [], 0
             for start, end in spans:
                 pieces += [name[last:start], numbers.setdefault(name[start:end], f"#{len(numbers) + 1}")]
                 last = end
-            token = "".join(pieces) + name[last:] + suffix
-        parts.append(token)
-    return "".join(parts)
+            return "".join(pieces) + name[last:] + suffix
+        return token
+
+    return _TOKEN_RE.sub(rename, formula)
 
 
 @dataclass(frozen=True)

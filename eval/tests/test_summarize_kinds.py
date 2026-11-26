@@ -23,7 +23,7 @@ import kinds_summary as kinds  # noqa: E402
 import paired_layout as layout  # noqa: E402
 import paired_summary as summary  # noqa: E402
 from paired_layout import Arm  # noqa: E402
-from test_summarize_paired import Tree  # noqa: E402
+from test_summarize_paired import CELLS, Tree  # noqa: E402
 
 ALL_ROUNDS = (1, 2, 3)
 INVERSE = "$_inversion_Stdlib.Lists.List.list"
@@ -39,14 +39,24 @@ def core_of(goal: str, *names: str) -> str:
     return f"% SZS output start CNFRefutation\n{records}% SZS output end CNFRefutation\n"
 
 
-def problem_text(goal: str, inverse: str) -> str:
-    return (f"fof('$_def_x', axiom, $true).\nfof('{INVERSE}', axiom, {inverse}).\n"
+def problem_text(goal: str, inverse: str, arm: str = "") -> str:
+    """A problem of GOAL with the inversion axiom INVERSE and, with ARM, a
+    record of ARM's own, so that the problems of two arms differ in bytes."""
+    own = f"fof('$_arm', axiom, a_{arm.replace('-', '_')}).\n" if arm else ""
+    return (f"fof('$_def_x', axiom, $true).\n{own}fof('{INVERSE}', axiom, {inverse}).\n"
             f"fof('_HAMMER_GOAL', conjecture, p_{goal}).\n")
 
 
+def own_problems(tree: Tree, goal: str, arms, inverse: str = UNGUARDED, cells=CELLS) -> None:
+    """A problem of GOAL at CELLS in each of ARMS, of ARM's own bytes."""
+    for arm in arms:
+        tree.problem(goal, [arm], cells=cells, text=problem_text(goal, inverse, arm))
+
+
 def kind_tree(root: Path, core: bool = False, arms=kinds.KIND_ARMS) -> Tree:
-    """The arms by kind, and core when CORE, three rounds; every win at
-    knn-32 by E, citing $_def_x unless said otherwise:
+    """The arms by kind, and core when CORE, three rounds; the problems of
+    every two arms differ in bytes; every win at knn-32 by E, citing
+    $_def_x unless said otherwise:
     g_tyvar         111 under sound, null, keep-tyvar and visible: follows tyvar
     g_tyvar_null    the same, null 101: on the side of keeping tyvar only
     g_data          111 under sound, null and keep-data: follows data
@@ -61,9 +71,9 @@ def kind_tree(root: Path, core: bool = False, arms=kinds.KIND_ARMS) -> Tree:
     names = [*arms, *(["core"] if core else [])]
     tree = Tree(root, GOALS, [Arm(name) for name in names])
     for goal in GOALS:
-        tree.problem(goal, names, text=problem_text(goal, UNGUARDED))
+        own_problems(tree, goal, names)
     for goal in ("g_sort_cited", "g_sort_plain"):
-        tree.problem(goal, ["keep-sort"], text=problem_text(goal, GUARDED))
+        own_problems(tree, goal, ["keep-sort"], GUARDED)
 
     def win(arm: str, goal: str, rounds=ALL_ROUNDS, *cites: str) -> None:
         if arm in names:
@@ -85,6 +95,15 @@ def kind_tree(root: Path, core: bool = False, arms=kinds.KIND_ARMS) -> Tree:
     win("core", "g_same", (2,))
     win("core", "g_tyvar", (1,))
     tree.win("all", "g_unread", ALL_ROUNDS)
+    return tree
+
+
+def own_tree(root: Path, goals: list[str], arms=kinds.KIND_ARMS, **settings) -> Tree:
+    """GOALS with a problem in every one of ARMS, of the arm's own bytes;
+    SETTINGS those of Tree."""
+    tree = Tree(root, goals, [Arm(name) for name in arms], **settings)
+    for goal in goals:
+        own_problems(tree, goal, arms)
     return tree
 
 
@@ -129,8 +148,9 @@ class KindsTest(unittest.TestCase):
         self.assertIn(message, result.stderr)
 
     def test_holding_and_lacking_arms(self):
-        self.assertEqual(kinds.holding("tyvar"), ["sound", "null", "keep-tyvar", "visible"])
-        self.assertEqual(kinds.holding("data"), ["sound", "null", "keep-data"])
+        for kind in kinds.KINDS:
+            visible = ["visible"] if kind in ("sort", "product", "tyvar", "opaque") else []
+            self.assertEqual(kinds.holding(kind), ["sound", "null", f"keep-{kind}", *visible], kind)
         self.assertEqual(kinds.lacking(self.run_plain, "data"),
                          ["all", "keep-sort", "keep-product", "keep-tyvar", "keep-opaque", "keep-expanded",
                           "visible"])
@@ -153,8 +173,8 @@ class KindsTest(unittest.TestCase):
         row = next(line for line in section(self.output.stdout, "## Over all cells").splitlines()
                    if line.startswith("| `tyvar` | `g_tyvar_null` |"))
         # The rounds of every arm: sound, null, all, visible, the six keep-K.
-        self.assertEqual(row, "| `tyvar` | `g_tyvar_null` | kept, toward following | no | 111 | 101 | 000 | 111 "
-                              "| 000 | 000 | 111 | 000 | 000 | 000 |")
+        self.assertEqual(row, "| `tyvar` | `g_tyvar_null` | kept, toward following | no (0 of 3) | 111 | 101 | 000 "
+                              "| 111 | 000 | 000 | 111 | 000 | 000 | 000 |")
 
     def test_visible_lacks_the_data_guards(self):
         terms = self.terms(self.run_plain, "data")
@@ -172,8 +192,8 @@ class KindsTest(unittest.TestCase):
         # For another kind the two arms state the inverse alike.
         self.assertEqual(self.terms(self.run_plain, "product").gained_attributed, [])
         by_kind = section(section(self.output.stdout, "## Over all cells"), "### By kind")
-        self.assertIn("| `sort` | 4 | 1 | 0 | 0 | 0 | 0 | 0 |", by_kind)
-        self.assertIn("| `tyvar` | 4 | 0 | 2 | 0 | 1 | 1 | 0 |", by_kind)
+        self.assertIn("| `sort` | 10 | 4 | 1 | 0 | 0 | 0 | 0 | 0 |", by_kind)
+        self.assertIn("| `tyvar` | 10 | 4 | 0 | 2 | 0 | 1 | 1 | 0 |", by_kind)
 
     def test_an_unreadable_core_cites_nothing_and_is_listed(self):
         unreadable = section(self.output.stdout, "## Unreadable cores")
@@ -204,13 +224,14 @@ class KindsTest(unittest.TestCase):
         run = summary.read_run(tree.build())
         for kind in kinds.KINDS:
             terms = self.terms(run, kind)
-            self.assertFalse(any("g_same" in goals for goals in vars(terms).values()), kind)
+            self.assertFalse(any("g_same" in goals for goals in (
+                terms.gained, terms.kept, terms.follows, terms.toward_following, terms.toward_gain)), kind)
 
     def test_per_premise_count(self):
         self.assertEqual(self.terms(self.run_plain, "tyvar", ["knn-128"]).kept, [])
         self.assertEqual(self.terms(self.run_plain, "tyvar", ["knn-32"]).follows, ["g_tyvar"])
         knn_128 = section(self.output.stdout, "## Premise count `knn-128`")
-        self.assertIn("| `tyvar` | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", knn_128)
+        self.assertIn("| `tyvar` | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", knn_128)
         self.assertIn("No goal is counted.", knn_128)
 
     def test_gained_reads_keep_k_and_not_sound(self):
@@ -268,6 +289,18 @@ class KindsTest(unittest.TestCase):
         self.assertEqual([line for line in unpaired.splitlines() if line.startswith("| `")],
                          ["| `g_sort_cited` | all | keep-sort | knn-32 |"])
         self.assertNotIn("## Outputs without a pair of problems", self.output.stdout)
+
+    def test_an_output_without_a_pair_of_problems_of_an_attributed_goal_is_not_listed(self):
+        # all reconstructs g_sort_cited at knn-128 in round 2 too, citing the
+        # inverse, where keep-sort has no problem of it.
+        tree = kind_tree(self.base / "unpaired-attributed")
+        del tree.problems[("keep-sort", "knn-128", "g_sort_cited")]
+        tree.win("all", "g_sort_cited", (2,), cell="knn-128", core=core_of("g_sort_cited", INVERSE))
+        out = tree.build()
+        self.assertEqual(self.terms(summary.read_run(out), "sort").outputs["g_sort_cited"], (3, 4))
+        output = summarize(out)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertNotIn("## Outputs without a pair of problems", output.stdout)
 
     def test_a_problem_that_is_not_in_the_form_the_plugin_writes_is_refused(self):
         tree = kind_tree(self.base / "wrapped")
@@ -359,6 +392,190 @@ class KindsTest(unittest.TestCase):
         result = summarize("--differing", self.with_core)
         self.assertEqual(result.returncode, 2)
         self.assertIn("--differing, --list and --out go together", result.stderr)
+
+    def test_a_stable_difference_needs_every_round_of_one_arm_and_none_of_the_other(self):
+        tree = own_tree(self.base / "stable", ["g_gain", "g_all_two", "g_keep_once", "g_kept", "g_keep_two",
+                                               "g_all_once"])
+
+        def win(arm: str, goal: str, rounds) -> None:
+            tree.win(arm, goal, rounds, core=core_of(goal, "$_def_x"))
+
+        for goal, under_all, under_keep in (("g_gain", ALL_ROUNDS, ()), ("g_all_two", (1, 2), ()),
+                                            ("g_keep_once", ALL_ROUNDS, (1,)), ("g_kept", (), ALL_ROUNDS),
+                                            ("g_keep_two", (), (1, 2)), ("g_all_once", (1,), ALL_ROUNDS)):
+            win("all", goal, under_all)
+            win("keep-sort", goal, under_keep)
+        terms = self.terms(summary.read_run(tree.build()), "sort")
+        self.assertEqual((terms.gained, terms.kept), (["g_gain"], ["g_kept"]))
+
+    def test_attribution_needs_a_cited_inverse_that_the_arms_state_differently(self):
+        # g_same cites the inverse of list, stated alike under all and
+        # keep-sort; the inverse of B differs and is not cited.
+        tree = kind_tree(self.base / "uncited")
+        other = "$_inversion_B"
+        for arm, inverse in (("all", "p(ca)"), ("keep-sort", "(cType___24t(ca) => p(ca))")):
+            tree.problem("g_same", [arm], text=problem_text("g_same", UNGUARDED, arm).replace(
+                "fof('_HAMMER", f"fof('{other}', axiom, {inverse}).\nfof('_HAMMER"))
+        tree.win("all", "g_same", ALL_ROUNDS, core=core_of("g_same", INVERSE))
+        terms = self.terms(summary.read_run(tree.build()), "sort")
+        self.assertIn("g_same", terms.gained)
+        self.assertEqual(terms.gained_attributed, ["g_sort_cited"])
+
+    def test_a_kept_goal_is_attributed_by_the_outputs_of_the_arm_that_keeps_the_guards(self):
+        tree = kind_tree(self.base / "kept-attributed")
+        own_problems(tree, "g_tyvar", ["keep-tyvar"], GUARDED)
+        tree.win("keep-tyvar", "g_tyvar", ALL_ROUNDS, core=core_of("g_tyvar", INVERSE))
+        terms = self.terms(summary.read_run(tree.build()), "tyvar")
+        self.assertEqual((terms.kept_attributed, terms.outputs["g_tyvar"]), (["g_tyvar"], (3, 3)))
+
+    def test_the_outputs_that_attribute_a_goal_are_counted(self):
+        tree = kind_tree(self.base / "k-of-n")
+        tree.win("all", "g_sort_cited", ALL_ROUNDS, prover="vampire", core=core_of("g_sort_cited", "$_def_x"))
+        tree.win("all", "g_sort_cited", (1, 3), cell="knn-128", prover="vampire",
+                 core=core_of("g_sort_cited", "$_def_x"))
+        tree.win("all", "g_sort_cited", (2,), cell="knn-128", prover="vampire",
+                 core=core_of("g_sort_cited", INVERSE))
+        out = tree.build()
+        run = summary.read_run(out)
+        self.assertEqual(self.terms(run, "sort").outputs["g_sort_cited"], (4, 9))
+        self.assertEqual(self.terms(run, "sort", ["knn-128"]).outputs["g_sort_cited"], (1, 3))
+        output = summarize(out)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        rows = [line for line in output.stdout.splitlines() if line.startswith("| `sort` | `g_sort_")]
+        self.assertEqual([row.split(" | ")[3] for row in rows],
+                         ["yes (4 of 9)", "no (0 of 3)", "no (0 of 3)", "yes (3 of 6)", "no (0 of 3)",
+                          "no (0 of 3)", "yes (1 of 3)"])
+
+    def test_toward_following_needs_a_majority_in_every_holding_arm(self):
+        tree = own_tree(self.base / "holding-minority", ["g"])
+        for arm in kinds.holding("tyvar"):
+            tree.win(arm, "g", (1,) if arm == "visible" else (1, 2), core=core_of("g", "$_def_x"))
+        terms = self.terms(summary.read_run(tree.build()), "tyvar")
+        self.assertEqual(terms.toward_following, [])
+
+    def test_null_against_sound_reads_the_outputs_of_its_scope(self):
+        tree = kind_tree(self.base / "noise-cells")
+        tree.win("null", "g_sort_plain", ALL_ROUNDS, core=core_of("g_sort_plain", "$_def_x"))
+        tree.win("sound", "g_sort_plain", ALL_ROUNDS, cell="knn-128", core=core_of("g_sort_plain", "$_def_x"))
+        output = summarize(tree.build()).stdout
+        for title, noise in (("## Over all cells", "0 (none); the reverse: 0 (none)"),
+                             ("## Premise count `knn-32`", "1 (`g_sort_plain`); the reverse: 0 (none)"),
+                             ("## Premise count `knn-128`", "0 (none); the reverse: 1 (`g_sort_plain`)")):
+            self.assertIn(f"in none under `sound`: {noise}.", section(section(output, title),
+                                                                     "### Null against sound"), title)
+
+    def test_a_goal_not_paired_is_left_out_and_listed(self):
+        # g_lone: no problem under keep-sort, and reconstructed by all alone,
+        # in every round, and in two by all and visible; g_vac: problems in
+        # the arms that hold the guards of tyvar alone, which reconstruct it;
+        # g_follow: no problem under keep-sort, reconstructed by every arm
+        # that holds the guards of tyvar, and g_toward the same in two
+        # rounds; g_null: no problem under sound.
+        goals = ["g_lone", "g_vac", "g_follow", "g_toward", "g_null"]
+        tree = Tree(self.base / "unpaired-goals", goals, [Arm(name) for name in kinds.KIND_ARMS])
+        own_problems(tree, "g_lone", [arm for arm in kinds.KIND_ARMS if arm != "keep-sort"])
+        own_problems(tree, "g_vac", kinds.holding("tyvar"))
+        for goal in ("g_follow", "g_toward"):
+            own_problems(tree, goal, [arm for arm in kinds.KIND_ARMS if arm != "keep-sort"])
+        own_problems(tree, "g_null", [arm for arm in kinds.KIND_ARMS if arm != "sound"])
+
+        def win(arm: str, goal: str, rounds=ALL_ROUNDS) -> None:
+            tree.win(arm, goal, rounds, core=core_of(goal, "$_def_x"))
+
+        win("all", "g_lone")
+        win("visible", "g_lone", (1, 2))
+        for arm in kinds.holding("tyvar"):
+            win(arm, "g_vac")
+            win(arm, "g_follow")
+            win(arm, "g_toward", (1, 2))
+        win("null", "g_null")
+        out = tree.build()
+        run = summary.read_run(out)
+        sort, tyvar = self.terms(run, "sort"), self.terms(run, "tyvar")
+        self.assertEqual((sort.gained, sort.toward_gain), ([], []))
+        self.assertEqual(self.terms(run, "product").gained, ["g_lone"])
+        self.assertEqual((tyvar.kept, tyvar.follows, tyvar.toward_following), (["g_follow"], [], []))
+        self.assertEqual(kinds.left_out(run), [
+            ("g_lone", ["keep-sort"], ["sort"]),
+            ("g_vac", ["all", "keep-sort", "keep-product", "keep-data", "keep-opaque", "keep-expanded"],
+             ["tyvar"]),
+            ("g_follow", ["keep-sort"], ["sort"]),
+            ("g_toward", ["keep-sort"], ["sort"]),
+            ("g_null", ["sound"], []),
+        ])
+        output = summarize(out)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        left = section(output.stdout, "### Goals not paired")
+        self.assertIn("| `g_lone` | keep-sort | `sort` | 000 | 000 | 111 | 110 | 000 | 000 | 000 | 000 | 000 "
+                      "| 000 |", left)
+        self.assertIn("| `g_null` | sound | none |", left)
+        self.assertIn("in none under `sound`: 0 (none); the reverse: 0 (none).",
+                      section(section(output.stdout, "## Over all cells"), "### Null against sound"))
+        self.assertIn("### Goals not paired\n\nGoals of the list", self.output.stdout)
+        self.assertIn("Rounds over all cells.\n\nNone.", section(self.output.stdout, "### Goals not paired"))
+
+    def test_the_affected_subset_of_each_scope(self):
+        # g_a differs between all and keep-sort at knn-128 only; g_b nowhere.
+        tree = Tree(self.base / "affected", ["g_a", "g_b"], [Arm(name) for name in kinds.KIND_ARMS])
+        for goal in ("g_a", "g_b"):
+            tree.problem(goal, text=problem_text(goal, UNGUARDED))
+        own_problems(tree, "g_a", ["keep-sort"], cells=("knn-128",))
+        output = summarize(tree.build())
+        self.assertEqual(output.returncode, 0, output.stderr)
+        for title, count in (("## Over all cells", 1), ("## Premise count `knn-32`", 0),
+                             ("## Premise count `knn-128`", 1)):
+            by_kind = section(section(output.stdout, title), "### By kind")
+            self.assertIn(f"| `sort` | {count} | 0 |", by_kind, title)
+            self.assertIn("| `product` | 0 | 0 |", by_kind, title)
+
+    def test_a_reading_outside_the_affected_subset_is_refused(self):
+        # g_a is reconstructed by all at knn-32, where its problem is the same
+        # in keep-sort, which states it otherwise at knn-128 only.
+        tree = Tree(self.base / "tied-gain", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
+        tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
+        own_problems(tree, "g_a", [arm for arm in kinds.KIND_ARMS if arm not in ("all", "keep-sort")])
+        own_problems(tree, "g_a", ["keep-sort"], cells=("knn-128",))
+        tree.win("all", "g_a", ALL_ROUNDS, core=core_of("g_a", "$_def_x"))
+        out = tree.build()
+        run = summary.read_run(out)
+        self.assertEqual(self.terms(run, "sort").gained, ["g_a"])
+        message = ("g_a is gained by omitting sort at knn-32, yet the problems of all and keep-sort are "
+                   "byte-identical, or absent in both, at every cell of it")
+        with self.assertRaisesRegex(layout.LayoutError, message):
+            self.terms(run, "sort", ["knn-32"])
+        self.assert_refused(summarize(out), message)
+
+    def test_the_run_names_the_rounds_and_the_invocations(self):
+        run = section(self.output.stdout, "## Run")
+        self.assertIn("in all 3 rounds of one arm and in none of the other;", run)
+        self.assertIn("so these are its stable differences.", run)
+        self.assertIn("Every cell of the arms `sound` `null` `all` `visible` `keep-sort` `keep-product` "
+                      "`keep-tyvar` `keep-data` `keep-opaque` `keep-expanded` was run in one invocation.", run)
+        tree = own_tree(self.base / "two-rounds", ["g"], rounds=2)
+        tree.invocations.append({"commit": "fedcba9876543210", "jobs": 4, "worktree_modified": False})
+        tree.row_invocation[("keep-sort", 2, "knn-128", "vampire", "g")] = 1
+        output = summarize(tree.build())
+        self.assertEqual(output.returncode, 0, output.stderr)
+        run = section(output.stdout, "## Run")
+        self.assertIn("so with 2 rounds these are not its stable differences.", run)
+        self.assertIn("1 of the 8 cells of goals of the list that all the arms `sound` `null` `all` `visible` "
+                      "`keep-sort` `keep-product` `keep-tyvar` `keep-data` `keep-opaque` `keep-expanded` have, by "
+                      "round, cell, prover and goal, were run by several invocations", run)
+
+    def test_differing_at_one_premise_count(self):
+        # Over all cells both arms reconstruct g_cell in every round, sound
+        # at knn-32 and core at knn-128.
+        tree = own_tree(self.base / "one-cell", ["g_cell", "g_none"], arms=["sound", "core"])
+        tree.win("sound", "g_cell", ALL_ROUNDS, core=core_of("g_cell", "$_def_x"))
+        tree.win("core", "g_cell", ALL_ROUNDS, cell="knn-128", core=core_of("g_cell", "$_def_x"))
+        out_dir = tree.build()
+        self.assertEqual(kinds.differing_goals(summary.read_run(out_dir), ["g_cell", "g_none"]), ["g_cell"])
+        listed = self.base / "one-cell.txt"
+        listed.write_text("# ./prepare-corpus.sh hand-made\ng_cell\ng_none\n")
+        out = self.base / "one-cell-differing.txt"
+        result = summarize("--differing", out_dir, "--list", listed, "--out", out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.read_text(), "# ./prepare-corpus.sh hand-made\ng_cell\n")
 
     def test_output_is_deterministic(self):
         self.assertEqual(summarize(self.plain).stdout, self.output.stdout)

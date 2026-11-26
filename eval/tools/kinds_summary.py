@@ -9,8 +9,9 @@ keep-K for each kind K, with every outer guard omitted but those of kind K;
 and, optionally, core, the plugin's own omission.  A goal is reconstructed
 in an arm and a round as in the endpoint of summarize-paired.py
 (paired_summary.reconstructed): at least one output of an allowed cell
-reconstructs it.  eval/README.md ("Reading a run by kind of guard") defines
-the terms."""
+reconstructs it.  A goal counts for a reading only when it is paired in the
+arms the reading compares (paired_summary.paired_goals).  eval/README.md
+("Reading a run by kind of guard") defines the terms."""
 
 from __future__ import annotations
 
@@ -60,6 +61,27 @@ def lacking(run: summary.PairedRun, kind: str) -> list[str]:
             + ([] if kind in VISIBLE_HOLDS else [VISIBLE]))
 
 
+def reading_arms(run: summary.PairedRun) -> list[str]:
+    """The arms of RUN that the reading of every kind compares, those that
+    hold its guards and those that lack them: every arm by kind, and core
+    when RUN has it."""
+    return [*KIND_ARMS, *([CORE] if CORE in run.arms else [])]
+
+
+def paired_in(run: summary.PairedRun, arms: list[str]) -> set[str]:
+    """The goals of the list paired in every two arms of ARMS
+    (paired_summary.paired_goals): with a problem in every one of them, in
+    some cell, or in none."""
+    first, *others = arms
+    return set(run.goals).intersection(*(summary.paired_goals(run, first, arm) for arm in others))
+
+
+def scopes(run: summary.PairedRun) -> list[list[str] | None]:
+    """The scopes of a reading: every cell (None), then each premise count
+    alone."""
+    return [None, *([cell] for cell in run.cells)]
+
+
 def every(pattern: tuple[bool, ...]) -> bool:
     return all(pattern)
 
@@ -86,15 +108,17 @@ def patterns(run: summary.PairedRun, cells: list[str] | None) -> Patterns:
 
 
 def gained(found: Patterns, kind: str, goal: str) -> bool:
-    """GOAL is gained by omitting KIND: reconstructed in every round under
-    all and in no round under keep-KIND."""
-    return every(found[ALL][goal]) and never(found[keep(kind)][goal])
+    """GOAL is gained by omitting KIND: a stable gain of all against
+    keep-KIND (paired_summary.stable_difference), reconstructed in every
+    round under all and in no round under keep-KIND."""
+    return summary.stable_difference(found[keep(kind)][goal], found[ALL][goal]) == summary.GAIN
 
 
 def kept(found: Patterns, kind: str, goal: str) -> bool:
-    """GOAL is on the side of keeping KIND: reconstructed in every round
-    under keep-KIND and in no round under all."""
-    return every(found[keep(kind)][goal]) and never(found[ALL][goal])
+    """GOAL is on the side of keeping KIND: a stable loss of all against
+    keep-KIND, reconstructed in every round under keep-KIND and in no round
+    under all."""
+    return summary.stable_difference(found[keep(kind)][goal], found[ALL][goal]) == summary.LOSS
 
 
 def follows(run: summary.PairedRun, found: Patterns, kind: str, goal: str) -> bool:
@@ -123,14 +147,14 @@ def toward_gain(found: Patterns, kind: str, goal: str) -> bool:
 @dataclass
 class Attribution:
     """Whether a goal's stable difference between two arms is attributed:
-    an output that reconstructs it in the winning arm, in a round and an
+    some output that reconstructs it in the winning arm, in some round and
     allowed cell, cites an inversion axiom that the two arms' problems of
     that cell state differently (inversions.compare).  The cores are read
     by prover_core.read_core; an output whose core cannot be read cites
     nothing, and is kept in UNREADABLE with the reason.  When the other arm
     has no problem of the goal at the output's cell there is no pair of
     problems to compare and the output attributes nothing; such an output
-    that cites an inversion axiom, of a goal that attributed finds not
+    that cites an inversion axiom, of a goal that outputs finds not
     attributed, is kept in UNPAIRED as (winning arm, other arm, cell,
     goal)."""
 
@@ -155,11 +179,7 @@ class Attribution:
         return self._cited[key]
 
     def axioms(self, arm: str, cell: str, goal: str) -> dict[str, list[str]]:
-        path = layout.problems_dir(self.run.out, arm, cell) / f"{goal}.p"
-        try:
-            return inversions.inversion_axioms(layout.read_text(path))
-        except inversions.InversionError as error:
-            raise LayoutError(f"{path}: {error}") from None
+        return inversions.read_axioms(layout.problems_dir(self.run.out, arm, cell) / f"{goal}.p")
 
     def differing(self, first: str, second: str, cell: str, goal: str) -> set[str] | None:
         """The inversion axioms that the problems of GOAL at CELL of the arms
@@ -175,12 +195,19 @@ class Attribution:
                 self._differing[key] = None
         return self._differing[key]
 
-    def attributed(self, goal: str, winner: str, loser: str, cells: list[str] | None) -> bool:
+    def outputs(self, goal: str, winner: str, loser: str, cells: list[str] | None) -> tuple[int, int]:
+        """(K, N): the outputs of WINNER that reconstruct GOAL, of every
+        round and of the cells of CELLS (None: every cell), N in all and K
+        of them citing an inversion axiom that WINNER and LOSER state
+        differently at the output's cell.  GOAL is attributed when K is not
+        0."""
         unpaired = set()
+        found = total = 0
         for r in self.run.rounds:
             for cell, prover, _ in self.run.successes.get((winner, r), {}).get(goal, ()):
                 if cells is not None and cell not in cells:
                     continue
+                total += 1
                 cited = self.cited((winner, r, cell, prover, goal))
                 if not cited:
                     continue
@@ -188,50 +215,98 @@ class Attribution:
                 if differing is None:
                     unpaired.add((winner, loser, cell, goal))
                 elif cited & differing:
-                    return True
-        self.unpaired |= unpaired
-        return False
+                    found += 1
+        if not found:
+            self.unpaired |= unpaired
+        return found, total
 
 
 @dataclass
 class KindTerms:
-    """The goals of the list counted for a kind, in the order of the list."""
+    """The goals of the list counted for a kind, in the order of the list:
+    the gained, kept and intermittent toward a gain among the goals paired
+    in all and keep-K, those that follow it and the intermittent toward
+    following among the goals paired in every arm of the reading; the
+    outputs (K, N) of Attribution.outputs of each gained and kept goal; and
+    the size of the affected subset of keep-K against all in the scope."""
 
     gained: list[str]
-    gained_attributed: list[str]
     kept: list[str]
-    kept_attributed: list[str]
     follows: list[str]
     toward_following: list[str]
     toward_gain: list[str]
+    outputs: dict[str, tuple[int, int]]
+    affected: int
+
+    @property
+    def gained_attributed(self) -> list[str]:
+        return [goal for goal in self.gained if self.outputs[goal][0]]
+
+    @property
+    def kept_attributed(self) -> list[str]:
+        return [goal for goal in self.kept if self.outputs[goal][0]]
 
 
 def kind_terms(run: summary.PairedRun, found: Patterns, attribution: Attribution, kind: str,
                cells: list[str] | None) -> KindTerms:
-    goals = run.goals
-    won = [goal for goal in goals if gained(found, kind, goal)]
-    lost = [goal for goal in goals if kept(found, kind, goal)]
+    """The terms of KIND in the scope CELLS (None: every cell).  LayoutError
+    for a goal gained or kept outside the affected subset of keep-KIND
+    against all in the scope: its problems are byte-identical in the two
+    arms at every cell of the scope, so its prover runs are tied, and the
+    reading would rest on the replays alone."""
+    by_kind = paired_in(run, [ALL, keep(kind)])
+    by_every = paired_in(run, reading_arms(run))
+    pair = [goal for goal in run.goals if goal in by_kind]
+    every_arm = [goal for goal in run.goals if goal in by_every]
+    won = [goal for goal in pair if gained(found, kind, goal)]
+    lost = [goal for goal in pair if kept(found, kind, goal)]
+    subset = set(summary.affected(run, ALL, keep(kind), cells).goals)
+    for goal in won + lost:
+        if goal not in subset:
+            scope = "every cell" if cells is None else " ".join(cells)
+            raise LayoutError(
+                f"{goal} is {'gained by omitting' if goal in won else 'on the side of keeping'} {kind} at "
+                f"{scope}, yet the problems of all and {keep(kind)} are byte-identical, or absent in both, at "
+                "every cell of it")
     return KindTerms(
-        won, [goal for goal in won if attribution.attributed(goal, ALL, keep(kind), cells)],
-        lost, [goal for goal in lost if attribution.attributed(goal, keep(kind), ALL, cells)],
-        [goal for goal in lost if follows(run, found, kind, goal)],
-        [goal for goal in goals if toward_following(run, found, kind, goal)],
-        [goal for goal in goals if toward_gain(found, kind, goal)],
+        won, lost,
+        [goal for goal in lost if goal in by_every and follows(run, found, kind, goal)],
+        [goal for goal in every_arm if toward_following(run, found, kind, goal)],
+        [goal for goal in pair if toward_gain(found, kind, goal)],
+        {**{goal: attribution.outputs(goal, ALL, keep(kind), cells) for goal in won},
+         **{goal: attribution.outputs(goal, keep(kind), ALL, cells) for goal in lost}},
+        len(subset),
     )
+
+
+def left_out(run: summary.PairedRun) -> list[tuple[str, list[str], list[str]]]:
+    """The goals of the list not paired in every arm of the reading, in its
+    order (paired_in), each with the arms that have no problem of it in any
+    cell and the kinds whose gains and side of keeping leave it out, those
+    for which all and keep-K are not paired."""
+    arms = reading_arms(run)
+    paired = paired_in(run, arms)
+    by_kind = {kind: paired_in(run, [ALL, keep(kind)]) for kind in KINDS}
+    return [(goal, [arm for arm in arms if not run.problem_cells(arm, goal)],
+             [kind for kind in KINDS if goal not in by_kind[kind]])
+            for goal in run.goals if goal not in paired]
 
 
 def differing_goals(run: summary.PairedRun, goals: list[str]) -> list[str]:
     """The goals of GOALS, in their order, whose set of reconstructed rounds
-    differs between sound and core, over every cell."""
-    by_sound = summary.round_patterns(run, SOUND, goals)
-    by_core = summary.round_patterns(run, CORE, goals)
-    return [goal for goal in goals if by_sound[goal] != by_core[goal]]
+    differs between sound and core over every cell or at one premise count
+    (paired_summary.compare).  A goal's rounds over every cell are those of
+    its premise counts together, so a difference over every cell is one at
+    some premise count, and the premise counts are compared alone."""
+    differing = set().union(*(summary.compare(run, SOUND, CORE, goals, [cell]).differing for cell in run.cells))
+    return [goal for goal in goals if goal in differing]
 
 
 def write_differing(run: summary.PairedRun, listed: Path, out: Path) -> list[str]:
     """Write to OUT the first line of the goal list LISTED, its preparation
     command, and every goal of it whose reconstructed rounds differ between
-    sound and core (differing_goals); return those goals.  Every goal of
+    sound and core over every cell or at one premise count
+    (differing_goals); return those goals.  Every goal of
     LISTED must be a goal of RUN.  A list holds at least one goal, so with
     none OUT is not written, and must not exist: a list left there by an
     earlier reading would be taken for this one's."""

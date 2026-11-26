@@ -1120,53 +1120,98 @@ that *hold* the guards of a kind are `sound`,
 `null`, `keep-K` and, for the four kinds above, `visible`; the others *lack*
 them. A goal is reconstructed in an arm and a round as in the endpoint of
 `summarize-paired.py`: at least one `Success` among the outputs of the
-allowed cells of that round. The report counts, per kind `K`, over all cells
-and with the outputs of each premise count alone:
+allowed cells of that round. A goal counts for a reading only when it is
+*paired* in the arms that reading compares, as the comparison of a pair of
+`summarize-paired.py` counts its paired goals: with a problem, in some cell,
+in every one of those arms, or in none. The report counts, per kind `K`,
+over all cells and with the outputs of each premise count alone:
 
-- *gained by omitting it*: the goals reconstructed in every round under `all`
-  and in none under `keep-K`; *on the side of keeping it*: the reverse;
-- *follow it*: those on the side of keeping it reconstructed in every round
-  of every arm that holds the guards and in no round of any arm that lacks
-  them, `core` included when the directory has it;
-- *attributed*: a goal gained, or on the side of keeping, of which an output
-  that reconstructs it in the winning arm, in some round and allowed cell,
-  cites an inversion axiom that the problems of the two arms at that cell
-  state differently, compared as `compare-inversions.py` compares them. The
-  outputs read are those the reading counts: of every round, and of the
-  premise count alone in its own reading. The names an output cites are
-  read as `classify-contradictory.py` reads a core (`tools/prover_core.py`),
-  with the status of the output; an output whose core cannot be read cites
+- *affected*: the size of the affected subset of `keep-K` against `all` in
+  the scope, as `summarize-paired.py` defines it, with the cells of the
+  scope only: the goals paired in the two arms with at least one cell of
+  the scope whose problem differs between them, by sha256 or present in one
+  arm only. It is the population that the counts after it are read against;
+- *gained by omitting it*: the goals paired in `all` and `keep-K` that are
+  a stable gain of `all` against `keep-K`, reconstructed in every round
+  under `all` and in none under `keep-K`; *on the side of keeping it*: the
+  stable losses, the reverse;
+- *follow it*: those on the side of keeping it that are paired in every arm
+  of the reading (every arm above, `core` included when the directory has
+  it), reconstructed in every round of every arm that holds the guards and
+  in no round of any arm that lacks them;
+- *attributed*: a goal gained, or on the side of keeping, of which at least
+  one output that reconstructs it in the winning arm, in any round, allowed
+  cell and prover of the scope, cites an inversion axiom that the problems
+  of the two arms at that output's cell state differently, compared as
+  `compare-inversions.py` compares them. Several outputs can reconstruct a
+  goal, so one such output suffices; `Goals` shows, for every goal gained
+  or on the side of keeping, `yes (K of N)` or `no (0 of N)`: `N` outputs
+  of the winning arm reconstruct it in the scope, over its rounds, cells and
+  provers, and `K` of them cite an inversion axiom that the two arms state
+  differently. The names an output cites are read as
+  `classify-contradictory.py` reads a core (`tools/prover_core.py`), with
+  the status of the output; an output whose core cannot be read cites
   nothing, and is listed under `Unreadable cores`. When the other arm has
   no problem of the goal at the output's cell, there is no pair of problems
   to compare and the output attributes nothing; one that cites an inversion
   axiom so is listed under `Outputs without a pair of problems` when the
   goal is not attributed;
-- *intermittent toward following*: a goal that does not follow `K`,
-  reconstructed in more than half of the rounds of every arm that holds the
-  guards and in fewer than half of those of every arm that lacks them;
-  *intermittent toward a gain*: a goal not gained, reconstructed in more
-  than half of the rounds under `all` and in fewer than half under `keep-K`.
+- *intermittent toward following*: a goal paired in every arm of the
+  reading that does not follow `K`, reconstructed in more than half of the rounds of
+  every arm that holds the guards and in fewer than half of those of every
+  arm that lacks them; *intermittent toward a gain*: a goal paired in `all`
+  and `keep-K` and not gained, reconstructed in more than half of the
+  rounds under `all` and in fewer than half under `keep-K`.
 
-Beside them, `Null against sound` gives the goals reconstructed in every
-round of one of the two and in none of the other, each way: the count an
-edit without meaning makes. `Goals` lists every goal counted with its round
-pattern in every arm (`101`: in rounds 1 and 3). The section `Run` opens as
-that of `summarize-paired.py`. The directory is read as
-`summarize-paired.py` reads it, under its shared lock, and refused in the
-same cases, when it lacks one of the arms above, and when a line of a
-problem read for the attribution begins as an inversion axiom and is not
-one record, with status 2 and one line on standard error.
+A goal gained, or on the side of keeping, outside the affected subset of
+its kind and scope is a contradiction: its problems in `all` and `keep-K`
+are byte-identical, or absent in both, at every cell of the scope, so their
+prover runs are tied. The tool refuses the directory then, naming the goal,
+the kind and the scope.
+
+Beside them, `Null against sound` gives the goals paired in the two arms
+that are reconstructed in every round of one of the two and in none of the
+other, each way: the count an edit without meaning makes. `Goals` lists
+every goal counted with its round pattern in every arm (`101`: in rounds 1
+and 3). The section `Run` holds the lines that open that of
+`summarize-paired.py` (the directory, the list, the cells and provers, the
+rounds, the frozen configuration and the libraries), with its caveats: what
+a stable difference is, and that with a number of rounds other than three
+the stable differences are not those of the decision rule; and whether
+every cell that all the arms have was run in one invocation, or how many
+were not, as for an arm added to the directory by a later command. It then
+gives the arms that hold and lack the guards of each kind, and `Goals not
+paired`: the goals of the list with a problem, in some cell, in some arm and
+in none in another, with those arms, the kinds whose gains, side of keeping
+and intermittent toward a gain leave the goal out (those for which one of
+`all` and `keep-K` has a problem of it and the other none), and its rounds
+over all cells in every arm. Such a goal is also left out of *follow it*
+and of the intermittent toward following of every kind, and of `Null
+against sound` when one of those arms has a problem of it and the other
+none. The directory is read by `paired_summary.read_run`, as
+`summarize-paired.py` reads it, and refused in the same cases; the tool
+holds the shared lock of the directory for the whole reading, the problems
+and outputs read for the attribution included. It is refused also when it
+lacks one of the arms above, when a problem read for the attribution cannot
+be read or a line of it begins as an inversion axiom and is not one record,
+and on the contradiction above, with status 2 and one line on standard
+error.
 
 With `--differing`, the directory needs only the arms `sound` and `core`;
 the tool writes to `FILE` the first line of the goal list `LIST`, the
 command that prepared it, then every goal of `LIST`, in its order, whose set
-of reconstructed rounds over all cells differs between the two arms: a list
-that `run-paired-eval.sh --list` accepts. Every goal of `LIST` must be a goal
-of the directory. A list holds at least one goal, so when no goal differs
-the tool writes no file and prints one line saying that no goal of `LIST`
-differs between `sound` and `core`, with status 0; if `FILE` exists then,
-it is refused with status 2 and `FILE` is left as it is, so that a list of
-an earlier reading is never taken for the result.
+of reconstructed rounds differs between the two arms over all cells or with
+the outputs of some premise count alone, paired or not: a goal that both
+arms reconstruct in every round, but at different premise counts, is
+listed. The rounds of a goal over all cells are those of its premise counts
+together, so a difference over all cells is one at some premise count too,
+and the tool compares each premise count alone. The result is a list that `run-paired-eval.sh --list` accepts.
+Every goal of `LIST` must be a goal of the directory. A list holds at least
+one goal, so when no goal differs the tool writes no file and prints one
+line saying that no goal of `LIST` differs between `sound` and `core`, with
+status 0; if `FILE` exists then, it is refused with status 2 and `FILE` is
+left as it is, so that a list of an earlier reading is never taken for the
+result.
 
 `tools/compare-inversions.py LEFT RIGHT` compares the inversion axioms of two
 problem files, or of the problem files `*.p` at the same relative path under
@@ -1177,9 +1222,10 @@ of its records. It prints each axiom that differs, or that one side lacks,
 with both normal forms, and a problem file that one directory lacks, then a
 last line `compared P problems, A inversion axioms: D differences`; it exits
 with 0 when there is no difference, 1 otherwise and 2 when it cannot read
-its arguments, or a line begins as an inversion axiom and is not one record
-of one line. `tools/inversions.py` defines the forms of the minted numbers
-and the normal form.
+its arguments, when two directories hold no problem file `*.p` between
+them, or when a line begins as an inversion axiom and is not one record of
+one line. `tools/inversions.py` defines the forms of the minted numbers and
+the normal form.
 
 ## Extraction configurations
 

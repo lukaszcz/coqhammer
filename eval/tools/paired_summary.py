@@ -26,6 +26,11 @@ FAILURE = layout.FAILURE
 NO_RESULT = "no_result"
 # An output whose status the arm's plugin does not replay.
 NOT_REPLAYED = "not_replayed"
+# The stable differences of a candidate against a control.
+GAIN = "gain"
+LOSS = "loss"
+# The number of paired rounds the decision rule takes.
+DECISION_ROUNDS = 3
 
 
 class IncompleteError(LayoutError):
@@ -183,16 +188,50 @@ def arm_invocations(run: PairedRun, arm: str) -> tuple[list[int], list[int]]:
     return sorted(runs), sorted(replays)
 
 
-def unpaired_in_time(run: PairedRun, control: str, candidate: str) -> tuple[int, int]:
+def unpaired_in_time(run: PairedRun, first: str, *others: str) -> tuple[int, int]:
     """The cells of the goals of the list, by round, cell, prover and goal,
-    that both arms of the pair have and whose prover runs were made by two
-    invocations (layout.same_invocation), and the number of cells both
-    arms have."""
-    shared = [(key, (candidate, *key[1:])) for key in run.results
-              if key[0] == control and key[4] in run.listed and (candidate, *key[1:]) in run.results]
-    apart = sum(not layout.same_invocation(run.rows[first], run.rows[second], run.rows)
-                for first, second in shared)
+    that every arm of FIRST and OTHERS has and whose prover runs were not
+    all made by one invocation (layout.same_invocation), and the number of
+    cells every one of those arms has."""
+    shared = [key for key in run.results if key[0] == first and key[4] in run.listed
+              and all((arm, *key[1:]) in run.results for arm in others)]
+    apart = sum(not all(layout.same_invocation(run.rows[key], run.rows[(arm, *key[1:])], run.rows)
+                        for arm in others)
+                for key in shared)
     return apart, len(shared)
+
+
+def time_caveat(run: PairedRun, arms: list[str], label=str) -> str:
+    """Whether the cells that every arm of ARMS has were run in one
+    invocation (unpaired_in_time), as the sentences of the section Run of a
+    summary, each arm named by LABEL."""
+    apart, shared = unpaired_in_time(run, *arms)
+    names = [f"`{label(arm)}`" for arm in arms]
+    if len(arms) == 2:
+        having, which, invocations = f"both {names[0]} and {names[1]}", f"the pair {names[0]} and {names[1]}", "two"
+    else:
+        having, which, invocations = f"all the arms {' '.join(names)}", f"the arms {' '.join(names)}", "several"
+    if not apart:
+        return f"Every cell of {which} was run in one invocation."
+    return (f"{apart} of the {shared} cells of goals of the list that {having} have, by round, cell, prover "
+            f"and goal, were run by {invocations} invocations, a tied cell counting by the run it copied. Such "
+            "cells are not paired in time: this matters for the cost and for the results near the time limit, "
+            "not for the ties, which are exact by bytes.")
+
+
+def stable_rounds(run: PairedRun, subject: str) -> str:
+    """What a stable difference is with the rounds of RUN, a sentence of
+    the section Run of a summary whose stable differences are SUBJECT: with
+    a number of rounds other than DECISION_ROUNDS, they are not those of
+    the decision rule."""
+    rounds = len(run.rounds)
+    return (f"{subject} is a goal reconstructed in all {rounds} rounds of one arm and in none of the other; "
+            f"the decision rule takes {DECISION_ROUNDS} paired rounds ({DECISION_ROUNDS}/{DECISION_ROUNDS} "
+            f"against 0/{DECISION_ROUNDS}) and reruns its intermittent differences in one additional block of "
+            f"{DECISION_ROUNDS} rounds, run in a new output directory with the two arms (the runner refuses "
+            "to raise `--rounds` for some of a directory's arms) and read on its own, "
+            + ("so these are its stable differences." if rounds == DECISION_ROUNDS
+               else f"so with {rounds} rounds these are not its stable differences."))
 
 
 def frozen_differences(run: PairedRun) -> list[tuple[str, str, str]]:
@@ -284,20 +323,37 @@ class Comparison:
     losses: list[str]
     intermittent: list[tuple[str, str, str]]
 
+    @property
+    def differing(self) -> set[str]:
+        """The goals whose rounds differ between the two arms."""
+        return {*self.gains, *self.losses, *(goal for goal, _, _ in self.intermittent)}
+
+
+def stable_difference(before: tuple[bool, ...], after: tuple[bool, ...]) -> str | None:
+    """The stable difference of a goal whose rounds are BEFORE in a control
+    and AFTER in a candidate (round_patterns): GAIN when the candidate
+    reconstructs it in every round and the control in none, LOSS the
+    reverse, whatever the number of rounds; None otherwise."""
+    if all(after) and not any(before):
+        return GAIN
+    if all(before) and not any(after):
+        return LOSS
+    return None
+
 
 def compare(run: PairedRun, control: str, candidate: str, goals, cells: list[str] | None = None,
             provers: list[str] | None = None) -> Comparison:
-    """CANDIDATE against CONTROL on GOALS: a stable gain is reconstructed in
-    every round of the candidate and in no round of the control, a stable
-    loss the reverse, whatever the number of rounds."""
+    """CANDIDATE against CONTROL on GOALS: the stable gains and losses
+    (stable_difference) and the other goals whose rounds differ."""
     by_control = round_patterns(run, control, goals, cells, provers)
     by_candidate = round_patterns(run, candidate, goals, cells, provers)
     result = Comparison([], [], [])
     for goal in sorted(goals):
         before, after = by_control[goal], by_candidate[goal]
-        if all(after) and not any(before):
+        difference = stable_difference(before, after)
+        if difference == GAIN:
             result.gains.append(goal)
-        elif all(before) and not any(after):
+        elif difference == LOSS:
             result.losses.append(goal)
         elif before != after:
             result.intermittent.append((goal, pattern_text(before), pattern_text(after)))
@@ -356,14 +412,15 @@ class Affected:
     shared: int
 
 
-def affected(run: PairedRun, control: str, candidate: str) -> Affected:
-    """The paired goals with at least one cell whose problem differs between
-    the two arms: by sha256, or present in one arm only.  The cells counted
-    are those of the goals of the list."""
+def affected(run: PairedRun, control: str, candidate: str, cells: list[str] | None = None) -> Affected:
+    """The paired goals with at least one cell (of CELLS, by default every
+    cell of the run) whose problem differs between the two arms: by sha256,
+    or present in one arm only.  The cells counted are those of the goals
+    of the list."""
     goals, identical, shared = [], 0, 0
     for goal in paired_goals(run, control, candidate):
         differs = False
-        for cell in run.cells:
+        for cell in cells if cells is not None else run.cells:
             before = run.problems[control].get((cell, goal))
             after = run.problems[candidate].get((cell, goal))
             if before is not None and after is not None:
