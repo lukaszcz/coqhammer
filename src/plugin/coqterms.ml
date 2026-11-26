@@ -124,6 +124,15 @@ let unique_id () =
 
 let reset_unique_id () = unique_id_counter := 0
 
+(* [f ()], with the supply of fresh identifiers left as [f] found it: the
+   identifiers that [f] consumes are given back, and later calls of
+   [unique_id] hand them out again.  The caller owes that nothing made from
+   them is emitted or kept where a later fresh name could be confused with
+   it: the result serves only to be compared. *)
+let with_unique_ids_returned f =
+  let counter = !unique_id_counter in
+  Fun.protect ~finally:(fun () -> unique_id_counter := counter) f
+
 let refresh_varname name = "var_" ^ name ^ "_" ^ unique_id ()
 
 let mk_vars l = List.map (fun (x, _) -> Var(x)) l
@@ -206,6 +215,29 @@ let flatten_fol_quant op tm =
     | _ -> (tm, List.rev acc)
   in
   hlp tm []
+
+(* Whether the formula [fm] is [a1 => ... => an => c1 & ... & ck], with
+   universal quantifiers anywhere among the implications, and every conjunct
+   [ci] of its conclusion is one of its antecedents [aj], so that [fm] is a
+   tautology.  The test is syntactic.  A binder that shadows an earlier one
+   could make a conjunct and an antecedent equal as terms speak of different
+   variables, so a formula with one is never taken for such a tautology. *)
+let concludes_its_antecedents fm =
+  let rec conjuncts tm =
+    match tm with
+    | App(App(Const("&"), x), y) -> conjuncts x @ conjuncts y
+    | _ -> [tm]
+  in
+  let rec hlp bound antecedents tm =
+    match tm with
+    | Quant("!", (vname, _, body)) ->
+       not (List.mem vname bound) && hlp (vname :: bound) antecedents body
+    | App(App(Const("=>"), a), b) ->
+       hlp bound (a :: antecedents) b
+    | _ ->
+       List.for_all (fun c -> List.mem c antecedents) (conjuncts tm)
+  in
+  hlp [] [] fm
 
 let mk_def name value ty srt = (name, value, ty, srt)
 let mk_axiom name thm = (name, thm)

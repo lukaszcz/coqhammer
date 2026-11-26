@@ -58,6 +58,14 @@ Proof. intro x. apply q_all. Qed.
 Lemma q_wrap_prop : forall (R : Prop) (x : wrap R), Q (wrap R) x.
 Proof. intros R x. apply q_all. Qed.
 
+(* A proof of wrap True, a proposition by template polymorphism: its type is
+   converted as a formula, which no membership atom ranges over, and gets no
+   bridge there.  As a term, wrap True is an enumeration and gets one. *)
+Definition wrapT : wrap True := Wrap True I.
+
+Lemma q_wrap_true : forall x : wrap True, Q (wrap True) x.
+Proof. intro x. apply q_all. Qed.
+
 Lemma q_sig_type : forall (A : Type) (a : A) (y : {x : A | x = a}), Q _ y.
 Proof. intros A a y. apply q_all. Qed.
 
@@ -77,6 +85,18 @@ Proof. intros n y. apply q_all. Qed.
 Lemma q_self : forall y : {b : bool | if b then True else False}, Q _ y.
 Proof. intro y. apply q_all. Qed.
 
+(* A type whose conversion mints a symbol at each conversion gets no bridge:
+   the type term of its bridge would hold a symbol that no other formula
+   mentions.  The two propositions of the sumbool are lifted per conversion,
+   and so is the let in the predicate of the subset type. *)
+Lemma q_sumbool : forall s : {0 = 1} + {0 <> 1}, Q _ s.
+Proof. intro s. apply q_all. Qed.
+
+Lemma q_let :
+  forall y : @sig nat (let k := 0 in fun z => z = k),
+    Q (@sig nat (let k := 0 in fun z => z = k)) y.
+Proof. intro y. apply q_all. Qed.
+
 Goal True.
   idtac "membership_bridge: default q_bool". Hammer_transl "q_bool".
   idtac "membership_bridge: default q_zero". Hammer_transl "q_zero".
@@ -88,11 +108,15 @@ Goal True.
   idtac "membership_bridge: default guard_only". Hammer_transl "guard_only".
   idtac "membership_bridge: default q_wrap_nat". Hammer_transl "q_wrap_nat".
   idtac "membership_bridge: default q_wrap_prop". Hammer_transl "q_wrap_prop".
+  idtac "membership_bridge: default wrapT". Hammer_transl "wrapT".
+  idtac "membership_bridge: default q_wrap_true". Hammer_transl "q_wrap_true".
   idtac "membership_bridge: default q_sig_type". Hammer_transl "q_sig_type".
   idtac "membership_bridge: default q_family". Hammer_transl "q_family".
   idtac "membership_bridge: default q_pred". Hammer_transl "q_pred".
   idtac "membership_bridge: default q_below". Hammer_transl "q_below".
   idtac "membership_bridge: default q_self". Hammer_transl "q_self".
+  idtac "membership_bridge: default q_sumbool". Hammer_transl "q_sumbool".
+  idtac "membership_bridge: default q_let". Hammer_transl "q_let".
   exact I.
 Qed.
 
@@ -118,11 +142,15 @@ Goal True.
   idtac "membership_bridge: off guard_only". Hammer_transl "guard_only".
   idtac "membership_bridge: off q_wrap_nat". Hammer_transl "q_wrap_nat".
   idtac "membership_bridge: off q_wrap_prop". Hammer_transl "q_wrap_prop".
+  idtac "membership_bridge: off wrapT". Hammer_transl "wrapT".
+  idtac "membership_bridge: off q_wrap_true". Hammer_transl "q_wrap_true".
   idtac "membership_bridge: off q_sig_type". Hammer_transl "q_sig_type".
   idtac "membership_bridge: off q_family". Hammer_transl "q_family".
   idtac "membership_bridge: off q_pred". Hammer_transl "q_pred".
   idtac "membership_bridge: off q_below". Hammer_transl "q_below".
   idtac "membership_bridge: off q_self". Hammer_transl "q_self".
+  idtac "membership_bridge: off q_sumbool". Hammer_transl "q_sumbool".
+  idtac "membership_bridge: off q_let". Hammer_transl "q_let".
   exact I.
 Qed.
 Set Hammer MembershipBridge.

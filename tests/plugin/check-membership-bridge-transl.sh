@@ -17,6 +17,9 @@ m=membership_bridge_transl
 dt=Corelib.Init.Datatypes
 bool=$dt.bool
 member='$_member_'
+declarations=(q_bool q_zero q_empty q_flag flag bools0 bools1 guard_only
+              q_wrap_nat q_wrap_prop wrapT q_wrap_true q_sig_type q_family
+              q_pred q_below q_self q_sumbool q_let)
 
 # The bundle in $out holds exactly one bridge; its line is left in $bridge,
 # its name in $bridge_name and its text up to fresh identifiers in
@@ -85,6 +88,31 @@ for decl in guard_only q_wrap_nat q_wrap_prop q_sig_type q_family q_pred; do
   forbid_line "bridge in $current" "$member"
 done
 
+# The proof wrapT states the formula wrap True, a proposition by template
+# polymorphism, which gets no bridge; as a term, in q_wrap_true, wrap True is
+# an enumeration, and has its bridge.
+bundle default wrapT
+forbid_line "bridge in $current" "$member"
+bundle default q_wrap_true
+require_bridge "$(closed_bridge "($m.wrap @ \$True)" "((& @ (var_#2 = ($m.Wrap @ \$True))) @ \$True)")"
+
+# No bridge for a type whose conversion lifts a subterm to a symbol of its
+# own at each conversion: the sumbool of two compound propositions, and a
+# subset type whose predicate holds a let.
+for decl in q_sumbool q_let; do
+  bundle default "$decl"
+  forbid_line "bridge in $current" "$member"
+done
+
+# Every lifted symbol a default bundle defines is mentioned by an axiom other
+# than its definitions, its links and the bridges: no bridge is left whose
+# type holds a symbol of its own, and no definition of a symbol it alone
+# mentioned.
+for decl in "${declarations[@]}"; do
+  bundle default "$decl"
+  require_lifts_used "lifts in $current"
+done
+
 # The bridge of an instance over a term variable is closed over it.
 below_type='((Corelib.Init.Specif.sig @ '$dt'.nat) @ ($_lam_#3 @ v_CANONICAL_0))'
 below_guard='((& @ (($HasType @ var_#2) @ '$dt'.nat)) @ ((Corelib.Init.Peano.lt @ var_#2) @ v_CANONICAL_0))'
@@ -119,8 +147,7 @@ read_unique_line "bridge in bridge-hit.p" "fof('$member"
   fail "bridge in bridge-hit.p ($unique_line; expected the bridge of bools0: $bridge_name)"
 
 # With the switch off, every bundle is the default one without its bridge.
-for decl in q_bool q_zero q_empty q_flag flag bools0 bools1 guard_only \
-            q_wrap_nat q_wrap_prop q_sig_type q_family q_pred q_below q_self; do
+for decl in "${declarations[@]}"; do
   bundle off "$decl"
   forbid_line "bridge in $current" "$member"
   off_text=$(canonical_ids file < "$out")

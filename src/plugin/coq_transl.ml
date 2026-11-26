@@ -231,6 +231,19 @@ let coqterm_hash = Hashing.create ~compact:compact_axioms lift
    dependencies are delivered with the declaration that introduced them. *)
 let translation_owner = ref ""
 
+(* The number of lifts minted so far whose symbol is not determined by the
+   canonical form of the lifted term in its context, so that two conversions
+   of one term need not give one symbol: a proposition in term position, a
+   [let] and a cast are lifted to a symbol of their own at every conversion,
+   and a case over a proof, or with a free proof variable, is cached under a
+   key of its occurrence ([case_occurrence_key]).  [add_membership_bridge]
+   reads it. *)
+let unshared_lifts = ref 0
+
+let unshared_lift_name prefix =
+  incr unshared_lifts;
+  prefix ^ unique_id ()
+
 (* The ordinal separates erased proof-case occurrences within one declaration.
    Structurally identical occurrences at the same ordinal in other declarations
    may still share a cached lift, avoiding owner-specific cache growth. *)
@@ -238,6 +251,7 @@ let proof_case_counter = ref 0
 
 let fresh_proof_case_key () =
   incr proof_case_counter;
+  incr unshared_lifts;
   "$proof-case\000" ^ string_of_int !proof_case_counter
 
 let case_occurrence_key ctx tm =
@@ -258,7 +272,9 @@ let case_occurrence_key ctx tm =
   match proof_scrutinee, proof_dependencies with
   | true, _ -> fresh_proof_case_key ()
   | false, [] -> ""
-  | false, _ -> !translation_owner ^ "\000" ^ String.concat "\000" proof_dependencies
+  | false, _ ->
+     incr unshared_lifts;
+     !translation_owner ^ "\000" ^ String.concat "\000" proof_dependencies
 
 (* Split equations are meaningful together with the structural theory of the
    type they inspect.  Keep that semantic dependency separately from ordinary
@@ -750,21 +766,29 @@ let expanded_occurrence ctx ty =
   else
     None
 
-(* Whether the term [ty] may get a membership bridge, as far as its head
-   tells: the switch is on and the head, as written, is an inductive type of
-   objects, whose arity ends in [Set] or [Type].  A proposition is a formula,
-   whose inhabitants are erased proofs, so no membership atom ranges over it.
-   A type definition gets none: its unfolding axiom states the equivalence of
+(* Whether the term [ty], converted as a term in [ctx], may get a membership
+   bridge, as far as its head tells: the switch is on, the head, as written,
+   is an inductive type, and [ty] is not a proposition by
+   [Coq_typing.check_prop], the test by which the conversion takes a variable
+   of type [ty] for a proof.  A proposition is a formula, whose inhabitants
+   are erased proofs, so no membership atom ranges over it.  At an
+   application of an inductive, [check_prop] reads the target of its arity at
+   the arguments, so a family of propositions needs no test of its own.  A
+   term converted as a formula is a proposition too, whatever [check_prop]
+   says of it -- the type [wrap True] of a proof, a proposition by template
+   polymorphism, which only the sort of that proof tells -- and
+   [prop_to_formula] converts it without the hook of [convert].  A type
+   definition gets no bridge: its unfolding axiom states the equivalence of
    its membership and the guard at its body.  The head is read from its
    declaration before anything is reduced, so the cache of
    [add_membership_bridge] is consulted for inductive types only and not at
    every application a translation meets. *)
-let is_membership_candidate ty =
+let is_membership_candidate ctx ty =
   !opt_membership_bridge &&
   match flatten_app ty with
   | Const c, _ ->
      begin match Coq_erasure.get_inductive c with
-     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
+     | Some _ -> not (Coq_typing.check_prop ctx ty)
      | None -> false
      end
   | _ -> false
@@ -780,7 +804,9 @@ let is_membership_candidate ty =
    for [wrap nat] as well, where [Wrap 0] and [Wrap 1] differ; a variable
    [A : Type] stands for a proposition too, by cumulativity.  A variable that
    is a term of a data type, such as [n] in [{m : nat | m < n}], does not
-   decide the class, and the bridge is closed over it. *)
+   decide the class, and the bridge is closed over it.  Even so, the
+   occurrence gets no bridge when its conversion mints a lift that the cache
+   does not share, which [add_membership_bridge] tells by converting it. *)
 let has_membership_bridge ctx ty =
   not (List.exists
          (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
@@ -795,9 +821,18 @@ let has_membership_bridge ctx ty =
    translations. *)
 let expanding_guards = ref []
 
+(* The key of [ty] in [ctx] on [expanding_guards].  The canonical form
+   refreshes the binders of the type, which consumes fresh identifiers, and a
+   guard is looked up at every expanded occurrence whatever the switches, so
+   the key is computed with the identifiers returned: the numbering of a
+   problem does not depend on how often a guard is looked up.  The key holds
+   none of them, [Hashing.canonical] giving every binder a canonical name, and
+   a key is only compared; a false match would anyway make the guard the
+   typing atom, which states the same membership. *)
 let guard_key ctx ty =
-  let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
-  (Hashing.key_context key, Hashing.key_term key)
+  with_unique_ids_returned (fun () ->
+    let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
+    (Hashing.key_context key, Hashing.key_term key))
 
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
@@ -2236,10 +2271,12 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    added to that translation.  The operands of [>>] are evaluated right to
    left, so the type is converted before the bridge is built.  The order is
    immaterial: the bridge converts the type again, and the two conversions
-   share their lifts through the cache whichever runs first. *)
+   share their lifts through the cache whichever runs first, since a type
+   whose conversion mints a lift that the cache does not share gets no
+   bridge ([add_membership_bridge]). *)
 and convert ctx tm =
   match tm with
-  | App(_) | Const(_) when is_membership_candidate tm ->
+  | App(_) | Const(_) when is_membership_candidate ctx tm ->
      add_membership_bridge ctx tm >>
      convert_unbridged ctx tm
   | _ ->
@@ -2486,7 +2523,7 @@ and convert_term ctx tm =
     | _ -> Coq_typing.check_prop ctx tm
   in
   if should_lift then
-    let name = "$_prop_" ^ unique_id ()
+    let name = unshared_lift_name "$_prop_"
     in
     let fvars = get_fvars ctx tm
     in
@@ -2514,7 +2551,7 @@ and prop_to_formula ctx tm =
        prop_to_formula ((vname, ty1) :: ctx) ty2 >>= fun tm2 ->
        return (mk_forall vname type_any (mk_impl tm1 tm2))
   | _ ->
-    convert ctx tm
+    convert_unbridged ctx tm
 
 (* `x' does not get converted.  A guard at a type is expanded at most once on
    any path of the translation, by [expanding_guards]: the expansion of a guard
@@ -2965,7 +3002,7 @@ and remove_cast ctx tm =
   match tm with
   | Cast(trm, ty) ->
       let fvars = get_fvars ctx tm
-      and fname = "$_cast_" ^ unique_id ()
+      and fname = unshared_lift_name "$_cast_"
       in
       convert ctx (mk_long_app (Const(fname)) (mk_vars fvars)) >>= fun tm2 ->
       let ty2 = mk_long_prod fvars ty
@@ -2997,7 +3034,7 @@ and remove_let ctx tm =
   debug 3 (fun () -> print_header "remove_let" tm ctx);
   match tm with
   | Let(value, (name, ty, body)) ->
-      let name2 = "$_let_" ^ name ^ "_" ^ unique_id ()
+      let name2 = unshared_lift_name ("$_let_" ^ name ^ "_")
       and fvars = get_fvars ctx (App(value, ty))
       in
       let ty2 = mk_long_prod fvars ty
@@ -3207,22 +3244,46 @@ and add_type_unfolding_axiom axname fvars ty subject =
    or the type itself when it gets none.  The [$_] head of the symbol is what
    makes [with_lift_dependencies] record the structural dependencies collected
    while the bridge was built under that symbol, so that a cache hit delivers
-   them as the miss did. *)
+   them as the miss did.
+
+   A type whose conversion mints an [unshared_lifts] symbol gets no bridge
+   either: [T] would hold a symbol that the occurrence's own translation of
+   the type, minted apart, does not, and that no other formula mentions, so
+   the bridge would relate nothing -- [{P x} + {~ P x}], whose propositions
+   are lifted per conversion, or a type holding a [let].  The verdict reads
+   the count of such symbols around the conversion of [T] itself, so it
+   follows whatever the conversion lifts; the count is restored on return, so
+   that a bridge built within the conversion of an enclosing type does not
+   count for it.  [T] is converted as a speculation: a type without a bridge
+   leaves no axiom, structural dependency or ownership of its conversion
+   behind. *)
 and add_membership_bridge ctx ty =
-  with_lift_dependencies (fun () ->
-    Hashing.find_or_insert_keyed "member" coqterm_hash
-      (Coq_erasure.context_slice ctx [ty]) ty
-      begin fun cctx cty ->
-        if has_membership_bridge cctx cty then
-          let name = "$_member_" ^ unique_id ()
-          and vars = ctx_to_vars cctx
-          in
-          add_type_unfolding_axiom name vars cty
-            (convert_unbridged (vars_to_ctx vars) cty) >>
-          return (Const(name))
-        else
-          return cty
-      end)
+  let unshared = !unshared_lifts in
+  Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
+    with_lift_dependencies (fun () ->
+      Hashing.find_or_insert_keyed "member" coqterm_hash
+        (Coq_erasure.context_slice ctx [ty]) ty
+        begin fun cctx cty ->
+          if has_membership_bridge cctx cty then
+            let name = "$_member_" ^ unique_id ()
+            and vars = ctx_to_vars cctx
+            in
+            let before = !unshared_lifts in
+            let (subject, dependencies, effects) =
+              speculate_translation (fun () ->
+                convert_unbridged (vars_to_ctx vars) cty)
+            in
+            if !unshared_lifts = before then begin
+              commit_speculation dependencies effects;
+              add_type_unfolding_axiom name vars cty subject >>
+              return (Const(name))
+            end else begin
+              discard_speculation dependencies effects;
+              return cty
+            end
+          else
+            return cty
+        end))
 
 and add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));
@@ -3250,14 +3311,19 @@ and add_typing_axiom name ty =
          the switch set the two parts are the axioms [$_typeof_<name>] and
          [$_typeof_<name>$applied], each a formula an ATP can use alone;
          unset, a product with erasable content has their conjunction under
-         the first name, and any other product its membership alone.  So a
-         product with erasable content has the axiom
-         [$_typeof_<name>$applied] with the switch set exactly when, unset,
-         its applied form is a conjunct of [$_typeof_<name>].  Every other
-         type has one formula: its applied form if it has erasable content,
-         which expands the payload (for a leaf type the two guards coincide,
-         and under subset erasure [name] denotes its carrier), and its
-         membership otherwise. *)
+         the first name, and any other product its membership alone.  An
+         applied form that concludes nothing but its own antecedents
+         ([concludes_its_antecedents]) is a tautology and is not emitted: the
+         application of the constructor of a subset type is erased to its
+         carrier, and its applied form concludes the guard of the carrier and
+         the predicate, both premises of its own.  So a product with
+         erasable content has the axiom [$_typeof_<name>$applied] with the
+         switch set exactly when, unset, its applied form is a conjunct of
+         [$_typeof_<name>] that is not such a tautology.  Every other type
+         has one formula: its applied form if it has erasable content, which
+         expands the payload (for a leaf type the two guards coincide, and
+         under subset erasure [name] denotes its carrier), and its membership
+         otherwise. *)
       let add_typing_axioms erasable =
         match ty with
         | Prod(_) when opt_type_lifting &&
@@ -3268,7 +3334,10 @@ and add_typing_axiom name ty =
            make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
            if !opt_applied_typing then
              add_axiom (mk_axiom axname memb) >>
-             add_axiom (mk_axiom (axname ^ "$applied") applied)
+             if concludes_its_antecedents applied then
+               return ()
+             else
+               add_axiom (mk_axiom (axname ^ "$applied") applied)
            else
              add_axiom (mk_axiom axname (mk_and memb applied))
         | _ ->

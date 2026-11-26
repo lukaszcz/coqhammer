@@ -259,6 +259,29 @@ require_pair_or_conjunction lit "$lit" "$(hastype "$lit" "$(arrow "$m.light" Pro
   "$(guarded "$l" "((| @ $(conj "($l = $m.red)" '$True')) @ $(conj "($l = $m.green)" '$True'))" \
        "$(hastype "$(app "$lit" "$l")" Prop)")"
 
+# An application of the constructor exist of the subset type sig is erased
+# to its carrier, so the applied form of exist concludes the guard of the
+# carrier and the predicate, two of its own premises: a tautology, which is
+# not emitted, whereas
+# the constructors S and dmk and the functions Nat.add and is_zero keep
+# theirs.  With the switch off, the typing axiom is the conjunction of the
+# membership and that applied form, as for any type with erasable content.
+exist=Corelib.Init.Specif.exist
+exist_applied() {
+  local a="var_0_A_#$1" p="var_1_P_#$2" x="var_2_x_#$3"
+  guarded "$a" "$(hastype "$a" Type)" \
+    "$(guarded "$p" "$(hastype "$p" "$(arrow "$a" Prop)")" \
+         "$(guarded "$x" "$(hastype "$x" "$a")" \
+              "$(implies "($p @ $x)" "$(conj "$(hastype "$x" "$a")" "($p @ $x)")")")")"
+}
+for part in default on; do
+  bundle "$part" exist
+  require_axiom "$typeof$exist" "$(hastype "$exist" '$_type_#1')"
+  forbid_line "applied typing of exist in $current" "$typeof$exist\$applied: "
+done
+bundle off exist
+require_axiom "$typeof$exist" "$(conj "$(hastype "$exist" '$_type_#1')" "$(exist_applied 2 3 4)")"
+
 # With the switch on again every bundle is the default one, and with it off
 # the default one with its applied typing axioms removed, or joined into the
 # typing axiom for a type with erasable content.

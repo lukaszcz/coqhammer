@@ -412,6 +412,17 @@ fresh identifiers.
   default the subset type has one bridge; by default and with the switch
   unset, the lifted match of its predicate guards the variable it closes over
   by the typing atom, the guard being expanded once on each path.
+- The proof `wrapT : wrap True` carries no bridge: `wrap True` is a
+  proposition by template polymorphism and its statement is a formula. As the
+  type of a variable, in `q_wrap_true`, `wrap True` is an enumeration and has
+  one bridge, pinned.
+- No bridge is made for a type whose conversion lifts a subterm to a symbol
+  of its own at each conversion: `{0 = 1} + {0 <> 1}`, whose two propositions
+  are lifted, and `@sig nat (let k := 0 in fun z => z = k)`, whose predicate
+  holds a `let`.
+- In every default bundle, each lifted symbol that the bundle defines is
+  mentioned by an axiom other than its definitions, its link equations and
+  the bridges.
 - With the switch unset, every bundle has no bridge and is the default one
   without its bridges.
 - `bridge-both.p`, the problem of a goal about `bools0` and `bools1`, holds
@@ -449,16 +460,22 @@ shapes are compared up to fresh identifiers.
   erasable content, have the membership and the applied form as two axioms,
   pinned, and with the switch unset their conjunction under `$_typeof_<c>`,
   the membership first. The applied form of such a type is emitted whatever
-  its target, a proposition included: a constant whose type has erasable
-  content has an `$applied` axiom with the switch set exactly when, unset,
-  its typing axiom has the applied form as a conjunct. That of `lit` expands
-  the enumeration of its argument, `forall l. enum(l) -> $HasType(lit l,
-  Prop)`.
+  its target, a proposition included, unless it concludes nothing but its own
+  antecedents: a constant whose type has erasable content has an `$applied`
+  axiom with the switch set exactly when, unset, its typing axiom has as a
+  conjunct an applied form that is not such a tautology. That of `lit`
+  expands the enumeration of its argument, `forall l. enum(l) ->
+  $HasType(lit l, Prop)`.
+- The library constructor `exist`, whose application is erased to its
+  carrier: its applied form concludes the guard of the carrier and the
+  predicate, two of its premises. It has the membership alone by default and
+  with the switch set again, and with the switch unset the conjunction of the
+  membership and that applied form, pinned.
 - Each bundle has at most one axiom of each of the two names per constant.
-  With the switch unset no `$applied` axiom is emitted, and each bundle is the
-  default one with the `$applied` axioms removed, or, for a type with erasable
-  content, joined into the membership; set again, each bundle is the default
-  one.
+  With the switch unset no `$applied` axiom is emitted, and each bundle but
+  that of `exist` is the default one with the `$applied` axioms removed, or,
+  for a type with erasable content, joined into the membership; set again,
+  each bundle is the default one.
 - Under ClosureGuards the two typing axioms of `S` are pinned. With the
   switch unset under ClosureGuards, the typing axioms of `S` and `vcons` are
   the membership alone, and the bundles are the ones with the switch set with
@@ -474,6 +491,23 @@ functions by default, the membership and the `$applied` axiom, and,
 translated again at the end of their output with the switch unset, the
 membership alone, or for a function into an enumeration or a subset the
 conjunction of the membership and the unfolding, with no `$applied` axiom.
+
+## switches_off
+
+### Enforced now
+
+`switches_off_transl.v` prints the bundles of `list`, `andb` and `S` by
+default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`
+and `Hammer AppliedTyping` unset together; `check-switches-off-transl.sh`
+asserts on the output:
+
+- The inverse of `list` has the typing guard `$HasType(A, Type)` of its
+  parameter with the switches unset, and not by default.
+- By default the bundle of `andb` has the bridge of `bool`; with the switches
+  unset no bundle has a bridge.
+- With the switches unset, the typing axiom of `andb`, whose type has
+  erasable content, is the conjunction of its two default typing axioms, and
+  `S` has its membership alone; neither has an `$applied` axiom.
 
 ## prop_param
 

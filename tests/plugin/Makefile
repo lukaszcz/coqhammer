@@ -1,6 +1,6 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo omission_limit_poly.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
@@ -9,12 +9,12 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # consulted; erasure_blacklist.vo, arrow_transl.vo, type_sharing_transl.vo,
 # membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
 # singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo,
-# membership_bridge_transl.vo and applied_typing_transl.vo assert on the axioms
-# the translation emits and prove nothing -- arrow_transl.vo,
-# type_sharing_transl.vo, lambda_reuse_transl.vo, guard_omission_transl.vo,
-# prop_param_transl.vo, membership_bridge_transl.vo and
-# applied_typing_transl.vo also dump problems for aborted goals, the rest only
-# translate declarations.
+# membership_bridge_transl.vo, applied_typing_transl.vo and
+# switches_off_transl.vo assert on the axioms the translation emits and prove
+# nothing -- arrow_transl.vo, type_sharing_transl.vo, lambda_reuse_transl.vo,
+# guard_omission_transl.vo, prop_param_transl.vo, membership_bridge_transl.vo
+# and applied_typing_transl.vo also dump problems for aborted goals, the rest
+# only translate declarations.
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
 # hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
 # problems of such outputs with hammer_replay_min, which runs none either;
@@ -32,7 +32,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -162,6 +162,13 @@ applied_typing_transl.vo: applied_typing_transl.v check-applied-typing-transl.sh
 	bash ./check-applied-typing-transl.sh applied_typing_transl.out "$$tmp" || { \
 	  cat applied_typing_transl.out; rm -f applied_typing_transl.vo applied_typing_transl.out; exit 1; }; \
 	rm -f applied_typing_transl.out
+
+switches_off_transl.vo: switches_off_transl.v check-switches-off-transl.sh transl-assert-lib.sh
+	@set -e; \
+	$(COQC) switches_off_transl.v > switches_off_transl.out 2>&1 && \
+	bash ./check-switches-off-transl.sh switches_off_transl.out || { \
+	  cat switches_off_transl.out; rm -f switches_off_transl.vo switches_off_transl.out; exit 1; }; \
+	rm -f switches_off_transl.out
 
 # The omission_limit_*.v fixtures are compiled in a temporary directory by
 # check-omission-limits.sh, which runs the ATPs on the problems they write

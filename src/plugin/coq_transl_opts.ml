@@ -22,7 +22,9 @@ let opt_inversion_guard_omission = ref true
    [$HasType(x, T)] that a polymorphic guard instantiated at [T] produces.  The
    bridge is the axiom [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the
    expanded guard; it is shared by every declaration that mentions the type
-   instance.  Unsetting Hammer MembershipBridge emits none. *)
+   instance.  A type whose conversion lifts a subterm to a symbol of its own
+   at each conversion gets none: [T] would hold a symbol that no other
+   formula mentions.  Unsetting Hammer MembershipBridge emits none. *)
 let opt_membership_bridge = ref true
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied?  Its typing axiom
@@ -35,7 +37,9 @@ let opt_membership_bridge = ref true
    the typing of [c args] needs at every application.  A product type with
    erasable content has both parts whatever its target: with the switch set
    they are the same two axioms, and unset, their conjunction under the name
-   $_typeof_<c>.
+   $_typeof_<c>.  An applied form whose conclusion is a conjunction of its
+   own premises, as for the constructor of a subset type, is a tautology and
+   is not emitted.
    Unsetting Hammer AppliedTyping emits no $applied axiom. *)
 let opt_applied_typing = ref true
 (* should guards be generated for injectivity axioms? *)

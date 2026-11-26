@@ -204,13 +204,16 @@ parse_binders() {
 # Hammer_transl output (var_0_A_N, var_N, XN), a lifted symbol ($_type_N,
 # $_case_Corelib.Init.Datatypes.bool$N) or an axiom named after it, which
 # continues with one or more "$" suffixes ($_lam_N$lower, $_lam_N$O,
-# $_case_Corelib.Init.Specif.sumor$N$inleft$left), a variable of a dumped
-# problem (Vvar__0__A__N, VXN) or its lifted symbol (c_24__prop__N).  Only the
-# number is renumbered, and the rest of the identifier is kept, so that two
-# lifts over different inductives, or a lift and an axiom of another lift,
-# print differently.  Each number has one replacement, so that identifiers
-# made from one number stay related.  With "line", the numbering starts again
-# on each line; with "file", it runs through the whole input.
+# $_case_Corelib.Init.Specif.sumor$N$inleft$left) or is its definition
+# ($_def_$_cast_N), a variable of a dumped problem (Vvar__0__A__N, VXN) or its
+# lifted symbol (c_24__prop__N).  The lift of a let, $_let_<binder>_N, holds
+# the binder of the let, itself fresh when it is var_<name>_M
+# ($_let_var_0_k_M_N), and both numbers are renumbered.  Only the numbers are
+# renumbered, and the rest of the identifier is kept, so that two lifts over
+# different inductives, or a lift and an axiom of another lift, print
+# differently.  Each number has one replacement, so that identifiers made from
+# one number stay related.  With "line", the numbering starts again on each
+# line; with "file", it runs through the whole input.
 canonical_ids() {
   local scope=$1
   awk -v scope="$scope" '
@@ -225,6 +228,30 @@ canonical_ids() {
         return length(tok)
       return 0
     }
+    function renumber_number(num) {
+      if (!(num in id)) id[num] = "#" (++n)
+      return id[num]
+    }
+    # The identifier tok with its fresh numbers renumbered.
+    function renumber(tok,   len, binder, num) {
+      if (index(tok, "$_def_$_") == 1)
+        return "$_def_" renumber(substr(tok, 7))
+      if (match(tok, /^\$_let_.+_[0-9]+$/)) {
+        match(tok, /_[0-9]+$/)
+        binder = substr(tok, 7, RSTART - 7)
+        num = substr(tok, RSTART + 1)
+        if (match(binder, /^var_.+_[0-9]+$/)) {
+          match(binder, /[0-9]+$/)
+          binder = substr(binder, 1, RSTART - 1) renumber_number(substr(binder, RSTART))
+        }
+        return "$_let_" binder "_" renumber_number(num)
+      }
+      len = fresh_end(tok)
+      if (len == 0)
+        return tok
+      match(substr(tok, 1, len), /[0-9]+$/)
+      return substr(tok, 1, RSTART - 1) renumber_number(substr(tok, RSTART, RLENGTH)) substr(tok, len + 1)
+    }
     scope == "line" { delete id; n = 0 }
     {
       rest = $0; res = ""
@@ -232,14 +259,7 @@ canonical_ids() {
         tok = substr(rest, RSTART, RLENGTH)
         before = substr(rest, 1, RSTART - 1)
         rest = substr(rest, RSTART + RLENGTH)
-        len = fresh_end(tok)
-        if (len > 0) {
-          match(substr(tok, 1, len), /[0-9]+$/)
-          num = substr(tok, RSTART, RLENGTH)
-          if (!(num in id)) id[num] = "#" (++n)
-          tok = substr(tok, 1, RSTART - 1) id[num] substr(tok, len + 1)
-        }
-        res = res before tok
+        res = res before renumber(tok)
       }
       print res rest
     }'
@@ -286,6 +306,43 @@ require_membership_typing() {
   local constant=$1 default=$2 off=$3
   read_typing_formula "$constant" "$default"
   require_unset_typing "$constant" "$off" "$typing_formula"
+}
+
+# Every lifted symbol that the Hammer_transl output in $out defines is
+# mentioned by an axiom that is neither one of its definitions, nor a link
+# equation, nor a membership bridge.  A symbol S beginning with "$_" is defined
+# by an axiom named S, S$<suffix> or $_def_S whose formula mentions S.
+require_lifts_used() {
+  local label=$1
+  local unused
+  unused=$(awk '
+    function defines(name, sym) {
+      return name == sym || index(name, sym "$") == 1 || name == "$_def_" sym
+    }
+    {
+      i = index($0, ": ")
+      name[NR] = substr($0, 1, i - 1)
+      rest = substr($0, i + 2)
+      while (match(rest, /\$_[A-Za-z0-9_$.\047]+/)) {
+        tok = substr(rest, RSTART, RLENGTH)
+        rest = substr(rest, RSTART + RLENGTH)
+        mentions[NR, tok] = 1
+        symbols[tok] = 1
+      }
+    }
+    END {
+      for (sym in symbols) {
+        defined = used = 0
+        for (k = 1; k <= NR; k++) {
+          if (!((k, sym) in mentions)) continue
+          if (defines(name[k], sym)) defined = 1
+          else if (index(name[k], "$_link_") != 1 && index(name[k], "$_member_") != 1) used = 1
+        }
+        if (defined && !used) print sym
+      }
+    }' "$out" | sort)
+  [ -z "$unused" ] ||
+    fail "$label (defined lifted symbols that no other axiom mentions: ${unused//$'\n'/ })"
 }
 
 require_text() {

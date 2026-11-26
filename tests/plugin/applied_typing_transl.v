@@ -42,6 +42,9 @@ Inductive light : Type := red | green.
 Definition lit (l : light) : Prop :=
   match l with red => True | green => False end.
 
+(* The library constructor exist of the subset type sig, whose application is
+   erased to its carrier: the applied form of its type concludes the
+   conjunction of two of its own premises. *)
 Goal True.
   idtac "applied_typing: default S". Hammer_transl "S".
   idtac "applied_typing: default vcons". Hammer_transl "vcons".
@@ -53,6 +56,7 @@ Goal True.
   idtac "applied_typing: default dmk". Hammer_transl "dmk".
   idtac "applied_typing: default is_zero". Hammer_transl "is_zero".
   idtac "applied_typing: default lit". Hammer_transl "lit".
+  idtac "applied_typing: default exist". Hammer_transl "exist".
   exact I.
 Qed.
 
@@ -69,6 +73,7 @@ Goal True.
   idtac "applied_typing: off dmk". Hammer_transl "dmk".
   idtac "applied_typing: off is_zero". Hammer_transl "is_zero".
   idtac "applied_typing: off lit". Hammer_transl "lit".
+  idtac "applied_typing: off exist". Hammer_transl "exist".
   exact I.
 Qed.
 
@@ -85,6 +90,7 @@ Goal True.
   idtac "applied_typing: on dmk". Hammer_transl "dmk".
   idtac "applied_typing: on is_zero". Hammer_transl "is_zero".
   idtac "applied_typing: on lit". Hammer_transl "lit".
+  idtac "applied_typing: on exist". Hammer_transl "exist".
   exact I.
 Qed.
 
