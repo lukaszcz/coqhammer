@@ -167,7 +167,7 @@ applied_typing_transl.vo: applied_typing_transl.v check-applied-typing-transl.sh
 	  cat applied_typing_transl.out; rm -f applied_typing_transl.vo applied_typing_transl.out; exit 1; }; \
 	rm -f applied_typing_transl.out
 
-switches_off_transl.vo: switches_off_transl.v check-switches-off-transl.sh transl-assert-lib.sh
+switches_off_transl.vo: switches_off_transl.v switches_off_transl.expected check-switches-off-transl.sh transl-assert-lib.sh
 	@set -e; \
 	$(COQC) switches_off_transl.v > switches_off_transl.out 2>&1 && \
 	bash ./check-switches-off-transl.sh switches_off_transl.out || { \

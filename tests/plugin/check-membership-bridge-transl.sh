@@ -19,7 +19,7 @@ bool=$dt.bool
 member='$_member_'
 declarations=(q_bool q_zero q_empty q_flag flag bools0 bools1 guard_only
               q_wrap_nat q_wrap_prop wrapT q_wrap_true q_sig_type q_family
-              q_pred q_below q_self q_sumbool q_let)
+              q_pred q_below q_self q_sumbool q_let q_fp q_proof_case q_cast)
 
 # The bundle in $out holds exactly one bridge; its line is left in $bridge,
 # its name in $bridge_name and its text up to fresh identifiers in
@@ -96,10 +96,12 @@ forbid_line "bridge in $current" "$member"
 bundle default q_wrap_true
 require_bridge "$(closed_bridge "($m.wrap @ \$True)" "((& @ (var_#2 = ($m.Wrap @ \$True))) @ \$True)")"
 
-# No bridge for a type whose conversion lifts a subterm to a symbol of its
-# own at each conversion: the sumbool of two compound propositions, and a
-# subset type whose predicate holds a let.
-for decl in q_sumbool q_let; do
+# No bridge for a type whose bridge lifts a subterm to a symbol of its own
+# at each conversion: the sumbool of two compound propositions, a subset type
+# whose predicate holds a let, one whose predicate holds a proposition in term
+# position, which the expansion of the guard lifts, and an enumeration whose
+# parameter holds a match on a proof or a cast.
+for decl in q_sumbool q_let q_fp q_proof_case q_cast; do
   bundle default "$decl"
   forbid_line "bridge in $current" "$member"
 done

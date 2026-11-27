@@ -22,8 +22,8 @@ let opt_inversion_guard_omission = ref true
    [$HasType(x, T)] that a polymorphic guard instantiated at [T] produces.  The
    bridge is the axiom [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the
    expanded guard; it is shared by every declaration that mentions the type
-   instance.  A type whose conversion lifts a subterm to a symbol of its own
-   at each conversion gets none: [T] would hold a symbol that no other
+   instance.  A type whose bridge lifts a subterm to a symbol of its own at
+   each conversion gets none: [T] or [G] would hold a symbol that no other
    formula mentions.  Unsetting Hammer MembershipBridge emits none. *)
 let opt_membership_bridge = ref true
 (* should a constant whose type is a product with a target that is not a

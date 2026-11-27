@@ -302,7 +302,7 @@ run_eprover() {
     :
   else
     status=$?
-    if ! note_nonzero_exit "E" "$status" "$out" "$label"; then
+    if ! note_nonzero_exit "E" "$status" "$out" "$label" "$atp_wall_limit"; then
       return 1
     fi
   fi
@@ -320,7 +320,7 @@ run_vampire() {
     :
   else
     status=$?
-    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label"; then
+    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label" "$atp_wall_limit"; then
       return 1
     fi
   fi
@@ -367,7 +367,7 @@ invoke_cvc4() {
   timeout=$2
   out=$3
 
-  if [ "$have_timeout" -eq 1 ]; then
+  if [ "$atp_have_timeout" -eq 1 ]; then
     # A second beyond CVC4's own --tlimit, so that the wrapper fires only when
     # --tlimit did not; cvc4_wall_limit records the bound it enforces for the
     # diagnostics.
@@ -408,8 +408,11 @@ try_eprover_theorem() {
     :
   else
     status=$?
-    if ! note_nonzero_exit "E" "$status" "$out" "$label"; then
+    if ! note_nonzero_exit "E" "$status" "$out" "$label" "$atp_wall_limit"; then
       return 1
+    fi
+    if [ "$prover_inconclusive" -eq 1 ]; then
+      return "$JOB_INCONCLUSIVE_STATUS"
     fi
   fi
   check_provable_status "E" "$out" "$label"
@@ -426,8 +429,11 @@ try_vampire_theorem() {
     :
   else
     status=$?
-    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label"; then
+    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label" "$atp_wall_limit"; then
       return 1
+    fi
+    if [ "$prover_inconclusive" -eq 1 ]; then
+      return "$JOB_INCONCLUSIVE_STATUS"
     fi
   fi
   check_provable_status "Vampire" "$out" "$label"
@@ -786,11 +792,8 @@ else
   echo "SKIP: cvc4 not found; skipping CVC4 consistency checks"
 fi
 
-if command -v timeout >/dev/null 2>&1; then
-  have_timeout=1
-else
-  have_timeout=0
-  echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
+if [ "$atp_have_timeout" -eq 0 ]; then
+  echo "SKIP: timeout not found; E, Vampire and CVC4 are bounded only by their own limits" >&2
 fi
 
 if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&

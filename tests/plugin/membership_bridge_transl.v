@@ -85,16 +85,37 @@ Proof. intros n y. apply q_all. Qed.
 Lemma q_self : forall y : {b : bool | if b then True else False}, Q _ y.
 Proof. intro y. apply q_all. Qed.
 
-(* A type whose conversion mints a symbol at each conversion gets no bridge:
-   the type term of its bridge would hold a symbol that no other formula
-   mentions.  The two propositions of the sumbool are lifted per conversion,
-   and so is the let in the predicate of the subset type. *)
+(* A type whose bridge mints a symbol at each conversion gets no bridge: the
+   type term of its bridge, or the expansion of its guard there, would hold a
+   symbol that no other formula mentions.  The two propositions of the sumbool
+   are lifted per conversion, and so is the let in the predicate of the subset
+   type. *)
 Lemma q_sumbool : forall s : {0 = 1} + {0 <> 1}, Q _ s.
 Proof. intro s. apply q_all. Qed.
 
 Lemma q_let :
   forall y : @sig nat (let k := 0 in fun z => z = k),
     Q (@sig nat (let k := 0 in fun z => z = k)) y.
+Proof. intro y. apply q_all. Qed.
+
+(* A symbol minted by the expansion of the guard in the bridge: the predicate
+   of the subset type holds a proposition in term position, which the
+   expansion lifts. *)
+Parameter f : Prop -> nat.
+
+Lemma q_fp : forall y : {x : nat | f (0 = 0) = x}, Q _ y.
+Proof. intro y. apply q_all. Qed.
+
+(* The other lifts minted at each conversion, in the parameter of an
+   enumeration: a match on a proof, whose lift is cached under the ordinal of
+   its occurrence, and a cast. *)
+Inductive tag (n : nat) : Type := tag1 | tag2.
+
+Lemma q_proof_case :
+  forall (p : True /\ True) (y : tag (match p with conj _ _ => 0 end)), Q _ y.
+Proof. intros p y. apply q_all. Qed.
+
+Lemma q_cast : forall y : tag (0 <: nat), Q _ y.
 Proof. intro y. apply q_all. Qed.
 
 Goal True.
@@ -117,6 +138,9 @@ Goal True.
   idtac "membership_bridge: default q_self". Hammer_transl "q_self".
   idtac "membership_bridge: default q_sumbool". Hammer_transl "q_sumbool".
   idtac "membership_bridge: default q_let". Hammer_transl "q_let".
+  idtac "membership_bridge: default q_fp". Hammer_transl "q_fp".
+  idtac "membership_bridge: default q_proof_case". Hammer_transl "q_proof_case".
+  idtac "membership_bridge: default q_cast". Hammer_transl "q_cast".
   exact I.
 Qed.
 
@@ -151,6 +175,9 @@ Goal True.
   idtac "membership_bridge: off q_self". Hammer_transl "q_self".
   idtac "membership_bridge: off q_sumbool". Hammer_transl "q_sumbool".
   idtac "membership_bridge: off q_let". Hammer_transl "q_let".
+  idtac "membership_bridge: off q_fp". Hammer_transl "q_fp".
+  idtac "membership_bridge: off q_proof_case". Hammer_transl "q_proof_case".
+  idtac "membership_bridge: off q_cast". Hammer_transl "q_cast".
   exact I.
 Qed.
 Set Hammer MembershipBridge.

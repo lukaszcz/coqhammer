@@ -440,12 +440,35 @@ let with_lift_dependencies ?reuses_lift make =
     delivered;
   result
 
-(* Isolate both dependency propagation and eager ownership effects while a
-   translated candidate is being validated.  Cache metadata created during the
-   attempt remains valid and reusable, but no declaration is said to contain
-   that metadata until [commit_speculation] accompanies a retained result. *)
+(* A translation made on trial: a schema application whose translated arity
+   decides whether it may be used, or a membership bridge, which is dropped
+   when building it mints an unshared lift.  [speculate_translation make]
+   runs [make] with the structural dependencies it collects and the ownership
+   and case-dependency effects it records held back, and returns its result
+   with the speculation.  [commit_speculation] delivers what was held back, as
+   if [make] had run outside the speculation.  [discard_speculation] drops it,
+   and the caller drops the result, so no axiom of the discarded translation is
+   emitted and none of its deliveries is made; it also gives back the
+   proof-case ordinals the translation consumed, so that the keys of the later
+   proof cases of the declaration do not depend on it.
+
+   What the discarded translation added to the translation caches stays: the
+   cache entries, the registered lifts and the lift dependencies of the
+   symbols it minted, and the [Defhash] definitions of its [$_let_] symbols.
+   They describe the symbols themselves, and a later cache hit may serve such
+   a symbol, so the fresh identifiers the translation consumed are not given
+   back either.  A later proof case of the declaration at a given-back ordinal
+   may hit a case lift the discarded translation cached under it, as a proof
+   case at the same ordinal in another declaration may. *)
+type speculation = {
+  spec_dependencies : string list;
+  spec_effects : (Translation_effects.delivery * bool) list;
+  spec_proof_cases : int;
+}
+
 let speculate_translation make =
   let dependencies = ref [] in
+  let proof_cases = !proof_case_counter in
   let previous_collectors = !(Lift_dependencies.collectors) in
   Lift_dependencies.collectors := [dependencies];
   let (result, effects) =
@@ -453,16 +476,23 @@ let speculate_translation make =
       ~finally:(fun () -> Lift_dependencies.collectors := previous_collectors)
       (fun () -> Translation_effects.capture make)
   in
-  (result, Hhlib.sort_uniq String.compare !dependencies, effects)
+  (result,
+   { spec_dependencies = Hhlib.sort_uniq String.compare !dependencies;
+     spec_effects = effects;
+     spec_proof_cases = proof_cases })
 
 let discarded_speculations = ref 0
 let discarded_speculation_effects = ref 0
 
-let discard_speculation dependencies effects =
-  if not (Translation_effects.unchanged effects) then
+let discard_speculation speculation =
+  if not (Translation_effects.unchanged speculation.spec_effects) then
     raise (Hammer_errors.HammerError
              "internal translation error: rejected schema candidate leaked effects");
-  let count = List.length dependencies + List.length effects in
+  proof_case_counter := speculation.spec_proof_cases;
+  let count =
+    List.length speculation.spec_dependencies +
+    List.length speculation.spec_effects
+  in
   if count > 0 then begin
     incr discarded_speculations;
     discarded_speculation_effects := !discarded_speculation_effects + count
@@ -471,9 +501,9 @@ let discard_speculation dependencies effects =
 let speculation_stats () =
   (!discarded_speculations, !discarded_speculation_effects)
 
-let commit_speculation dependencies effects =
-  Translation_effects.commit effects;
-  List.iter Lift_dependencies.record dependencies
+let commit_speculation speculation =
+  Translation_effects.commit speculation.spec_effects;
+  List.iter Lift_dependencies.record speculation.spec_dependencies
 
 (* A lift symbol as [Hashing.register_lift]/[Hashing.find_lift_link] mint it:
    a kind prefix followed by a [unique_id] of digits.  Axioms derived from a
@@ -766,29 +796,26 @@ let expanded_occurrence ctx ty =
   else
     None
 
-(* Whether the term [ty], converted as a term in [ctx], may get a membership
-   bridge, as far as its head tells: the switch is on, the head, as written,
-   is an inductive type, and [ty] is not a proposition by
-   [Coq_typing.check_prop], the test by which the conversion takes a variable
-   of type [ty] for a proof.  A proposition is a formula, whose inhabitants
-   are erased proofs, so no membership atom ranges over it.  At an
-   application of an inductive, [check_prop] reads the target of its arity at
-   the arguments, so a family of propositions needs no test of its own.  A
-   term converted as a formula is a proposition too, whatever [check_prop]
-   says of it -- the type [wrap True] of a proof, a proposition by template
-   polymorphism, which only the sort of that proof tells -- and
-   [prop_to_formula] converts it without the hook of [convert].  A type
-   definition gets no bridge: its unfolding axiom states the equivalence of
-   its membership and the guard at its body.  The head is read from its
-   declaration before anything is reduced, so the cache of
+(* Whether the term [ty] may get a membership bridge, as far as its head
+   tells: the switch is on and the head, as written, is an inductive type of
+   objects, whose arity ends in [Set] or [Type].  A proposition is a formula,
+   whose inhabitants are erased proofs, so no membership atom ranges over it.
+   The candidates are the occurrences of such a type that [convert] meets, in
+   term position; the statement of a proof is not one, even when its head is
+   such a type -- the type [wrap True] of a proof, a proposition by template
+   polymorphism while the arity of [wrap] ends in [Type] -- since
+   [prop_to_formula] converts it as a formula, without the hook of [convert].
+   A type definition gets no bridge: its unfolding axiom states the
+   equivalence of its membership and the guard at its body.  The head is read
+   from its declaration before anything is reduced, so the cache of
    [add_membership_bridge] is consulted for inductive types only and not at
    every application a translation meets. *)
-let is_membership_candidate ctx ty =
+let is_membership_candidate ty =
   !opt_membership_bridge &&
   match flatten_app ty with
   | Const c, _ ->
      begin match Coq_erasure.get_inductive c with
-     | Some _ -> not (Coq_typing.check_prop ctx ty)
+     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
      | None -> false
      end
   | _ -> false
@@ -805,8 +832,8 @@ let is_membership_candidate ctx ty =
    [A : Type] stands for a proposition too, by cumulativity.  A variable that
    is a term of a data type, such as [n] in [{m : nat | m < n}], does not
    decide the class, and the bridge is closed over it.  Even so, the
-   occurrence gets no bridge when its conversion mints a lift that the cache
-   does not share, which [add_membership_bridge] tells by converting it. *)
+   occurrence gets no bridge when its bridge mints a lift that the cache does
+   not share, which [add_membership_bridge] tells by building it. *)
 let has_membership_bridge ctx ty =
   not (List.exists
          (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
@@ -2272,11 +2299,11 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    left, so the type is converted before the bridge is built.  The order is
    immaterial: the bridge converts the type again, and the two conversions
    share their lifts through the cache whichever runs first, since a type
-   whose conversion mints a lift that the cache does not share gets no
-   bridge ([add_membership_bridge]). *)
+   whose bridge mints a lift that the cache does not share gets no bridge
+   ([add_membership_bridge]). *)
 and convert ctx tm =
   match tm with
-  | App(_) | Const(_) when is_membership_candidate ctx tm ->
+  | App(_) | Const(_) when is_membership_candidate tm ->
      add_membership_bridge ctx tm >>
      convert_unbridged ctx tm
   | _ ->
@@ -2887,17 +2914,17 @@ and remove_lambda ctx tm =
          begin match Hashing.find_key "" coqterm_hash schema_key with
          | None -> None
          | Some cached ->
-            let (candidate, dependencies, effects) =
+            let (candidate, speculation) =
               speculate_translation (fun () ->
                 translate_schema_application cctx link.Hashing.ll_name
                   link.Hashing.ll_ctx link.Hashing.ll_subst)
             in
             begin match candidate with
             | None ->
-               discard_speculation dependencies effects;
+               discard_speculation speculation;
                None
             | Some candidate ->
-               commit_speculation dependencies effects;
+               commit_speculation speculation;
                reuses_lift := true;
                let value = cached >> candidate in
                (* Cache the instance under its own key, so a further occurrence
@@ -2915,7 +2942,7 @@ and remove_lambda ctx tm =
 
                   [value] is built over [Hashing.key_context key] and is stored
                   before any [lift_key] renaming, as [insert_key] requires. *)
-               if dependencies = [] then
+               if speculation.spec_dependencies = [] then
                  Hashing.insert_key "" coqterm_hash key value;
                record_bundle_owners value;
                Some (Hashing.lift_key coqterm_hash key value)
@@ -3147,17 +3174,17 @@ and add_link_axiom name cctx ctm link =
         the same checked application path used by lambda schema reuse.  Its
         speculative side axioms and dependency deliveries are retained only if
         the translated spine has the symbol's real definition arity. *)
-     let (rhs, dependencies, effects) =
+     let (rhs, speculation) =
        speculate_translation (fun () ->
          translate_schema_application inst_ctx schema_name schema_ctx link.ll_subst)
      in
      begin match rhs with
      | None ->
-        discard_speculation dependencies effects;
+        discard_speculation speculation;
         Lift_stats.count "link.arg_erasure_mismatch";
         return ()
      | Some rhs ->
-        commit_speculation dependencies effects;
+        commit_speculation speculation;
         (* Built through the same path [add_def_eq_type_axiom] uses, so arity
            and [$HasType] handling are unchanged. *)
         close vars
@@ -3246,17 +3273,18 @@ and add_type_unfolding_axiom axname fvars ty subject =
    while the bridge was built under that symbol, so that a cache hit delivers
    them as the miss did.
 
-   A type whose conversion mints an [unshared_lifts] symbol gets no bridge
-   either: [T] would hold a symbol that the occurrence's own translation of
-   the type, minted apart, does not, and that no other formula mentions, so
-   the bridge would relate nothing -- [{P x} + {~ P x}], whose propositions
-   are lifted per conversion, or a type holding a [let].  The verdict reads
-   the count of such symbols around the conversion of [T] itself, so it
-   follows whatever the conversion lifts; the count is restored on return, so
-   that a bridge built within the conversion of an enclosing type does not
-   count for it.  [T] is converted as a speculation: a type without a bridge
-   leaves no axiom, structural dependency or ownership of its conversion
-   behind. *)
+   A type whose bridge mints an [unshared_lifts] symbol gets no bridge
+   either: the bridge would hold a symbol that the occurrence's own
+   translation, minted apart, does not, and that no other formula mentions,
+   so it would relate nothing -- [{P x} + {~ P x}], whose propositions are
+   lifted per conversion, a type holding a [let], or a subset type whose
+   predicate holds a proposition in term position, which the expansion [G]
+   lifts.  The verdict reads the count of such symbols around the building of
+   the whole bridge, the conversion of [T] and its expansion [G], so it
+   follows whatever either lifts; the count is restored on return, so that a
+   bridge built within the bridge of an enclosing type does not count for it.
+   The bridge is built as a speculation ([speculate_translation]): no axiom
+   of a dropped bridge is emitted. *)
 and add_membership_bridge ctx ty =
   let unshared = !unshared_lifts in
   Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
@@ -3269,16 +3297,17 @@ and add_membership_bridge ctx ty =
             and vars = ctx_to_vars cctx
             in
             let before = !unshared_lifts in
-            let (subject, dependencies, effects) =
+            let (bridge, speculation) =
               speculate_translation (fun () ->
-                convert_unbridged (vars_to_ctx vars) cty)
+                add_type_unfolding_axiom name vars cty
+                  (convert_unbridged (vars_to_ctx vars) cty))
             in
             if !unshared_lifts = before then begin
-              commit_speculation dependencies effects;
-              add_type_unfolding_axiom name vars cty subject >>
+              commit_speculation speculation;
+              bridge >>
               return (Const(name))
             end else begin
-              discard_speculation dependencies effects;
+              discard_speculation speculation;
               return cty
             end
           else

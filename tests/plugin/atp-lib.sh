@@ -6,17 +6,45 @@
 #
 # Sourcing scripts must define fail, which reports its arguments and exits.
 
+# Whether `timeout` is installed, which bounds the wall-clock time of a
+# prover: 1 or 0.
+if command -v timeout >/dev/null 2>&1; then
+  atp_have_timeout=1
+else
+  atp_have_timeout=0
+fi
+
+# Runs <command> with its arguments, a prover given <seconds> of time by its
+# own limit, killed by `timeout` after twice that of wall-clock time, so that
+# a prover that hangs past its limit cannot block the checker.  Sets
+# atp_wall_limit to that bound, or to the empty string when `timeout` is not
+# installed and the prover is bounded by its own limit alone.  Returns the
+# exit status of the prover, or 124, the status of `timeout`, when it killed
+# the prover: its output then holds no answer.
+atp_bounded() {
+  atp_seconds=$1
+  shift
+  if [ "$atp_have_timeout" -eq 1 ]; then
+    atp_wall_limit=$((atp_seconds * 2))
+    timeout "$atp_wall_limit" "$@"
+  else
+    atp_wall_limit=
+    "$@"
+  fi
+}
+
 # Runs E on the problem <problem> for <seconds> of CPU time, with its output
-# and errors in <out>, and returns the exit status of E.
+# and errors in <out>, under atp_bounded, and returns its status.
 run_eprover_on() {
-  eprover -s --cpu-limit="$2" --auto-schedule -R --print-statistics -p --tstp-format \
-    "$1" >"$3" 2>&1
+  atp_bounded "$2" eprover -s --cpu-limit="$2" --auto-schedule -R --print-statistics \
+    -p --tstp-format "$1" >"$3" 2>&1
 }
 
 # Runs Vampire on the problem <problem> for <seconds>, with its output and
-# errors in <out>, and returns the exit status of Vampire.
+# errors in <out>, under atp_bounded, and returns its status.
 run_vampire_on() {
-  vampire --mode casc -t "$2" --proof tptp --output_axiom_names on "$1" >"$3" 2>&1
+  atp_bounded "$2" vampire --mode casc -t "$2" --proof tptp --output_axiom_names on \
+    "$1" >"$3" 2>&1
 }
 
 # The answer in the prover output <out>: "proof" for a proof of the

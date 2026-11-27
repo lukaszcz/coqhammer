@@ -67,9 +67,19 @@ shared=$(grep -Ec "^\\\$_arrow_[0-9]+$tab([^$tab]*,)?global:Corelib\\.Init\\.Dat
   fail "no arrow unfolding axiom lists both global:Corelib.Init.Datatypes.S and hyp:g"
 
 # A membership bridge is in the bundle of each declaration whose type has
-# the bridged type as a term: the bridge of bool is in that of l.
+# the bridged type as a term: the bridge of bool, the $_member_ axiom of the
+# problem whose left side is the membership in bool, is in that of l.  The
+# selected premises may bring the bridges of other types.
 bridges=$(grep -Ec "^\\\$_member_[0-9]+$tab" "$out" || true)
-[ "$bridges" -eq 1 ] ||
-  fail "expected one membership bridge (\$_member_) in the sidecar; found $bridges"
-bridged=$(grep -Ec "^\\\$_member_[0-9]+$tab([^$tab]*,)?hyp:l(,|\$)" "$out" || true)
-[ "$bridged" -eq 1 ] || fail "the membership bridge of bool does not list hyp:l"
+[ "$bridges" -ge 1 ] ||
+  fail "no membership bridge (\$_member_) in the sidecar"
+tptp_bool=cCorelib_2eInit_2eDatatypes_2ebool___24t
+mapfile -t bool_bridges < <(
+  grep -E "^fof\('\\\$_member_[0-9]+', axiom, !\[[A-Za-z0-9_]+\]:\($tptp_bool\(" "$problem" |
+    cut -d"'" -f2
+)
+[ "${#bool_bridges[@]}" -eq 1 ] ||
+  fail "expected one membership bridge of bool in provenance.p; found ${#bool_bridges[@]}"
+bool_origins=$(awk -F"$tab" -v name="${bool_bridges[0]}" '$1 == name { print $2 }' "$out")
+[[ ",$bool_origins," == *",hyp:l,"* ]] ||
+  fail "the membership bridge of bool, ${bool_bridges[0]}, does not list hyp:l ($bool_origins)"

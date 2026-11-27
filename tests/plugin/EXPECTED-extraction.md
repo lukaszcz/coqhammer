@@ -424,10 +424,14 @@ fresh identifiers.
   proposition by template polymorphism and its statement is a formula. As the
   type of a variable, in `q_wrap_true`, `wrap True` is an enumeration and has
   one bridge, pinned.
-- No bridge is made for a type whose conversion lifts a subterm to a symbol
-  of its own at each conversion: `{0 = 1} + {0 <> 1}`, whose two propositions
-  are lifted, and `@sig nat (let k := 0 in fun z => z = k)`, whose predicate
-  holds a `let`.
+- No bridge is made for a type whose bridge lifts a subterm to a symbol of
+  its own at each conversion, in the type term or in the expansion of the
+  guard: `{0 = 1} + {0 <> 1}`, whose two propositions are lifted,
+  `@sig nat (let k := 0 in fun z => z = k)`, whose predicate holds a `let`,
+  `{x : nat | f (0 = 0) = x}` with `f : Prop -> nat`, whose proposition is
+  lifted in the expansion only, `tag (match p with conj _ _ => 0 end)` with
+  `p : True /\ True`, whose match on a proof is a counted proof case, and
+  `tag (0 <: nat)`, whose cast is lifted.
 - In every default bundle, each lifted symbol that the bundle defines is
   mentioned by an axiom other than its definitions, its link equations and
   the bridges.
@@ -506,7 +510,9 @@ conjunction of the membership and the unfolding, with no `$applied` axiom.
 
 `switches_off_transl.v` prints the bundles of `list`, `andb` and `S` by
 default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`
-and `Hammer AppliedTyping` unset together; `check-switches-off-transl.sh`
+and `Hammer AppliedTyping` unset together, and, with the three unset after
+`Hammer_cleanup`, the bundles of its declarations `dec_all`, whose type has a
+`{P x} + {~ P x}` argument, and `pick`; `check-switches-off-transl.sh`
 asserts on the output:
 
 - The inverse of `list` has the typing guard `$HasType(A, Type)` of its
@@ -516,6 +522,8 @@ asserts on the output:
 - With the switches unset, the typing axiom of `andb`, whose type has
   erasable content, is the conjunction of its two default typing axioms, and
   `S` has its membership alone; neither has an `$applied` axiom.
+- The bundles of `dec_all` and `pick` are byte for byte those of
+  `switches_off_transl.expected`, fresh identifiers included.
 
 ## prop_param
 
