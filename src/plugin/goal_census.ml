@@ -81,6 +81,10 @@
 open Hammer_lib
 open Coqterms
 
+(* The classification and the constructor indices are read as the
+   translator reads them. *)
+let siblings = Coq_transl.index_siblings
+
 type counts = {
   families : string list;
   ctor_headed_families : string list;
@@ -183,7 +187,9 @@ let constructor_positions params params_num constrs informative =
   else
     let patterns =
       List.map
-        (fun cname -> fst (Coq_erasure.constructor_index_data params params_num cname))
+        (fun cname ->
+           fst (Coq_erasure.constructor_index_data ~siblings
+                  params params_num cname))
         constrs
     in
     List.filter
@@ -275,7 +281,7 @@ let term_position st ctx arg =
   guarded st begin fun () ->
     match Coq_erasure.saturated_occurrence arg with
     | Some (name, params, _) ->
-        begin match Coq_erasure.classify ctx name params with
+        begin match Coq_erasure.classify ~siblings ctx name params with
         | Coq_erasure.CEnum _ | Coq_erasure.CSubset _ | Coq_erasure.CEmpty ->
             update st (fun c ->
                 { c with expanded_in_term_position = c.expanded_in_term_position + 1 })
@@ -341,7 +347,8 @@ let hypothesis st ctx ty =
             begin match decl.ctor_positions with
             | Some ctor_positions
               when decl.prop ||
-                   Coq_erasure.classify ctx name params = Coq_erasure.CRegular ->
+                   Coq_erasure.classify ~siblings ctx name params =
+                   Coq_erasure.CRegular ->
                 if ctor_positions <> [] then
                   begin
                     let at_ctor =

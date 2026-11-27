@@ -10,6 +10,10 @@ val get_axioms : string list (* definition names *) -> fol_axioms
 val remove_def : string (* name *) -> unit
 val cleanup : unit -> unit
 val speculation_stats : unit -> int * int
+(* The siblings that [Coq_erasure.read_constructor] binds the other
+   components of a fixpoint block to: those the translation names the
+   components by with Hammer MutualFixpoints set, none with it unset. *)
+val index_siblings : Coq_erasure.fixpoint_siblings
 (* The owners of every axiom of the problem [write_problem] writes for the
    same names, the conjecture included: the declarations (the conjecture,
    the dependencies and their structural declarations) whose translated

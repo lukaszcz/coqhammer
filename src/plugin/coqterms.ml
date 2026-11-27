@@ -604,13 +604,30 @@ let simpl =
    abstract accessibility proof forever -- see `Coq_typing.is_constructor_headed'
    for the same guard on the full evaluator).  The shared fuel counter bounds
    the reduction regardless, closed recursions included.  A `CoFix' has no
-   decreasing argument to guard on and is never unfolded. *)
-let whnf_head ~budget ~unfold ~is_constructor tm =
+   decreasing argument to guard on and is never unfolded.  When `exhausted' is
+   given, it is set once a step was due and the fuel had run out.
+
+   With `refold', the head carries the folded term it came from: the constant
+   a delta step unfolded, applied to the arguments beta has consumed since,
+   which is convertible to the head.  A fixpoint reached from such a term
+   unfolds with its own component bound to that term instead of to the
+   anonymous block, so that a recursive call keeps the name of the function,
+   and every other component `m' bound to `sibling folded m' when that gives
+   a term convertible to the block taken at `m', and to the block otherwise.
+   A stuck elimination -- a `Case' or `Fix' that cannot fire, or an
+   abstraction that is not applied -- is then returned folded; any other head
+   (a variable, a constructor, a sort) is returned as it is.  The heads
+   reached are the same either way. *)
+let whnf_head ?(refold = false) ?(sibling = fun _ _ -> None) ?exhausted ~budget
+      ~unfold ~is_constructor tm =
   let fuel = ref budget
   in
   let step () =
     if !fuel <= 0 then
-      false
+      begin
+        Option.iter (fun r -> r := true) exhausted;
+        false
+      end
     else
       begin
         decr fuel;
@@ -625,14 +642,17 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
     in
     hlp 0 constrs
   in
-  let rec whnf tm args =
+  (* [folded] is the folded term of the head [tm], always [None] without
+     [refold]. *)
+  let rec whnf folded tm args =
     match tm with
     | App(x, y) ->
-      whnf x (y :: args)
+      whnf None x (y :: args)
     | Lam(vname, _, body) when args <> [] && step () ->
-      whnf (substvar vname (List.hd args) body) (List.tl args)
+      whnf (Option.map (fun f -> App(f, List.hd args)) folded)
+        (substvar vname (List.hd args) body) (List.tl args)
     | Let(value, (vname, _, body)) when step () ->
-      whnf (substvar vname value body) args
+      whnf folded (substvar vname value body) args
     | Const(c) ->
       begin
         match unfold c with
@@ -640,28 +660,35 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
            the head we are trying to expose; self-referential entries (e.g. the
            logical operators above) must not loop *)
         | Some(IndType(_)) | None -> mk_long_app tm args
-        | Some(value) when value <> tm && step () -> whnf value args
+        | Some(value) when value <> tm && step () ->
+          whnf (if refold then Some tm else None) value args
         | Some(_) -> mk_long_app tm args
       end
     | Case(indname, matched, _, _, params_num, branches) ->
       begin
         match iota indname matched params_num branches with
-        | Some(tm2) -> whnf tm2 args
-        | None -> mk_long_app tm args
+        | Some(tm2) -> whnf None tm2 args
+        | None -> stuck folded tm args
       end
     | Fix(CoqFix, k, recargs, names, types, bodies) ->
       begin
-        match fix_iota k recargs names types bodies args with
-        | Some(body, args2) -> whnf body args2
-        | None -> mk_long_app tm args
+        match fix_iota folded k recargs names types bodies args with
+        | Some(body, args2) -> whnf None body args2
+        | None -> stuck folded tm args
       end
+    | Lam(_) | Let(_) ->
+      stuck folded tm args
     | _ ->
       mk_long_app tm args
+  and stuck folded tm args =
+    match folded with
+    | Some(f) -> mk_long_app f args
+    | None -> mk_long_app tm args
   and iota indname matched params_num branches =
     match unfold indname with
     | Some(IndType(_, constrs, _)) ->
       begin
-        match flatten_app (whnf matched []) with
+        match flatten_app (whnf None matched []) with
         | (Const(cname), cargs) ->
           begin
             match find_branch constrs branches cname with
@@ -678,21 +705,29 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
      recursive argument is put back into the spine: the body is about to match
      on it, and paying for the same normalization twice is what the fuel is
      scarcest against. *)
-  and fix_iota k recargs names types bodies args =
+  and fix_iota folded k recargs names types bodies args =
     match List.nth_opt recargs k with
     | Some(recarg) when recarg >= 0 && List.length args > recarg ->
       begin
-        let arg = whnf (List.nth args recarg) [] in
+        let arg = whnf None (List.nth args recarg) [] in
         match flatten_app arg with
         | (Const(cname), _) when is_constructor cname && step () ->
           begin
             match List.nth_opt bodies k with
             | Some(body) ->
+              let block m = Fix(CoqFix, m, recargs, names, types, bodies) in
+              let component m =
+                match folded with
+                | Some(f) when m = k -> f
+                | Some(f) ->
+                  begin match sibling f m with
+                  | Some(g) -> g
+                  | None -> block m
+                  end
+                | None -> block m
+              in
               let components =
-                List.mapi
-                  (fun m name ->
-                     (name, lazy (Fix(CoqFix, m, recargs, names, types, bodies))))
-                  names
+                List.mapi (fun m name -> (name, lazy (component m))) names
               in
               Some(dsubst components body,
                    List.mapi (fun i x -> if i = recarg then arg else x) args)
@@ -702,7 +737,7 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
       end
     | _ -> None
   in
-  whnf tm []
+  whnf None tm []
 
 (***************************************************************************************)
 (* Printing *)

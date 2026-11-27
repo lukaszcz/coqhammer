@@ -57,6 +57,23 @@ let opt_applied_typing = ref true
    Unsetting Hammer MutualFixpoints names every other component by a fresh
    symbol and delivers no sibling. *)
 let opt_mutual_fixpoints = ref true
+(* should the result indices of a constructor be read with their constructor
+   heads exposed and their stuck terms kept as the declaration wrote them?
+   The declared type is split as written, and each index at a position that
+   is neither a proposition nor a sort is head-reduced: a constructor keeps
+   its head and has its arguments read the same way, a variable is the
+   index, and anything else is the index as written.  A named fixpoint stays
+   named: [st : stepv (n * m) (S n + m)] has the inverse [i = mul(n,m) & j =
+   S(add(n,m))].  A let is zeta-reduced and a cast dropped on the way.  Each
+   reduction has the fuel [opt_whnf_budget] and an index at most 256 exposed
+   nodes; an index that exhausts either, or whose exposure holds a form the
+   translation lifts -- an abstraction, a case, a fixpoint -- that the index
+   as written lacks, is read as written.  The inversion axioms, the
+   classification and its index equations and the case branches read the
+   exposed indices; the constructor's own axioms keep its declared type.
+   Unsetting Hammer IndexTerms evaluates the declared result type to normal
+   form instead. *)
+let opt_index_terms = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

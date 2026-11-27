@@ -150,24 +150,6 @@ let constructor_def cname =
     raise (Hammer_errors.HammerError
              ("internal translation error: missing constructor declaration: " ^ cname))
 
-let constructor_index_data params params_num cname =
-  let (target, targs, cargs) =
-    Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
-  in
-  let param_formals = Hhlib.take params_num cargs in
-  let instantiate_params tm = subst_params param_formals params tm in
-  let patterns =
-    match target with
-    | Equal (_, rhs) -> [rhs]
-    | _ -> Hhlib.drop params_num targs
-  in
-  let args =
-    List.map
-      (fun (name, ty) -> (name, instantiate_params ty))
-      (Hhlib.drop params_num cargs)
-  in
-  (List.map instantiate_params patterns, args)
-
 let rec telescope_length = function
   | Prod (_, _, body) -> 1 + telescope_length body
   | Let (_, (_, _, body)) -> telescope_length body
@@ -296,12 +278,14 @@ let ford_indices mask replacements args patterns =
    answer a question about its head.  Running out is not an error: the term
    comes back unreduced, and the caller reads the head it failed to expose as
    the negative answer, which for every caller is the conservative one. *)
-let budgeted_whnf tm =
+let reduce_head ?refold ?sibling ?exhausted tm =
   let unfold name =
     try Some (coqdef_value (Defhash.find name)) with Failure _ -> None
   in
-  whnf_head ~budget:opt_whnf_budget ~unfold
+  whnf_head ?refold ?sibling ?exhausted ~budget:opt_whnf_budget ~unfold
     ~is_constructor:Coq_typing.is_constructor tm
+
+let budgeted_whnf tm = reduce_head tm
 
 (* The single notion of "exactly saturated occurrence" shared by the guard and
    the case paths.  Both must agree: a family recognized on one side of the
@@ -319,6 +303,275 @@ let saturated_occurrence ty =
       | _ -> None
       end
   | _ -> None
+
+(* The reader of constructor result indices *)
+
+type fixpoint_siblings = string -> string option list
+
+type constructor_result = {
+  result_head : coqterm;
+  result_exposed : coqterm list;
+  result_fields : (string * coqterm) list;
+}
+
+(* The term convertible to the block that [folded] reduces to, taken at its
+   component [m]: [folded] is a definition [c] applied to as many arguments
+   as its value [fun xs => fix ...] abstracts, and [siblings c] has the
+   constant [s] at [m], which is then applied to the same arguments.  The
+   value is that of [Defhash], the one [whnf_head] unfolded; [siblings]
+   accepted [s] by comparing the raw definitions. *)
+let sibling_term siblings folded m =
+  match flatten_app folded with
+  | Const c, args ->
+      begin match siblings c with
+      | [] -> None
+      | components ->
+          let rec block arity = function
+            | Lam (_, _, body) -> block (arity + 1) body
+            | Fix (_, _, _, names, _, _)
+                 when arity = List.length args &&
+                      List.length names = List.length components ->
+                Option.map (fun s -> mk_long_app (Const s) args)
+                  (Option.flatten (List.nth_opt components m))
+            | _ -> None
+          in
+          (try block 0 (coqdef_value (Defhash.find c)) with Failure _ -> None)
+      end
+  | _ -> None
+
+(* The declared type of the constructor [cname] split syntactically, when what
+   remains after its telescope is an application of its own inductive: that
+   inductive, its number of parameters and arity, the arguments of the result
+   and the telescope.  One [refresh_bvars] makes every binder of the declared
+   type globally fresh, in the name shape [var_<name>_<id>] that the
+   evaluation of [Coq_typing.destruct_type_app] gives too; the telescope is
+   then peeled as written, without evaluating it.  A [let] is substituted
+   with [simple_subst], which the fresh binders make capture-free, and a cast
+   is dropped, as the evaluation does. *)
+let split_constructor cname =
+  let rec peel ty acc =
+    match ty with
+    | Prod (name, aty, body) -> peel body ((name, aty) :: acc)
+    | Let (value, (name, _, body)) -> peel (simple_subst name value body) acc
+    | Cast (tm, _) -> peel tm acc
+    | _ -> (ty, List.rev acc)
+  in
+  let (result, fields) =
+    peel (refresh_bvars (coqdef_type (constructor_def cname))) []
+  in
+  match flatten_app result with
+  | Const indname, args ->
+      begin match get_inductive indname with
+      | Some (constrs, params_num, ind_ty, _) when List.mem cname constrs ->
+          Some (indname, params_num, ind_ty, args, fields)
+      | _ -> None
+      end
+  | _ -> None
+
+(* The first [n] binders of the arity [ty] of an inductive, split as
+   [split_constructor] splits a constructor's type: one [refresh_bvars], then
+   each product is peeled as written, and only a type that is not yet a
+   product is head-reduced, under [opt_whnf_budget], so that no domain is
+   evaluated.  [None] when [n] products cannot be reached. *)
+let split_arity n ty =
+  let rec peel n ty acc =
+    if n = 0 then Some (List.rev acc) else
+      match ty with
+      | Prod (name, aty, body) -> peel (n - 1) body ((name, aty) :: acc)
+      | Let (value, (name, _, body)) ->
+          peel n (simple_subst name value body) acc
+      | Cast (tm, _) -> peel n tm acc
+      | _ ->
+          let exhausted = ref false in
+          begin match reduce_head ~exhausted ty with
+          | Prod _ | Let _ | Cast _ as ty2 when not !exhausted -> peel n ty2 acc
+          | _ -> None
+          end
+  in
+  peel n (refresh_bvars ty) []
+
+(* Whether a position of type [ty] in [ctx] holds a term: its type is neither
+   a proposition nor a sort, the verdict of [term_index_mask].  A type
+   [check_prop] cannot decide holds none. *)
+let is_term_position ctx ty =
+  (try not (Coq_typing.check_prop ctx ty) with _ -> false) && not (is_sort ty)
+
+(* Whether the translation lifts the term [tm] itself, at a term position, to
+   a symbol of its own: an abstraction to [$_lam_], a case to [$_case_], a
+   fixpoint to [$_fix_], a cast to [$_cast_], a let to [$_let_], a product to
+   [$_type_] or, as a proposition, to [$_prop_], and a formula -- a
+   connective, a quantifier, an equation -- to [$_prop_]; a cast of [$Proof]
+   is the proof itself.  These are the forms [Coq_transl.convert] and
+   [Coq_transl.convert_term] send to a lifting, and a form lifted there is
+   added here: the exposure tests no other. *)
+let is_lifted_form = function
+  | Cast (Const "$Proof", _) -> false
+  | Lam _ | Case _ | Fix _ | Cast _ | Let _ | Prod _ | Quant _ | Equal _ ->
+      true
+  | App (App (Const c, _), _) -> is_bin_logop c
+  | App (Const "~", _) -> true
+  | _ -> false
+
+(* The outermost subterms of [tm] that [is_lifted_form] holds of: every other
+   compound term is an application. *)
+let lifted_subterms tm =
+  let rec collect tm acc =
+    if is_lifted_form tm then tm :: acc else
+      match tm with
+      | App (x, y) -> collect x (collect y acc)
+      | _ -> acc
+  in
+  collect tm []
+
+exception Exposure_exhausted
+
+(* The exposed nodes allowed in one index. *)
+let exposure_limit = 256
+
+let term_size = fold_coqterm (fun _ n _ -> n + 1) 0
+
+let free_occurrences name =
+  fold_coqterm
+    (fun ctx n tm ->
+       match tm with
+       | Var v when v = name && not (List.mem_assoc v ctx) -> n + 1
+       | _ -> n)
+    0
+
+(* [tm] with the lets and casts of its application spine contracted, the
+   conversions that cost nothing: a let is zeta-reduced and a cast, the
+   identity, is dropped, where the translation would lift either to a symbol
+   of its own.  A form under another binder is lifted whole with it.  A
+   zeta-reduction whose result could exceed [exposure_limit] nodes -- the
+   variable may occur many times -- raises [Exposure_exhausted]. *)
+let rec contract_conversions tm =
+  match tm with
+  | App (x, y) -> App (contract_conversions x, contract_conversions y)
+  | Cast (Const "$Proof", _) -> tm
+  | Cast (tm2, _) -> contract_conversions tm2
+  | Let (value, (name, _, body)) ->
+      if term_size body + free_occurrences name body * term_size value >
+           exposure_limit
+      then raise Exposure_exhausted;
+      contract_conversions (substvar name value body)
+  | _ -> tm
+
+(* [expose_index siblings ctx tm] is the result index [tm], typed in the
+   constructor's telescope [ctx], with its constructor heads exposed.  The
+   index as written is first [tm] with its conversions contracted, or [tm]
+   itself when the contraction exceeds the limit.  Each term met is
+   contracted, then head-reduced, refolding named fixpoints, under its own
+   [opt_whnf_budget]: a variable is returned; a saturated application of a
+   constructor keeps its head, has its parameters and its arguments at other
+   than term positions contracted, and its other arguments exposed in turn;
+   anything else is returned as it was before the reduction.  The fields,
+   parameters and arity of a constructor come from its declaration, split as
+   written, so that no declared result is evaluated to read a head.  The
+   exposure is all or nothing: when a reduction runs out of fuel, when more
+   than [exposure_limit] nodes are visited, or when the exposed term has a
+   lifted subterm that the index as written lacks -- an abstraction or a case
+   that an unfolding produced, a component of a block that has no sibling
+   constant, a fixpoint hidden in another definition -- the index as written
+   is returned whole.  The translation of the exposed index thus lifts no
+   form that the translation of the index as written does not lift. *)
+let expose_index siblings ctx tm =
+  let nodes = ref 0 in
+  let rec expose tm =
+    incr nodes;
+    if !nodes > exposure_limit then raise Exposure_exhausted;
+    let tm = contract_conversions tm in
+    let exhausted = ref false in
+    let head =
+      reduce_head ~refold:true ~sibling:(sibling_term siblings) ~exhausted tm
+    in
+    if !exhausted then raise Exposure_exhausted;
+    match flatten_app head with
+    | Var _, [] -> head
+    | Const c, args when Coq_typing.is_constructor c ->
+        begin match split_constructor c with
+        | Some (_, params_num, _, _, formals)
+             when List.length formals = List.length args ->
+            mk_long_app (Const c) (expose_args params_num 0 formals args)
+        | _ -> tm
+        end
+    | _ -> tm
+  and expose_args params_num pos formals args =
+    match formals, args with
+    | (name, ty) :: formals2, arg :: args2 ->
+        let arg2 =
+          if pos >= params_num && is_term_position ctx ty then expose arg
+          else contract_conversions arg
+        in
+        let formals2 =
+          List.map
+            (fun (name2, ty2) -> (name2, simple_subst name arg ty2))
+            formals2
+        in
+        arg2 :: expose_args params_num (pos + 1) formals2 args2
+    | _ -> args
+  in
+  match contract_conversions tm with
+  | exception Exposure_exhausted -> tm
+  | written ->
+      match expose written with
+      | exception Exposure_exhausted -> written
+      | exposed ->
+          let lifted = lifted_subterms written in
+          if List.for_all (fun t -> List.mem t lifted) (lifted_subterms exposed)
+          then exposed
+          else written
+
+let read_constructor ~siblings cname =
+  let evaluated () =
+    let (head, args, fields) =
+      Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
+    in
+    { result_head = head; result_exposed = args; result_fields = fields }
+  in
+  if not !opt_index_terms then
+    evaluated ()
+  else
+    match split_constructor cname with
+    | Some (indname, params_num, ind_ty, args, fields) ->
+        begin match split_arity (List.length args) ind_ty with
+        | None -> evaluated ()
+        | Some formals ->
+            let ctx = List.rev fields in
+            let params = Hhlib.take params_num args in
+            let indices = Hhlib.drop params_num args in
+            let mask =
+              try
+                term_index_mask ctx (index_formals_of formals params params_num)
+              with _ -> List.map (fun _ -> false) indices
+            in
+            let exposed =
+              List.map2
+                (fun keep tm ->
+                   if keep then expose_index siblings ctx tm else tm)
+                mask indices
+            in
+            { result_head = Const indname; result_exposed = params @ exposed;
+              result_fields = fields }
+        end
+    | None ->
+        evaluated ()
+
+let constructor_index_data ~siblings params params_num cname =
+  let result = read_constructor ~siblings cname in
+  let cargs = result.result_fields in
+  let param_formals = Hhlib.take params_num cargs in
+  let instantiate_params tm = subst_params param_formals params tm in
+  let patterns =
+    match result.result_head with
+    | Equal (_, rhs) -> [rhs]
+    | _ -> Hhlib.drop params_num result.result_exposed
+  in
+  let args =
+    List.map
+      (fun (name, ty) -> (name, instantiate_params ty))
+      (Hhlib.drop params_num cargs)
+  in
+  (List.map instantiate_params patterns, args)
 
 let occurrence_indices indname ty =
   match indname = Hhutils.lib_ref_name "core.eq.type", ty with
@@ -613,8 +866,10 @@ let classify_shape is_prop_ind has_indices ctor_infos =
       else
         MRegular
 
-let constructor_info ctx params params_num index_formals cname =
-  let patterns, args = constructor_index_data params params_num cname in
+let constructor_info ~siblings ctx params params_num index_formals cname =
+  let patterns, args =
+    constructor_index_data ~siblings params params_num cname
+  in
   let mask =
     try informative_index_mask ctx index_formals
     with _ -> raise Not_classifiable
@@ -702,7 +957,7 @@ let classifiable_key ctx indname params =
       Some (occurrence_key ctx indname (Hhlib.take params_num params))
   | _ -> None
 
-let classify ctx indname params =
+let classify ~siblings ctx indname params =
   try
     match get_inductive indname with
     | None -> CRegular
@@ -730,7 +985,9 @@ let classify ctx indname params =
           let all_formals = Coq_typing.get_type_args ind_ty in
           let index_formals = index_formals_of all_formals params params_num in
           (List.length all_formals > params_num,
-           List.map (constructor_info ctx params params_num index_formals) constrs)
+           List.map
+             (constructor_info ~siblings ctx params params_num index_formals)
+             constrs)
         in
         let expand has_indices ctor_infos shape =
           let cls = instantiate_class indname ctor_infos shape in
@@ -790,16 +1047,16 @@ let classify ctx indname params =
    nothing from it reaches an axiom.)  Returning one record twice would put the
    same binder names in two places of one formula, so the record is rebuilt and
    only the verdict is remembered. *)
-let is_erasable_instance ctx indname params =
+let is_erasable_instance ~siblings ctx indname params =
   match classifiable_key ctx indname params with
   | None -> false
   | Some key ->
       begin match Hashtbl.find_opt memo key with
       | Some entry -> entry.memo_erasable
-      | None -> is_erasable_class (classify ctx indname params)
+      | None -> is_erasable_class (classify ~siblings ctx indname params)
       end
 
-let classify_decl indname =
+let classify_decl ~siblings indname =
   match get_inductive indname with
   | None -> None
   | Some (constrs, params_num, ind_ty, _) ->
@@ -836,7 +1093,7 @@ let classify_decl indname =
            in
            let params = canonical 0 [] [] formals in
            let ctx = List.rev params in
-           Some (classify ctx indname (mk_vars params))
+           Some (classify ~siblings ctx indname (mk_vars params))
          with Failure _ -> None)
 
 (* The retained telescope of a classified constructor refers to every solved
@@ -860,13 +1117,14 @@ let unford_telescope index_formals solved args =
           ty substitutions))
     args
 
-let rec has_erasable_content ctx tm =
+let rec has_erasable_content ~siblings ctx tm =
   let classifies_here =
     match flatten_app tm with
-    | Const indname, args -> is_erasable_instance ctx indname args
+    | Const indname, args -> is_erasable_instance ~siblings ctx indname args
     | _ -> false
   in
   classifies_here ||
+  let has_erasable_content = has_erasable_content ~siblings in
   match tm with
   | Var _ | Const _ | SortProp | SortSet | SortType -> false
   | App (x, y) -> has_erasable_content ctx x || has_erasable_content ctx y

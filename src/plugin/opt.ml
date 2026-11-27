@@ -504,6 +504,16 @@ let _ =
   in
   declare_bool_option gdopt
 
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"IndexTerms"];
+      optread=(fun () -> !Coq_transl_opts.opt_index_terms);
+      optwrite=(fun b -> Coq_transl_opts.opt_index_terms := b)}
+  in
+  declare_bool_option gdopt
+
 let filter_program = ref true
 
 let _ =

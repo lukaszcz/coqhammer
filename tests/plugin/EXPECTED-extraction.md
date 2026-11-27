@@ -529,11 +529,10 @@ conjunction of the membership and the unfolding, with no `$applied` axiom.
 
 `switches_off_transl.v` prints the bundles of `list`, `andb` and `S` by
 default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`,
-`Hammer AppliedTyping` and `Hammer MutualFixpoints` unset together, and,
-with the four unset after
-`Hammer_cleanup`, the bundles of its declarations `dec_all`, whose type has a
-`{P x} + {~ P x}` argument, and `pick`; `check-switches-off-transl.sh`
-asserts on the output:
+`Hammer AppliedTyping`, `Hammer MutualFixpoints` and `Hammer IndexTerms`
+unset together, and, with the five unset after `Hammer_cleanup`, the
+bundles of its declarations `dec_all`, whose type has a `{P x} + {~ P x}`
+argument, and `pick`; `check-switches-off-transl.sh` asserts on the output:
 
 - The inverse of `list` has the typing guard `$HasType(A, Type)` of its
   parameter with the switches unset, and not by default.
@@ -597,6 +596,108 @@ the closures compared with the switch unset are each dumped after
 - The minimized problem holds the equations of `odd` and of `even`, and no
   fresh symbol; with the switch unset, those of `odd` and the fresh symbol
   of `even`, and no equation of `even`.
+
+## index_terms
+
+### Enforced now
+
+`index_terms_transl.v` prints the bundles of families and constructors whose
+result indices are computations, with the switches at their defaults, with
+`Hammer MutualFixpoints` unset, with `Hammer IndexTerms` unset and with it
+set again in the same process; `check-index-terms-transl.sh` asserts on the
+output, up to fresh identifiers. No prover runs.
+
+- The inverse states each index with its constructor heads exposed and its
+  stuck terms over the named functions, and the typing of the constructor
+  the index as declared: `app2` has `i = add(n,m)`, `app3` `i =
+  S(add(n,m))` against `mk3 : app3(add(S(n),m))`, `fam_2` `i = S(S(n))`
+  against `add(S(S(O)),n)`, `fam_s` `i = S(mul(n,m))`, `joined` (with a
+  parameter) `j = add(m,n)`, `stepv` `i = mul(n,m) & j = S(add(n,m))`
+  against the statement `st : stepv(mul(n,m), add(S(n),m))`, `fam_d` `i =
+  double(n)`, `fam_l` `i = S(length(nat,l))` against `length(nat,
+  cons(nat,x,l))`; none of these bundles holds a fresh `$_fix_` symbol.
+- The library family `Desc` of `Stdlib.Relations.Relation_Operators`, whose
+  index is `(l ++ [y]) ++ [x]`, the only family of the problems the other
+  shape tests dump whose inverse the switch changes, has
+  `i = app(A,app(A,l,cons(A,y,nil(A))),cons(A,x,nil(A)))` and no fresh
+  `$_fix_` symbol in its bundle.
+- `fam_id`, whose index `id n` reduces to the field, is still forded, with
+  the field as the index, and the enumeration typing of `mkid` states
+  `mkid(n) = mkid(id(nat,n))`.
+- An index reduced through the other component of a block names it by its
+  constant with `Hammer MutualFixpoints` set: `fam_m` `i = S(f2(n))`,
+  `fam_t` `i = S(fsize(f))` (over two inductives), `fam_c` `i =
+  S(S(c2(n)))` (two siblings), `fam_q` `i = S(S(qe(c,n)))` (under a
+  section variable); with it unset the indices are those written,
+  `f1(S(n))`, `tsize(node(k,f))`, `c0(S(S(n)))` and `qe(c,S(S(n)))`.
+- The index is the one written when the block has no constant for the other
+  component (`fam_cm`, `cman(S(S(n)))`), when the fixpoint is hidden inside
+  a definition (`fam_h`, `hid(n)`) and past the exposure limit (`fam_p`,
+  `pow(2,9)`, whose bundle and that of `mkp` stay under 4000 bytes).
+- A type at an index position is not exposed (`fam_ty`, `i = id(Type,A)`),
+  and a proof index, which the translation erases, leaves no equation
+  (`fam_pr`).
+- `fam_w`, whose constructor-valued index `wr x` has a constructor whose own
+  result is `wrap(pow(10,5))`, and whose type index repeats that result,
+  translates in under 5 s, as does `mkw`, each bundle under 4000 bytes; so
+  do `fam_w2`, `i = wr(x)`, whose index type `W` is that result behind a
+  definition, and `mkw2`.
+- A let is zeta-reduced and a cast dropped, where an unfolding produces
+  them and where the index writes them: `fam_sl` (`sl n := S (let y := n in
+  y + y)`) and `fam_sc` (`sc n := S ((n : nat) + n)`) have `i =
+  S(add(n,n))`, `fam_ci` (`(S n : nat) + 0`) has `i = S(add(n,O))`, which
+  the evaluation with the switch unset reaches over a fresh `$_fix_`
+  symbol.  A let chain whose zeta-reduction exceeds 256 nodes is read as
+  written: `fam_lw`, which writes it, has `i = add($_let_f(i,n),
+  $_let_f(i,n))`, and `fam_lu`, whose definition `lets` holds it, has
+  `i = lets(n)`.
+- The exposure lifts no form that the index as written does not: `fam_f`,
+  whose index `wrapf n` unfolds to `cf (fun x => x + n)`, has `i =
+  wrapf(n)` and no `$_lam_`, and `fam_am`, whose index `sw (match n with
+  ...)` writes the match, has `i = S($_case_(i,n))`.  Over every bundle
+  translated with the switch set, an inverse mentions a symbol of the
+  prefixes `$_let_`, `$_cast_`, `$_fix_`, `$_case_`, `$_lam_`, `$_prop_`
+  or `$_type_` only for `fam_am` (`$_case_`) and `fam_lw` (`$_let_`).
+- With `Hammer IndexTerms` unset the inverses of `app3`, `stepv`, `fam_m`
+  and `Desc` hold fresh `$_fix_` symbols, and that of `fam_ty` states
+  `i = A`; set again, the bundles of `app3`, `stepv`, `fam_ty` and `fam_m`
+  are those of the first part.
+
+`check-index-terms-atp.sh` compiles `index_terms_atp.v`, which dumps three
+goals and writes with `hammer_replay_min` the minimized problem of the core
+`cores/index-good.out`, which names the constructor statement of `good`
+alone:
+
+- The statement of `good : forall k, Good (1 + k)` is at the index as
+  written, `add(S(O),k)`, in the dump and in the minimized problem; the
+  inverses of `Good` and of `Sum` (`sum : forall n m, Sum (S n + m)`) state
+  `i = S(k)` and `i = S(add(n,m))`.
+- E and Vampire run for 15 s, and each prove: the goal `Good (1 + k)` from
+  the typing of `k`, the statement of `good` and the conjecture; the
+  minimized problem; `exists k, n = S k` from `h : Good n` and the inverse
+  of `Good`; `exists n m, i = S (n + m)` from `h : Sum i` and the inverse of
+  `Sum`. None proves the variant of any of the four whose conjecture is
+  `$false`, asked as a refutation question of `atp-lib.sh`, and at least
+  one of them searches each variant (see `check-consistency.sh` under
+  `deptypes`).
+
+### Documented deviations
+
+The bounds of `fam_w2` hold for an exposure that reads the telescope of
+`wr` as declared, but do not show that it does: evaluating the declared
+result of `wr` to read its head instead adds about 0.15 s to the 0.13 s
+the translation of `fam_w2` takes, far within the bound, and with
+`pow(10,6)` in that result the translation takes about 6 s whichever way
+the head is read.
+
+A sum stuck on its first argument is read as written: `fam_o`, whose
+index is `0 + opq n` over the opaque `opq`, has `i = add(O,opq(n))`, where
+the evaluation with the switch unset reads `i = opq(n)`.  The exposure
+reduces only at the head, and anything that does not reduce to a
+constructor or a variable there is the index as written.
+
+A prover that is not on `PATH` is skipped, and the test fails when neither
+is.
 
 ## prop_param
 

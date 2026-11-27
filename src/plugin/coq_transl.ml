@@ -232,6 +232,13 @@ let fixpoint_siblings name =
      Hashtbl.add fixpoint_siblings_memo name siblings;
      siblings
 
+(* The siblings the reader of constructor result indices binds the other
+   components of a block to: those of [fixpoint_siblings] with [Hammer
+   MutualFixpoints] set, none with it unset, where a reading through another
+   component falls back to the index as written. *)
+let index_siblings name =
+  if !opt_mutual_fixpoints then fixpoint_siblings name else []
+
 (***************************************************************************************)
 (* Axioms monad *)
 
@@ -807,7 +814,8 @@ let erase_false_rect_type_arg ctx tm =
     match flatten_app tm with
     | Const name, ty :: args
          when is_false_rect_constant name && args <> [] && ty <> type_any &&
-              Coq_erasure.has_erasable_content ctx ty ->
+              Coq_erasure.has_erasable_content
+                ~siblings:index_siblings ctx ty ->
        (* Impossible branches may mention a collapsed refinement package in
           the eliminated result type, but the proof argument is erased and the
           branch is unreachable.  Keep the ordinary opaque eliminator and replace
@@ -867,7 +875,9 @@ let expanded_occurrence ctx ty =
   let classify ty =
     match Coq_erasure.saturated_occurrence ty with
     | Some (indname, params, indices) ->
-       begin match Coq_erasure.classify ctx indname params with
+       begin match
+         Coq_erasure.classify ~siblings:index_siblings ctx indname params
+       with
        | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
           Coq_erasure.CEmpty) as cls ->
           Some (params, indices, cls)
@@ -976,7 +986,8 @@ let mk_inversion params indname constrs matched_term f =
   let rec mk_disjs constrs acc =
     match constrs with
     | cname :: constrs2 ->
-      let (_, targs, cargs) = Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
+      let { Coq_erasure.result_exposed = targs; result_fields = cargs; _ } =
+        Coq_erasure.read_constructor ~siblings:index_siblings cname
       in
       let params_num = List.length params
       in
@@ -1009,9 +1020,8 @@ let mk_prop_inversion params indname args constrs =
   let rec mk_disjs constrs acc =
     match constrs with
     | cname :: constrs2 ->
-      let ty = coqdef_type (Defhash.find cname)
-      in
-      let (_, targs, cargs) = Coq_typing.destruct_type_app ty
+      let { Coq_erasure.result_exposed = targs; result_fields = cargs; _ } =
+        Coq_erasure.read_constructor ~siblings:index_siblings cname
       in
       let params_num = List.length params
       in
@@ -1667,7 +1677,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
         indices informative cname =
       let (n, branch) = get_branch cname constrs branches in
       let (patterns, args0) =
-        Coq_erasure.constructor_index_data params params_num cname
+        Coq_erasure.constructor_index_data ~siblings:index_siblings
+          params params_num cname
       in
       if List.length args0 <> n then
         internal_error
@@ -1765,7 +1776,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
       match constrs, branches with
       | [cname], [(n, branch)] ->
          let (_, args) =
-           Coq_erasure.constructor_index_data params params_num cname
+           Coq_erasure.constructor_index_data ~siblings:index_siblings
+             params params_num cname
          in
          if List.length args <> n then
            internal_error "propositional singleton constructor telescope arity mismatch"
@@ -2178,7 +2190,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                   match matched_term with
                   | Var _ ->
                   begin
-                    match Coq_erasure.classify (List.rev vars) indname params with
+                    match
+                      Coq_erasure.classify ~siblings:index_siblings
+                        (List.rev vars) indname params
+                    with
                     | Coq_erasure.CEmpty ->
                        (* An elimination from an empty proposition is unreachable.
                           Its lifted denotation is intentionally unconstrained. *)
@@ -2340,7 +2355,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                        (Coq_typing.check_prop (List.rev vars) case_body)
                 in
                 if opt_dependent_types then
-                  match Coq_erasure.classify (List.rev vars) indname params with
+                  match
+                    Coq_erasure.classify ~siblings:index_siblings
+                      (List.rev vars) indname params
+                  with
                   | Coq_erasure.CSubset {
                       carrier_idx; subset_args; index_formals = []; _
                     } ->
@@ -2516,7 +2534,10 @@ and convert_unbridged ctx tm =
                     | (_, IndType(_, constrs, params_num), _, _) when List.mem cname constrs && List.length args >= params_num ->
                        let params = Hhlib.take params_num args in
                        begin
-                         match Coq_erasure.classify ctx indname params with
+                         match
+                           Coq_erasure.classify ~siblings:index_siblings
+                             ctx indname params
+                         with
                          | Coq_erasure.CSubset
                              { carrier_idx; subset_args; solved; index_formals; _ } ->
                             (* The retained telescope reaches a solved argument
@@ -3481,7 +3502,9 @@ and add_typing_axiom name ty =
            end >>= fun guard ->
            add_axiom (mk_axiom axname guard)
       in
-      if opt_dependent_types && Coq_erasure.has_erasable_content [] ty then
+      if opt_dependent_types &&
+         Coq_erasure.has_erasable_content ~siblings:index_siblings [] ty
+      then
         (* When the type contains erasure-relevant refinements/enums, the
            applied form is built directly through type_to_guard.  This
            bypasses type lifting/optimization so payloads are expanded per
@@ -3603,7 +3626,7 @@ and add_def_eq_axiom (name, value, ty, srt) =
    structural axioms are therefore kept. *)
 and skip_refinement_decl_axioms indname =
   opt_dependent_types &&
-  match Coq_erasure.classify_decl indname with
+  match Coq_erasure.classify_decl ~siblings:index_siblings indname with
   | Some (Coq_erasure.CSubset _) -> true
   | _ -> false
 

@@ -112,14 +112,66 @@ val instantiate : index_formals -> coqterm list -> coqterm -> coqterm
 (** [instantiate formals indices tm] substitutes the occurrence [indices]
     pointwise for the declared index [formals] in [tm].  The arities must agree. *)
 
+type fixpoint_siblings = string -> string option list
+(** The siblings of a definition [c] whose value is a fixpoint block, one
+    entry per component: [Some s] for a constant [s] defined as the same block
+    at that component, [None] for [c]'s own component and for one with no
+    such constant, and [[]] for no block or none to name.  The lookup compares
+    raw definitions, which this module cannot reach: it is
+    [Coq_transl.index_siblings], which has none with [Hammer MutualFixpoints]
+    unset. *)
+
+type constructor_result = {
+  result_head : coqterm;
+  (** The head of the result: the constructor's inductive, or for the lowered
+      equality the whole [Equal (a, b)]. *)
+  result_exposed : coqterm list;
+  (** The arguments of the result, parameters included, with every index at a
+      term position read by the exposure: the view of matching and inversion.
+      Introduction keeps the declared type, as the declaration writes it. *)
+  result_fields : (string * coqterm) list;
+  (** The telescope of the constructor, parameters included, which the
+      arguments are expressed in. *)
+}
+(** The result type of a constructor read by [read_constructor]. *)
+
+val read_constructor :
+  siblings:fixpoint_siblings -> string -> constructor_result
+(** [read_constructor ~siblings cname] is the one reader of the result indices
+    of the constructor [cname].  With [Hammer IndexTerms] set, the declared
+    type is split syntactically: its binders are refreshed once and the
+    telescope is peeled without evaluating it.  Every index at a position whose
+    type is neither a proposition nor a sort is exposed.  Along the
+    application spines a let is zeta-reduced and a cast dropped, in the index
+    as written and in what an unfolding produces; each term is then
+    head-reduced under the [opt_whnf_budget] fuel, refolding named fixpoints
+    and binding the other components of a block to the constants [siblings]
+    names; a variable is the reading, a saturated constructor application
+    keeps its head and has its arguments at term positions exposed in turn,
+    and anything else is read as written.  The translation of an exposed index
+    lifts no form -- an abstraction, a case, a fixpoint, a cast, a let, a
+    product, a formula -- that the translation of the index as written does
+    not: an index whose exposure runs out of fuel, exceeds 256 nodes or holds
+    such a form that the index as written lacks is read whole as written, its
+    lets and casts contracted unless their zeta-reduction exceeds 256 nodes.
+    When the switch is unset, when the split result is not an application of
+    the constructor's own inductive, or when as many products as that
+    application has arguments cannot be peeled off the inductive's arity --
+    the arity is peeled as written, and a part that is not yet a product is
+    head-reduced under the same fuel -- the declared type is evaluated by
+    [Coq_typing.destruct_type_app] instead, and the reading is its result. *)
+
 val constructor_index_data :
-  coqterm list -> int -> string -> coqterm list * (string * coqterm) list
-(** [constructor_index_data params params_num cname] atomically returns the
-    result-index patterns and instantiated non-parameter constructor telescope
-    of [cname].  Both components come from the same [destruct_type_app] call, so
+  siblings:fixpoint_siblings -> coqterm list -> int -> string ->
+  coqterm list * (string * coqterm) list
+(** [constructor_index_data ~siblings params params_num cname] atomically
+    returns the result-index patterns, in the exposed view of
+    [read_constructor], and the instantiated non-parameter constructor
+    telescope of [cname].  Both components come from the same reading, so
     their globally refreshed constructor binders correspond.  Callers needing
-    both must use this helper rather than destructing the constructor separately.
-    For the lowered equality target [Equal (a, b)], the patterns are [[b]]. *)
+    both must use this helper rather than destructing the constructor
+    separately.  For the lowered equality target [Equal (a, b)], the patterns
+    are [[b]]. *)
 
 val index_formals_of : index_formals -> coqterm list -> int -> index_formals
 (** [index_formals_of type_args params params_num] is the index suffix of an
@@ -241,21 +293,24 @@ val unford_telescope :
     application rather than a typing occurrence -- substitutes each such formal
     back to the argument it stands for. *)
 
-val classify : coqcontext -> string -> coqterm list -> ind_class
-(** [classify ctx indname params] classifies the inductive instance
-    [indname params] in context [ctx].  Constructor telescopes are instantiated
-    with [params], then each non-parameter argument is tested with
-    [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively return
-    [CRegular]. *)
+val classify :
+  siblings:fixpoint_siblings -> coqcontext -> string -> coqterm list ->
+  ind_class
+(** [classify ~siblings ctx indname params] classifies the inductive instance
+    [indname params] in context [ctx].  Constructor telescopes, read with
+    [read_constructor ~siblings], are instantiated with [params], then each
+    non-parameter argument is tested with [Coq_typing.check_prop].  Unknown or
+    unsupported shapes conservatively return [CRegular]. *)
 
-val classify_decl : string -> ind_class option
+val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a
     particular parameter instance.  This is useful for optional declaration-level
     skips.  Parameterized declarations whose constructor fields mention their
     parameters return [None], because later parameter instantiations may change
     the proof/content classification. *)
 
-val has_erasable_content : coqcontext -> coqterm -> bool
-(** [has_erasable_content ctx ty] scans [ty] for an inductive instance whose
-    classification is [CEmpty], [CPropSingleton], [CSubset], or [CEnum].  The
-    scan respects binders by extending [ctx]. *)
+val has_erasable_content :
+  siblings:fixpoint_siblings -> coqcontext -> coqterm -> bool
+(** [has_erasable_content ~siblings ctx ty] scans [ty] for an inductive
+    instance whose classification is [CEmpty], [CPropSingleton], [CSubset], or
+    [CEnum].  The scan respects binders by extending [ctx]. *)

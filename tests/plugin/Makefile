@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo $(EXTRACTION_VOS)
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -10,8 +10,8 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
 # singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo,
 # membership_bridge_transl.vo, applied_typing_transl.vo,
-# switches_off_transl.vo and mutual_fixpoints_transl.vo assert on the axioms
-# the translation emits and prove nothing -- arrow_transl.vo,
+# switches_off_transl.vo, mutual_fixpoints_transl.vo and index_terms_transl.vo
+# assert on the axioms the translation emits and prove nothing -- arrow_transl.vo,
 # type_sharing_transl.vo, lambda_reuse_transl.vo, guard_omission_transl.vo,
 # prop_param_transl.vo, membership_bridge_transl.vo and
 # applied_typing_transl.vo also dump problems for aborted goals,
@@ -39,7 +39,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -179,6 +179,13 @@ mutual_fixpoints_transl.vo: mutual_fixpoints_transl.v check-mutual-fixpoints-tra
 	  cat mutual_fixpoints_transl.out; rm -f mutual_fixpoints_transl.vo mutual_fixpoints_transl.out; exit 1; }; \
 	rm -f mutual_fixpoints_transl.out
 
+index_terms_transl.vo: index_terms_transl.v check-index-terms-transl.sh transl-assert-lib.sh
+	@set -e; \
+	$(COQC) index_terms_transl.v > index_terms_transl.out 2>&1 && \
+	bash ./check-index-terms-transl.sh index_terms_transl.out || { \
+	  cat index_terms_transl.out; rm -f index_terms_transl.vo index_terms_transl.out; exit 1; }; \
+	rm -f index_terms_transl.out
+
 switches_off_transl.vo: switches_off_transl.v switches_off_transl.expected check-switches-off-transl.sh transl-assert-lib.sh
 	@set -e; \
 	$(COQC) switches_off_transl.v > switches_off_transl.out 2>&1 && \
@@ -197,6 +204,16 @@ omission_limit_poly.vo: omission_limit_ext.v omission_limit_sealed.v omission_li
 	  for log in "$$tmp"/*.log; do echo "== $$log"; cat "$$log"; done; \
 	  rm -f omission_limit_poly.vo; exit 1; }; \
 	cp "$$tmp/omission_limit_poly.vo" omission_limit_poly.vo
+
+# check-index-terms-atp.sh compiles index_terms_atp.v in a temporary
+# directory and runs the ATPs on the problems it dumps there.
+index_terms_atp.vo: index_terms_atp.v check-index-terms-atp.sh transl-assert-lib.sh atp-lib.sh cores/index-good.out
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQC="$(COQC)" bash ./check-index-terms-atp.sh "$$tmp" || { \
+	  rm -f index_terms_atp.vo; exit 1; }; \
+	cp "$$tmp/index_terms_atp.vo" index_terms_atp.vo
 
 # The same checker in its shapes mode, which runs no prover:
 # omission_limit_ext.v alone, whose problems hammer_dump writes, and the
