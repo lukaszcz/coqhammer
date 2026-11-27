@@ -914,6 +914,13 @@ let is_membership_candidate ty =
      end
   | _ -> false
 
+(* Whether a variable of the context slice of [ty] in [ctx] stands for a type
+   or a type family: its type has a sort as its target. *)
+let slice_binds_type ctx ty =
+  List.exists
+    (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
+    (Coq_erasure.context_slice ctx [ty])
+
 (* Whether the occurrence [ty] in [ctx] of an [is_membership_candidate] gets a
    membership bridge: [guard_leaf] expands a guard at it, and no free variable
    of the occurrence stands for a type or a type family, that is, no variable
@@ -929,10 +936,7 @@ let is_membership_candidate ty =
    occurrence gets no bridge when its bridge mints a lift that the cache does
    not share, which [add_membership_bridge] tells by building it. *)
 let has_membership_bridge ctx ty =
-  not (List.exists
-         (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
-         (Coq_erasure.context_slice ctx [ty])) &&
-  expanded_occurrence ctx ty <> None
+  not (slice_binds_type ctx ty) && expanded_occurrence ctx ty <> None
 
 (* The stack of the types whose guards [guard_leaf] is expanding, innermost
    first, each as the canonical form of the type in the slice of the context
@@ -954,6 +958,91 @@ let guard_key ctx ty =
   with_unique_ids_returned (fun () ->
     let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
     (Hashing.key_context key, Hashing.key_term key))
+
+(* The [guard_key]s of the types whose membership bridge was asked for while
+   the guard at the type was being expanded: a type that occurs as a term in
+   its own payload, such as [L] of [Inductive L := l0 | l1 : inhabited L -> L].
+   The bridge built there states the membership by the typing atom that
+   [expanding_guards] puts in place of the expansion, and the bridge of the
+   type is that tautology whenever it is first asked for there.  Every
+   building of the bridge of such a type expands its guard and asks for the
+   bridge again, so the type is recorded as soon as its bridge exists,
+   whichever occurrence asks for it first.  Kept with the cache of the
+   bridges, [coqterm_hash]. *)
+let reentrant_memberships = Hashtbl.create 17
+
+(* The name of the conjecture of a problem: the declaration of the goal. *)
+let conjecture_name = "_HAMMER_GOAL"
+
+(* The number of alternatives of the guard of a binder at [ty] in [ctx] when
+   [guard_leaf] expands it as an enumeration: one disjunct per constructor,
+   the index equations of a constructor of an indexed type being conjuncts of
+   its disjunct.  The classification is read with the fresh identifiers
+   given back: the number holds none of them. *)
+let enum_alternatives ctx ty =
+  match ty with
+  | Prod(_) -> None
+  | _ ->
+     with_unique_ids_returned (fun () ->
+       match expanded_occurrence ctx ty with
+       | Some (_, _, Coq_erasure.CEnum enum) ->
+          Some (List.length enum.Coq_erasure.enum_constructors)
+       | _ -> None)
+
+(* A guarded binder of the leading prefix of a statement or of the type of an
+   applied typing ([statement_prefix], [applied_prefix]): its name, its
+   context, which holds it, its type, the guard [make_guard] made for it,
+   whether making that guard minted a lift that the cache does not share
+   ([unshared_lifts]), and the [enum_alternatives] of the guard.  The
+   alternatives are read only when [prefix_formula] asks for them, after the
+   guard is made, so that the classification is the one the guard read,
+   which its memo serves. *)
+type prefix_binder = {
+  binder_name : string;
+  binder_context : coqcontext;
+  binder_type : coqterm;
+  binder_guard : fol;
+  binder_unshared : bool;
+  binder_alternatives : int option Lazy.t;
+}
+
+(* A link of a leading prefix, outermost first: a premise, a proposition, by
+   its formula, or a guarded binder. *)
+type prefix_link =
+  | Prefix_premise of fol
+  | Prefix_binder of prefix_binder
+
+(* The formula of the prefix [links] over [body]: each premise an antecedent,
+   each binder universally quantified with its guard as an antecedent. *)
+let assemble_prefix links body =
+  List.fold_right
+    (fun link body ->
+       match link with
+       | Prefix_premise premise -> mk_impl premise body
+       | Prefix_binder binder ->
+          mk_forall binder.binder_name type_any
+            (mk_impl binder.binder_guard body))
+    links body
+
+(* The product of the alternatives of the binders of the prefix [links]: the
+   factor by which their expanded enumeration guards, as antecedents,
+   multiply the clauses of the formula.  It saturates at [max_int]. *)
+let prefix_product links =
+  List.fold_left
+    (fun product -> function
+       | Prefix_binder { binder_alternatives = lazy (Some n); _ } ->
+          if n > 0 && product > max_int / n then max_int else product * n
+       | Prefix_binder _ | Prefix_premise _ -> product)
+    1 links
+
+(* The line [atoms<TAB><axiom><TAB><product>] of the decision log for an
+   axiom whose leading prefix states guards by their typing atoms
+   ([prefix_formula]). *)
+let log_prefix_atoms axiom = function
+  | Some product ->
+     Coq_erasure.log_decision
+       (fun () -> ["atoms"; axiom; string_of_int product])
+  | None -> ()
 
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
@@ -2694,19 +2783,37 @@ and convert_term ctx tm =
 
 (* [Coq_erasure.walk_expansion] follows this function (see [guard_leaf]). *)
 and prop_to_formula ctx tm =
+  statement_prefix ctx tm >>= fun (links, body) ->
+  return (assemble_prefix links body)
+
+(* The leading prefix of the proposition [tm] in [ctx] and the formula of its
+   body, of which [prop_to_formula] is the [assemble_prefix]: its outer
+   products, a proposition being a premise and any other domain a guarded
+   binder, whatever premises stand between two binders. *)
+and statement_prefix ctx tm =
   debug 3 (fun () -> print_header "prop_to_formula" tm ctx);
   match tm with
   | Prod(vname, ty1, ty2) ->
      if Coq_typing.check_prop ctx ty1 then
        prop_to_formula ctx ty1 >>= fun tm1 ->
-       prop_to_formula ctx (subst_proof vname ty1 ty2) >>= fun tm2 ->
-       return (mk_impl tm1 tm2)
+       statement_prefix ctx (subst_proof vname ty1 ty2) >>= fun (links, body) ->
+       return (Prefix_premise tm1 :: links, body)
      else
-       make_guard ((vname, ty1) :: ctx) ty1 (Var(vname)) >>= fun tm1 ->
-       prop_to_formula ((vname, ty1) :: ctx) ty2 >>= fun tm2 ->
-       return (mk_forall vname type_any (mk_impl tm1 tm2))
+       guarded_binder ctx vname ty1 >>= fun binder ->
+       statement_prefix ((vname, ty1) :: ctx) ty2 >>= fun (links, body) ->
+       return (Prefix_binder binder :: links, body)
   | _ ->
-    convert_unbridged ctx tm
+     convert_unbridged ctx tm >>= fun body ->
+     return ([], body)
+
+(* The [prefix_binder] of [vname] at [ty], bound in [ctx]. *)
+and guarded_binder ctx vname ty =
+  let ctx = (vname, ty) :: ctx in
+  let unshared = !unshared_lifts in
+  make_guard ctx ty (Var(vname)) >>= fun guard ->
+  return { binder_name = vname; binder_context = ctx; binder_type = ty;
+           binder_guard = guard; binder_unshared = !unshared_lifts <> unshared;
+           binder_alternatives = lazy (enum_alternatives ctx ty) }
 
 (* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
    function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
@@ -2919,6 +3026,13 @@ and make_guard ctx ty x =
 
 (* `x' does not get converted *)
 and type_to_guard ctx ty x =
+  applied_prefix ctx ty x >>= fun (links, leaf) ->
+  return (assemble_prefix links leaf)
+
+(* The leading prefix of the type [ty] in [ctx] of [x], its argument binders
+   and premises, and the guard of the leaf, of which [type_to_guard] is the
+   [assemble_prefix]. *)
+and applied_prefix ctx ty x =
   debug 3 (fun () -> print_header_nonl "type_to_guard" ty ctx; print_coqterm x; print_newline ());
   match ty with
   | Prod(vname, ty1, ty2) ->
@@ -2927,14 +3041,111 @@ and type_to_guard ctx ty x =
        (* Prop domains use pruned arity: proof arguments are formulas, not term
           arguments, so [x] is deliberately left unapplied across the implication,
           matching the erased program occurrence. *)
-       type_to_guard ctx (subst_proof vname ty1 ty2) x >>= fun tm2 ->
-       return (mk_impl tm1 tm2)
+       applied_prefix ctx (subst_proof vname ty1 ty2) x >>= fun (links, leaf) ->
+       return (Prefix_premise tm1 :: links, leaf)
      else
-       make_guard ((vname, ty1) :: ctx) ty1 (Var(vname)) >>= fun tm1 ->
-       type_to_guard ((vname, ty1) :: ctx) ty2 (App(x, (Var(vname)))) >>= fun tm2 ->
-       return (mk_forall vname type_any (mk_impl tm1 tm2))
+       guarded_binder ctx vname ty1 >>= fun binder ->
+       applied_prefix ((vname, ty1) :: ctx) ty2 (App(x, (Var(vname))))
+       >>= fun (links, leaf) ->
+       return (Prefix_binder binder :: links, leaf)
   | _ ->
-     guard_leaf ctx ty x
+     guard_leaf ctx ty x >>= fun leaf ->
+     return ([], leaf)
+
+(* The formula of the leading prefix and body [prefix] of the statement or
+   applied typing of the axiom [axiom], paired with the [prefix_product] when
+   some guard of the prefix is its typing atom.  As antecedents, the expanded
+   enumeration guards of the prefix multiply the clauses of the axiom by
+   their numbers of alternatives.  When the product exceeds
+   [opt_guard_clause_factor], with [opt_guard_expansion_bounds] and Hammer
+   MembershipBridge, each of them is the typing atom ([membership_atom]),
+   whose meaning the membership bridge of the type gives; the axiom is then
+   one clause with one literal per such binder.  Every other guard of the
+   prefix is the one [make_guard] made -- that of a subset or another type,
+   and an enumeration guard whose type gets no bridge, which keeps its
+   expansion -- and so is every guard within a premise or the body.  The
+   product counts every enumeration guard of the prefix, so it is a function
+   of the axiom as [prop_to_formula] or [type_to_guard] states it.  The
+   conjecture is exempt: after negation the guards of its binders are
+   asserted, and an asserted expansion is one clause.
+
+   The prefix is translated as [prop_to_formula] and [type_to_guard] translate
+   it, and the bridges are asked for after it, for the types that may get one
+   ([membership_atom]): an axiom that takes no atom is their formula, made by
+   the same calls in the same order, and consumes the same fresh identifiers,
+   so that the numbering of a problem changes only from its first axiom that
+   takes an atom.  The formula of an expansion that an atom replaces is
+   dropped; the axioms its translation added stay with the axiom, and the
+   bridge, which expands the same type, adds them as well.  An expansion that
+   mints a lift the cache does not share is never dropped: the bridge of its
+   type would mint one too and be rejected ([add_membership_bridge]), so its
+   bridge is not asked for. *)
+and prefix_formula axiom prefix =
+  prefix >>= fun (links, body) ->
+  let product =
+    if opt_guard_expansion_bounds && !opt_membership_bridge &&
+       axiom <> conjecture_name
+    then prefix_product links
+    else 1
+  in
+  if product <= opt_guard_clause_factor then
+    return (assemble_prefix links body, None)
+  else
+    let rec atomize = function
+      | [] -> return ([], false)
+      | Prefix_binder ({ binder_alternatives = lazy (Some _); _ } as binder)
+        :: links ->
+         membership_atom binder >>= fun atom ->
+         atomize links >>= fun (links, atoms) ->
+         begin match atom with
+         | Some atom ->
+            return
+              (Prefix_binder { binder with binder_guard = atom } :: links, true)
+         | None ->
+            return (Prefix_binder binder :: links, atoms)
+         end
+      | link :: links ->
+         atomize links >>= fun (links, atoms) ->
+         return (link :: links, atoms)
+    in
+    atomize links >>= fun (links, atoms) ->
+    return (assemble_prefix links body, if atoms then Some product else None)
+
+(* The typing atom [$HasType(x, T)] for the guard of the binder [x] of a
+   prefix at the enumeration [T], with the membership bridge of [T] among the
+   axioms, or [None] when [T] gets no bridge: a type definition, which is no
+   [is_membership_candidate], a type whose context slice binds a type, a type
+   whose expansion minted a lift that the cache does not share, a candidate
+   that [add_membership_bridge] rejects otherwise, or a type in
+   [reentrant_memberships], whose bridge may be a tautology.  A guard is
+   stated by its atom only together with the bridge that gives the atom its
+   meaning.  The bridge is asked for only when the type may get one as far as
+   the guard already made tells, so that an axiom whose prefix takes no atom
+   asks for no bridge that the rule alone would build. *)
+and membership_atom binder =
+  let ctx = binder.binder_context and ty = binder.binder_type in
+  if not (is_membership_candidate ty) || binder.binder_unshared ||
+     slice_binds_type ctx ty
+  then
+    return None
+  else
+    let reentrant () =
+      Hashtbl.mem reentrant_memberships (guard_key ctx ty)
+    in
+    if reentrant () then
+      return None
+    else
+      add_membership_bridge ctx ty >>= fun marker ->
+      let bridged =
+        match marker with
+        | Const(c) -> Hhlib.string_begins_with c "$_member_"
+        | _ -> false
+      in
+      if bridged && not (reentrant ()) then
+        convert_unbridged ctx ty >>= fun ty1 ->
+        return (Some (mk_hastype (Var(binder.binder_name)) ty1))
+      else
+        return None
 
 and make_fol_forall ?(convert_body=prop_to_formula) ctx vars tm =
   let rec hlp ctx vars tm =
@@ -3423,6 +3634,11 @@ and add_type_unfolding_axiom axname fvars ty subject =
    The bridge is built as a speculation ([speculate_translation]): no axiom
    of a dropped bridge is emitted. *)
 and add_membership_bridge ctx ty =
+  if !expanding_guards <> [] then begin
+    let key = guard_key ctx ty in
+    if List.mem key !expanding_guards then
+      Hashtbl.replace reentrant_memberships key ()
+  end;
   let unshared = !unshared_lifts in
   Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
     with_lift_dependencies (fun () ->
@@ -3456,7 +3672,9 @@ and add_typing_axiom name ty =
   if not (is_logop name) && name <> "$True" && name <> "$False" && ty <> type_any then
     begin
       let axname = "$_typeof_" ^ name in
-      let applied_form () = type_to_guard [] (refresh_bvars ty) (Const(name)) in
+      let applied_form axiom =
+        prefix_formula axiom (applied_prefix [] (refresh_bvars ty) (Const(name)))
+      in
       (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
          erasable content.  A product under type lifting has two parts: the
          membership [make_guard] of [name] in its lifted type, and the applied
@@ -3489,27 +3707,39 @@ and add_typing_axiom name ty =
          has one formula: its applied form if it has erasable content, which
          expands the payload (for a leaf type the two guards coincide, and
          under subset erasure [name] denotes its carrier), and its membership
-         otherwise. *)
+         otherwise.  The guards of the argument binders of an applied form
+         are those of [prefix_formula]. *)
       let add_typing_axioms erasable =
         match ty with
         | Prod(_) when opt_type_lifting &&
                        (erasable ||
                         (!opt_applied_typing &&
                          not (Coq_typing.check_type_target_is_prop ty))) ->
-           applied_form () >>= fun applied ->
+           let applied_name =
+             if !opt_applied_typing then axname ^ "$applied" else axname
+           in
+           applied_form applied_name >>= fun (applied, atoms) ->
            make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
            if !opt_applied_typing then
              add_axiom (mk_axiom axname memb) >>
              if concludes_its_antecedents applied then
                return ()
-             else
-               add_axiom (mk_axiom (axname ^ "$applied") applied)
-           else
+             else begin
+               log_prefix_atoms applied_name atoms;
+               add_axiom (mk_axiom applied_name applied)
+             end
+           else begin
+             log_prefix_atoms applied_name atoms;
              add_axiom (mk_axiom axname (mk_and memb applied))
+           end
         | _ ->
            begin
-             if erasable then applied_form () else make_guard [] ty (Const(name))
-           end >>= fun guard ->
+             if erasable then applied_form axname
+             else
+               make_guard [] ty (Const(name)) >>= fun guard ->
+               return (guard, None)
+           end >>= fun (guard, atoms) ->
+           log_prefix_atoms axname atoms;
            add_axiom (mk_axiom axname guard)
       in
       if opt_dependent_types &&
@@ -3880,7 +4110,8 @@ and add_def_axioms ((name, value, ty, srt) as def) =
       end
   | _ ->
      if srt = SortProp then
-       prop_to_formula [] ty >>= fun r ->
+       prefix_formula name (statement_prefix [] ty) >>= fun (r, atoms) ->
+       log_prefix_atoms name atoms;
        add_axiom (mk_axiom name r)
      else
        begin
@@ -4011,6 +4242,7 @@ let cleanup () =
   Lift_owners.clear ();
   Hashtbl.clear type_unfolding_hash;
   translation_owner := "";
+  Hashtbl.clear reentrant_memberships;
   Hashing.clear coqterm_hash
 
 (******************************************************************************)

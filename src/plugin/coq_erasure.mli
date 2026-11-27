@@ -317,6 +317,14 @@ val classify :
     instance and [Defhash] population; a line that cannot be written is
     dropped, with a warning. *)
 
+val log_decision : (unit -> string list) -> unit
+(** [log_decision fields] appends the line of the [fields ()], separated by
+    tabs, to the decision log that the environment variable
+    [COQHAMMER_STAGE_R_LOG] names, if any, in one write in append mode; the
+    fields are computed only then.  A line that cannot be written is dropped,
+    with a warning on the first one of the process, and changes nothing that
+    is translated. *)
+
 val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a
     particular parameter instance.  This is useful for optional declaration-level

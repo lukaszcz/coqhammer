@@ -832,8 +832,14 @@ does not model).
 | `membership_transl.v` | 8 | `bool` | `sig` 7 |
 | `singleton_premises.v` | none | (no enumeration or subset) | |
 
-No instance of these fixtures is on a cycle, and every one translates to the
-same axioms with the bounds as without them, up to fresh identifiers. The
+No instance of these fixtures is on a cycle, and every one keeps its class
+with the bounds as without them. The bundles these fixtures print are the
+same with the bounds as without them, up to fresh identifiers, and so are
+the problems they write, but for the premises whose leading guards the
+clause factor states by their atoms, which it does only with the bounds,
+and for the fresh identifiers that follow such a premise in its problem; a
+problem with no such premise is byte for byte the one written without the
+clause factor (see `guard_clause_factor`). The
 committed assertions that these fixtures keep their expanded class are their
 shape assertions -- `check-extraction-transl.sh` on `extraction_transl.v`,
 which loads `extraction_matches.v`, `extraction_deptypes.v` and
@@ -859,3 +865,106 @@ The verdict follows the parameter as written. A predicate behind a
 `Definition` is an atom of the payload, counted as its name, while the same
 predicate written inline as a lambda is counted in full, so the two
 instances can take different verdicts.
+
+## guard_clause_factor
+
+### Enforced now
+
+The expanded enumeration guards in the leading binder prefix of one axiom,
+the outer binders of a statement or the argument binders of an applied
+typing, multiply its clauses by their numbers of alternatives. When the
+product exceeds `opt_guard_clause_factor` of `coq_transl_opts.ml`, 8, each
+guard of the prefix whose type gets a membership bridge is the typing atom
+`$HasType(x, T)`, with the bridge of `T` in the same bundle; the others keep
+their expansions. The product counts every expanded enumeration guard of the
+prefix, bridged or not, so it is a function of the axiom. The prefix runs
+through propositional premises: every guard of the prefix is an antecedent
+of the same clauses, whatever premises stand between. The rule needs the
+bounds of `guard_expansion_bounds` and `Hammer MembershipBridge`; subset
+guards, the guards within premises and the body, and the statement of the
+conjecture are unchanged. An axiom that takes no atom is translated by the
+same calls as without the rule and consumes the same fresh identifiers, so a
+problem or bundle with no such axiom is byte for byte the one without the
+rule; one with such an axiom differs in that axiom, in the bridges it brings
+and in the fresh identifiers that follow them.
+
+`check-guard-clause-factor.sh` compiles `guard_clause_factor.v` in a
+temporary directory with `COQHAMMER_DUMP_DIR` and `COQHAMMER_STAGE_R_LOG`
+set and asserts on its output, its decision log and the problems it dumps.
+A bundle is compared with its translation with the bridge off up to fresh
+identifiers, which the bridges shift, and the part `pinned` byte for byte.
+
+- The applied typings of `Ascii` (eight `bool` arguments, 256) and of
+  `Quad` (four, 16) and the statement `five_all` with five `bool` binders
+  (32) are their bundles with the bridge off with each `bool` guard of the
+  prefix stated by its atom, and each bundle holds the bridge of `bool`.
+  The applied typings of `negb` (2) and `andb` (4) and the statement
+  `three_all` (8) are their bundles with the bridge off.
+- `pw_mixed`, with a binder at `pw A` for `A : Prop` (3) and two `bool`
+  binders (12), states the `bool` guards by atoms and keeps the expansion at
+  `pw A`, whose type gets no bridge. That binder counts: the product is the
+  clause factor of the axiom with every guard expanded, and an atom without
+  its bridge would lose the guard.
+- `after_premise`, `forall b1 b2 : bool, P2 b1 b2 -> forall b3 b4 : bool,
+  ...` (16), states its four `bool` guards by atoms, the two after the
+  premise included.
+- `subset_mixed`, a binder at `{n : nat | n < 3}` before four `bool`
+  binders (16), keeps the expansion of the subset guard, which does not
+  count, and states the `bool` guards by atoms.
+- The binders inside a premise (`inside_premise`,
+  `forall c : bool, (forall b1 b2 b3 b4 : bool, ...) -> ...`) and under an
+  existential (`under_exists`) are not in the prefix and keep their
+  expansions.
+- `ie_all`, with two binders at `ie true` of the indexed enumeration
+  `ie : bool -> Set` with constructors `ie1 : ie true`, `ie2 : ie false` and
+  `ie3 : ie true`, counts 9 and takes atoms: the expansion at `ie true` has a
+  disjunct for each of the three constructors, the one of `ie2` with the
+  index equation `true = false`, which is not simplified away, so the count
+  of a binder is the number of disjuncts of its expansion. The bundle holds
+  the bridge of `ie true`, with the same three disjuncts.
+- A statement that is a definition unfolding to a product has no prefix:
+  the axiom `five_def : all_five` is the constant `all_five`, and the
+  equation of `all_five`, over five `bool` binders, keeps their expansions.
+- The guards whose types get no bridge keep their expansions whatever the
+  product: `pw A` at `A : Prop` (`pw_all`), `{0 = 1} + {0 <> 1}`
+  (`sb_all`), `tag` at a cast, a let and a match on a proof (`cast_all`,
+  `let_all`, `case_all`), the type definition `flag := bool` (`flag_all`),
+  and `L`, which occurs as a term in its own payload, both when `l_all`
+  asks for its bridge first and when the expansion of the guard of `xl` has
+  made that bridge the tautology of its atom.
+- With the bridge off, the applied typing of `Ascii` keeps its eight
+  expanded guards.
+- The decision log holds exactly the lines `atoms<TAB><axiom><TAB><product>`
+  of the applied typings of `Ascii`, `Quad`, and of `P5` and `Pm`, which the
+  problems of the goals about them hold, and of `five_all`, `pw_mixed`,
+  `after_premise`, `subset_mixed` and `ie_all`, with their products, and none
+  for an axiom that keeps its expansions or for the conjecture. With the log
+  in a directory that does not exist, the output and the problems are the same
+  and one warning names the log.
+- In `five-goal.p` the premise `five_all` has five atoms and the conjecture,
+  the same statement, five expansions. The premise is the same in
+  `five-other.p`, another problem, and `five-on2.p`, made after the bridge
+  was off for `five-off.p`, where the premise keeps its expansions, is
+  `five-goal.p` byte for byte.
+- In every dumped problem a `bool` typing atom outside the bridges comes
+  with the bridge of `bool`.
+- The part `pinned`, the bundles of `a_list`, `dep`, `three_all` and `andb`
+  after a `Hammer_cleanup`, none of whose prefixes exceeds the factor, is
+  `guard_clause_factor.expected` byte for byte, fresh identifiers included:
+  their translation is the same with `opt_guard_clause_factor` at any value,
+  and the file is regenerated with it at `max_int`, at which no guard is its
+  atom.
+- E's clausifier (`eprover --cnf --no-preprocessing`) makes one clause of
+  the applied typing of `Ascii` with the bridge on and more than one with it
+  off; the checker prints both counts (1 and 68 with E 3.5.11).
+- E and Vampire run for 15 s on `ascii-cut.p`: the goal
+  `Q ascii (Ascii true false ...)` cut down to `q_all`, the typing of
+  `ascii`, the applied typing of `Ascii`, the bridge of `bool`, the
+  definitions the writer adds for them and the conjecture. Each must prove
+  it, and neither may prove it without the bridge. Neither may refute the
+  axioms of `five-goal.p`, `mixed-goal.p` and `ascii-canary.p`, asked as
+  refutation questions of `atp-lib.sh`, and at least one of them searches
+  each.
+
+A prover that is not on `PATH` is skipped, and the test fails when neither
+is.

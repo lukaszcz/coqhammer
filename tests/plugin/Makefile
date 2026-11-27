@@ -1,6 +1,6 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
@@ -236,6 +236,18 @@ index_terms_atp.vo: index_terms_atp.v check-index-terms-atp.sh transl-assert-lib
 	COQC="$(COQC)" bash ./check-index-terms-atp.sh "$$tmp" || { \
 	  rm -f index_terms_atp.vo; exit 1; }; \
 	cp "$$tmp/index_terms_atp.vo" index_terms_atp.vo
+
+# check-guard-clause-factor.sh compiles guard_clause_factor.v in a temporary
+# directory, asserts on its output, its decision log and the problems it
+# dumps there, compares a part of the output with guard_clause_factor.expected,
+# and runs the ATPs on those problems.
+guard_clause_factor.vo: guard_clause_factor.v guard_clause_factor.expected check-guard-clause-factor.sh transl-assert-lib.sh atp-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQC="$(COQC)" bash ./check-guard-clause-factor.sh "$$tmp" || { \
+	  rm -f guard_clause_factor.vo; exit 1; }; \
+	cp "$$tmp/guard_clause_factor.vo" guard_clause_factor.vo
 
 # The same checker in its shapes mode, which runs no prover:
 # omission_limit_ext.v alone, whose problems hammer_dump writes, and the

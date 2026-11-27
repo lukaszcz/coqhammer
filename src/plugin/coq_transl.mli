@@ -3,6 +3,10 @@
 open Hh_term
 open Coqterms
 
+(* The name of the declaration of the goal, the conjecture of a problem.  Its
+   statement keeps the expanded guards of its binders, which the negated
+   conjecture asserts, whatever the product of their alternatives. *)
+val conjecture_name : string
 val reinit : hhdef list -> unit
 val translate : string (* name *) -> fol_axioms (* axioms *)
 val retranslate : string list (* names *) -> unit

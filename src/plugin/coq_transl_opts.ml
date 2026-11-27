@@ -144,6 +144,15 @@ let opt_guard_expansion_bounds = true
 (* Twice the largest guard expansion among the extraction test fixtures
    (tests/plugin/EXPECTED-extraction.md). *)
 let opt_guard_expansion_budget = 2048
+(* With [opt_guard_expansion_bounds] and Hammer MembershipBridge, the
+   expanded enumeration guards in the leading binder prefix of one axiom --
+   the outer binders of a statement other than the conjecture, the argument
+   binders of an applied typing -- are stated by their typing atoms when the
+   product of their numbers of alternatives exceeds this factor: as
+   antecedents, each multiplies the clauses of the axiom by its number of
+   alternatives, and the membership bridge of the type gives the atom its
+   meaning (Coq_transl.prefix_formula). *)
+let opt_guard_clause_factor = 8
 
 (***************************************************************************************)
 (* Debugging *)
