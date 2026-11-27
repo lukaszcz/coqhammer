@@ -90,9 +90,17 @@ type memo_entry = {
   memo_erasable : bool;
   (** [is_erasable_class] of the validated verdict this key produced.  A false
       bit is the whole answer -- the verdict was [CRegular] -- and it is not
-      implied by the shape: [expand] demotes an [MSubset] to [CRegular] for a
-      parameter-dependent indexed family. *)
+      implied by the shape: [occurrence_class] demotes an [MSubset] to
+      [CRegular] for a parameter-dependent indexed family, and
+      [bounded_class] an [MSubset] or an [MEnum] whose guard expansion is
+      cyclic or over its budget. *)
 }
+
+(* The verdict of the walk of [bounded_class] over the expansion of a guard. *)
+type expansion_verdict =
+  | Expansion_bounded
+  | Expansion_cyclic
+  | Expansion_over_budget
 
 (* Keyed on the occurrence itself -- the inductive, its actual parameters and
    the context slice those parameters are typed in -- so that the shape can be
@@ -125,7 +133,17 @@ let memo :
       ((string * coqterm list * (string * coqterm) list), memo_entry) Hashtbl.t =
   Hashtbl.create 257
 
-let clear () = Hashtbl.clear memo
+(* The verdicts of [bounded_class], keyed on the canonical form of the
+   instance in its context slice ([expansion_key]), so that an instance is
+   walked, and its verdict logged, once per [Defhash] population whatever the
+   names of its binders.  The walk reads [Defhash] as the classification does,
+   so the table is cleared with the memo. *)
+let expansion_verdicts : (coqcontext * coqterm, expansion_verdict) Hashtbl.t =
+  Hashtbl.create 257
+
+let clear () =
+  Hashtbl.clear memo;
+  Hashtbl.clear expansion_verdicts
 
 exception Not_classifiable
 
@@ -946,86 +964,506 @@ let is_erasable_class = function
 let occurrence_key ctx indname params =
   (indname, params, context_slice ctx params)
 
-(* The key [is_erasable_instance] may look up, or [None] when [classify] would
-   not have keyed the occurrence at all.  The guards repeated here are the ones
-   [classify] applies before building its own key, so that a lookup cannot
-   answer for a key no classification ever filled. *)
-let classifiable_key ctx indname params =
+(* The declaration of the instance [indname params] that [classify] keys and
+   classifies, with [params] truncated to the declared parameters, or [None]
+   for an instance it leaves on the ordinary path. *)
+let classifiable_instance indname params =
   match get_inductive indname with
+  | None -> None
+  | Some (_, params_num, _, _) when List.length params < params_num ->
+      (* A partially applied inductive is not a classifiable instance: its
+         parameters are not all determined, so [constructor_info] could not
+         substitute them and [check_prop] would be handed unbound formals.
+         Such occurrences stay on the status-quo path. *)
+      None
+  | Some (constrs, _, _, _) when not (List.for_all Defhash.mem constrs) ->
+      (* Premise selection can omit a constructor independently of its
+         inductive.  There is then no complete set of telescopes to classify,
+         and an occurrence outside a match must not be turned into the
+         missing-declaration error the case path reports. *)
+      None
+  | Some (constrs, params_num, ind_ty, ind_sort) ->
+      Some (constrs, params_num, ind_ty, ind_sort, Hhlib.take params_num params)
+
+(* The key [is_erasable_instance] may look up, or [None] when [classify] would
+   not have keyed the occurrence at all, so that a lookup cannot answer for a
+   key no classification ever filled. *)
+let classifiable_key ctx indname params =
+  match classifiable_instance indname params with
+  | Some (_, _, _, _, params) -> Some (occurrence_key ctx indname params)
+  | None -> None
+
+(* Whether the family of a [classifiable_instance] has indices, and the data
+   of each of its constructors at the occurrence. *)
+let constructor_infos ~siblings ctx (constrs, params_num, ind_ty, _, params) =
+  let all_formals = Coq_typing.get_type_args ind_ty in
+  let index_formals = index_formals_of all_formals params params_num in
+  (List.length all_formals > params_num,
+   List.map
+     (constructor_info ~siblings ctx params params_num index_formals)
+     constrs)
+
+(* The class of a [classifiable_instance] of [shape], rebuilt against the
+   [constructor_infos] of the occurrence. *)
+let occurrence_class indname (constrs, params_num, _, _, _)
+    (has_indices, ctor_infos) shape =
+  let cls = instantiate_class indname ctor_infos shape in
+  (* Occurrence-level subset collapse must agree with the declaration
+     axioms.  Parameter-dependent declarations cannot be classified
+     uniformly (a parameter may later be instantiated by [Prop]), so
+     [classify_decl] retains constructor injectivity.  For an indexed
+     subset that axiom also recovers solved indices from constructor
+     equality; collapsing two constructor occurrences to the same
+     carrier would therefore make distinct indices equal.  Keep these
+     families regular at every occurrence. *)
+  match cls with
+  | CSubset _ when has_indices &&
+                   List.exists
+                     (constructor_fields_depend_on_params params_num)
+                     constrs ->
+      CRegular
+  | _ -> cls
+
+(* The shape of a [classifiable_instance] and its class before the bounds on
+   guard expansion. *)
+let unbounded_class ~siblings ctx indname
+    ((_, _, ind_ty, ind_sort, _) as instance) =
+  let (has_indices, ctor_infos) as infos =
+    constructor_infos ~siblings ctx instance
+  in
+  let shape =
+    classify_shape (is_prop_inductive ind_sort ind_ty) has_indices ctor_infos
+  in
+  (shape, occurrence_class indname instance infos shape)
+
+(* Bounds on guard expansion
+
+   A guard at an enumeration, a subset or an empty type is expanded at every
+   occurrence ([Coq_transl.guard_leaf]): at an enumeration to the disjunction
+   of its constructor tags, each with its proof payloads, at a subset to the
+   guard of its carrier with its payloads.  A payload is a formula whose
+   quantifiers are guarded in turn, so an expansion can hold the expansion of
+   another guard, and nothing bounds the result: the guard at [loopE], whose
+   constructor [rollE : (exists _ : loopE, True) -> loopE] has a payload over
+   [loopE] itself, expands into itself, and a chain of declarations with two
+   payloads over the previous one doubles at each link.  Before the class of
+   an instance is memoized, [bounded_class] walks the expansion of its guard
+   symbolically, building no formula, and gives the instance the regular
+   class -- the typing atom at every guard, its constructors in terms, its
+   matches and its structural axioms -- when the expansion is cyclic or
+   holds more than [opt_guard_expansion_budget] symbols.
+
+   A node of the walk is an instance whose guard is expanded, in the canonical
+   form of [expansion_key], and its edges are the guards at such instances
+   that its expansion holds.  The walk is a depth-first search which closes
+   the strongly connected components on its way (Tarjan's algorithm).  The
+   members of a component of more than one node, and a node with an edge to
+   itself, are on a cycle; the walk explores the whole component before it
+   closes it, so whichever member it starts from, every member is found on
+   the cycle.  A node on no cycle counts the symbols of its own expansion and
+   of the expansions its edges lead to, an edge to a node on a cycle counting
+   as the typing atom, and an instance over the budget makes every instance
+   whose expansion holds it over the budget too.
+
+   The count of an instance is an estimate of the symbols of the guard the
+   translation emits once the instances on cycles are regular.  It reads the
+   carrier, the payloads and the index patterns simplified, as the expansion
+   does once it has instantiated them, but the walk instantiates no
+   telescope, and a subterm the translation lifts to a symbol of its own is
+   counted in full.  Nor is the count exact where neither applies: in the
+   identifiers and connectives of the emitted guard, [Byte.byte] counts 1024
+   against 1535 emitted, and the sixth link of a chain of enumerations with
+   two payloads over the previous one 1268 against 1649.
+
+   The walk reads the declarations and never the memo, so its verdict is a
+   function of the instance and of [Defhash]: it does not depend on the
+   instances classified before, on the order in which the translation meets
+   them or on the stack.  The symbols of each node are also charged once to
+   one allowance of the budget for the whole walk when the node is first
+   visited, which bounds the walk itself: an expansion that meets instance
+   after instance at distinct parameters, on no cycle, exhausts it.  So an
+   instance is also regular when the nodes its walk visits hold more symbols
+   than the budget, whatever its own count -- one whose expansion holds, at
+   the typing atom, an instance on a large cycle.
+
+   An instance is regular too when its declaration is, at its formal
+   parameters ([expansion_verdict]): the structural axioms of a declaration
+   relate its constructor at distinct indices, and they are stated unless
+   the declaration is a subset.  The two counts may differ in either
+   direction -- a parameter instantiated by a lambda that discards its
+   argument simplifies a pattern away, one instantiated by a large payload
+   adds to it -- and an instance heavier than its declaration is regular
+   beside a declaration that may be a subset, whose structural axioms are
+   then not stated: their consequences are lost, nothing is contradicted. *)
+
+exception Expansion_exhausted
+
+type expansion_node = {
+  node_index : int;
+  (** The order of the first visit. *)
+  mutable node_low : int;
+  (** The least [node_index] on the stack that the node reaches. *)
+  mutable node_on_stack : bool;
+  mutable node_cyclic : bool;
+  mutable node_symbols : int;
+  (** The symbols of the expansion, set when the component of a node on no
+      cycle closes. *)
+}
+
+(* The node of the instance [indname params] in [ctx]: the instance and its
+   context slice in canonical form, so that the same instance under other
+   binder names is the same node. *)
+let expansion_key ctx indname params =
+  let key =
+    Hashing.canonical_key (context_slice ctx params)
+      (mk_long_app (Const indname) params)
+  in
+  (Hashing.key_context key, Hashing.key_term key)
+
+(* The symbols of the typing atom [$HasType(x, ty)]. *)
+let atom_symbols ty = 2 + term_size ty
+
+(* The walk from the instance [indname params] in [ctx] of class [cls].  The
+   functions [guard] and [formula] follow [Coq_transl.make_guard] and
+   [Coq_transl.prop_to_formula], a binder whose type is a proposition being a
+   premise and any other binder a guarded quantifier, and the expansion of a
+   node follows [Coq_transl.expand_guard_leaf], which simplifies the carrier,
+   the payloads and the index patterns.  A formula that is neither a
+   quantifier nor a connective is an atom of as many symbols as its term.
+   The subject of a guard, an index and an erased proof count one symbol
+   each: they are variables of the walk, which instantiates no telescope. *)
+let walk_expansion ~siblings ctx indname params cls =
+  let budget = opt_guard_expansion_budget in
+  let saturate n = min n (budget + 1) in
+  let nodes = Hashtbl.create 17 in
+  let stack = ref [] in
+  let visited = ref 0 in
+  let charged = ref 0 in
+  (* The class of the instance at [ty] when [Coq_transl.expanded_occurrence]
+     expands a guard there, before the bounds. *)
+  let expanded ctx ty =
+    if opt_dependent_types then
+      match (try saturated_occurrence ty with _ -> None) with
+      | Some (indname, params, _) ->
+          begin match classifiable_instance indname params with
+          | Some instance ->
+              begin match
+                (try snd (unbounded_class ~siblings ctx indname instance)
+                 with Not_classifiable | Failure _ -> CRegular)
+              with
+              | (CSubset _ | CEnum _ | CEmpty) as cls ->
+                  Some (indname, params, cls)
+              | CPropSingleton | CRegular -> None
+              end
+          | None -> None
+          end
+      | None -> None
+    else
+      None
+  in
+  let rec visit key ctx params cls =
+    let node = {
+      node_index = !visited; node_low = !visited; node_on_stack = true;
+      node_cyclic = false; node_symbols = 0;
+    } in
+    incr visited;
+    Hashtbl.add nodes key node;
+    stack := node :: !stack;
+    let own = ref 0 in
+    let edges = ref [] in
+    let emit n =
+      own := saturate (!own + n);
+      charged := !charged + n;
+      if !charged > budget then raise Expansion_exhausted
+    in
+    let edge ctx ty indname params cls =
+      let key = expansion_key ctx indname params in
+      let target =
+        match Hashtbl.find_opt nodes key with
+        | Some target ->
+            if target.node_on_stack then begin
+              node.node_low <- min node.node_low target.node_index;
+              if target == node then node.node_cyclic <- true
+            end;
+            target
+        | None ->
+            let target = visit key ctx params cls in
+            node.node_low <- min node.node_low target.node_low;
+            target
+      in
+      edges := (target, atom_symbols ty) :: !edges
+    in
+    let rec guard ctx ty =
+      match ty with
+      | Prod (name, ty1, ty2) when not opt_type_lifting ->
+          binder ctx name ty1;
+          guard ((name, ty1) :: ctx) ty2
+      | _ ->
+          begin match expanded ctx ty with
+          | Some (_, _, CEmpty) -> emit 1
+          | Some (indname, params, cls) -> edge ctx ty indname params cls
+          | None -> emit (atom_symbols ty)
+          end
+    and binder ctx name ty =
+      emit 1;
+      if check_prop ctx ty then formula ctx ty else guard ((name, ty) :: ctx) ty
+    and formula ctx tm =
+      match tm with
+      | Prod (name, ty, body) | Quant (_, (name, ty, body)) ->
+          binder ctx name ty;
+          formula ((name, ty) :: ctx) body
+      | App (App (Const c, x), y) when is_bin_logop c ->
+          emit 1;
+          formula ctx x;
+          formula ctx y
+      | App (Const "~", x) ->
+          emit 1;
+          formula ctx x
+      | App (App (Const "$HasType", x), ty) ->
+          emit (term_size x);
+          guard ctx ty
+      | _ ->
+          emit (term_size tm)
+    in
+    let telescope formals args =
+      List.fold_left (fun ctx arg -> arg :: ctx) (List.rev_append formals ctx) args
+    in
+    let equations eqs =
+      List.iter (fun (_, pattern) -> emit (2 + term_size (simpl pattern))) eqs
+    in
+    begin match cls with
+    | CSubset { carrier_idx; subset_args; prop_args; index_eqs; index_formals; _ } ->
+        let ctx = telescope index_formals subset_args in
+        emit (List.length prop_args + List.length index_eqs);
+        guard ctx (simpl (snd (List.nth subset_args carrier_idx)));
+        List.iter (fun (_, prop_ty) -> formula ctx (simpl prop_ty)) prop_args;
+        equations index_eqs
+    | CEnum { enum_constructors; enum_index_formals } ->
+        (* [x = c(params, args) & ...] and its disjunction *)
+        let tag = List.fold_left (fun n param -> n + term_size param) 4 params in
+        List.iter
+          (fun ctor ->
+             let ctx = telescope enum_index_formals ctor.enum_args in
+             emit (tag + List.length ctor.enum_args);
+             List.iter (fun (_, payload_ty) -> formula ctx (simpl payload_ty))
+               ctor.enum_payloads;
+             equations ctor.enum_index_eqs)
+          enum_constructors
+    | CEmpty | CPropSingleton | CRegular ->
+        emit 1
+    end;
+    if node.node_low = node.node_index then begin
+      let rec close members =
+        match !stack with
+        | member :: rest ->
+            stack := rest;
+            member.node_on_stack <- false;
+            if member == node then member :: members else close (member :: members)
+        | [] -> members
+      in
+      match close [] with
+      | [_] when not node.node_cyclic ->
+          node.node_symbols <-
+            List.fold_left
+              (fun n (target, atom) ->
+                 saturate
+                   (n + if target.node_cyclic then atom else target.node_symbols))
+              !own !edges
+      | members ->
+          List.iter (fun member -> member.node_cyclic <- true) members
+    end;
+    node
+  in
+  try
+    let root = visit (expansion_key ctx indname params) ctx params cls in
+    if root.node_cyclic then
+      Expansion_cyclic
+    else if root.node_symbols > budget then
+      Expansion_over_budget
+    else
+      Expansion_bounded
+  with Expansion_exhausted -> Expansion_over_budget
+
+(* The decision log: when the environment variable [COQHAMMER_STAGE_R_LOG]
+   names a file, one line [class<TAB>declaration<TAB>parameters<TAB>kind] is
+   appended to it for every instance the bounds make regular, each time a
+   walk decides it -- once until [clear] -- the kind being [cycle] or
+   [budget].  The parameters are those of the canonical [key], with
+   the context slice they are typed in when it is not empty.  Several
+   translations may append to one file at once, so the file is opened in
+   append mode for each line and the line is written in one call.  The log
+   changes nothing that is translated: a line that cannot be written is
+   dropped, with a warning on the first one of the process. *)
+let expansion_log_warned = ref false
+
+let log_expansion_verdict indname (cctx, ctm) verdict =
+  match Sys.getenv_opt "COQHAMMER_STAGE_R_LOG", verdict with
+  | Some path, (Expansion_cyclic | Expansion_over_budget) when path <> "" ->
+      let listed show items = "[" ^ String.concat ", " (List.map show items) ^ "]" in
+      let params = listed string_of_coqterm (snd (flatten_app ctm)) in
+      let slice =
+        match List.rev cctx with
+        | [] -> ""
+        | bindings ->
+            " in " ^
+            listed (fun (name, ty) -> name ^ " : " ^ string_of_coqterm ty) bindings
+      in
+      let kind = if verdict = Expansion_cyclic then "cycle" else "budget" in
+      let line = String.concat "\t" ["class"; indname; params ^ slice; kind] ^ "\n" in
+      begin try
+        let channel = open_out_gen [Open_wronly; Open_append; Open_creat] 0o644 path in
+        Fun.protect ~finally:(fun () -> close_out_noerr channel)
+          (fun () -> output_string channel line; close_out channel)
+      with Sys_error msg ->
+        if not !expansion_log_warned then begin
+          expansion_log_warned := true;
+          Msg.warning
+            ("the decision log COQHAMMER_STAGE_R_LOG=" ^ path ^
+             " cannot be written (" ^ msg ^ "); its lines are dropped")
+        end
+      end
+  | _ -> ()
+
+(* The formal parameters of the declaration [indname] as [classify_decl]
+   classifies it, or [None] for a declaration it leaves unclassified: one with
+   a constructor field that mentions a parameter.  A formal parameter can later
+   be instantiated by a proposition or a proposition-valued family, so the
+   proof/content masks of such fields (and therefore subset classification)
+   are not declaration invariants.  [get_type_args] refreshes every binder, so
+   the same declaration yields different formal names at every call.  Those
+   names are part of the memo key, through both the parameters and the context
+   slice they are typed in, so keying on them would file one entry no later
+   call can ever look up and re-run the classification every time.  They are
+   renamed positionally instead: the key then depends on the declaration
+   alone.  The names cannot collide -- a refreshed binder is
+   [var_<name>_<id>] and a Rocq identifier holds no [$] -- and they stay
+   inside the classification, which reads their types and returns no term
+   built over them.  A declaration whose formals cannot be read is left
+   unclassified too. *)
+let declaration_formals indname =
+  match get_inductive indname with
+  | None -> None
   | Some (constrs, params_num, _, _)
-       when List.length params >= params_num && List.for_all Defhash.mem constrs ->
-      Some (occurrence_key ctx indname (Hhlib.take params_num params))
-  | _ -> None
+       when List.exists (constructor_fields_depend_on_params params_num) constrs ->
+      None
+  | Some (_, params_num, ind_ty, _) ->
+      let rec canonical i renaming acc = function
+        | [] -> List.rev acc
+        | (name, ty) :: formals2 ->
+            let name2 = "$decl_param_" ^ string_of_int i in
+            let ty2 =
+              List.fold_left
+                (fun ty (n, n2) -> simple_subst n (Var n2) ty) ty renaming
+            in
+            canonical (i + 1) ((name, name2) :: renaming)
+              ((name2, ty2) :: acc) formals2
+      in
+      try
+        Some (canonical 0 [] []
+                (Hhlib.take params_num (Coq_typing.get_type_args ind_ty)))
+      with Failure _ -> None
+
+(* The verdict of the bounds on the instance [indname params] in [ctx] of
+   class [cls], computed once per [expansion_key] and logged then: that of
+   its walk, or, when the walk finds the expansion bounded, that of the
+   declaration at its [declaration_formals].  The structural axioms of a
+   declaration are stated unless [classify_decl] classifies it as a subset,
+   and they hold of its constructor at every instance: injectivity and
+   inversion recover the solved indices from a constructor application, so
+   an instance collapsed to its carrier beside them would equate distinct
+   indices.  A declaration that [classify_decl] leaves unclassified keeps its
+   structural axioms whatever the bounds, as every parameter-dependent
+   declaration does, and the instances of such an indexed subset are regular
+   ([occurrence_class]). *)
+let rec expansion_verdict ~siblings ctx indname params cls =
+  let key = expansion_key ctx indname params in
+  match Hashtbl.find_opt expansion_verdicts key with
+  | Some verdict -> verdict
+  | None ->
+      let verdict =
+        match
+          (try walk_expansion ~siblings ctx indname params cls
+           with Not_classifiable | Failure _ -> Expansion_bounded)
+        with
+        | Expansion_bounded -> declaration_verdict ~siblings key indname
+        | verdict -> verdict
+      in
+      Hashtbl.add expansion_verdicts key verdict;
+      log_expansion_verdict indname key verdict;
+      verdict
+
+(* The verdict of the declaration [indname] at its [declaration_formals], or
+   [Expansion_bounded] when it has none or when [key], the instance asking,
+   is the declaration at its formals. *)
+and declaration_verdict ~siblings key indname =
+  match (try declaration_formals indname with Failure _ -> None) with
+  | Some formals ->
+      let ctx = List.rev formals in
+      let params = mk_vars formals in
+      if expansion_key ctx indname params = key then
+        Expansion_bounded
+      else
+        begin match classifiable_instance indname params with
+        | Some instance ->
+            begin match
+              (try snd (unbounded_class ~siblings ctx indname instance)
+               with Not_classifiable | Failure _ -> CRegular)
+            with
+            | (CSubset _ | CEnum _) as cls ->
+                expansion_verdict ~siblings ctx indname params cls
+            | CEmpty | CPropSingleton | CRegular -> Expansion_bounded
+            end
+        | None -> Expansion_bounded
+        end
+  | None -> Expansion_bounded
+
+(* [cls], the class of the instance [indname params] in [ctx] before the
+   bounds, or [CRegular] when its [expansion_verdict] is a cycle or the
+   budget.  The walk refreshes binders, and a classification consumes no
+   fresh identifier beyond its own telescopes, so the verdict is computed
+   with the identifiers returned: the numbering of a problem whose verdicts
+   the bounds do not change is the one without them.  Nothing the walk builds
+   escapes it but the declarations it converts first, which [Defhash.find]
+   keeps with their identifiers.  A walk that cannot read a telescope changes
+   nothing: the expansion then meets the same failure. *)
+let bounded_class ~siblings ctx indname params cls =
+  match cls with
+  | (CSubset _ | CEnum _) when opt_guard_expansion_bounds ->
+      let verdict =
+        with_unique_ids_returned (fun () ->
+          expansion_verdict ~siblings ctx indname params cls)
+      in
+      if verdict = Expansion_bounded then cls else CRegular
+  | _ -> cls
 
 let classify ~siblings ctx indname params =
   try
-    match get_inductive indname with
+    match classifiable_instance indname params with
     | None -> CRegular
-    | Some (_, params_num, _, _) when List.length params < params_num ->
-        (* A partially applied inductive is not a classifiable instance: its
-           parameters are not all determined, so [constructor_info] could not
-           substitute them and [check_prop] would be handed unbound formals.
-           Such occurrences stay on the status-quo path. *)
-        CRegular
-    | Some (constrs, _, _, _) when not (List.for_all Defhash.mem constrs) ->
-        (* Premise selection can omit a constructor independently of its
-           inductive.  There is then no complete set of telescopes to classify,
-           and an occurrence outside a match must not be turned into the
-           missing-declaration error the case path reports. *)
-        CRegular
-    | Some (constrs, params_num, ind_ty, ind_sort) ->
-        let params = Hhlib.take params_num params in
+    | Some ((_, _, _, _, params) as instance) ->
         let key = occurrence_key ctx indname params in
         (* Destructing the constructor telescopes is by far the expensive part
            of the classification, and [classify] runs at every occurrence of
            every premise type.  It is therefore reached only when the memo
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
-        let constructor_infos () =
-          let all_formals = Coq_typing.get_type_args ind_ty in
-          let index_formals = index_formals_of all_formals params params_num in
-          (List.length all_formals > params_num,
-           List.map
-             (constructor_info ~siblings ctx params params_num index_formals)
-             constrs)
-        in
-        let expand has_indices ctor_infos shape =
-          let cls = instantiate_class indname ctor_infos shape in
-          (* Occurrence-level subset collapse must agree with the declaration
-             axioms.  Parameter-dependent declarations cannot be classified
-             uniformly (a parameter may later be instantiated by [Prop]), so
-             [classify_decl] retains constructor injectivity.  For an indexed
-             subset that axiom also recovers solved indices from constructor
-             equality; collapsing two constructor occurrences to the same
-             carrier would therefore make distinct indices equal.  Keep these
-             families regular at every occurrence. *)
-          match cls with
-          | CSubset _ when has_indices &&
-                           List.exists
-                             (constructor_fields_depend_on_params params_num)
-                             constrs ->
-              CRegular
-          | _ -> cls
-        in
         begin match Hashtbl.find_opt memo key with
         | Some { memo_erasable = false; _ } ->
             (* The validated verdict was [CRegular], whatever the shape:
-               [MRegular], or a shape [validate_subset]/[validate_enum] or the
-               parameter-dependence demotion of [expand] rejected.  There is
-               nothing to rebuild the telescopes for. *)
+               [MRegular], or a shape [validate_subset]/[validate_enum], the
+               parameter-dependence demotion of [occurrence_class] or the
+               bounds of [bounded_class] rejected.  There is nothing to
+               rebuild the telescopes for. *)
             CRegular
         | Some { memo_shape = MEmpty; _ } -> CEmpty
         | Some { memo_shape = MPropSingleton; _ } -> CPropSingleton
         | Some { memo_shape = (MSubset _ | MEnum _) as shape; _ } ->
-            let (has_indices, ctor_infos) = constructor_infos () in
-            expand has_indices ctor_infos shape
+            occurrence_class indname instance
+              (constructor_infos ~siblings ctx instance) shape
         | Some { memo_shape = MRegular; _ } -> CRegular
         | None ->
-            let (has_indices, ctor_infos) = constructor_infos () in
-            let shape =
-              classify_shape (is_prop_inductive ind_sort ind_ty) has_indices ctor_infos
-            in
-            let cls = expand has_indices ctor_infos shape in
+            let (shape, cls) = unbounded_class ~siblings ctx indname instance in
+            let cls = bounded_class ~siblings ctx indname params cls in
             Hashtbl.add memo key
               { memo_shape = shape; memo_erasable = is_erasable_class cls };
             cls
@@ -1057,44 +1495,13 @@ let is_erasable_instance ~siblings ctx indname params =
       end
 
 let classify_decl ~siblings indname =
-  match get_inductive indname with
+  (* Declaration-level skips are optional, so use the conservative
+     occurrence-independent subset only ([declaration_formals]). *)
+  match declaration_formals indname with
+  | Some formals ->
+      (try Some (classify ~siblings (List.rev formals) indname (mk_vars formals))
+       with Failure _ -> None)
   | None -> None
-  | Some (constrs, params_num, ind_ty, _) ->
-      (* A formal parameter can later be instantiated by a proposition or a
-         proposition-valued family.  If constructor fields mention parameters,
-         their proof/content masks (and therefore subset classification) are not
-         declaration invariants.  Declaration-level skips are optional, so use
-         the conservative occurrence-independent subset only. *)
-      if List.exists (constructor_fields_depend_on_params params_num) constrs then
-        None
-      else
-        (try
-           let formals = Hhlib.take params_num (Coq_typing.get_type_args ind_ty) in
-           (* [get_type_args] refreshes every binder, so the same declaration
-              yields different formal names at every call.  Those names are part
-              of the memo key, through both the parameters and the context slice
-              they are typed in, so keying on them would file one entry no later
-              call can ever look up and re-run the classification every time.
-              Rename them positionally instead: the key then depends on the
-              declaration alone.  The names cannot collide -- a refreshed binder
-              is [var_<name>_<id>] and a Rocq identifier holds no [$] -- and
-              they stay inside the classification, which reads their types and
-              returns no term built over them. *)
-           let rec canonical i renaming acc = function
-             | [] -> List.rev acc
-             | (name, ty) :: formals2 ->
-                 let name2 = "$decl_param_" ^ string_of_int i in
-                 let ty2 =
-                   List.fold_left
-                     (fun ty (n, n2) -> simple_subst n (Var n2) ty) ty renaming
-                 in
-                 canonical (i + 1) ((name, name2) :: renaming)
-                   ((name2, ty2) :: acc) formals2
-           in
-           let params = canonical 0 [] [] formals in
-           let ctx = List.rev params in
-           Some (classify ~siblings ctx indname (mk_vars params))
-         with Failure _ -> None)
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer

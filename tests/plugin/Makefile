@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -10,10 +10,10 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
 # singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo,
 # membership_bridge_transl.vo, applied_typing_transl.vo,
-# switches_off_transl.vo, mutual_fixpoints_transl.vo and index_terms_transl.vo
-# assert on the axioms the translation emits and prove nothing -- arrow_transl.vo,
-# type_sharing_transl.vo, lambda_reuse_transl.vo, guard_omission_transl.vo,
-# prop_param_transl.vo, membership_bridge_transl.vo and
+# switches_off_transl.vo, mutual_fixpoints_transl.vo, index_terms_transl.vo and
+# guard_expansion_bounds.vo assert on the axioms the translation emits and prove
+# nothing -- arrow_transl.vo, type_sharing_transl.vo, lambda_reuse_transl.vo,
+# guard_omission_transl.vo, prop_param_transl.vo, membership_bridge_transl.vo and
 # applied_typing_transl.vo also dump problems for aborted goals,
 # mutual_fixpoints_transl.vo dumps the closures of declarations and writes
 # minimized problems of a fixed core with hammer_replay_min, the rest only
@@ -39,7 +39,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -185,6 +185,28 @@ index_terms_transl.vo: index_terms_transl.v check-index-terms-transl.sh transl-a
 	bash ./check-index-terms-transl.sh index_terms_transl.out || { \
 	  cat index_terms_transl.out; rm -f index_terms_transl.vo index_terms_transl.out; exit 1; }; \
 	rm -f index_terms_transl.out
+
+# Compiled under two stack limits, each with a decision log of its own: the
+# expansion of a guard is bounded whatever the stack.  Compiled again with no
+# decision log and with one in a directory that does not exist, the standard
+# output and error apart: the decision log changes no output.
+guard_expansion_bounds.vo: guard_expansion_bounds.v check-guard-expansion-bounds.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	for limit in 16384 32768; do \
+	  OCAMLRUNPARAM=l=$$limit COQHAMMER_STAGE_R_LOG="$$tmp/log-$$limit" \
+	    $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$limit" 2>&1 || { \
+	    cat "$$tmp/out-$$limit"; rm -f guard_expansion_bounds.vo; exit 1; }; \
+	done; \
+	for run in unset unwritable; do \
+	  if [ "$$run" = unset ]; then log=; else log="$$tmp/missing/log"; fi; \
+	  env -u COQHAMMER_STAGE_R_LOG $${log:+COQHAMMER_STAGE_R_LOG="$$log"} \
+	    $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$run" 2> "$$tmp/err-$$run" || { \
+	    cat "$$tmp/out-$$run" "$$tmp/err-$$run"; rm -f guard_expansion_bounds.vo; exit 1; }; \
+	done; \
+	bash ./check-guard-expansion-bounds.sh "$$tmp" || { \
+	  rm -f guard_expansion_bounds.vo; exit 1; }
 
 switches_off_transl.vo: switches_off_transl.v switches_off_transl.expected check-switches-off-transl.sh transl-assert-lib.sh
 	@set -e; \

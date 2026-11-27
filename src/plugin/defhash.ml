@@ -17,9 +17,13 @@ let remove name =
 
 let clear () = Hashtbl.clear defhash
 
+(* An entry is converted on its first lookup, which may be made inside a
+   scope of [with_unique_ids_returned], and the converted declaration is kept
+   with the fresh identifiers its conversion consumed. *)
 let find name =
   try
-    Lazy.force !(Hashtbl.find defhash name)
+    let entry = !(Hashtbl.find defhash name) in
+    keeping_unique_ids (fun () -> Lazy.force entry)
   with Not_found ->
     failwith ("Defhash.find: " ^ name)
 

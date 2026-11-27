@@ -750,3 +750,112 @@ A prover that is not on `PATH` is skipped, and the test fails when neither
 is. `omission_limit_sealed_goal.v` and `omission_limit_poly.v` write their
 problems with `hammer`, which writes none when it finds no ATP; their checks
 are then skipped, and the shapes mode does not compile them.
+
+## guard_expansion_bounds
+
+### Enforced now
+
+`guard_expansion_bounds.v` prints the bundles of declarations whose guards
+are at enumerations and subsets on a cycle, past the budget and within it.
+The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384` and
+`l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its own,
+and twice more, the standard output and error apart, with the variable unset
+and naming a file in a directory that does not exist;
+`check-guard-expansion-bounds.sh` asserts on the outputs and the logs, up to
+fresh identifiers. No prover runs.
+
+- The two outputs under the stack limits are the same up to fresh
+  identifiers.
+- The standard output with the unwritable log is the one with the variable
+  unset, byte for byte, and the standard error holds one warning naming the
+  file.
+- `loopE`, whose constructor `rollE` has a payload over `loopE`, is regular:
+  the typing of `le0` and of `lrolled` is the atom `$HasType(_, loopE)`, the
+  definition of `lrolled` keeps `rollE` applied to its proof, `lbase` has an
+  equation for each constructor, and the inversion axiom of `loopE` guards
+  its subject and the payload variable by that atom.
+- `cycA` and `cycB`, one cycle through the payloads of `a1` and `b1`, are
+  both regular whichever family the translation meets first: the typings of
+  `ca1` and `cb1` are atoms, `isa0` and `isb0` have an equation for `a1` and
+  `b1`, both families have an inversion axiom, and the bundles of `cycA`,
+  `cycB`, `ca1`, `cb1`, `isa0` and `isb0` are the same in both orders.
+- `pbox`, whose payload is its predicate parameter, stays a subset when the
+  predicate is a refinement (`pnest`: the typing holds the expansion of
+  `{m : nat | m < n}` inside the payload) and is regular when the predicate
+  holds two guards at `E6` (`pheavy`: the typing is the atom at
+  `pbox($_lam)`).
+- In the chain `E0`, ..., `E7`, each with two payloads over the one below,
+  `E6` stays an enumeration and `E7` is regular: the typing of `x7` is the
+  atom and shorter than that of `x6`.
+- The subset candidate `usub`, with a payload over `usub`, is regular: its
+  construction `mku 0 p`, its partial application `mku 1` and its match all
+  have the constructor `mku`, and the bundle of `usub` has its inversion and
+  injectivity axioms.
+- `W`, whose index pattern applies its parameter `f` to a sum of 2048
+  copies of `n`, stays an enumeration at `W (fun _ => 0) 0 0` (`wtriv`): the
+  pattern is counted once simplified, `O`, as the expansion emits it, and
+  not as the redex of about 8000 symbols the class holds.
+- `IxT`, whose fields do not mention its parameter, is past the budget at
+  its formal parameter and within it at `IxT (fun _ => 0)`: the instance is
+  regular as its declaration is. The definitions of `ix0` and `ix1` keep the
+  constructor `ixc` applied, the typing of `ixu` is the atom, `ixget` has the
+  equation of `ixc`, and the bundle of `IxT` has its inversion and
+  injectivity axioms.
+- `L`, whose payload `inhabited L` holds `L` as a term, stays an
+  enumeration: the typing of `xl` is its expansion, and the bridge of `L`,
+  built while that guard is expanded, is the typing atom on both sides.
+- In the part `prim`, the conversion of `pj1`, with 32 literals of
+  primitive integers, is first made by the walk of the guard at `pR`; the
+  literal of `pk`, converted afterwards, has a name none of the 32 has.
+- `Byte.byte`, the largest expansion among the extraction fixtures below,
+  `sumbool` and `sig` stay expanded.
+- Each log holds exactly the lines `class<TAB><declaration><TAB><parameters>
+  <TAB><kind>` of `loopE`, `cycA`, `cycB` and `usub` (`cycle`) and of `E7`,
+  the instance of `pbox` at `pheavy`, and `IxT` at its formal parameter and
+  at `fun _ => 0` (`budget`), and none for the instances that stay expanded.
+
+The budget `opt_guard_expansion_budget` of `coq_transl_opts.ml` is 2048,
+twice the largest count of the walk over the enumeration and subset
+instances the extraction fixtures classify, measured with the bounds
+disabled. The count estimates the number of symbols of the expansion: each
+connective, binder, equation and atom term node, a constructor tag counting
+4 and the size of its parameters, a guard at an instance on a cycle counting
+as its atom (see "Bounds on guard expansion" in `coq_erasure.ml` for what it
+does not model).
+
+| Fixture | Largest count | Instance | Next largest |
+|---|---|---|---|
+| `extraction_transl.v` | 1024 | `Byte.byte` | `sumbool` 89, `reflect` 49 |
+| `extraction_deptypes.v` | 1024 | `Byte.byte` | `sumbool` 105, `BinOp` 51 |
+| `extraction_indexed.v` | none | (declares only) | |
+| `extraction_matches.v` | 1024 | `Byte.byte` | `sumbool` 105, `UnOp` 33 |
+| `membership_transl.v` | 8 | `bool` | `sig` 7 |
+| `singleton_premises.v` | none | (no enumeration or subset) | |
+
+No instance of these fixtures is on a cycle, and every one translates to the
+same axioms with the bounds as without them, up to fresh identifiers. The
+committed assertions that these fixtures keep their expanded class are their
+shape assertions -- `check-extraction-transl.sh` on `extraction_transl.v`,
+which loads `extraction_matches.v`, `extraction_deptypes.v` and
+`extraction_indexed.v`, the rule of `membership_transl.vo` in the Makefile,
+and `check-singleton-premises.sh` -- and the exact set of log lines of
+`guard_expansion_bounds`, which has none for `Byte.byte`, `sumbool` and
+`sig`.
+
+### Documented deviations
+
+The budget bounds the expansion of one guard. A formula that holds several
+guards within the budget is not bounded by it: the lifted predicate of
+`pheavy` states two expansions of `E6`, and its axiom is about 38 KB.
+
+One declaration can be expanded at one parameter class and regular at
+another in one problem: `pbox` is a subset at `pnest` and regular at
+`pheavy`. The axioms stated for the expanded instance say nothing of the
+regular one, a loss of completeness, not a contradiction: E and Vampire,
+asked for 60 s each whether the axioms of such problems are contradictory,
+find no refutation.
+
+The verdict follows the parameter as written. A predicate behind a
+`Definition` is an atom of the payload, counted as its name, while the same
+predicate written inline as a lambda is counted in full, so the two
+instances can take different verdicts.

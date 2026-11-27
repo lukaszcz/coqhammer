@@ -300,7 +300,22 @@ val classify :
     [indname params] in context [ctx].  Constructor telescopes, read with
     [read_constructor ~siblings], are instantiated with [params], then each
     non-parameter argument is tested with [Coq_typing.check_prop].  Unknown or
-    unsupported shapes conservatively return [CRegular]. *)
+    unsupported shapes conservatively return [CRegular].
+
+    With [opt_guard_expansion_bounds], an instance classified [CSubset] or
+    [CEnum] whose guard expansion is cyclic or holds more than
+    [opt_guard_expansion_budget] symbols is [CRegular], and so is one whose
+    declaration is at its formal parameters, when [classify_decl] classifies
+    the declaration.  The verdict is decided before the class is memoized,
+    by a symbolic walk of the expansion which reads the declarations and not
+    the memo, so it is a function of the instance -- the declaration, its
+    parameters and their context slice, up to the names of binders -- and of
+    [Defhash], and every consumer of the class sees it.  When the environment
+    variable [COQHAMMER_STAGE_R_LOG] names a file, the verdicts the bounds
+    change are appended to it, one line
+    [class<TAB>declaration<TAB>parameters<TAB>cycle] or [...<TAB>budget] per
+    instance and [Defhash] population; a line that cannot be written is
+    dropped, with a warning. *)
 
 val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a

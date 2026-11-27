@@ -122,16 +122,37 @@ let unique_id () =
     failwith "unique_id";
   string_of_int !unique_id_counter
 
-let reset_unique_id () = unique_id_counter := 0
+(* The largest identifier that a term kept by [keeping_unique_ids] may hold:
+   [with_unique_ids_returned] gives back none up to it. *)
+let unique_id_kept = ref 0
+
+let reset_unique_id () =
+  unique_id_counter := 0;
+  unique_id_kept := 0
+
+(* [f ()], whose result is kept beyond any scope of [with_unique_ids_returned]
+   it is computed in, such as a declaration converted on its first lookup:
+   when [f] consumes identifiers, none of those handed out so far is given
+   back. *)
+let keeping_unique_ids f =
+  let counter = !unique_id_counter in
+  let result = f () in
+  if !unique_id_counter <> counter then
+    unique_id_kept := !unique_id_counter;
+  result
 
 (* [f ()], with the supply of fresh identifiers left as [f] found it: the
    identifiers that [f] consumes are given back, and later calls of
-   [unique_id] hand them out again.  The caller owes that nothing made from
-   them is emitted or kept where a later fresh name could be confused with
-   it: the result serves only to be compared. *)
+   [unique_id] hand them out again -- all but those a term computed by
+   [keeping_unique_ids] in the scope may hold, which outlives it.  The caller
+   owes that nothing else made from them is emitted or kept where a later
+   fresh name could be confused with it: the result serves only to be
+   compared.  Without such a term the supply is left exactly as [f] found it:
+   the mark of the kept identifiers is never above the counter. *)
 let with_unique_ids_returned f =
   let counter = !unique_id_counter in
-  Fun.protect ~finally:(fun () -> unique_id_counter := counter) f
+  Fun.protect
+    ~finally:(fun () -> unique_id_counter := max counter !unique_id_kept) f
 
 let refresh_varname name = "var_" ^ name ^ "_" ^ unique_id ()
 

@@ -6,8 +6,8 @@ Coq_stdnames
 Coqterms
 Defhash
 Coq_typing
-Coq_erasure
 Hashing
+Coq_erasure
 Lift_stats
 Coq_convert
 Tptp_out

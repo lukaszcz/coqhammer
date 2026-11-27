@@ -2692,6 +2692,7 @@ and convert_term ctx tm =
   else
     convert ctx tm
 
+(* [Coq_erasure.walk_expansion] follows this function (see [guard_leaf]). *)
 and prop_to_formula ctx tm =
   debug 3 (fun () -> print_header "prop_to_formula" tm ctx);
   match tm with
@@ -2707,14 +2708,21 @@ and prop_to_formula ctx tm =
   | _ ->
     convert_unbridged ctx tm
 
-(* `x' does not get converted.  A guard at a type is expanded at most once on
-   any path of the translation, by [expanding_guards]: the expansion of a guard
-   can reach a guard at the same type again through a variable of that type
-   which a lift in its payload closes over -- the match of
-   [{b : bool | if b then A else B}], lifted with the variable whose guard is
-   being expanded -- and expanding it there would never end.  A guard at a
-   type on the stack is the typing atom [$HasType(x, T)], which states the same
-   membership as the expansion. *)
+(* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
+   function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
+   the expansion of a guard: a path by which an expansion comes to hold
+   another guard must be an edge of that walk, or the bounds do not see it.
+   The bounds make the instances on a cycle of declarations regular, so that
+   their guards are atoms.  A guard at a type is expanded at most once on any
+   path of the translation, by [expanding_guards], for the re-entries that
+   are not such a cycle: a lift in the payload that closes over the variable
+   whose guard is being expanded -- the match of
+   [{b : bool | if b then A else B}], lifted with that variable -- and a type
+   that occurs as a term in its own payload, whose bridge is built while its
+   guard is expanded and meets that guard again -- [L] of
+   [Inductive L := l0 | l1 : inhabited L -> L].  Expanding the guard there
+   would never end.  A guard at a type on the stack is the typing atom
+   [$HasType(x, T)], which states the same membership as the expansion. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -2736,7 +2744,8 @@ and guard_leaf ctx ty x =
    without the hook of [convert].  A type that is not expanded would get no
    bridge from it; for a type on [expanding_guards], the hook would build its
    bridge, whose expansion meets the type on the stack and converts it again,
-   without end.  A type gets its bridge where it occurs as a term. *)
+   without end.  A type gets its bridge where it occurs as a term.
+   [Coq_erasure.walk_expansion] follows this function (see [guard_leaf]). *)
 and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
     convert_unbridged ctx ty >>= fun ty1 ->
@@ -2892,7 +2901,8 @@ and expand_guard_leaf ctx ty x occurrence =
     | Some (_, _, (Coq_erasure.CPropSingleton | Coq_erasure.CRegular)) ->
        internal_error "received a non-expandable classification"
 
-(* `x' does not get converted *)
+(* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
+   function (see [guard_leaf]). *)
 and make_guard ctx ty x =
   debug 3 (fun () -> print_header_nonl "make_guard" ty ctx; print_coqterm x; print_newline ());
   match ty with

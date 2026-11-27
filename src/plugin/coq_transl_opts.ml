@@ -133,6 +133,17 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
+(* Bound the expansion of a guard at an enumeration or a subset type (that
+   of an empty type is [False]): an instance whose guard expansion is
+   cyclic, or holds more than [opt_guard_expansion_budget] symbols, takes
+   the regular representation everywhere -- the typing atom at every guard,
+   its constructors in terms, its matches and its structural axioms.  The
+   verdict is a function of the declaration and its parameters
+   (Coq_erasure.bounded_class). *)
+let opt_guard_expansion_bounds = true
+(* Twice the largest guard expansion among the extraction test fixtures
+   (tests/plugin/EXPECTED-extraction.md). *)
+let opt_guard_expansion_budget = 2048
 
 (***************************************************************************************)
 (* Debugging *)
