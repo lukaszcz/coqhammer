@@ -997,6 +997,7 @@ for path in files:
         raise SystemExit(f"did not rewrite exactly one conjecture in {path}")
     (dst / path.name).write_text(text)
 PY
+  consistency_problems_for_prover "$prover" "$work/problems"
 
   local problems=("$work/problems"/*.p)
   if [ ! -e "${problems[0]}" ]; then

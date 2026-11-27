@@ -152,6 +152,47 @@ _grid_validate_config_options "$config_manifest" dependent-types-off &&
     fail "incomplete consistency rerun left the complete run's stale output list"
 )
 
+# E prover's command line selects axioms from the symbols of the conjecture
+# and the hypotheses, and $false has none: E is given every axiom of a
+# false-conjecture problem as a hypothesis, which it keeps, while Vampire is
+# given the problem as it is.
+(
+  results_root="$tmp/consistency-roles"
+  consistency_tim=2
+  checkpoint_done() { return 1; }
+  mark_checkpoint() { return 0; }
+  _grid_prepare_prefix_env() { return 0; }
+  _grid_require_prover() { return 0; }
+  _grid_validate_consistency_run() { return 0; }
+  htimeout() {
+    shift
+    "$@"
+  }
+  answer() {
+    local problem=${!#}
+    cp "$problem" "$results_root/given-$prover.p"
+    printf '%s SZS status GaveUp for %s\n' "$1" "$(basename "$problem" .p)"
+  }
+  eprover() { answer '#' "$@"; }
+  vampire() { answer '%' "$@"; }
+  outdir="$results_root/label/roles"
+  mkdir -p "$outdir/atp-problems/knn-64"
+  problem="$outdir/atp-problems/knn-64/goal.p"
+  printf '%s\n' "fof('a,b', axiom, p)." "fof(c,axiom, q)." "fof(goal, conjecture, r)." \
+    > "$problem"
+  printf '%s\n' "$problem" > "$outdir/generated-knn-64.lst"
+  for prover in eprover vampire; do
+    _grid_run_consistency label roles knn-64 "$prover" "$prefix" >/dev/null ||
+      fail "consistency run of $prover on axioms failed"
+  done
+  [ "$(cat "$results_root/given-eprover.p")" = "$(printf '%s\n' \
+      "fof('a,b', hypothesis, p)." "fof(c, hypothesis, q)." "fof(goal, conjecture, \$false).")" ] ||
+    fail "E was not given the axioms of a false-conjecture problem as hypotheses"
+  [ "$(cat "$results_root/given-vampire.p")" = "$(printf '%s\n' \
+      "fof('a,b', axiom, p)." "fof(c,axiom, q)." "fof(goal, conjecture, \$false).")" ] ||
+    fail "Vampire was not given the false-conjecture problem as it is"
+)
+
 marker="$tmp/checkpoint/generate"
 old_corpus_digest=${corpus_digest[corpus]}
 # The pre-engine grid scripts recorded a single-tree corpus as that tree's own

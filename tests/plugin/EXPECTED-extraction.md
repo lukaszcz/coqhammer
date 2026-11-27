@@ -165,6 +165,21 @@ are also made with no prover, by `check-consistency.sh shapes`, the rule of
 requires `extraction_deptypes.vo`, whose compilation runs the ATPs, so the
 assertions on its problems are made only with the provers.
 
+A problem whose conjecture is replaced by `$false` is put to the provers as
+a refutation question of `atp-lib.sh`. E is given it with every axiom a
+hypothesis: its selection of axioms starts from the symbols of the
+conjecture and the hypotheses, which `$false` lacks, so that on a problem
+of thousands of formulas, as these are, it keeps no axiom and gives up
+within 0.4 s. A problem that no prover may prove, a refutation question or
+a false conjecture of its own, must be searched by at least one installed
+prover: E giving up in under half its limit, or a prover killed or crashed
+without an answer, did not search it and checks nothing, and the test fails
+when no prover searched the problem. A prover that is not installed is
+skipped. With the axiom `~ p(c_24True)`, the negation of the translation
+of `True`, added to `consistency-h.p` and `consistency-dsize.p`, E alone
+refutes each within 1.3 s; on the problems as dumped, it gives up at the
+limit, after about 16 s.
+
 ### Documented deviations
 
 No dependent-types extraction goals remain wrapped. The `canary`
@@ -621,10 +636,12 @@ it.
   `check-omission-limits.sh <directory> shapes`, the rule of
   `omission_limit_ext.vo` in `test-no-provers`.
 - E and Vampire run for 15 s on the variant of each problem whose conjecture
-  is `$false`, and on the problem with the option unset. With the option set
-  each prover must refute the axioms; any other answer fails the test. With
-  the option unset, a refutation of the axioms or a proof of the false goal
-  fails the test.
+  is `$false`, asked as a refutation question of `atp-lib.sh`, and on the
+  problem with the option unset. With the option set each prover must
+  refute the axioms; any other answer fails the test. With the option
+  unset, a refutation of the axioms or a proof of the false goal fails the
+  test, and at least one prover must search each of the two problems (see
+  `check-consistency.sh` under `deptypes`).
 
 ### Documented deviations
 

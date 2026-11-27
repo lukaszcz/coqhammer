@@ -748,6 +748,7 @@ for name in listed:
         raise SystemExit(f"did not rewrite exactly one conjecture in {path}")
     (dst / path.name).write_text(text)
 PY
+  consistency_problems_for_prover "$prover" "$work/problems"
 
   # Record which lemmas this cell is expected to cover, derived from the
   # curated list and the problems actually generated for this premise.  The

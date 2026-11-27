@@ -428,6 +428,22 @@ SZS_STATUS_LINE_RE="${_szs_status_prefix}([A-Za-z]+)$_szs_word_end"
 # shellcheck disable=SC2034
 CONSISTENCY_HIT_RE="${_szs_status_prefix}($SZS_SUCCESS_STATUSES)$_szs_word_end|^unsat\$"
 
+# Puts each false-conjecture consistency problem in the directory <dir> in
+# the form in which the prover <prover> searches its whole axiom set, in
+# place.  The command line of E prover prunes the axioms with SInE, which
+# selects them from the symbols of the conjecture and the hypotheses: $false
+# has none, so that E keeps no axiom of a large problem and gives up within a
+# fraction of a second, which checks nothing.  A hypothesis is assumed as an
+# axiom is, and SInE keeps every one, so every axiom of a problem for E is
+# given the role hypothesis.  The command line of Vampire searches the whole
+# axiom set as it is.
+consistency_problems_for_prover() {
+  local prover="$1" dir="$2"
+  [ "$prover" = eprover ] || return 0
+  find "$dir" -name '*.p' -exec sed -i -E \
+    "s/^fof\\(('[^']*'|[^,']*),[[:space:]]*axiom,/fof(\\1, hypothesis,/" {} +
+}
+
 # Print the status of the first status line of a prover output; fail when it
 # has none.
 szs_status() {

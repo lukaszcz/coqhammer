@@ -47,6 +47,29 @@ run_vampire_on() {
     "$1" >"$3" 2>&1
 }
 
+# A refutation question asks whether the axioms of a problem whose
+# conjecture is $false are contradictory, and each prover is asked it in a
+# form in which it searches the whole axiom set.
+
+# Runs E on the refutation question <problem> for <seconds>, as
+# run_eprover_on does, on the problem with every axiom given the role
+# hypothesis, written to <out>.p.  The command line of the hammer prunes the
+# axioms with SInE, which selects them from the symbols of the conjecture and
+# the hypotheses: $false has none, so that E keeps no axiom of a large
+# problem and gives up at once.  A hypothesis is assumed as an axiom is, and
+# SInE keeps every one.
+run_eprover_refutation_on() {
+  sed -E "s/^fof\(('[^']*'|[^,']*),[[:space:]]*axiom,/fof(\1, hypothesis,/" \
+    "$1" >"$3.p"
+  run_eprover_on "$3.p" "$2" "$3"
+}
+
+# Runs Vampire on the refutation question <problem> for <seconds>: its
+# command line searches the whole axiom set as it is.
+run_vampire_refutation_on() {
+  run_vampire_on "$@"
+}
+
 # The answer in the prover output <out>: "proof" for a proof of the
 # conjecture or a refutation of the axioms, "countermodel" for a model of the
 # axioms and the negated conjecture, else "no proof (<status>)" with the first
@@ -65,6 +88,33 @@ atp_answer() {
       echo "no answer"
     fi
   fi
+}
+
+# Whether the prover output <out>, of a run for <seconds> on a problem it
+# was to find no proof of, comes from a search: "searched", or "not searched
+# (<reason>)", which checks nothing.  A prover that answered nothing -- killed
+# at the wall-clock limit, crashed -- did not search.  E reports GaveUp, with
+# the exit status 9, both when its schedule runs to the end of the limit
+# without a proof, a search, and when it ends within a fraction of a second
+# because the strategies it chose had nothing to search: its selection pruned
+# every axiom, or an incomplete strategy ran out of clauses.  The user time E
+# reports tells the two apart: under half the limit, E did not search.
+atp_search() {
+  atp_found=$(atp_answer "$1")
+  case "$atp_found" in
+    "no answer")
+      echo "not searched (no answer)"
+      return ;;
+    "no proof (GaveUp)")
+      atp_user=$(sed -nE 's/^% User time[[:space:]]*:[[:space:]]*([0-9.]+) s.*/\1/p' "$1" |
+        tail -n 1)
+      if [ -n "$atp_user" ] &&
+         awk -v u="$atp_user" -v l="$2" 'BEGIN { exit !(u < l / 2) }'; then
+        echo "not searched (gave up after $atp_user s)"
+        return
+      fi ;;
+  esac
+  echo searched
 }
 
 # Fails unless the problem <problem> has exactly one conjecture.

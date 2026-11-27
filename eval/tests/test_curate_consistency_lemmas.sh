@@ -18,7 +18,9 @@ fail() {
 # Stub provers on a PATH of their own, so that no installed prover answers.
 # Each answers what the problem's comment "% PROVER: ANSWER" says, E prover and
 # Vampire as an SZS status, the SMT refuters as a bare word, and prints no
-# answer when the problem has no such comment.  Each call is logged in
+# answer when the problem has no such comment.  E prover, whose selection
+# keeps no axiom of a false-conjecture problem, answers only a problem with no
+# axiom, in which it searches every hypothesis.  Each call is logged in
 # $prover_calls.
 bin="$tmp/bin"
 mkdir -p "$bin"
@@ -31,6 +33,7 @@ echo $prover >> "$prover_calls"
 problem=\${*: -1}
 problem=\${problem#-file:}
 echo "% noise"
+[ $prover != eprover ] || ! grep -q ', axiom,' "\$problem" || exit 0
 answer=\$(sed -n 's/^% $prover: //p' "\$problem")
 [ -z "\$answer" ] || printf '$format\\n' "\$answer"
 EOF
@@ -156,6 +159,10 @@ for prover in eprover vampire cvc4; do
 done
 grep -Fqx "% SZS status ContradictoryAxioms" "$tmp/kept/o/eprover/vacuous.p" ||
   fail "--keep did not keep the output E prover's verdict was read from"
+grep -Fqx "fof(a, hypothesis, p)." "$tmp/kept/eprover/i/f/vacuous.p" ||
+  fail "--keep did not keep the problem E prover was given"
+grep -Fqx "fof(a, axiom, p)." "$tmp/kept/i/f/vacuous.p" ||
+  fail "--keep kept a rewritten problem whose axioms are not axioms"
 grep -Fqx "unknown" "$tmp/kept/o/cvc4/vacuous.p" ||
   fail "--keep did not keep the output of a refuter"
 keep_error="Cannot create the directory given to --keep, which must not exist yet and whose parent must"

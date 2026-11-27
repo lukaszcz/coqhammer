@@ -20,11 +20,13 @@
 # skipped.
 #
 # E and Vampire then run for 15 s on the variant of each problem whose
-# conjecture is $false, and on the problem with the switch off.  With the
-# switch on each prover must refute the axioms: any other answer fails the
-# test.  With the switch off a prover that refutes the axioms or proves the
-# false goal fails the test.  A prover that is not on PATH is skipped, and the
-# test fails if neither is.
+# conjecture is $false, asked as a refutation question of atp-lib.sh, and on
+# the problem with the switch off.  With the switch on each prover must
+# refute the axioms: any other answer fails the test.  With the switch off a
+# prover that refutes the axioms or proves the false goal fails the test,
+# and each of the two problems must be searched by one prover: an answer
+# that is not that of a search checks nothing.  A prover that is not on PATH
+# is skipped, and the test fails if neither is.
 #
 # Usage: check-omission-limits.sh <directory> [shapes].  The fixtures are
 # compiled in the given directory, which also receives their problems and the
@@ -144,16 +146,23 @@ done
 
 for problem in "${problems[@]}"; do
   for prover in "${provers[@]}"; do
-    "run_${prover}_on" "$dir/$problem.p" "$limit" "$dir/$problem.$prover" &
+    case "$problem" in
+      *-false) runner=run_${prover}_refutation_on ;;
+      *) runner=run_${prover}_on ;;
+    esac
+    "$runner" "$dir/$problem.p" "$limit" "$dir/$problem.$prover" &
   done
 done
 wait
 
 failed=0
 for problem in "${problems[@]}"; do
+  searched=0
   for prover in "${provers[@]}"; do
     result=$(atp_answer "$dir/$problem.$prover")
-    echo "omission limits: $problem $prover: $result"
+    search=$(atp_search "$dir/$problem.$prover" "$limit")
+    echo "omission limits: $problem $prover: $result, $search"
+    [ "$search" != searched ] || searched=1
     case "$problem:$result" in
       *-off:proof)
         echo "omission limits FAILED: $prover proves the false goal of $problem"
@@ -167,6 +176,13 @@ for problem in "${problems[@]}"; do
         failed=1 ;;
     esac
   done
+  case "$problem" in
+    *-off|*-off-false)
+      if [ "$searched" -eq 0 ]; then
+        echo "omission limits FAILED: no installed prover searched $problem"
+        failed=1
+      fi ;;
+  esac
 done
 [ "$failed" -eq 0 ] || exit 1
 echo "omission limit diagnostics passed"

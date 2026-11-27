@@ -19,7 +19,9 @@
 #                                     PROBLEM_DIR OUT_FILE [CURATE_TIM] [LIMIT]
 #
 # Every prover runs on the rewritten problems with the command line of
-# eval/atp/Makefile, at CURATE_TIM seconds (10 by default).  A lemma is
+# eval/atp/Makefile, at CURATE_TIM seconds (10 by default), E prover on them
+# in the form of consistency_problems_for_prover in grid-checkpoint-lib.sh,
+# in which it searches the whole axiom set.  A lemma is
 # VACUOUS when any prover refutes its problem (the hit pattern of the
 # consistency check), KEEP when E prover and Vampire both report it
 # (counter)satisfiable, and NORESULT otherwise.  LIMIT, when positive, takes
@@ -36,8 +38,9 @@
 #                    failure to answer changes nothing, since KEEP rests on E
 #                    prover and Vampire alone.
 # --keep DIR         also keeps what the rows were read from: the rewritten
-#                    problems as DIR/i/f/<lemma>.p and the output of each
-#                    prover as DIR/o/<prover>/<lemma>.p, the layout of
+#                    problems as DIR/i/f/<lemma>.p, the form E prover is
+#                    given as DIR/eprover/i/f/<lemma>.p, and the output of
+#                    each prover as DIR/o/<prover>/<lemma>.p, the layout of
 #                    eval/atp/Makefile.  DIR must not exist yet; its parent
 #                    must.  It is created before any prover runs, and a run
 #                    that fails removes it again.
@@ -196,9 +199,19 @@ PY
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 # make fails a target whose prover printed nothing the Makefile's filter keeps,
 # or was killed by the htimeout backstop; its output is then empty, a verdict
-# of "none".  A target that left no output at all never ran its prover.
+# of "none".  A target that left no output at all never ran its prover.  E
+# prover runs in a tree of its own, on its form of the problems, and its
+# outputs join those of the other provers.
+mkdir -p "$work/eprover" "$work/o"
+cp -R "$work/i" "$work/eprover/"
+consistency_problems_for_prover eprover "$work/eprover/i/f"
+make -C "$work/eprover" -f "$eval_dir/atp/Makefile" -k -j "$jobs" TIM="$curate_tim" \
+  eprover > "$work/make.log" 2>&1 || true
+if [ -d "$work/eprover/o/eprover" ]; then
+  mv "$work/eprover/o/eprover" "$work/o/"
+fi
 make -C "$work" -f "$eval_dir/atp/Makefile" -k -j "$jobs" TIM="$curate_tim" \
-  "${provers[@]}" > "$work/make.log" 2>&1 || true
+  "${provers[@]:1}" >> "$work/make.log" 2>&1 || true
 while IFS= read -r name; do
   [ -f "$work/i/f/$name.p" ] || continue
   for prover in "${provers[@]}"; do
@@ -273,6 +286,8 @@ fi
 
 if [ -n "$keep_dir" ]; then
   cp -R "$work/i" "$work/o" "$keep_dir/"
+  mkdir "$keep_dir/eprover"
+  cp -R "$work/eprover/i" "$keep_dir/eprover/"
 fi
 names_with_verdict KEEP > "$out_file"
 names_with_verdict VACUOUS > "$out_file.vacuous"

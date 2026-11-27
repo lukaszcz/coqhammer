@@ -1328,7 +1328,12 @@ with a warning and left unchecked rather than reported as passing.
 such a list from a corpus's generated problems. It runs E prover and Vampire at
 `CURATE_TIM` seconds, 10 by default, five times the 2 s at which the
 confirmation run checks (`--consistency-tim`), so a lemma whose refutation is
-merely slow cannot pass curation and then fire during a run. The lists of
+merely slow cannot pass curation and then fire during a run. Here and in the
+consistency checks of the grids, E prover is given each problem with every
+axiom a hypothesis (`consistency_problems_for_prover` of
+`grid-checkpoint-lib.sh`): its selection of axioms starts from the symbols of
+the conjecture and the hypotheses, which `$false` lacks, so that on a large
+problem it would keep no axiom and give up at once. The lists of
 `frozen/` are checked at `ATP_TIME`, 10 s, and were curated at 30 s
 (`frozen/README.md`). Use it when adding a corpus or after a library update
 changes which goals exist. Besides `OUT` (the kept lemmas) and `OUT.vacuous`

@@ -135,10 +135,14 @@ run_job() {
   out=$6
 
   case "$mode:$prover" in
-    negative:E) run_eprover "$problem" "$timeout" "$label" "$out" ;;
-    negative:Vampire) run_vampire "$problem" "$timeout" "$label" "$out" ;;
-    negative:Z3) run_z3 "$problem" "$timeout" "$label" "$out" ;;
-    negative:CVC4) run_cvc4 "$problem" "$timeout" "$label" "$out" ;;
+    negative:E) run_eprover run_eprover_on "$problem" "$timeout" "$label" "$out" ;;
+    refutation:E)
+      run_eprover run_eprover_refutation_on "$problem" "$timeout" "$label" "$out" ;;
+    negative:Vampire) run_vampire run_vampire_on "$problem" "$timeout" "$label" "$out" ;;
+    refutation:Vampire)
+      run_vampire run_vampire_refutation_on "$problem" "$timeout" "$label" "$out" ;;
+    negative:Z3|refutation:Z3) run_z3 "$problem" "$timeout" "$label" "$out" ;;
+    negative:CVC4|refutation:CVC4) run_cvc4 "$problem" "$timeout" "$label" "$out" ;;
     positive:E) try_eprover_theorem "$problem" "$timeout" "$label" "$out" ;;
     positive:Vampire) try_vampire_theorem "$problem" "$timeout" "$label" "$out" ;;
     positive:Z3) try_z3_theorem "$problem" "$timeout" "$label" "$out" ;;
@@ -163,7 +167,7 @@ reap_jobs() {
     else
       status=$?
       mode=$(cat "$dir/mode" 2>/dev/null || true)
-      if [ "$mode" = negative ] || [ "$status" -eq "$JOB_FAILED_STATUS" ]; then
+      if [ "$mode" != positive ] || [ "$status" -eq "$JOB_FAILED_STATUS" ]; then
         batch_failed=1
         failed_label=$(cat "$dir/label" 2>/dev/null || true)
       fi
@@ -248,10 +252,14 @@ note_nonzero_exit() {
   return 0
 }
 
+# Classifies the answer <out> of <prover>, run for <timeout> seconds on a
+# problem it must not prove, and marks the answer of a search with the file
+# <out>.searched, which require_searched counts.
 check_unprovable_status() {
   prover=$1
   out=$2
   label=$3
+  timeout=$4
   answer=$(atp_answer "$out")
 
   if [ "$answer" = proof ]; then
@@ -268,6 +276,13 @@ check_unprovable_status() {
     echo "NOTE: $prover reported an unsupported feature or exception on $label; skipping this prover for this check" >&2
     return 0
   fi
+
+  search=$(atp_search "$out" "$timeout")
+  if [ "$search" != searched ]; then
+    echo "NOTE: $prover $search on $label; not checked by $prover" >&2
+    return 0
+  fi
+  : >"$out.searched"
 
   if [ "$answer" = countermodel ]; then
     return 0
@@ -291,14 +306,16 @@ check_provable_status() {
   grep -Eq 'SZS status Theorem' "$out"
 }
 
+# Runs E, through <runner> of atp-lib.sh, on a problem it must not prove.
 run_eprover() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
+  runner=$1
+  problem=$2
+  timeout=$3
+  label=$4
+  out=$5
 
   echo "CHECK: E consistency on $label"
-  if run_eprover_on "$problem" "$timeout" "$out"; then
+  if "$runner" "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -306,17 +323,20 @@ run_eprover() {
       return 1
     fi
   fi
-  check_unprovable_status "E" "$out" "$label"
+  check_unprovable_status "E" "$out" "$label" "$timeout"
 }
 
+# Runs Vampire, through <runner> of atp-lib.sh, on a problem it must not
+# prove.
 run_vampire() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
+  runner=$1
+  problem=$2
+  timeout=$3
+  label=$4
+  out=$5
 
   echo "CHECK: Vampire consistency on $label"
-  if run_vampire_on "$problem" "$timeout" "$out"; then
+  if "$runner" "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
@@ -324,7 +344,7 @@ run_vampire() {
       return 1
     fi
   fi
-  check_unprovable_status "Vampire" "$out" "$label"
+  check_unprovable_status "Vampire" "$out" "$label" "$timeout"
 }
 
 run_z3() {
@@ -353,7 +373,7 @@ run_z3() {
       fi
     fi
   fi
-  check_unprovable_status "Z3" "$out" "$label"
+  check_unprovable_status "Z3" "$out" "$label" "$timeout"
 }
 
 # CVC4 does not reliably honour its own --tlimit on these problems: it can run
@@ -394,7 +414,7 @@ run_cvc4() {
       return 1
     fi
   fi
-  check_unprovable_status "CVC4" "$out" "$label"
+  check_unprovable_status "CVC4" "$out" "$label" "$timeout"
 }
 
 try_eprover_theorem() {
@@ -503,27 +523,36 @@ try_cvc4_theorem() {
   grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$out"
 }
 
-# Helper kept separate for negative consistency checks: those tests can pass an
-# already-formed conjecture here and assert that ATPs do not prove it.
-assert_unprovable_problem() {
-  problem=$1
-  timeout=$2
-  label=$3
+# Queues a job of <mode> on <problem> for every installed prover: negative
+# for a problem with a conjecture of its own, asked as the hammer asks it,
+# refutation for a refutation question of atp-lib.sh.
+queue_unprovable() {
+  mode=$1
+  problem=$2
+  timeout=$3
+  label=$4
   [ -f "$problem" ] || fail "missing dumped problem $problem"
   if [ "$have_eprover" -eq 1 ]; then
-    start_job negative E "$problem" "$timeout" "$label" ""
+    start_job "$mode" E "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_vampire" -eq 1 ]; then
-    start_job negative Vampire "$problem" "$timeout" "$label" ""
+    start_job "$mode" Vampire "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_z3" -eq 1 ]; then
-    start_job negative Z3 "$problem" "$timeout" "$label" ""
+    start_job "$mode" Z3 "$problem" "$timeout" "$label" ""
   fi
   if [ "$have_cvc4" -eq 1 ]; then
-    start_job negative CVC4 "$problem" "$timeout" "$label" ""
+    start_job "$mode" CVC4 "$problem" "$timeout" "$label" ""
   fi
 }
 
+# Helper kept separate for negative consistency checks: those tests can pass an
+# already-formed conjecture here and assert that ATPs do not prove it.
+assert_unprovable_problem() {
+  queue_unprovable negative "$@"
+}
+
+# The axioms of <problem> are not contradictory: no prover refutes them.
 check_index=0
 assert_unprovable() {
   source_problem=$1
@@ -533,7 +562,30 @@ assert_unprovable() {
   check_index=$((check_index + 1))
   write_false_variant "$source_problem" "$false_problem"
 
-  assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
+  queue_unprovable refutation "$false_problem" "$timeout" "$source_problem"
+}
+
+# Fails unless every problem the provers had to find no proof of was searched
+# by one of them: an answer that is not that of a search checks nothing.  No
+# job may be pending.
+require_searched() {
+  unsearched=$(
+    for dir in "$tmpdir"/jobs/*/; do
+      [ -f "$dir/mode" ] || continue
+      [ "$(cat "$dir/mode")" != positive ] || continue
+      if ls "$dir"/*.searched >/dev/null 2>&1; then
+        searched=1
+      else
+        searched=0
+      fi
+      printf '%s\t%s\n' "$searched" "$(cat "$dir/label")"
+    done |
+      awk -F '\t' '
+        { seen[$2] = 1; if ($1) ok[$2] = 1 }
+        END { for (l in seen) if (!(l in ok)) print l }'
+  )
+  [ -z "$unsearched" ] ||
+    fail "no installed prover searched: $(printf '%s\n' "$unsearched" | tr '\n' ' ')"
 }
 
 make_bad_successor_problem() {
@@ -881,5 +933,6 @@ assert_unprovable "$tmpdir/consistency-wrap-prop-variable.p" "$TIMEOUT"
 if [ "$job_count" -gt 0 ]; then
   reap_jobs
 fi
+require_searched
 
 echo "consistency canaries passed"

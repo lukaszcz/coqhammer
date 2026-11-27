@@ -297,6 +297,14 @@ tools/curate-consistency-lemmas.sh --refuters "z3 cvc4" atp/problems/knn-128 OUT
 The script replaces each conjecture by `$false` and runs E prover and
 Vampire on the rewritten problems, and with `--refuters` Z3 and CVC4 as
 well, with the command lines of `atp/Makefile`, here at 30 s per prover.
+E prover is given each problem with every axiom a hypothesis
+(`consistency_problems_for_prover` of `grid-checkpoint-lib.sh`). Its
+selection of axioms starts from the symbols of the conjecture and the
+hypotheses, and `$false` has none: on a problem of thousands of axioms, as
+at `knn-1024`, it keeps none of them as axioms and gives up within a
+fraction of a second. On the problems of `knn-128`, at which the rows were
+made, E searches to its limit in either form (8 entries of
+`tuning-stdlib-lists` at 10 s).
 Z3 and CVC4 take part because the consistency runs on these lists use all
 four provers: a goal that one of them refutes at the baseline cannot serve
 as a canary. The limit is three times the 10 s of `ATP_TIME`, at which the
