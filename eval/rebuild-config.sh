@@ -15,13 +15,19 @@ Usage: ./rebuild-config.sh --list
        ./rebuild-config.sh CONFIG [--label LABEL] [--prefix PREFIX]
 
 Build and install the current checkout into a switchable prefix. `current`
-uses the option values in the checkout; other configurations temporarily change
-src/plugin/coq_transl_opts.ml while building and restore it afterwards.
+uses the option values in the checkout; every other configuration sets one
+binding of src/plugin/coq_transl_opts.ml while building, keeps the checkout's
+value of every other binding, and restores the file afterwards. The manifest
+of such a configuration records the binding it sets.
 
 Core configs:
   current                  the current CoqHammer configuration
   dependent-types-off      opt_dependent_types=false: the translation as it was
                            before dependent types were handled
+  guard-bounds-off         opt_guard_expansion_bounds=false: neither the
+                           symbol budget nor the clause factor bounds a guard
+                           expansion; a build to compare outputs with, not an
+                           evaluation arm
 USAGE
 }
 
@@ -39,6 +45,7 @@ while [ "$#" -gt 0 ]; do
     --list)
       echo current
       echo dependent-types-off
+      echo guard-bounds-off
       exit 0
       ;;
     --label) need_value "$@"; label="$2"; shift 2 ;;
@@ -82,17 +89,22 @@ if ! git diff --quiet -- "$opts" || ! git diff --cached --quiet -- "$opts"; then
 fi
 
 core="$config"
-patch_needed=true
-if [ "$core" = current ]; then
-  patch_needed=false
-fi
 
-dependent=true
+# A configuration other than `current` sets the one binding `option` of $opts
+# to `value`.  Every other binding keeps the tree's value, which the commit
+# recorded in the manifest pins.
+option=
+value=
 case "$core" in
   current) ;;
-  dependent-types-off) dependent=false ;;
+  dependent-types-off) option=opt_dependent_types value=false ;;
+  guard-bounds-off) option=opt_guard_expansion_bounds value=false ;;
   *) echo "Unknown configuration: $config" >&2; usage >&2; exit 2 ;;
 esac
+patch_needed=true
+if [ -z "$option" ]; then
+  patch_needed=false
+fi
 
 current_option_bool() {
   local name=$1
@@ -104,9 +116,12 @@ current_option_bool() {
   esac
 }
 
-# The configuration boolean is explicit above.  For `current`, retain the
-# tree's value while still selecting the matching post-install semantic check.
-if [ "$core" = current ]; then
+# The post-install semantic check follows the opt_dependent_types the plugin
+# is built with: the configuration's value when it sets that binding, the
+# tree's value otherwise.
+if [ "$option" = opt_dependent_types ]; then
+  dependent=$value
+else
   dependent=$(current_option_bool opt_dependent_types)
 fi
 
@@ -179,20 +194,16 @@ restore_opts() {
 trap restore_opts EXIT INT TERM
 
 if [ "$patch_needed" = true ]; then
-python3 - "$opts" "$dependent" <<'PY'
+python3 - "$opts" "$option" "$value" <<'PY'
 import pathlib
 import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
-values = {
-    "opt_dependent_types": sys.argv[2],
-}
-text = path.read_text()
-for name, value in values.items():
-    text, n = re.subn(rf"^let {name} = (?:true|false)$", f"let {name} = {value}", text, flags=re.M)
-    if n != 1:
-        raise SystemExit(f"did not patch exactly one binding for {name} (patched {n})")
+name, value = sys.argv[2], sys.argv[3]
+text, n = re.subn(rf"^let {name} = (?:true|false)$", f"let {name} = {value}", path.read_text(), flags=re.M)
+if n != 1:
+    raise SystemExit(f"did not patch exactly one binding for {name} (patched {n})")
 path.write_text(text)
 PY
 fi
@@ -234,9 +245,9 @@ make install \
 # What the grids measure is the installed prefix, not the checkout, and
 # `make install` is incremental: a build that silently kept a stale artifact
 # would still be described by a manifest written from this script's intent.
-# So both configurations translate the shared singleton probe with the plugin
-# that was just installed and assert what their option value implies -- the
-# collapsed singleton equations when dependent types are handled, and the
+# So every configuration translates the shared singleton probe with the plugin
+# that was just installed and asserts what its opt_dependent_types implies --
+# the collapsed singleton equations when dependent types are handled, and the
 # absence of every one of them when they are not.
 validate_singleton_premises() (
   local tmp out expect
@@ -282,7 +293,7 @@ prefix=$prefix
 MANIFEST
 if [ "$patch_needed" = true ]; then
   cat >> "$prefix/manifest.env" <<MANIFEST
-opt_dependent_types=$dependent
+$option=$value
 MANIFEST
 fi
 printf 'built_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$prefix/manifest.env"

@@ -369,7 +369,7 @@ _grid_install_is_supported() {
   local install="$1" core="$1"
   [ "$install" = current ] && return 0
   case "$core" in
-    dependent-types-off) ;;
+    dependent-types-off|guard-bounds-off) ;;
     *) return 1 ;;
   esac
 }
@@ -401,13 +401,16 @@ _grid_resolve_install_prefixes() {
   done
 }
 
+# A configuration sets one binding of coq_transl_opts.ml, and its manifest
+# records that one line; the commit it records pins every other binding.
 _grid_validate_config_options() {
-  local manifest="$1" config="$2" dependent
+  local manifest="$1" config="$2" option value
   case "$config" in
-    dependent-types-off) dependent=false ;;
+    dependent-types-off) option=opt_dependent_types value=false ;;
+    guard-bounds-off) option=opt_guard_expansion_bounds value=false ;;
     *) return 1 ;;
   esac
-  expect_manifest_value "$manifest" opt_dependent_types "$dependent"
+  expect_manifest_value "$manifest" "$option" "$value"
 }
 
 _grid_manifest_matches_install() {

@@ -79,18 +79,40 @@ prefix=$prefix
 opt_dependent_types=false
 EOF
 
-config=dependent-types-off
-_grid_install_is_supported "$config" ||
-  fail "grid rejected supported configuration $config"
-grep -qx "$config" < <("$eval_dir/rebuild-config.sh" --list) ||
-  fail "rebuild-config did not list $config"
+for config in dependent-types-off guard-bounds-off; do
+  _grid_install_is_supported "$config" ||
+    fail "grid rejected supported configuration $config"
+  grep -qx "$config" < <("$eval_dir/rebuild-config.sh" --list) ||
+    fail "rebuild-config did not list $config"
+done
+_grid_install_is_supported bogus &&
+  fail "grid accepted the unknown configuration bogus"
+# A configuration's manifest records the one binding it sets, and the grid
+# checks that line only.
 config_manifest="$tmp/config-manifest.env"
 cp "$prefix/manifest.env" "$config_manifest"
 _grid_validate_config_options "$config_manifest" dependent-types-off ||
   fail "grid rejected dependent-types-off manifest values"
+_grid_validate_config_options "$config_manifest" guard-bounds-off &&
+  fail "grid accepted a dependent-types-off manifest as guard-bounds-off"
+_grid_validate_config_options "$config_manifest" bogus &&
+  fail "grid accepted a manifest for the unknown configuration bogus"
 sed -i 's/^opt_dependent_types=.*/opt_dependent_types=true/' "$config_manifest"
 _grid_validate_config_options "$config_manifest" dependent-types-off &&
   fail "grid accepted a dependent-types-off manifest with the option on"
+sed -i 's/^opt_dependent_types=.*/opt_guard_expansion_bounds=false/' \
+  "$config_manifest"
+_grid_validate_config_options "$config_manifest" guard-bounds-off ||
+  fail "grid rejected guard-bounds-off manifest values"
+_grid_validate_config_options "$config_manifest" dependent-types-off &&
+  fail "grid accepted a guard-bounds-off manifest as dependent-types-off"
+sed -i 's/^opt_guard_expansion_bounds=.*/opt_guard_expansion_bounds=true/' \
+  "$config_manifest"
+_grid_validate_config_options "$config_manifest" guard-bounds-off &&
+  fail "grid accepted a guard-bounds-off manifest with the bounds on"
+sed -i '/^opt_guard_expansion_bounds=/d' "$config_manifest"
+_grid_validate_config_options "$config_manifest" guard-bounds-off &&
+  fail "grid accepted a guard-bounds-off manifest that does not record the bounds"
 
 # A real consistency hit is complete measured output.  Validate all outputs
 # before interpreting one hit: a complete multi-output scan is published, but

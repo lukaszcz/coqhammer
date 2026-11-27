@@ -1237,19 +1237,30 @@ the normal form.
 
 `rebuild-config.sh` is an implementation helper used by the grid commands.
 `current` builds exactly the option values committed in
-`src/plugin/coq_transl_opts.ml`. The one controlled variant used to understand
-the current translator is `dependent-types-off`, which builds
+`src/plugin/coq_transl_opts.ml`. Two controlled variants help to understand
+the current translator. Each sets one binding of that file and keeps the
+committed value of every other. `dependent-types-off` sets
 `opt_dependent_types=false`: the translation as it was before dependent types
-were handled.
+were handled. `guard-bounds-off` sets `opt_guard_expansion_bounds=false`:
+neither the symbol budget nor the clause factor bounds a guard expansion, so
+its output lists what the bounds change; it is a build to compare outputs
+with, not an evaluation arm. The manifest of a variant records the binding it
+sets as one line `NAME=VALUE`, and its `commit=` line pins the values of the
+others.
 
 Every build then validates the prefix it installed: the shared
 `tests/plugin/singleton_premises.v` probe is translated with the plugin just
 installed, and the emitted axioms must agree with the configuration -- the
 collapsed singleton-elimination equations when dependent types are handled,
-none of them when they are not. A stale artifact fails the rebuild instead of
-being measured under the label it was asked for.
+none of them when they are not. The probe tells builds apart by
+`opt_dependent_types` only, so it catches a stale artifact of that binding,
+which fails the rebuild. The probe does not depend on
+`opt_guard_expansion_bounds`.
 
-Configuration builds restore `coq_transl_opts.ml` after installation.
+Configuration builds restore `coq_transl_opts.ml` after installation. They
+build in the checkout, so after a variant build the checkout's build products
+(`src/plugin/*.cmx*`) are the variant's until the next `make install` rebuilds
+them, which it does because the restored file is newer than they are.
 Each build wipes its install prefix first, so `--prefix` is accepted only for a
 dedicated install directory: outside the checkout or under `eval/_installs`,
 and, if it already exists, carrying the `.coqhammer-eval-prefix` marker an
@@ -1262,7 +1273,7 @@ To inspect the available names:
 ./rebuild-config.sh --list
 ```
 
-The screening run evaluates `current` together with these variants. The
+The screening run evaluates `current` together with `dependent-types-off`. The
 confirmation run evaluates only `current`, including ATP generation,
 reconstruction, and consistency checks across all standard premise-selector
 and prover combinations.
