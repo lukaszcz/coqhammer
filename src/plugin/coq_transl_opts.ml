@@ -42,6 +42,21 @@ let opt_membership_bridge = ref true
    is not emitted.
    Unsetting Hammer AppliedTyping emits no $applied axiom. *)
 let opt_applied_typing = ref true
+(* should the other components of a fixpoint block be named by their own
+   constants?  A definition [c] whose value is [fun xs => fix ... with ...]
+   at component [k], declared by [Fixpoint ... with ...] (or by
+   [CoFixpoint ... with ...], with [cofix]), has its equations
+   stated over [c] and, for every other component [j], over the constant [s]
+   whose value is the same block at [j]: [even(S(x)) = odd(x)].  Without it,
+   each such component is a fresh symbol with equations of its own in [c]'s
+   bundle, which nothing identifies with [s].  A component is named only when
+   [s] is found in [c]'s module under the name of the component's binder and
+   its value is, as the kernel term, the block at [j], and only when neither
+   [c] nor [s] is opaque or a proof.  A problem holding [c] also holds the
+   bundles of all its named siblings and their structural dependencies.
+   Unsetting Hammer MutualFixpoints names every other component by a fresh
+   symbol and delivers no sibling. *)
+let opt_mutual_fixpoints = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

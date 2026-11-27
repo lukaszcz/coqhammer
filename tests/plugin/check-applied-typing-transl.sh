@@ -170,14 +170,6 @@ require_applied_split() {
   fi
 }
 
-# The lines of <file> up to fresh identifiers.  A bundle is printed in the
-# order of the names of its axioms, which hold fresh identifiers, so the
-# lines are first put in the order of their text without digits.
-lines_by_skeleton() {
-  awk '{ key = $0; gsub(/[0-9]+/, "", key); print key "\t" $0 }' "$1" |
-    sort -s -t "$(printf '\t')" -k1,1 | cut -f2- | canonical_ids file
-}
-
 # The pair of S, of the dependent constructor vcons, of the type formers vec
 # and list, and of Nat.add.
 S=$dt.S

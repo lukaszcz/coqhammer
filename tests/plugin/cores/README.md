@@ -1,8 +1,10 @@
-# Fixed ATP outputs for `spec_replay.v`, `spec_minimize.v`, the fake-prover cases and `hook_modes.v`
+# Fixed ATP outputs for `spec_replay.v`, `spec_minimize.v`, `mutual_fixpoints_transl.v`, the fake-prover cases and `hook_modes.v`
 
 `spec_replay.v` replays these files with `hammer_replay "<format>" "<file>"`,
-and `spec_minimize.v` writes the minimized problems of some of them with
-`hammer_replay_min "<format>" "<file>" "<out.p>"`; neither runs a prover.
+and `spec_minimize.v` and `mutual_fixpoints_transl.v` write the minimized
+problems of some of them with
+`hammer_replay_min "<format>" "<file>" "<out.p>"`; none of them runs a
+prover.
 The cases of `../fake_cases/` run `hammer` live with the fake provers of
 `../fakebin/`, which print some of these files in place of a prover's
 (filtered) output; each case names the files it uses in its `fake-env`
@@ -14,8 +16,9 @@ The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
 `owner-bare-hypothesis.out` names, and in `pinned.out` to the inductive
-`pinned` of `spec_replay.v`; renaming a declaration there, or the names
-given by `intros`, invalidates the files.
+`pinned` of `spec_replay.v`, and in `mutual-odd.out` to the fixpoint `odd`
+of `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`); renaming a
+declaration there, or the names given by `intros`, invalidates the files.
 The real captures also name objects of the standard library, as premises
 and in the owners and definitions of the decoded record:
 `g05-vampire.contradictory.out` names `Stdlib.ZArith.Znat.Nat2Z.inj_0`,
@@ -141,6 +144,7 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `inversion-not-inductive.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_inversion_Nat.add`, an inverse of a global that is not an inductive type, and `$_typeof_h` |
 | `unresolved-hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_hinv_h$no.such`, a local fact of `h` in a family that does not exist, only |
 | `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
+| `mutual-odd.out` | `odd 1 = true`, with `odd` of `mutual_fixpoints_transl.v`, declared with `even` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the successor equation `$_def_mutual_fixpoints_transl.odd$S` only |
 
 Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
 capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E

@@ -57,7 +57,7 @@ require_membership_typing "$dt.S" "$scratch/default" "$scratch/off"
 
 # The part "pinned", from its first line to the end of the output, is
 # switches_off_transl.expected byte for byte, fresh identifiers included: the
-# translation of the declarations of that part with the three switches unset,
+# translation of the declarations of that part with the four switches unset,
 # which does not change.  The numbering is compared as it is, so that a
 # computation made whatever the switches, such as the key of a guard lookup,
 # that consumed a fresh identifier would show here.

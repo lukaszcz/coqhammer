@@ -53,10 +53,52 @@ let to_coqsort kind =
   | _ -> SortType
 (* the last case may happen with e.g.: Let U := Type. Variable A : U. Variable x : A. *)
 
+(* The elements of a raw [$ConstrArray], [$NameArray] or [$IntArray], each
+   read by [f], prepended to [acc]. *)
+let rec build_lst f (trm : hhterm) acc =
+  match trm with
+  | Comb(trm2, arg) ->
+    build_lst f trm2 ((f arg) :: acc)
+  | Id "$ConstrArray" | Id "$NameArray" | Id "$IntArray" ->
+    acc
+  | _ ->
+    failwith "to_coqterm: build_lst"
+
+let name_to_str = function
+  | Comb(Id "$Name", Id name) -> check_name name; name
+  | _ -> failwith "name_to_str"
+
+let int_to_int = function
+  | Id n -> int_of_string n
+  | _ -> failwith "int_to_int"
+
+(* A raw [fix] or [cofix]: its head ([$Fix] applied to the indices of the
+   recursive arguments, or [$CoFix]), the index of the component it selects,
+   and its block, the [$PrecDeclaration] of the names, the types and the
+   bodies of the components, with these three arrays. *)
+let dest_fix tm =
+  match tm with
+  | Comb(Comb(((Comb(Id "$Fix", _) | Id "$CoFix") as head), Id index),
+         (Comb(Comb(Comb(Id "$PrecDeclaration", names), types), bodies)
+          as block)) ->
+     Some (head, index, block, names, types, bodies)
+  | _ ->
+     None
+
+let rec fixpoint_block tm =
+  match tm with
+  | Comb((Comb(Comb(Id "$Lambda", _), _) as binder), body) ->
+     Option.map
+       (fun (names, k, at) -> (names, k, fun j -> Comb(binder, at j)))
+       (fixpoint_block body)
+  | _ ->
+     Option.map
+       (fun (head, index, block, names, _, _) ->
+          (build_lst name_to_str names [], int_of_string index,
+           fun j -> Comb(Comb(head, Id (string_of_int j)), block)))
+       (dest_fix tm)
+
 let rec to_coqterm tm =
-  let is_fix = function Comb(Id "$Fix", _) -> true | _ -> false
-  and is_cofix = function Id "$CoFix" -> true | _ -> false
-  in
   match tm with
   | Comb(Comb(Id "$Ind", Id name), _)
       when not !preserving_case_predicate && name = Lazy.force logic_True ->
@@ -161,35 +203,6 @@ let rec to_coqterm tm =
   | Comb(Comb(Id "$Cast", trm), ty) ->
     Cast(to_coqterm trm, to_coqterm ty)
 
-  | Comb(Comb(fix_or_cofix, Id result_index),
-         Comb(Comb(Comb(Id "$PrecDeclaration", names), types), bodies))
-      when
-        (is_fix fix_or_cofix || is_cofix fix_or_cofix) ->
-    let rec build_lst f (trm : hhterm) acc =
-      match trm with
-      | Comb(trm2, arg) ->
-        build_lst f trm2 ((f arg) :: acc)
-      | Id "$ConstrArray" | Id "$NameArray" | Id "$IntArray" ->
-        acc
-      | _ ->
-        failwith "to_coqterm: build_lst"
-    and name_to_str = function
-      | Comb(Id "$Name", Id name) -> check_name name; name
-      | _ -> failwith "name_to_str"
-    and int_to_int = function
-      | Id n -> int_of_string n
-      | _ -> failwith "int_to_int"
-    in
-    let cft, recargs =
-      match fix_or_cofix with
-      | Comb(Id "$Fix", recargs) -> CoqFix, build_lst int_to_int recargs []
-      | Id "$CoFix" -> CoqCoFix, []
-      | _ -> failwith "to_coqterm: fix_or_cofix"
-    in
-    Fix(cft, int_of_string result_index, recargs,
-        build_lst name_to_str names [], build_lst to_coqterm types [],
-        build_lst to_coqterm bodies [])
-
   | Comb(Comb(Comb(Id "$Prod", Comb(Id "$Name", Id varname)), vartype), body) ->
     check_name varname;
     Prod(varname, to_coqterm vartype, to_coqterm body)
@@ -217,8 +230,19 @@ let rec to_coqterm tm =
      Const("unsupported__" ^ unique_id ())
   (* TODO: primitive floats not really supported *)
   | _ ->
-     print_endline (string_of_hhterm tm);
-     failwith ("to_coqterm")
+     match dest_fix tm with
+     | Some (head, result_index, _, names, types, bodies) ->
+        let cft, recargs =
+          match head with
+          | Comb(Id "$Fix", recargs) -> CoqFix, build_lst int_to_int recargs []
+          | _ -> CoqCoFix, []
+        in
+        Fix(cft, int_of_string result_index, recargs,
+            build_lst name_to_str names [], build_lst to_coqterm types [],
+            build_lst to_coqterm bodies [])
+     | None ->
+        print_endline (string_of_hhterm tm);
+        failwith ("to_coqterm")
 
 and to_case_predicate tm =
   match tm with

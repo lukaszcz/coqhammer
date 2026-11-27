@@ -28,6 +28,13 @@ let release_hhdef ((_, _, _, ty, term) : hhdef) =
   ty.ht_value <- None;
   term.ht_value <- None
 
+(* The value of [thunk], computed when it is not cached and then not cached
+   either: a read that leaves [thunk] as it was. *)
+let peek_hhterm thunk =
+  match thunk.ht_value with
+  | Some value -> value
+  | None -> thunk.ht_make ()
+
 let get_hhterm_name (c : hhterm) : string =
   match c with
   | Comb(Comb(Id "$Construct", _), Id constrname) ->

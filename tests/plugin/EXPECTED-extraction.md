@@ -185,7 +185,11 @@ structural assertions that hold with the current translator:
   still part of the baseline profile and are pinned where relevant.
 - Corpus constants: split-equation checks for variable and compound scrutinees
   (`myadd`, `g`, `k`, `safe_pred`, `pval`, `beq`) plus mutual-fix equations for
-  `even`/`odd`; unboxing checks for `h`, `safe_pred`, `pval`, `between`, `tag`,
+  `even`/`odd`, whose successor equations name the other component by its
+  constant, with no fresh symbol for it, and which, translated again at the
+  end of the output with `Hammer MutualFixpoints` unset, have the two
+  equations of the other component under a fresh `$_fix_<id>_` symbol;
+  unboxing checks for `h`, `safe_pred`, `pval`, `between`, `tag`,
   and `proj1_sig`; specification checks for inline `sig`/`sig2`/record/prod
   payloads, enum result guards, `Nat.eq_dec` sumbool payloads, and pruned
   Prop-premise arity; shallow-output gates over the covered corpus; premised WF
@@ -509,8 +513,9 @@ conjunction of the membership and the unfolding, with no `$applied` axiom.
 ### Enforced now
 
 `switches_off_transl.v` prints the bundles of `list`, `andb` and `S` by
-default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`
-and `Hammer AppliedTyping` unset together, and, with the three unset after
+default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`,
+`Hammer AppliedTyping` and `Hammer MutualFixpoints` unset together, and,
+with the four unset after
 `Hammer_cleanup`, the bundles of its declarations `dec_all`, whose type has a
 `{P x} + {~ P x}` argument, and `pick`; `check-switches-off-transl.sh`
 asserts on the output:
@@ -524,6 +529,59 @@ asserts on the output:
   `S` has its membership alone; neither has an `$applied` axiom.
 - The bundles of `dec_all` and `pick` are byte for byte those of
   `switches_off_transl.expected`, fresh identifiers included.
+
+## mutual_fixpoints
+
+### Enforced now
+
+`mutual_fixpoints_transl.v` prints the bundles of the components of its
+blocks with `Hammer_transl` with `Hammer MutualFixpoints` set, unset and set
+again, dumps the closures of some of them with `Hammer_dump_transl`, and
+writes with `hammer_replay_min` the minimized problem of the core
+`cores/mutual-odd.out`, which names the successor equation of `odd` alone,
+with the switch set and unset; `check-mutual-fixpoints-transl.sh` asserts on
+the output and the problems. Shapes are compared up to fresh identifiers;
+the closures compared with the switch unset are each dumped after
+`Hammer_cleanup` and compared byte for byte.
+
+- Every component of the blocks `even`/`odd`, `r0`/`r1`/`r2` (each calling
+  the next), `tsize`/`fsize` (over the two inductives `tree` and `forest`),
+  `pe`/`po` (under a section variable, applied to it), `M.me`/`M.mo` (in a
+  module), `le`/`lo` (parameters bound inside the block) and `ie`/`io`
+  (primitive integers in the bodies) has the equation
+  that calls the other component stated over that component's constant, for
+  instance `even(S(x)) = odd(x)`, pinned, and its bundle has no fresh
+  `$_fix_` symbol.
+- With the switch unset, `even(S(x))` is a fresh symbol `$_fix_<id>_1_odd` at
+  `x`, whose two equations are in the bundle of `even`, pinned.
+- Set again in the same process, the bundle of `even` is the one of the
+  switch set.
+- `man`, whose block is written inside one definition, and `col`, whose
+  binder `odd` is named like the constant `odd` of another block, keep the
+  fresh symbol of the other component, pinned, and their bundles do not
+  depend on the switch. So do `pcol`, `fcol` and `jcol`, whose blocks differ
+  from those of the constants `od`, `fo` and `jo` named like their second
+  binders only at a primitive integer, a primitive float and a primitive
+  projection, and `sev`, whose sibling `sod` has the block as its value but
+  a type holding a primitive string.
+- The block of cofixpoints `zs`/`os` names its components like a block of
+  fixpoints, `zs = scons 0 os`, and with the switch unset `zs = scons 0
+  $_fix_<id>_1_os` with the equation of the fresh symbol, pinned.
+- In the block `fz`/`gz`, `gz` is a proof: `fz` keeps the fresh symbol for
+  `gz` and does not name it, and the bundles of both do not depend on the
+  switch.
+- The closure of `even` holds the equations, the typing axiom and the
+  applied typing axiom of `odd`; that of `r0` those of `r1` and `r2`; that of
+  `tsize` those of `fsize` and the inverse, the typing axiom, the
+  discrimination and the injectivity of `forest`; none of the three holds a
+  fresh fixpoint symbol. That of `zs` holds the equation and the typing axiom
+  of `os`. With the switch unset, the closure of `even` holds no axiom of
+  `odd`.
+- The closures of `Nat.add`, which is no block, of `man`, `col`, `pcol`,
+  `fcol`, `jcol`, `sev` and of `fz` are the same bytes whatever the switch.
+- The minimized problem holds the equations of `odd` and of `even`, and no
+  fresh symbol; with the switch unset, those of `odd` and the fresh symbol
+  of `even`, and no equation of `even`.
 
 ## prop_param
 

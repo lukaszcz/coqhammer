@@ -1,9 +1,9 @@
 (* Translation-shape harness for Hammer InversionGuardOmission, Hammer
-   MembershipBridge and Hammer AppliedTyping unset together.  The Makefile
-   redirects this file's output to switches_off_transl.out;
-   check-switches-off-transl.sh asserts on it.
+   MembershipBridge, Hammer AppliedTyping and Hammer MutualFixpoints unset
+   together.  The Makefile redirects this file's output to
+   switches_off_transl.out; check-switches-off-transl.sh asserts on it.
 
-   Three library declarations are printed by default and with the three
+   Three library declarations are printed by default and with the four
    switches unset: list, whose inversion axiom has the typing guard of its
    parameter with the switches unset; andb, whose type mentions bool as a
    term and has erasable content; and the constructor S.  The bundle of each
@@ -12,7 +12,7 @@
    across calls, so the flip of the options is followed by Hammer_cleanup.
 
    The part "pinned" is the translation of the declarations below with the
-   three switches unset, after a Hammer_cleanup, which restarts the fresh
+   four switches unset, after a Hammer_cleanup, which restarts the fresh
    identifiers; the checker compares it byte for byte with
    switches_off_transl.expected.  The type of the second argument of dec_all
    is guarded by the expansion of the guard at {P x} + {~ P x}, whose context
@@ -36,6 +36,7 @@ Qed.
 Unset Hammer InversionGuardOmission.
 Unset Hammer MembershipBridge.
 Unset Hammer AppliedTyping.
+Unset Hammer MutualFixpoints.
 Hammer_cleanup.
 Goal True.
   idtac "switches_off: off list". Hammer_transl "list".

@@ -83,16 +83,33 @@ let constructor_formals cname =
      Hashtbl.add constructor_formals_hash cname cargs;
      cargs
 
+(* The raw definitions that [reinit] adds to [Defhash], by name, for
+   [fixpoint_siblings].  A raw term is the kernel term with its primitive
+   projections expanded, its universes dropped and Prop and SProp merged, as
+   [Hammer_main] encodes it, and holds no fresh identifier, which only its
+   conversion mints: two raw values are equal exactly when the kernel terms
+   agree but for what the translation does not tell apart either.  The table
+   keeps alive the raw definitions of the entries already converted, which
+   the callers of the prover path hold in their lists of premises anyway;
+   [cleanup] drops it with [Defhash]. *)
+let raw_defs : (string, hhdef) Hashtbl.t = Hashtbl.create 1024
+
+(* The answers of [fixpoint_siblings], by the name of the definition. *)
+let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
+  Hashtbl.create 64
+
 (* Everything remembered about the declarations rather than about the terms
-   being translated: the erasure verdicts, [Coq_typing]'s constructorhood bits
-   and the constructor telescopes above.  None of the three records which
-   [Defhash] entries it was read from -- an erasure verdict is keyed by
-   occurrence, a constructorhood bit is a function of both the name's entry and
-   its inductive's, and a telescope is a function of the name's entry -- so
-   none of them can be invalidated selectively, and all three are dropped
-   whole wherever the [Defhash] population changes: [reinit], [remove_def] and
-   [cleanup].  They are cheap to rebuild and each is rebuilt lazily, on the
-   first query that misses.
+   being translated: the erasure verdicts, the siblings of fixpoint blocks,
+   [Coq_typing]'s constructorhood bits and the constructor telescopes above.
+   None of the four records which [Defhash] entries it was read from -- an
+   erasure verdict is keyed by occurrence, the siblings of a definition are a
+   function of its raw definition and of its candidates' (an absent candidate
+   is rejected), a constructorhood bit is a function of both the name's entry
+   and its inductive's, and a telescope is a function of the name's entry --
+   so none of them can be invalidated selectively, and all four are dropped
+   whole wherever the [Defhash] population changes: [reinit], [remove_def]
+   and [cleanup].  They are cheap to rebuild and each is rebuilt lazily, on
+   the first query that misses.
 
    Keeping any of them across such a change is not merely a stale answer: a
    constructorhood bit answered `no' because premise selection had not admitted
@@ -102,7 +119,8 @@ let constructor_formals cname =
 let clear_declaration_caches () =
   Coq_erasure.clear ();
   Coq_typing.clear_constructor_hash ();
-  Hashtbl.clear constructor_formals_hash
+  Hashtbl.clear constructor_formals_hash;
+  Hashtbl.clear fixpoint_siblings_memo
 
 (***************************************************************************************)
 (* Initialization *)
@@ -122,7 +140,10 @@ let reinit (lst : hhdef list) =
     | h :: t ->
       let name = get_hhdef_name h in
       if not (Defhash.mem name) then
-        Defhash.add_lazy name (lazy (conv h));
+        begin
+          Defhash.add_lazy name (lazy (conv h));
+          Hashtbl.replace raw_defs name h
+        end;
       add_defs t
     | [] ->
         ()
@@ -147,6 +168,69 @@ let reinit (lst : hhdef list) =
     with _ -> ()
   end;
   add_defs lst
+
+(* The raw value of the declaration [name] of the population, when it is a
+   constant that is neither opaque nor a proof and both its type and its
+   value can be encoded: encoding a primitive string or array raises, and the
+   declared type of a constant whose value is a block of the owner's may hold
+   one that the block does not, on which its conversion would raise.  Both
+   are read with [peek_hhterm], so a lookup leaves the raw definition as it
+   found it, its terms released by [Features.extract] or forced by a
+   conversion. *)
+let raw_value name =
+  match Hashtbl.find_opt raw_defs name with
+  | Some (Comb(Id "$Const", Id _), false, kind, ty, value)
+      when kind <> Comb(Id "$Sort", Id "$Prop") ->
+     begin
+       try
+         ignore (peek_hhterm ty);
+         match peek_hhterm value with
+         | Id "$Axiom" -> None
+         | value -> Some value
+       with Hammer_errors.HammerError _ -> None
+     end
+  | _ ->
+     None
+
+(* [fixpoint_siblings c] are the constants defined as the other components of
+   the fixpoint block that [c] is defined as, by component, or [[]] when the
+   raw value of [c] is not [fun xs => fix_k B], or the same with [cofix], with
+   at least two components in [B].  Component [k] is [None], and so is every
+   component [j] that has no sibling.  The sibling at [j] is the constant that
+   [Fixpoint c ... with s ...] declares, in [c]'s module under the name [s]
+   that [B] binds at [j], and it is accepted only when its raw value is
+   [fun xs => fix_j B], the raw value of [c] with [j] in place of [k] and
+   nothing else differing.  Neither of the two is opaque or a proof.  Nothing
+   is inferred from a name alone: a block written inside one definition has
+   no sibling, and a constant only named like a binder is rejected.  A
+   function of [raw_defs], memoized in [fixpoint_siblings_memo]. *)
+let fixpoint_siblings name =
+  let find () =
+    match Option.bind (raw_value name) Coq_convert.fixpoint_block with
+    | Some (binders, k, at) when List.length binders > 1 ->
+       let modname =
+         match String.rindex_opt name '.' with
+         | Some i -> String.sub name 0 (i + 1)
+         | None -> ""
+       in
+       List.mapi
+         begin fun j binder ->
+           let candidate = modname ^ binder in
+           if j <> k && raw_value candidate = Some (at j) then
+             Some candidate
+           else
+             None
+         end
+         binders
+    | _ ->
+       []
+  in
+  match Hashtbl.find_opt fixpoint_siblings_memo name with
+  | Some siblings -> siblings
+  | None ->
+     let siblings = find () in
+     Hashtbl.add fixpoint_siblings_memo name siblings;
+     siblings
 
 (***************************************************************************************)
 (* Axioms monad *)
@@ -1367,8 +1451,25 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
       in
       let names1 = List.map ((^) fix_pref) names
       in
+      (* With Hammer MutualFixpoints, when the block is the value of the
+         definition being translated, a component that has a sibling
+         constant is named by it and not lifted: the sibling's own bundle
+         states its equations. *)
+      let siblings =
+        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
+           dname = !translation_owner && Defhash.mem dname &&
+           coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
+        then
+          fixpoint_siblings dname
+        else
+          []
+      in
+      let sibling j = Option.flatten (List.nth_opt siblings j)
+      in
       let names2 =
-        if axname = "" then names1 else Hhlib.take k names1 @ [ dname ] @ Hhlib.drop (k + 1) names1
+        List.mapi (fun j name2 -> Option.default name2 (sibling j))
+          (if axname = "" then names1
+           else Hhlib.take k names1 @ [ dname ] @ Hhlib.drop (k + 1) names1)
       and axnames =
         if axname = "" then names1 else Hhlib.take k names1 @ [ axname ] @ Hhlib.drop (k + 1) names1
       in
@@ -1379,15 +1480,18 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
       let prep body =
         List.fold_left (fun tm (name, value) -> simple_subst name value tm) body env
       in
-      List.iter2
-        (fun name2 ty ->
+      List.iteri
+        (fun j (name2, ty) ->
           let ty2 = mk_long_prod fvars (mk_long_prod lvars ty)
           in
-          try
-            Defhash.add (mk_def name2 (Const(name2)) ty2
-                           (if Coq_typing.check_prop [] ty2 then SortProp else SortType))
-          with _ -> ())
-        names2 types;
+          if sibling j = None then
+            try
+              let sort =
+                if Coq_typing.check_prop [] ty2 then SortProp else SortType
+              in
+              Defhash.add (mk_def name2 (Const(name2)) ty2 sort)
+            with _ -> ())
+        (List.combine names2 types);
       let recarg_is_prop recarg ty =
         try
           let args = Coq_typing.get_type_args ty in
@@ -1414,11 +1518,13 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
         wf_mark := true;
       let wf_fix_names = wf_fix_names2 @ wf_fix_names in
       listM_nth
-        (List.map2
-           (fun (axname2, name2) body ->
-             lambda_lifting wf_fix_names axname2 name2 fvars lvars (prep body))
-           (List.combine axnames names2)
-           bodies)
+        (List.mapi
+           (fun j ((axname2, name2), body) ->
+             if sibling j = None then
+               lambda_lifting wf_fix_names axname2 name2 fvars lvars (prep body)
+             else
+               return (Const(name2)))
+           (List.combine (List.combine axnames names2) bodies))
         k
   | _ ->
       failwith "fix_lifting"
@@ -3788,16 +3894,33 @@ let retranslate lst =
     end
     lst
 
+(* With Hammer MutualFixpoints, the siblings of the fixpoint blocks that the
+   declarations [lst] are defined as ([fixpoint_siblings]): the bundle of a
+   definition names them, and states their equations only through theirs. *)
+let named_siblings lst =
+  if !opt_mutual_fixpoints then
+    List.concat_map
+      (fun name -> List.filter_map Fun.id (fixpoint_siblings name))
+      lst
+  else
+    []
+
 (* The bundles a problem of the declarations [lst] composes, each with the
    declaration that owns it: the fixed background axioms, which no
-   declaration owns, then the bundles of [lst] and of their structural
-   (case-dependency) declarations. *)
+   declaration owns, then the bundles of [lst], of the siblings of their
+   fixpoint blocks and of the structural (case-dependency) declarations of
+   both.  Every sibling of a block is added, whether a body calls it or not,
+   so this is one level, and a problem without such a block is unchanged. *)
 let problem_bundles lst =
-  let structural = List.concat (List.map Case_dependencies.find lst) in
+  let siblings = named_siblings lst in
+  retranslate siblings;
+  let structural =
+    List.concat (List.map Case_dependencies.find (lst @ siblings))
+  in
   retranslate structural;
   (None, coq_axioms) ::
     List.map (fun name -> (Some name, Axhash.find name))
-      (Hhlib.sort_uniq String.compare (lst @ structural))
+      (Hhlib.sort_uniq String.compare (lst @ siblings @ structural))
 
 let get_axioms lst = compose_axioms (List.map snd (problem_bundles lst))
 
@@ -3822,6 +3945,7 @@ let problem_provenance name deps =
 
 let remove_def name =
   Defhash.remove name;
+  Hashtbl.remove raw_defs name;
   Axhash.remove name;
   Case_dependencies.remove name;
   (* Everything attributed to this declaration goes with it.  [remove_def] is
@@ -3846,6 +3970,7 @@ let cleanup () =
   discarded_speculations := 0;
   discarded_speculation_effects := 0;
   Defhash.clear ();
+  Hashtbl.clear raw_defs;
   clear_declaration_caches ();
   Axhash.clear ();
   Case_dependencies.clear ();

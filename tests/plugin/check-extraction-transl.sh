@@ -7,10 +7,12 @@ assert_context=extraction_transl
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-assert-lib.sh"
 
 # The output ends with the inverses of six families translated again with
-# Hammer InversionGuardOmission unset, after the line printed below, and then
+# Hammer InversionGuardOmission unset, after the line printed below, then
 # with the typing axioms of the last group translated again with Hammer
-# AppliedTyping unset.
-# Every assertion but the last two groups' reads the output before that line.
+# AppliedTyping unset, and then with the block even/odd translated again with
+# Hammer MutualFixpoints unset.
+# Every assertion but the last three groups' reads the output before that
+# line.
 guarded_marker='extraction_transl: guarded inverses'
 make_scratch_dir
 awk -v marker="$guarded_marker" '$0 == marker { exit } { print }' "$all" > "$scratch/main"
@@ -198,15 +200,14 @@ require_pattern "k aux case false equation" '^\$_case_Corelib\.Init\.Datatypes\.
 forbid_pattern "k aux case equations are unit/guard-free" '^\$_case_Corelib\.Init\.Datatypes\.bool[$][0-9]+[$].*(\$HasType|\?\[|[|])'
 
 # Mutual fixpoints: translating either body emits two equations for the result
-# name and two equations for the sibling under the $_fix_<id>_ prefix.
+# name, whose successor equation names the sibling by its constant, and no
+# fresh symbol for the sibling.
 require_pattern "even zero equation" '^\$_def_extraction_matches\.even[$]O:'
-require_pattern "even successor equation" '^\$_def_extraction_matches\.even[$]S:'
-require_pattern "even translation emits odd sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]O:'
-require_pattern "even translation emits odd sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]S:'
+require_pattern "even successor equation names odd" '^\$_def_extraction_matches\.even[$]S:.*= \(extraction_matches\.odd @'
+forbid_pattern "even translation emits no fresh symbol for odd" '^\$_fix_[0-9]+_[0-9]+_odd[$]'
 require_pattern "odd zero equation" '^\$_def_extraction_matches\.odd[$]O:'
-require_pattern "odd successor equation" '^\$_def_extraction_matches\.odd[$]S:'
-require_pattern "odd translation emits even sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_even[$]O:'
-require_pattern "odd translation emits even sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_even[$]S:'
+require_pattern "odd successor equation names even" '^\$_def_extraction_matches\.odd[$]S:.*= \(extraction_matches\.even @'
+forbid_pattern "odd translation emits no fresh symbol for even" '^\$_fix_[0-9]+_[0-9]+_even[$]'
 
 # A subset constructor with a proof binder before the carrier must still erase
 # the constructor occurrence in the type axiom guard.
@@ -823,5 +824,17 @@ for constant in extraction_transl.sprop_arg_term extraction_transl.spec_pruned \
   require_joined_typing "$constant" "$scratch/main" "$out"
 done
 require_membership_typing extraction_indexed.ibounded "$scratch/main" "$out"
+
+# With Hammer MutualFixpoints unset, translating either body emits two
+# equations for the sibling under the $_fix_<id>_ prefix.
+select_section "$all" "extraction_transl: " "mutual fixpoints off"
+require_pattern "even zero equation with Hammer MutualFixpoints unset" '^\$_def_extraction_matches\.even[$]O:'
+require_pattern "even successor equation with Hammer MutualFixpoints unset" '^\$_def_extraction_matches\.even[$]S:'
+require_pattern "even translation emits odd sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]O:'
+require_pattern "even translation emits odd sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]S:'
+require_pattern "odd zero equation with Hammer MutualFixpoints unset" '^\$_def_extraction_matches\.odd[$]O:'
+require_pattern "odd successor equation with Hammer MutualFixpoints unset" '^\$_def_extraction_matches\.odd[$]S:'
+require_pattern "odd translation emits even sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_even[$]O:'
+require_pattern "odd translation emits even sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_even[$]S:'
 
 printf 'extraction_transl assertions passed\n'

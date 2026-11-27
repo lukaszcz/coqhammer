@@ -205,15 +205,16 @@ parse_binders() {
 # $_case_Corelib.Init.Datatypes.bool$N) or an axiom named after it, which
 # continues with one or more "$" suffixes ($_lam_N$lower, $_lam_N$O,
 # $_case_Corelib.Init.Specif.sumor$N$inleft$left) or is its definition
-# ($_def_$_cast_N), a variable of a dumped problem (Vvar__0__A__N, VXN) or its
-# lifted symbol (c_24__prop__N).  The lift of a let, $_let_<binder>_N, holds
-# the binder of the let, itself fresh when it is var_<name>_M
-# ($_let_var_0_k_M_N), and both numbers are renumbered.  Only the numbers are
-# renumbered, and the rest of the identifier is kept, so that two lifts over
-# different inductives, or a lift and an axiom of another lift, print
-# differently.  Each number has one replacement, so that identifiers made from
-# one number stay related.  With "line", the numbering starts again on each
-# line; with "file", it runs through the whole input.
+# ($_def_$_cast_N), the constant of a primitive value or projection of
+# Hammer_transl output (unsupported__N), a variable of a dumped problem
+# (Vvar__0__A__N, VXN) or its lifted symbol (c_24__prop__N).  The lift of a
+# let, $_let_<binder>_N, holds the binder of the let, itself fresh when it is
+# var_<name>_M ($_let_var_0_k_M_N), and both numbers are renumbered.  Only the
+# numbers are renumbered, and the rest of the identifier is kept, so that two
+# lifts over different inductives, or a lift and an axiom of another lift,
+# print differently.  Each number has one replacement, so that identifiers
+# made from one number stay related.  With "line", the numbering starts again
+# on each line; with "file", it runs through the whole input.
 canonical_ids() {
   local scope=$1
   awk -v scope="$scope" '
@@ -224,7 +225,7 @@ canonical_ids() {
         len = RLENGTH
         return (len == length(tok) || substr(tok, len + 1, 1) == "$") ? len : 0
       }
-      if (tok ~ /^(var_[0-9]+_.*_[0-9]+|var_[0-9]+|X[0-9]+|V.*__[0-9]+|VX[0-9]+|c_24__[a-z]+__[0-9]+)$/)
+      if (tok ~ /^(var_[0-9]+_.*_[0-9]+|var_[0-9]+|X[0-9]+|unsupported__[0-9]+|V.*__[0-9]+|VX[0-9]+|c_24__[a-z]+__[0-9]+)$/)
         return length(tok)
       return 0
     }
@@ -263,6 +264,14 @@ canonical_ids() {
       }
       print res rest
     }'
+}
+
+# The lines of <file> up to fresh identifiers.  A bundle is printed in the
+# order of the names of its axioms, which hold fresh identifiers, so the
+# lines are first put in the order of their text without digits.
+lines_by_skeleton() {
+  awk '{ key = $0; gsub(/[0-9]+/, "", key); print key "\t" $0 }' "$1" |
+    sort -s -t "$(printf '\t')" -k1,1 | cut -f2- | canonical_ids file
 }
 
 # The typing axiom of <constant> in the output <off>, translated with Hammer

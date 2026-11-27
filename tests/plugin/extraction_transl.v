@@ -274,3 +274,17 @@ Hammer_transl "fromisT".
 Hammer_transl "fromtrue".
 Hammer_transl "jmeq_match".
 Hammer_transl "Nat.eqb_spec".
+
+(* The two components of the block even/odd of extraction_matches.v once
+   more, with Hammer MutualFixpoints unset and every other option at its
+   default: each names the other by a fresh symbol, whose equations are in its
+   bundle.  check-extraction-transl.sh asserts on these lines apart from the
+   rest of the output. *)
+Goal True. idtac "extraction_transl: mutual fixpoints off". exact I. Qed.
+
+Set Hammer AppliedTyping.
+Unset Hammer MutualFixpoints.
+Hammer_cleanup.
+Hammer_transl "even".
+Hammer_transl "odd".
+Set Hammer MutualFixpoints.

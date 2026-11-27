@@ -494,6 +494,16 @@ let _ =
   in
   declare_bool_option gdopt
 
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"MutualFixpoints"];
+      optread=(fun () -> !Coq_transl_opts.opt_mutual_fixpoints);
+      optwrite=(fun b -> Coq_transl_opts.opt_mutual_fixpoints := b)}
+  in
+  declare_bool_option gdopt
+
 let filter_program = ref true
 
 let _ =
