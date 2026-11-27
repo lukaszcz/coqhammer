@@ -28,7 +28,7 @@ LIFTED_PREFIXES = (
     "$_type_", "$_lam_", "$_fix_", "$_case_", "$_let_", "$_cast_", "$_prop_",
 )
 
-_TOKEN_RE = re.compile(
+TOKEN_RE = re.compile(
     r"'(?:[^'\\]|\\.)*'"          # single-quoted atom
     r"|\"(?:[^\"\\]|\\.)*\""      # distinct object
     r"|%[^\n]*|/\*.*?\*/"         # comments
@@ -73,7 +73,7 @@ def _is_symbol(token: str) -> bool:
 
 def problem_stats(text: str) -> ProblemStats:
     tokens = [
-        token for token in _TOKEN_RE.findall(text)
+        token for token in TOKEN_RE.findall(text)
         if not token.startswith(("%", "/*"))
     ]
     uses: set[tuple[str, int]] = set()

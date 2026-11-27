@@ -33,7 +33,7 @@ renamed by refresh_varname, whose N is minted too.  Every other run of
 digits is part of a name: of a constant, of an inductive, the depth k of a
 binder or the index k of a canonical one.
 
-The tokens of a formula are those of tptp_stats (its _TOKEN_RE); the
+The tokens of a formula are those of tptp_stats (its TOKEN_RE); the
 normal form of a formula has every variable (an upper word) renamed V1,
 V2, ... in the order of its first occurrence, and every minted number of a
 constant renamed #1, #2, ... in the same way, one name per number.  So two
@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from paired_layout import read_text
-from tptp_stats import _TOKEN_RE, LIFTED_PREFIXES, rocq_name
+from tptp_stats import TOKEN_RE, LIFTED_PREFIXES, rocq_name
 
 INVERSION_PREFIX = "$_inversion_"
 # A record of a problem the plugin writes: one line, the name a quoted atom.
@@ -163,7 +163,7 @@ def normal_form(formula: str) -> str:
             return "".join(pieces) + name[last:] + suffix
         return token
 
-    return _TOKEN_RE.sub(rename, formula)
+    return TOKEN_RE.sub(rename, formula)
 
 
 @dataclass(frozen=True)

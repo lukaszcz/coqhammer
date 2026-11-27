@@ -227,8 +227,10 @@ class KindTerms:
     the gained, kept and intermittent toward a gain among the goals paired
     in all and keep-K, those that follow it and the intermittent toward
     following among the goals paired in every arm of the reading; the
-    outputs (K, N) of Attribution.outputs of each gained and kept goal; and
-    the size of the affected subset of keep-K against all in the scope."""
+    outputs (K, N) of Attribution.outputs of each gained and kept goal; the
+    size of the affected subset of keep-K against all in the scope; and the
+    goals paired in all and keep-K, outside that subset, whose rounds differ
+    between the two (kind_terms)."""
 
     gained: list[str]
     kept: list[str]
@@ -237,6 +239,7 @@ class KindTerms:
     toward_gain: list[str]
     outputs: dict[str, tuple[int, int]]
     affected: int
+    reconstruction_only: list[str]
 
     @property
     def gained_attributed(self) -> list[str]:
@@ -249,33 +252,33 @@ class KindTerms:
 
 def kind_terms(run: summary.PairedRun, found: Patterns, attribution: Attribution, kind: str,
                cells: list[str] | None) -> KindTerms:
-    """The terms of KIND in the scope CELLS (None: every cell).  LayoutError
-    for a goal gained or kept outside the affected subset of keep-KIND
-    against all in the scope: its problems are byte-identical in the two
-    arms at every cell of the scope, so its prover runs are tied, and the
-    reading would rest on the replays alone."""
+    """The terms of KIND in the scope CELLS (None: every cell).  A goal is
+    gained, kept or intermittent toward a gain only within the affected
+    subset of keep-KIND against all in the scope.  Outside it the problems of the goal are byte-identical in
+    the two arms, or absent in both, at every cell of the scope, so a prover
+    output of one arm is a copy of the other's (paired_eval.Run.tie); its
+    replays are compiled in each arm all the same
+    (paired_layout.expected_replays), and a replay can time out in one arm
+    and not in the other.  A goal outside the subset whose rounds differ
+    between all and keep-KIND differs by reconstruction alone: it is listed
+    in reconstruction_only and counted as neither gained, kept nor
+    intermittent toward a gain."""
     by_kind = paired_in(run, [ALL, keep(kind)])
     by_every = paired_in(run, reading_arms(run))
     pair = [goal for goal in run.goals if goal in by_kind]
     every_arm = [goal for goal in run.goals if goal in by_every]
-    won = [goal for goal in pair if gained(found, kind, goal)]
-    lost = [goal for goal in pair if kept(found, kind, goal)]
     subset = set(summary.affected(run, ALL, keep(kind), cells).goals)
-    for goal in won + lost:
-        if goal not in subset:
-            scope = "every cell" if cells is None else " ".join(cells)
-            raise LayoutError(
-                f"{goal} is {'gained by omitting' if goal in won else 'on the side of keeping'} {kind} at "
-                f"{scope}, yet the problems of all and {keep(kind)} are byte-identical, or absent in both, at "
-                "every cell of it")
+    won = [goal for goal in pair if goal in subset and gained(found, kind, goal)]
+    lost = [goal for goal in pair if goal in subset and kept(found, kind, goal)]
     return KindTerms(
         won, lost,
         [goal for goal in lost if goal in by_every and follows(run, found, kind, goal)],
         [goal for goal in every_arm if toward_following(run, found, kind, goal)],
-        [goal for goal in pair if toward_gain(found, kind, goal)],
+        [goal for goal in pair if goal in subset and toward_gain(found, kind, goal)],
         {**{goal: attribution.outputs(goal, ALL, keep(kind), cells) for goal in won},
          **{goal: attribution.outputs(goal, keep(kind), ALL, cells) for goal in lost}},
         len(subset),
+        [goal for goal in pair if goal not in subset and found[ALL][goal] != found[keep(kind)][goal]],
     )
 
 

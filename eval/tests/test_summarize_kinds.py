@@ -317,9 +317,7 @@ class KindsTest(unittest.TestCase):
 
     def test_two_of_four_rounds_are_neither_a_majority_nor_a_minority(self):
         goals = ["g_follow_3", "g_follow_2", "g_gain_1", "g_gain_2"]
-        tree = Tree(self.base / "four-rounds", goals, [Arm(name) for name in kinds.KIND_ARMS], rounds=4)
-        for goal in goals:
-            tree.problem(goal, text=problem_text(goal, UNGUARDED))
+        tree = own_tree(self.base / "four-rounds", goals, rounds=4)
 
         def win(arm: str, goal: str, rounds) -> None:
             tree.win(arm, goal, rounds, core=core_of(goal, "$_def_x"))
@@ -528,9 +526,11 @@ class KindsTest(unittest.TestCase):
             self.assertIn(f"| `sort` | {count} | 0 |", by_kind, title)
             self.assertIn("| `product` | 0 | 0 |", by_kind, title)
 
-    def test_a_reading_outside_the_affected_subset_is_refused(self):
+    def test_a_difference_outside_the_affected_subset_is_one_of_reconstruction(self):
         # g_a is reconstructed by all at knn-32, where its problem is the same
-        # in keep-sort, which states it otherwise at knn-128 only.
+        # in keep-sort, which states it otherwise at knn-128 only: at knn-32
+        # the outputs of the two arms are tied, and the difference is one of
+        # their replays.
         tree = Tree(self.base / "tied-gain", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
         tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
         own_problems(tree, "g_a", [arm for arm in kinds.KIND_ARMS if arm not in ("all", "keep-sort")])
@@ -538,12 +538,30 @@ class KindsTest(unittest.TestCase):
         tree.win("all", "g_a", ALL_ROUNDS, core=core_of("g_a", "$_def_x"))
         out = tree.build()
         run = summary.read_run(out)
-        self.assertEqual(self.terms(run, "sort").gained, ["g_a"])
-        message = ("g_a is gained by omitting sort at knn-32, yet the problems of all and keep-sort are "
-                   "byte-identical, or absent in both, at every cell of it")
-        with self.assertRaisesRegex(layout.LayoutError, message):
-            self.terms(run, "sort", ["knn-32"])
-        self.assert_refused(summarize(out), message)
+        over_all = self.terms(run, "sort")
+        self.assertEqual((over_all.gained, over_all.reconstruction_only), (["g_a"], []))
+        at_32 = self.terms(run, "sort", ["knn-32"])
+        self.assertEqual((at_32.affected, at_32.gained, at_32.kept, at_32.reconstruction_only),
+                         (0, [], [], ["g_a"]))
+        output = summarize(out)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        at_32_text = section(output.stdout, "## Premise count `knn-32`")
+        self.assertIn("| `sort` | 0 | 0 | 0 | 0 | 0 |", section(at_32_text, "### By kind"))
+        self.assertIn("| `sort` | `g_a` | 111 | 000 |", section(at_32_text, "### Reconstruction alone"))
+        self.assertNotIn("| `sort` | `g_a` |", section(at_32_text, "### Goals"))
+        self.assertIn("None.", section(section(output.stdout, "## Over all cells"), "### Reconstruction alone"))
+
+    def test_an_intermittent_difference_outside_the_affected_subset_is_one_of_reconstruction(self):
+        # As above, with all reconstructing g_a in two rounds of three.
+        tree = Tree(self.base / "tied-toward", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
+        tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
+        own_problems(tree, "g_a", [arm for arm in kinds.KIND_ARMS if arm not in ("all", "keep-sort")])
+        own_problems(tree, "g_a", ["keep-sort"], cells=("knn-128",))
+        tree.win("all", "g_a", (1, 2), core=core_of("g_a", "$_def_x"))
+        run = summary.read_run(tree.build())
+        self.assertEqual(self.terms(run, "sort").toward_gain, ["g_a"])
+        at_32 = self.terms(run, "sort", ["knn-32"])
+        self.assertEqual((at_32.toward_gain, at_32.reconstruction_only), ([], ["g_a"]))
 
     def test_the_run_names_the_rounds_and_the_invocations(self):
         run = section(self.output.stdout, "## Run")

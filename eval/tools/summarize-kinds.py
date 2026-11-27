@@ -102,12 +102,28 @@ class Report:
             "inversion axiom that `all` and `keep-K` state differently at its cell; `Goals` gives how many "
             "of those outputs do (`yes (K of N)`). The intermittent goals are counted apart from these. A "
             "goal not paired is left out (see Run).",
+            "### Reconstruction alone",
+            "Goals paired in `all` and `keep-K`, outside the affected subset of the kind, whose rounds differ "
+            "between the two arms. Every problem of theirs in the scope is byte-identical in the two arms, or "
+            "absent in both, so the outputs of the provers in one arm are copies of those in the other, but "
+            "their replays are compiled in each arm: the rounds differ by reconstruction alone. They are "
+            "counted neither as gained by omitting the kind, nor as on the side of keeping it, nor as "
+            "intermittent toward a gain.",
+            self.reconstruction_only(found, terms),
             "### Null against sound",
             f"Reconstructed in every round under `null` and in none under `sound`: {len(noise.gains)} "
             f"({goal_list(noise.gains)}); the reverse: {len(noise.losses)} ({goal_list(noise.losses)}).",
             "### Goals",
             self.goals(found, terms, noise),
         ]
+
+    def reconstruction_only(self, found: kinds.Patterns, terms: dict[str, kinds.KindTerms]) -> str:
+        """The table of the goals of KindTerms.reconstruction_only of every
+        kind, with their rounds under all and keep-K."""
+        rows = [[f"`{kind}`", f"`{goal}`", summary.pattern_text(found[kinds.ALL][goal]),
+                 summary.pattern_text(found[kinds.keep(kind)][goal])]
+                for kind, t in terms.items() for goal in t.reconstruction_only]
+        return table(["kind", "goal", "all", "keep-K"], rows, align="llll") if rows else "None."
 
     def goals(self, found: kinds.Patterns, terms: dict[str, kinds.KindTerms],
               noise: summary.Comparison) -> str:

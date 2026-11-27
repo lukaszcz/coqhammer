@@ -1157,17 +1157,23 @@ over all cells and with the outputs of each premise count alone:
   axiom so is listed under `Outputs without a pair of problems` when the
   goal is not attributed;
 - *intermittent toward following*: a goal paired in every arm of the
-  reading that does not follow `K`, reconstructed in more than half of the rounds of
-  every arm that holds the guards and in fewer than half of those of every
-  arm that lacks them; *intermittent toward a gain*: a goal paired in `all`
-  and `keep-K` and not gained, reconstructed in more than half of the
-  rounds under `all` and in fewer than half under `keep-K`.
+  reading that does not follow `K`, reconstructed in more than half of the
+  rounds of every arm that holds the guards and in fewer than half of those
+  of every arm that lacks them; *intermittent toward a gain*: a goal paired
+  in `all` and `keep-K` and not gained, reconstructed in more than half of
+  the rounds under `all` and in fewer than half under `keep-K`.
 
-A goal gained, or on the side of keeping, outside the affected subset of
-its kind and scope is a contradiction: its problems in `all` and `keep-K`
-are byte-identical, or absent in both, at every cell of the scope, so their
-prover runs are tied. The tool refuses the directory then, naming the goal,
-the kind and the scope.
+A goal is gained, or on the side of keeping, only within the affected
+subset of its kind and scope. Outside it, the problems of the goal in `all`
+and `keep-K` are byte-identical, or absent in both, at every cell of the
+scope, so by the tie rule the outputs of the provers in one arm are copies
+of those in the other; its replays, though, are compiled in each arm, and a
+replay can time out in one arm and not in the other. A goal outside the
+subset whose rounds differ between `all` and `keep-K` differs by
+reconstruction alone: `Reconstruction alone` lists it in the scope, with
+its rounds in the two arms, and it is counted neither as gained by omitting
+the kind, nor as on the side of keeping it, nor as intermittent toward a
+gain.
 
 Beside them, `Null against sound` gives the goals paired in the two arms
 that are reconstructed in every round of one of the two and in none of the
@@ -1192,10 +1198,9 @@ none. The directory is read by `paired_summary.read_run`, as
 `summarize-paired.py` reads it, and refused in the same cases; the tool
 holds the shared lock of the directory for the whole reading, the problems
 and outputs read for the attribution included. It is refused also when it
-lacks one of the arms above, when a problem read for the attribution cannot
-be read or a line of it begins as an inversion axiom and is not one record,
-and on the contradiction above, with status 2 and one line on standard
-error.
+lacks one of the arms above, and when a problem read for the attribution
+cannot be read or a line of it begins as an inversion axiom and is not one
+record, with status 2 and one line on standard error.
 
 With `--differing`, the directory needs only the arms `sound` and `core`;
 the tool writes to `FILE` the first line of the goal list `LIST`, the
@@ -1205,7 +1210,8 @@ the outputs of some premise count alone, paired or not: a goal that both
 arms reconstruct in every round, but at different premise counts, is
 listed. The rounds of a goal over all cells are those of its premise counts
 together, so a difference over all cells is one at some premise count too,
-and the tool compares each premise count alone. The result is a list that `run-paired-eval.sh --list` accepts.
+and the tool compares each premise count alone. The result is a list that
+`run-paired-eval.sh --list` accepts.
 Every goal of `LIST` must be a goal of the directory. A list holds at least
 one goal, so when no goal differs the tool writes no file and prints one
 line saying that no goal of `LIST` differs between `sound` and `core`, with
