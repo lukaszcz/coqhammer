@@ -3,13 +3,14 @@
    a temporary directory; check-guard-omission-transl.sh asserts on both.
 
    By default the generic inversion axiom of a family has no typing guard on
-   any parameter or index: its only typing antecedent is the family atom, the
-   guard of the subject.  Propositional premises and the whole consequent
-   stay, and every other axiom keeps its guards.  Each part of the output
-   below starts with a line "guard_omission: <part>" printed by idtac, which
-   the checker splits the output at.  Hammer_transl keeps its caches across
-   calls, so every flip of an option is followed by Hammer_cleanup;
-   hammer_dump cleans the translation itself. *)
+   any parameter or index: its only typing antecedent is the guard of the
+   subject.  When that guard is expanded, an index that solves a constructor
+   argument of the expansion keeps its guard.  Propositional premises and the
+   whole consequent stay, and every other axiom keeps its guards.  Each part
+   of the output below starts with a line "guard_omission: <part>" printed by
+   idtac, which the checker splits the output at.  Hammer_transl keeps its
+   caches across calls, so every flip of an option is followed by
+   Hammer_cleanup; hammer_dump cleans the translation itself. *)
 
 From Hammer Require Import Hammer.
 From Stdlib Require Import Lists.List.
@@ -48,6 +49,34 @@ Inductive flagged : bool -> Set :=
 Inductive packet : nat -> Set :=
 | pack : forall n, nat -> nat -> 0 < n -> packet n.
 
+(* Families whose subject guard is expanded.  The expansion states the
+   argument b, a, n of the constructor by the index, and the consequent states
+   the guard of that argument, so the index keeps its guard. *)
+Inductive tagged : bool -> Set :=
+| tag : forall b, tagged b.
+
+Inductive single (A : Type) : A -> Type :=
+| single_intro : forall a, a = a -> single A a.
+
+Inductive positive : nat -> Set :=
+| positive_intro : forall n, 0 < n -> positive n.
+
+(* The first index solves the argument b; the second is fixed by closed
+   terms, and its guard is omitted. *)
+Inductive pair_tag : bool -> bool -> Set :=
+| pair_on : forall b, pair_tag b true
+| pair_off : forall b, pair_tag b false.
+
+(* The index of reflects is fixed by closed terms only: no guard comes
+   back. *)
+Inductive reflects (P : Prop) : bool -> Set :=
+| reflects_true : P -> reflects P true
+| reflects_false : ~ P -> reflects P false.
+
+(* A subset at its declaration: the family has no inversion axiom. *)
+Inductive bounded : nat -> Set :=
+| bounded_intro : forall n m, m < n -> bounded n.
+
 Lemma vec_poly : forall (A : Type) (n : nat) (v : vec A n), v = v.
 Proof. reflexivity. Qed.
 
@@ -61,6 +90,12 @@ Hammer_transl "holds".
 Hammer_transl "below".
 Hammer_transl "flagged".
 Hammer_transl "packet".
+Hammer_transl "tagged".
+Hammer_transl "single".
+Hammer_transl "positive".
+Hammer_transl "pair_tag".
+Hammer_transl "reflects".
+Hammer_transl "bounded".
 Hammer_transl "List.Add".
 Hammer_transl "vcons".
 Hammer_transl "vec_poly".
@@ -77,6 +112,12 @@ Hammer_transl "holds".
 Hammer_transl "below".
 Hammer_transl "flagged".
 Hammer_transl "packet".
+Hammer_transl "tagged".
+Hammer_transl "single".
+Hammer_transl "positive".
+Hammer_transl "pair_tag".
+Hammer_transl "reflects".
+Hammer_transl "bounded".
 Hammer_transl "List.Add".
 Hammer_transl "vcons".
 Hammer_transl "vec_poly".

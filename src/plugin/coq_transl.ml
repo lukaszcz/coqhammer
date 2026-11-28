@@ -840,11 +840,12 @@ let erase_transport_head tm =
    a type former and must retain its complete ordinary typing atom.  It fixes
    the siblings through which [classify] reads constructor indices to
    [index_siblings], so that [guard_leaf], [enum_alternatives] and
-   [add_membership_bridge] read one class of an occurrence. *)
-let expanded_occurrence ctx ty =
+   [add_membership_bridge] read one class of an occurrence.  [memoized] is
+   passed to [Coq_erasure.classify]. *)
+let expanded_occurrence ?memoized ctx ty =
   Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
     (Coq_erasure.guard_occurrence
-       (Coq_erasure.classify ~siblings:index_siblings) ctx ty)
+       (Coq_erasure.classify ?memoized ~siblings:index_siblings) ctx ty)
 
 (* The stack of the types whose guards [guard_leaf] is expanding, innermost
    first, each as the canonical form of the type in the slice of the context
@@ -1071,22 +1072,53 @@ let mk_prop_inversion params indname args constrs =
     | [] -> Const("$False")
     | _ -> join_right mk_or disjs
 
+(* The variables of the indices of the type [ty] in [ctx] that solve a
+   constructor argument of the guard [guard_leaf] expands at [ty]
+   ([expanded_occurrence]): the expansion states such an argument by the
+   index, with no guard of its own.  No variable for a guard that is the
+   typing atom.  The class is read with the fresh identifiers given back and
+   without the memo, so that the guard at [ty], made after it, classifies
+   the type as it would alone. *)
+let solving_index_vars ctx ty =
+  with_unique_ids_returned (fun () ->
+    let (indices, positions) =
+      match expanded_occurrence ~memoized:false ctx ty with
+      | Some (_, indices, Coq_erasure.CEnum enum) ->
+         (indices,
+          List.concat_map
+            (fun ctor -> List.map snd ctor.Coq_erasure.enum_solved)
+            enum.Coq_erasure.enum_constructors)
+      | Some (_, indices, Coq_erasure.CSubset { solved; _ }) ->
+         (indices, List.map snd solved)
+      | Some (_, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
+                     Coq_erasure.CRegular))
+      | None ->
+         ([], [])
+    in
+    List.concat_map
+      (fun pos -> get_free_varnames (List.nth indices pos)) positions)
+
 (* The guards of [vars] before [tm]: a variable of propositional type is the
-   premise of its type, any other variable the premise $HasType(name, type).
-   With [subject_only], only the last variable of [vars], the subject of an
-   inversion axiom, has its typing guard; the propositional premises stay. *)
-let rec mk_guards ~subject_only ctx vars tm =
+   premise of its type, any other variable the premise $HasType(name, type),
+   which the last variable of [vars], the subject of an inversion axiom,
+   always has and any other variable when [keeps_guard] holds of its name.
+   Under Hammer InversionGuardOmission that is an index that solves an
+   argument in the expanded guard of the subject ([solving_index_vars]): the
+   expansion reads the index as typed and the consequent states the guard of
+   the argument, so the axiom without that guard would derive it of every
+   object. *)
+let rec mk_guards ~keeps_guard ctx vars tm =
   match vars with
   | (name, ty) :: vars2 ->
      let ctx2 = (name, ty) :: ctx
      in
      if Coq_typing.check_prop ctx ty then
        (mk_impl ty
-          (mk_guards ~subject_only ctx2 vars2 (subst_proof name ty tm)))
+          (mk_guards ~keeps_guard ctx2 vars2 (subst_proof name ty tm)))
      else
-       let tm2 = mk_guards ~subject_only ctx2 vars2 tm
+       let tm2 = mk_guards ~keeps_guard ctx2 vars2 tm
        in
-       if subject_only && vars2 <> [] then
+       if vars2 <> [] && not (keeps_guard name) then
          tm2
        else
          (mk_impl (App(App(Const("$HasType"), Var(name)), ty)) tm2)
@@ -1263,10 +1295,18 @@ let rec add_inversion_axioms0 mkinv indname axname fvars lvars constrs matched_t
          in
          (* The closure and lambda guards above take precedence over the
             omission of the outer typing guards. *)
-         let subject_only =
-           !opt_inversion_guard_omission && opt_dependent_types
+         let keeps_guard =
+           if !opt_inversion_guard_omission && opt_dependent_types then
+             let kept =
+               match List.rev vars1 with
+               | (_, subject_ty) :: _ -> solving_index_vars ctx subject_ty
+               | [] -> []
+             in
+             fun name -> List.mem name kept
+           else
+             fun _ -> true
          in
-         make_fol_forall [] vars (mk_guards ~subject_only [] vars1 inv)
+         make_fol_forall [] vars (mk_guards ~keeps_guard [] vars1 inv)
      in
      m >>= fun tm -> add_axiom (mk_axiom axname tm)
 

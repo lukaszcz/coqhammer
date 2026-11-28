@@ -390,8 +390,9 @@ parse_binders "tagged inversion constructor" "$tagged_line" existential 1 tagged
 tagged_index=${tagged_outer_binders[0]}
 tagged_value=${tagged_outer_binders[1]}
 tagged_n=${tagged_constructor_binders[0]}
-require_text "tagged inversion begins with the guard of its subject" "$tagged_line" "![$tagged_value : \$Any]: (((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
-forbid_text "tagged inversion does not type its index" "$tagged_line" "(\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)"
+# The guard of the subject is expanded, and the index solves the argument of
+# tg in it, so the index keeps its guard, before that of the subject.
+require_text "tagged inversion begins with the guards of its solved index and its subject" "$tagged_line" "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
 require_text_count_exact "tagged inversion correlates its solved index, RHS, and constructor typing" "$tagged_line" "?[$tagged_n : \$Any]: (((& @ ((\$HasType @ $tagged_n) @ Corelib.Init.Datatypes.nat)) @ ((& @ ($tagged_index = $tagged_n)) @ ($tagged_value = (extraction_indexed.tg @ $tagged_n))))" 1
 
 okp_line=$(get_unique_line "okp inversion" '$_inversion_extraction_indexed.okp:')

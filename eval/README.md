@@ -1099,8 +1099,12 @@ inductive type the problems hold the inversion axiom of), `opaque` (a value
 at any other named type) and `expanded` (the expansion of a guard at an
 enum, unit or subset type). An outer guard is an antecedent before the
 guard of the axiom's subject, its last variable, which every arm keeps, as
-it keeps the propositional premises. The arms are named by what their
-problem files are:
+it keeps the propositional premises. When the guard of the subject is
+expanded, the guard of an index that solves a constructor argument of the
+expansion is not an outer guard and is of no kind: every arm states it,
+`sound` to `core`, since the axiom without it derives the guard of that
+argument of every object. The arms are named by what their problem files
+are:
 
 - `sound`: every outer guard (`Unset Hammer InversionGuardOmission`);
 - `null`: those of `sound`, written in reverse order in each axiom, an edit

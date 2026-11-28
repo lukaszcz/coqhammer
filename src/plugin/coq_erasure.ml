@@ -2486,7 +2486,7 @@ let bounded_class ~siblings ctx indname params cls =
       if verdict = Expansion_bounded then cls else CRegular
   | _ -> cls
 
-let classify ~siblings ctx indname params =
+let classify ?(memoized = true) ~siblings ctx indname params =
   try
     match classifiable_instance indname params with
     | None -> CRegular
@@ -2497,7 +2497,7 @@ let classify ~siblings ctx indname params =
            every premise type.  It is therefore reached only when the memo
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
-        begin match Hashtbl.find_opt memo key with
+        begin match if memoized then Hashtbl.find_opt memo key else None with
         | Some { memo_erasable = false; _ } ->
             (* The validated verdict was [CRegular], whatever the shape:
                [MRegular], or a shape [validate_subset]/[validate_enum], the
@@ -2514,8 +2514,9 @@ let classify ~siblings ctx indname params =
         | None ->
             let (shape, cls) = unbounded_class ~siblings ctx indname instance in
             let cls = bounded_class ~siblings ctx indname params cls in
-            Hashtbl.add memo key
-              { memo_shape = shape; memo_erasable = is_erasable_class cls };
+            if memoized then
+              Hashtbl.add memo key
+                { memo_shape = shape; memo_erasable = is_erasable_class cls };
             cls
         end
   with Not_classifiable | Failure _ -> CRegular

@@ -131,6 +131,17 @@ before it asks the provers:
   member of `wrap R` is `Wrap R`, the proof in its field being erased, which at
   `R := nat` contradicts `wrap_neq`; with the conjecture replaced by `$false`
   no prover may refute it.
+- `consistency-inverse-bool-index.p`, `consistency-inverse-singleton.p` and
+  `consistency-inverse-bridge.p`: goals at `canary_tagged b` (a `bool` index
+  and no payload) and `canary_single bool b` (the singleton `A -> Type`),
+  whose inverses, required in the problems, have an expanded subject guard,
+  next to the three distinct constructors of `canary_t3` or the empty
+  `canary_void`; the third has `canary_tagged b` as a term of `Q`, and the
+  checker also requires its bridge. An inverse without the guard of the index
+  that solves the argument of the constructor derives that guard of every
+  object, every object `true` or `false`, or of type `A`, which those types
+  refute; with the conjecture replaced by `$false` no prover may refute any
+  of the three.
 
 Applied typing has positive canaries at 1024 premises, each dumped with
 `Hammer InversionGuardOmission` unset, so that the inverses keep the typing
@@ -225,15 +236,18 @@ structural assertions that hold with the current translator:
   the subject, constructor parameters and payloads, and residual index
   equations. With `Hammer InversionGuardOmission` at its default these
   inverses, and those of `isT` and `istrue`, carry no outer typing guard on a
-  parameter or an index: each begins with its family atom (the guard of the
-  subject of a data family, the premise of a predicate), and the typing
-  guards of the parameters and indices, the `Prop` guard of the `breflect`
-  proposition and the expanded `bool` guards included, are absent. The output
+  parameter or an index but the guard of the index of `tagged`, which solves
+  the argument of `tg` in the expanded guard of its subject: each begins with
+  the guard of its subject (the family atom; for `tagged` the expansion
+  `X = tg(n)`; the premise of a predicate), preceded for `tagged` by the
+  `nat` guard of its index, and the typing guards of the other parameters
+  and indices, the `Prop` guard of the `breflect` proposition and the
+  expanded `bool` guards included, are absent. The output
   ends with the same six inverses translated once more with the option unset,
   in a section of its own after the line `extraction_transl: guarded
   inverses`; there the guarded forms are checked: the typing guards of the
   parameters and indices are present, and where the chain of antecedents is
-  pinned they come before the family atom. `untag`
+  pinned they come before the guard of the subject. `untag`
   fords the constructor's solved index to the occurrence index without a
   premise, so its equation binds that index once; `ibval` erases the
   `IBounded` package to its carrier and expands the `k < n` payload in its type
@@ -390,6 +404,19 @@ output and the dumps:
   disjunction) followed by the same premises and atom. The consequent is the
   same in both up to fresh identifiers; for `packet` it keeps the proposition
   of the erased field and the guards of the other fields.
+- The inverses of `tagged` (a `bool` index, no payload), `single` (the
+  singleton `A -> Type`), `positive` (a `nat` index and a proof payload) and
+  `pair_tag` (two `bool` indices), whose subject guard is expanded: by
+  default an index that solves a constructor argument of the expansion keeps
+  its guard, and every other parameter or index loses it (the parameter `A`
+  of `single`; the second index of `pair_tag`, fixed by closed terms). The
+  expansion reads the index as typed and the consequent states the guard of
+  the argument, so without that guard the inverse would derive it of every
+  object. With the option unset every guard is back, and the consequent is
+  the same.
+- The inverse of `reflects`, whose index is fixed by closed terms only, has
+  no outer guard by default. `bounded`, a subset at its declaration, has no
+  inverse.
 - `$_typeof_vcons`, its lifted product type and the polymorphic lemma
   `vec_poly` keep their `Type` and `nat` guards and are the same with the
   option unset.

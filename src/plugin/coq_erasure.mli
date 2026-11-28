@@ -294,13 +294,16 @@ val unford_telescope :
     back to the argument it stands for. *)
 
 val classify :
-  siblings:fixpoint_siblings -> coqcontext -> string -> coqterm list ->
-  ind_class
+  ?memoized:bool -> siblings:fixpoint_siblings -> coqcontext -> string ->
+  coqterm list -> ind_class
 (** [classify ~siblings ctx indname params] classifies the inductive instance
     [indname params] in context [ctx].  Constructor telescopes, read with
     [read_constructor ~siblings], are instantiated with [params], then each
     non-parameter argument is tested with [Coq_typing.check_prop].  Unknown or
-    unsupported shapes conservatively return [CRegular].
+    unsupported shapes conservatively return [CRegular].  With
+    [~memoized:false] the memo is neither read nor written: the class is the
+    one the memo would serve, and a later classification of the instance
+    finds the memo as this one found it.
 
     With [opt_guard_expansion_bounds], an instance classified [CSubset] or
     [CEnum] whose guard expansion is cyclic or holds more than

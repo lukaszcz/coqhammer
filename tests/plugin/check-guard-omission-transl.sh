@@ -74,7 +74,8 @@ require_inverse() {
 
 # The inverse of <family>, with <nbinders> outer binders, by default and with
 # the switch off: by default its antecedents are the first list, the
-# propositional premises and the family atom; with the switch off they are
+# propositional premises, the guards of the indices that keep theirs and the
+# guard of the subject; with the switch off they are
 # the second list, every outer guard back in front of them.  The consequent
 # is the same in both.  The two lists are separated by "--".
 require_omitted() {
@@ -134,11 +135,15 @@ require_omitted "$m.below" 2 \
   "((\$HasType @ <2>) @ $nat)" \
   "(($m.below @ <1>) @ <2>)"
 
-# The guard of a bool index is the expanded disjunction over the
-# constructors of bool.
+# The guard of the bool variable given as the argument: the expanded
+# disjunction over the constructors of bool.
+bool_guard() {
+  printf '%s\n' "((| @ ((& @ ($1 = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($1 = Corelib.Init.Datatypes.false)) @ \$True))"
+}
+
 require_omitted "$m.flagged" 2 \
   "((\$HasType @ <2>) @ ($m.flagged @ <1>))" -- \
-  "((| @ ((& @ (<1> = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ (<1> = Corelib.Init.Datatypes.false)) @ \$True))" \
+  "$(bool_guard '<1>')" \
   "((\$HasType @ <2>) @ ($m.flagged @ <1>))"
 
 # The proof field of pack is erased from the constructor term; its
@@ -156,6 +161,47 @@ require_text "packet inverse keeps the field guards" "$line" \
   "?[${packet_fields[2]} : \$Any]: (((& @ ((\$HasType @ ${packet_fields[2]}) @ $nat))"
 require_text "packet inverse writes pack without its proof field" "$line" \
   "((($m.pack @ ${packet_fields[0]}) @ ${packet_fields[1]}) @ ${packet_fields[2]}))"
+
+# The subject guard is expanded, and an index that solves a constructor
+# argument of the expansion keeps its guard: the expansion reads the index as
+# typed, and the consequent states the guard of the argument.  The parameter
+# A of single loses its guard.
+require_omitted "$m.tagged" 2 \
+  "$(bool_guard '<1>')" \
+  "((& @ (<2> = ($m.tag @ <1>))) @ \$True)" -- \
+  "$(bool_guard '<1>')" \
+  "((& @ (<2> = ($m.tag @ <1>))) @ \$True)"
+
+require_omitted "$m.single" 3 \
+  "((\$HasType @ <2>) @ <1>)" \
+  "((& @ (<3> = (($m.single_intro @ <1>) @ <2>))) @ (<2> = <2>))" -- \
+  "((\$HasType @ <1>) @ Type)" \
+  "((\$HasType @ <2>) @ <1>)" \
+  "((& @ (<3> = (($m.single_intro @ <1>) @ <2>))) @ (<2> = <2>))"
+
+positive_guard="((& @ (<2> = ($m.positive_intro @ <1>))) @ ((Corelib.Init.Peano.lt @ Corelib.Init.Datatypes.O) @ <1>))"
+require_omitted "$m.positive" 2 \
+  "((\$HasType @ <1>) @ $nat)" "$positive_guard" -- \
+  "((\$HasType @ <1>) @ $nat)" "$positive_guard"
+
+# The first index solves b; the second, fixed by closed terms, loses its
+# guard.
+pair_guard="((| @ ((& @ (<3> = ($m.pair_on @ <1>))) @ (<2> = Corelib.Init.Datatypes.true))) @ ((& @ (<3> = ($m.pair_off @ <1>))) @ (<2> = Corelib.Init.Datatypes.false)))"
+require_omitted "$m.pair_tag" 3 \
+  "$(bool_guard '<1>')" "$pair_guard" -- \
+  "$(bool_guard '<1>')" "$(bool_guard '<2>')" "$pair_guard"
+
+# An index fixed by closed terms only keeps no guard.
+reflects_guard="((| @ ((& @ (<3> = ($m.reflects_true @ <1>))) @ ((& @ <1>) @ (<2> = Corelib.Init.Datatypes.true)))) @ ((& @ (<3> = ($m.reflects_false @ <1>))) @ ((& @ (~ @ <1>)) @ (<2> = Corelib.Init.Datatypes.false))))"
+require_omitted "$m.reflects" 3 \
+  "$reflects_guard" -- \
+  "((\$HasType @ <1>) @ Prop)" "$(bool_guard '<2>')" "$reflects_guard"
+
+# A family that is a subset at its declaration has no inversion axiom.
+for name in default off; do
+  part "$name"
+  forbid_line "bounded inverse in $name" "\$_inversion_$m.bounded: "
+done
 
 # Two constructors of different arities.
 require_omitted Stdlib.Lists.List.Add 4 \
@@ -181,16 +227,27 @@ same_in_both() {
     fail "$label (differs with the switch off)"
 }
 
+# Sets unique_line to the lifted type of vcons in the current part: the one
+# lifted type its typing axiom names.
+read_vcons_type() {
+  local types
+  read_unique_line "vcons typing in $current_part" "\$_typeof_$m.vcons: "
+  types=$(printf '%s\n' "$unique_line" | grep -Eo '\$_type_[0-9]+' || true)
+  [ "$(printf '%s\n' "$types" | grep -c .)" -eq 1 ] ||
+    fail "vcons typing in $current_part (expected one lifted type; found: $types)"
+  read_unique_line "vcons lifted type in $current_part" "$types: "
+}
+
 part default
-read_unique_line "vcons typing" "\$_typeof_$m.vcons: "
-vcons_types=$(printf '%s\n' "$unique_line" | grep -Eo '\$_type_[0-9]+' || true)
-[ "$(printf '%s\n' "$vcons_types" | grep -c .)" -eq 1 ] ||
-  fail "vcons typing (expected one lifted type; found: $vcons_types)"
-read_unique_line "vcons lifted type" "$vcons_types: "
+read_vcons_type
 require_text "vcons type keeps the guards of A and n" "$unique_line" \
   "(((=> @ ((\$HasType @ v_CANONICAL_0) @ Type)) @ ![v_CANONICAL_1 : \$Any]: (((=> @ ((\$HasType @ v_CANONICAL_1) @ $nat))"
+vcons_type=$(printf '%s\n' "$unique_line" | canonical_ids line)
+part off
+read_vcons_type
+[ "$(printf '%s\n' "$unique_line" | canonical_ids line)" = "$vcons_type" ] ||
+  fail "vcons lifted type (differs with the switch off)"
 same_in_both "vcons typing" "\$_typeof_$m.vcons: "
-same_in_both "vcons lifted type" '$_type_'
 
 part default
 read_unique_line "polymorphic lemma" "$m.vec_poly: "

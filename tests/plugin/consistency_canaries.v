@@ -256,6 +256,40 @@ Goal forall R : Prop, R -> inhabited (wrap R) /\ Wrap nat 0 <> Wrap nat 1.
   hammer_dump "consistency-wrap-prop-variable.p".
 Abort.
 
+(* Generic inverses of families whose subject guard is expanded: the
+   expansion states the argument of the constructor by the index, and the
+   consequent states the guard of that argument.  An inverse without the
+   guard of the index derives that guard of every object: every object is
+   true or false, which the three distinct constructors of canary_t3 refute,
+   or every object has type A, which the empty canary_void refutes. *)
+Inductive canary_t3 : Set := canary_ta | canary_tb | canary_tc.
+
+Inductive canary_tagged : bool -> Set :=
+| canary_tag : forall b : bool, canary_tagged b.
+
+Inductive canary_single (A : Type) : A -> Type :=
+| canary_single_intro : forall a : A, a = a -> canary_single A a.
+
+Inductive canary_void : Set := .
+
+Parameter canary_x : canary_t3.
+
+Goal forall b (y : canary_tagged b), y = y -> canary_x = canary_ta.
+  hammer_dump "consistency-inverse-bool-index.p".
+Abort.
+
+Goal forall b (y : canary_single bool b) (f : canary_void -> nat),
+    y = y -> f = f.
+  hammer_dump "consistency-inverse-singleton.p".
+Abort.
+
+(* The family as a term of Q: the problem holds its membership bridge, whose
+   right side is the expanded guard, beside the inverse. *)
+Goal forall b (y : canary_tagged b),
+    Q (canary_tagged b) y -> canary_x = canary_ta.
+  hammer_dump "consistency-inverse-bridge.p".
+Abort.
+
 (* Applied typing at a type former and a constructor: q_all applies to
    [b :: l] at [list bool] through the applied typing of list and of cons,
    with the bridge of bool for [b].  The goal is dumped with every guard of

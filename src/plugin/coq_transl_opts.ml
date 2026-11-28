@@ -8,12 +8,16 @@ let opt_closure_guards = ref false
 (* should guards be generated from types of lambda-bound variables? *)
 let opt_lambda_guards = false
 (* should the generic inversion axiom of an inductive family omit the typing
-   guards of its parameters and indices?  The axiom keeps its family atom (the
-   guard of the subject), its propositional premises and its whole consequent.
-   This is an ATP heuristic: the axiom without its guards is not implied by the
-   axiom with them, so an ATP proof may rely on it and fail to reconstruct;
-   unsetting Hammer InversionGuardOmission restores the guards.  Closure guards
-   and lambda guards take precedence. *)
+   guards of its parameters and indices?  The axiom keeps the guard of its
+   subject (the family atom, or its expansion at an enumeration or subset
+   instance), its propositional premises and its whole consequent.  When the
+   guard of the subject is expanded, an index that solves a constructor
+   argument of the expansion keeps its guard: the axiom without it would
+   derive the guard of that argument of every object.  This is an ATP
+   heuristic: the axiom without its guards is not implied by the axiom with
+   them, so an ATP proof may rely on it and fail to reconstruct; unsetting
+   Hammer InversionGuardOmission restores the guards.  Closure guards and
+   lambda guards take precedence. *)
 let opt_inversion_guard_omission = ref true
 (* should every inductive enumeration, subset or empty type that occurs as a
    term, with no free variable that stands for a type or a type family, get a

@@ -634,6 +634,19 @@ make_bad_successor_problem() {
   ' "$source_problem" >"$bad_problem"
 }
 
+# Writes to <out> the problem whose only formula is the inversion axiom of
+# the family <name> of consistency_canaries.v in <problem>, as its
+# conjecture.
+write_inverse_conjecture() {
+  problem=$1
+  name=$2
+  out=$3
+
+  sed -n "s/^fof('\\(\\\$_inversion_consistency_canaries\\.$name\\)', axiom, /fof('\\1', conjecture, /p" \
+    "$problem" >"$out"
+  [ -s "$out" ] || fail "$problem lacks the inverse of $name"
+}
+
 # Whether the prover <name> (E, Vampire, Z3 or CVC4) is installed.
 have_prover() {
   case "$1" in
@@ -896,6 +909,30 @@ assert_provable "$tmpdir/applied-typing-f01.p" "$TIMEOUT" \
 assert_provable "$tmpdir/applied-typing-list-bool.p" "$LARGE_TIMEOUT" \
   "applied typing: Q (list bool) (b :: l), 1024 premises" "Vampire"
 
+# The generic inverses of canary_tagged and canary_single, whose subject
+# guards are expanded, and the membership bridge of canary_tagged.  Each
+# inverse alone, as a conjecture, is a tautology: the guard of the index that
+# solves the argument of the constructor is among its antecedents.
+for problem in consistency-inverse-bool-index consistency-inverse-bridge; do
+  require_problem_line "$tmpdir/$problem.p" \
+    "fof('\$_inversion_consistency_canaries.canary_tagged', axiom, " \
+    "the inverse of canary_tagged"
+done
+require_problem_line "$tmpdir/consistency-inverse-singleton.p" \
+  "fof('\$_inversion_consistency_canaries.canary_single', axiom, " \
+  "the inverse of canary_single"
+require_problem_bridge "$tmpdir/consistency-inverse-bridge.p" \
+  "cconsistency__canaries_2ecanary__tagged___24t(" \
+  "the membership bridge of canary_tagged"
+write_inverse_conjecture "$tmpdir/consistency-inverse-bool-index.p" \
+  canary_tagged "$tmpdir/inverse-canary-tagged.p"
+assert_provable "$tmpdir/inverse-canary-tagged.p" "$TIMEOUT" \
+  "the inverse of canary_tagged alone" "E Vampire"
+write_inverse_conjecture "$tmpdir/consistency-inverse-singleton.p" \
+  canary_single "$tmpdir/inverse-canary-single.p"
+assert_provable "$tmpdir/inverse-canary-single.p" "$TIMEOUT" \
+  "the inverse of canary_single alone" "E Vampire"
+
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv3.p" "$TIMEOUT"
@@ -929,6 +966,11 @@ assert_unprovable "$tmpdir/consistency-empty-codomain.p" "$TIMEOUT"
 require_problem_line "$tmpdir/consistency-wrap-prop-variable.p" \
   "fof('consistency_canaries.wrap_neq', axiom, " "wrap_neq"
 assert_unprovable "$tmpdir/consistency-wrap-prop-variable.p" "$TIMEOUT"
+# The inverses of canary_tagged and canary_single and the bridge of
+# canary_tagged, required above.
+assert_unprovable "$tmpdir/consistency-inverse-bool-index.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-inverse-singleton.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-inverse-bridge.p" "$TIMEOUT"
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs
