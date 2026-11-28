@@ -189,20 +189,24 @@ index_terms_transl.vo: index_terms_transl.v check-index-terms-transl.sh transl-a
 # Compiled under two stack limits, each with a decision log of its own: the
 # expansion of a guard is bounded whatever the stack.  Compiled again with no
 # decision log and with one in a directory that does not exist, the standard
-# output and error apart: the decision log changes no output.
+# output and error apart: the decision log changes no output.  Each
+# compilation runs under a timeout, so that an expansion which does not end
+# fails the test.
 guard_expansion_bounds.vo: guard_expansion_bounds.v check-guard-expansion-bounds.sh transl-assert-lib.sh
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	for limit in 16384 32768; do \
 	  OCAMLRUNPARAM=l=$$limit COQHAMMER_STAGE_R_LOG="$$tmp/log-$$limit" \
-	    $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$limit" 2>&1 || { \
+	    timeout 300 $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$limit" 2>&1 || { \
+	    echo "guard_expansion_bounds.v failed or timed out under the stack limit $$limit"; \
 	    cat "$$tmp/out-$$limit"; rm -f guard_expansion_bounds.vo; exit 1; }; \
 	done; \
 	for run in unset unwritable; do \
 	  if [ "$$run" = unset ]; then log=; else log="$$tmp/missing/log"; fi; \
 	  env -u COQHAMMER_STAGE_R_LOG $${log:+COQHAMMER_STAGE_R_LOG="$$log"} \
-	    $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$run" 2> "$$tmp/err-$$run" || { \
+	    timeout 300 $(COQC) guard_expansion_bounds.v > "$$tmp/out-$$run" 2> "$$tmp/err-$$run" || { \
+	    echo "guard_expansion_bounds.v failed or timed out in the run $$run"; \
 	    cat "$$tmp/out-$$run" "$$tmp/err-$$run"; rm -f guard_expansion_bounds.vo; exit 1; }; \
 	done; \
 	bash ./check-guard-expansion-bounds.sh "$$tmp" || { \

@@ -24,7 +24,12 @@ let opt_inversion_guard_omission = ref true
    expanded guard; it is shared by every declaration that mentions the type
    instance.  A type whose bridge lifts a subterm to a symbol of its own at
    each conversion gets none: [T] or [G] would hold a symbol that no other
-   formula mentions.  Unsetting Hammer MembershipBridge emits none. *)
+   formula mentions.  Unsetting Hammer MembershipBridge emits none.  A bridge
+   holds the expansion of the guard at its type, so the switch can change
+   the verdict of [opt_guard_expansion_bounds]: [L] of
+   [Inductive L := l0 | l1 : inhabited L -> L], whose payload asks for its
+   bridge, is on a cycle and regular with the switch set, and an enumeration
+   with it unset. *)
 let opt_membership_bridge = ref true
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied?  Its typing axiom
@@ -138,8 +143,11 @@ let opt_whnf_budget = 64
    cyclic, or holds more than [opt_guard_expansion_budget] symbols, takes
    the regular representation everywhere -- the typing atom at every guard,
    its constructors in terms, its matches and its structural axioms.  The
-   verdict is a function of the declaration and its parameters
-   (Coq_erasure.bounded_class). *)
+   verdict is a function of the instance, of the declarations it reads and
+   of the switches Hammer MembershipBridge, ClosureGuards, IndexTerms and
+   MutualFixpoints (Coq_erasure.bounded_class): [L] of
+   [Inductive L := l0 | l1 : inhabited L -> L] is regular with Hammer
+   MembershipBridge set and an enumeration with it unset. *)
 let opt_guard_expansion_bounds = true
 (* Twice the largest guard expansion among the extraction test fixtures
    (tests/plugin/EXPECTED-extraction.md). *)

@@ -317,6 +317,100 @@ val classify :
     instance and [Defhash] population; a line that cannot be written is
     dropped, with a warning. *)
 
+val guard_occurrence :
+  (coqcontext -> string -> coqterm list -> ind_class) -> coqcontext ->
+  coqterm -> (string * coqterm list * coqterm list * ind_class) option
+(** [guard_occurrence class_of ctx ty] is the occurrence at [ty] in [ctx] of
+    an inductive instance whose guard is expanded: its declaration, parameters
+    and indices as [saturated_occurrence] gives them, and its class
+    [class_of ctx indname params] when that is [CSubset], [CEnum] or [CEmpty];
+    [None] for any other type, with [opt_dependent_types] unset, and for an
+    instance that raises an error while it is read or classified, but an
+    error that [CErrors.noncritical] does not hold of, which propagates.  It
+    is the one reading of an expanded guard, the translation's with
+    [classify] and the bounds' with the class before them. *)
+
+val proof_like_after_erasure : coqcontext -> coqterm -> bool
+(** [proof_like_after_erasure ctx tm] is whether the translation converts
+    the term [tm] in [ctx] to the erased proof: a proof variable, or an
+    application of [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl] to at least
+    its parameters. *)
+
+val lifts_proposition : coqcontext -> coqterm -> bool
+(** [lifts_proposition ctx tm] is whether the translation lifts the term
+    [tm] in [ctx], when it is not [proof_like_after_erasure], to a symbol of
+    its own at each conversion: a connective, a negation, or a proposition
+    that is not an application. *)
+
+val is_membership_candidate : coqterm -> bool
+(** [is_membership_candidate ty] is whether [Hammer MembershipBridge] is set
+    and the head of [ty], as written, is an inductive type whose arity ends in
+    [Set] or [Type]: the terms that may get a membership bridge. *)
+
+val slice_binds_type : coqcontext -> coqterm -> bool
+(** [slice_binds_type ctx ty] is whether a variable of the [context_slice]
+    of [ty] in [ctx] has a type whose target is a sort. *)
+
+val has_membership_bridge :
+  (coqcontext -> coqterm -> 'a option) -> coqcontext -> coqterm -> bool
+(** [has_membership_bridge occurrence ctx ty] is whether the
+    [is_membership_candidate] [ty] in [ctx] gets a membership bridge, when
+    [occurrence] reads its expanded guard: [occurrence ctx ty] is not [None]
+    and not [slice_binds_type ctx ty]. *)
+
+val case_proof_dependencies : coqcontext -> coqterm -> string list option
+(** [case_proof_dependencies ctx tm] is [None] when the scrutinee of the case
+    [tm] is an erased proof, and otherwise the proof variables of [ctx] that
+    [tm] mentions, in the order of [ctx].  The lift of the case is shared
+    through the canonical form of the case in its context only when this is
+    [Some []]. *)
+
+val is_arrow : coqcontext -> coqterm -> bool
+(** [is_arrow ctx ty] is whether the product [ty] in [ctx] is an arrow,
+    translated as the application of [$_arrow] to its domain and codomain:
+    it is not dependent and its domain is no proposition. *)
+
+val returns_proposition : coqcontext -> coqterm -> bool
+(** [returns_proposition ctx return_type] is whether the return type of a
+    case in [ctx] has a proposition as its target, so that the case is
+    stated by its two propositional bounds. *)
+
+val has_term_equation : coqterm -> bool
+(** [has_term_equation body] is whether the definition of a symbol by the
+    proposition [body] is also stated by an equation of terms: [body] renders
+    as the formula [p(t)] of a Const-headed application [t], whose
+    definitional equivalence has a term on each side, and
+    [opt_prop_def_term_eqs] is set. *)
+
+type definition_statement =
+  | Def_lambda
+  | Def_fixpoint
+  | Def_case
+  | Def_none
+  | Def_type_unfolding
+  | Def_equivalence of bool
+  | Def_equation
+(** How the translation states the definition of a symbol: by the lifting of
+    a function, of a fixpoint or of a case under its name, by nothing, by the
+    unfolding axiom of a type, by an equivalence, with an equation of terms
+    when the flag is set, or by an equation. *)
+
+val definition_statement : string -> coqterm -> coqterm -> definition_statement
+(** [definition_statement name value ty] is how the translation states the
+    definition of the symbol [name] by [value] at the type [ty]. *)
+
+val closed_definition : string -> coqterm -> coqterm -> coqdef
+(** [closed_definition name value ty] is the definition of the symbol [name]
+    by [value] at the closed type [ty], at the sort [SortProp] when [ty] is a
+    proposition and [SortType] otherwise. *)
+
+val lift_definition :
+  coqcontext -> string -> coqterm -> coqterm -> coqdef * coqterm
+(** [lift_definition ctx name value ty] is the definition of the symbol
+    [name] standing for [value] at [ty] in [ctx], closed over the free
+    variables of [value] and [ty], with the term that stands for [value]:
+    [name] applied to those variables. *)
+
 val log_decision : (unit -> string list) -> unit
 (** [log_decision fields] appends the line of the [fields ()], separated by
     tabs, to the decision log that the environment variable

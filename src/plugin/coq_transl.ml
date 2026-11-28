@@ -346,24 +346,10 @@ let fresh_proof_case_key () =
   "$proof-case\000" ^ string_of_int !proof_case_counter
 
 let case_occurrence_key ctx tm =
-  let proof_scrutinee =
-    match tm with
-    | Case(_, (Cast(Const("$Proof"), _) | Const("$Proof")), _, _, _, _) -> true
-    | _ -> false
-  in
-  let proof_dependencies =
-    List.fold_right
-      (fun (name, _) acc ->
-         if var_occurs name tm &&
-            (try Coq_typing.check_proof_var ctx name with _ -> false)
-         then name :: acc
-         else acc)
-      ctx []
-  in
-  match proof_scrutinee, proof_dependencies with
-  | true, _ -> fresh_proof_case_key ()
-  | false, [] -> ""
-  | false, _ ->
+  match Coq_erasure.case_proof_dependencies ctx tm with
+  | None -> fresh_proof_case_key ()
+  | Some [] -> ""
+  | Some proof_dependencies ->
      incr unshared_lifts;
      !translation_owner ^ "\000" ^ String.concat "\000" proof_dependencies
 
@@ -843,107 +829,32 @@ let erase_transport_head tm =
   else
     None
 
-let proof_like_after_erasure ctx tm =
-  match tm with
-  | Var name ->
-     (try Coq_typing.check_proof_var ctx name with _ -> false)
-  | _ ->
-     match flatten_app tm with
-     | Const name, args ->
-        if Coq_stdnames.is_init_logic "eq_refl" name then
-          List.length args >= 2
-        else if Coq_stdnames.is_init_logic "eq_trans" name then
-          List.length args >= 6
-        else if Coq_stdnames.is_init_logic "eq_sym" name then
-          List.length args >= 4
-        else if Coq_stdnames.is_jmeq "JMeq_refl" name then
-          List.length args >= 2
-        else
-          false
-     | _ -> false
-
 (* The occurrence parameters, indices and class of a type [ty] at which
    [guard_leaf] expands a guard, or [None] for a type it states by the typing
-   atom.  An inductive, constructor or telescope which is unavailable or
-   malformed simply carries no refinement structure, and such a leaf
-   legitimately degrades to plain typing; the declaration lookups of
-   [saturated_occurrence] are therefore the only failures allowed to mean "no
-   refinement here".  That same helper decides exact saturation, which the case
-   path reads too: a partial family application is a type former and must
-   retain its complete ordinary typing atom. *)
+   atom: the [Coq_erasure.guard_occurrence] of [classify], which
+   [Coq_erasure.walk_expansion] reads with the class before the bounds.  An
+   inductive, constructor or telescope which is unavailable or malformed
+   simply carries no refinement structure, and such a leaf legitimately
+   degrades to plain typing.  [Coq_erasure.saturated_occurrence] decides exact
+   saturation, which the case path reads too: a partial family application is
+   a type former and must retain its complete ordinary typing atom.  It fixes
+   the siblings through which [classify] reads constructor indices to
+   [index_siblings], so that [guard_leaf], [enum_alternatives] and
+   [add_membership_bridge] read one class of an occurrence. *)
 let expanded_occurrence ctx ty =
-  let classify ty =
-    match Coq_erasure.saturated_occurrence ty with
-    | Some (indname, params, indices) ->
-       begin match
-         Coq_erasure.classify ~siblings:index_siblings ctx indname params
-       with
-       | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
-          Coq_erasure.CEmpty) as cls ->
-          Some (params, indices, cls)
-       | Coq_erasure.CPropSingleton | Coq_erasure.CRegular -> None
-       end
-    | None -> None
-  in
-  if opt_dependent_types then
-    try classify ty with _ -> None
-  else
-    None
-
-(* Whether the term [ty] may get a membership bridge, as far as its head
-   tells: the switch is on and the head, as written, is an inductive type of
-   objects, whose arity ends in [Set] or [Type].  A proposition is a formula,
-   whose inhabitants are erased proofs, so no membership atom ranges over it.
-   The candidates are the occurrences of such a type that [convert] meets, in
-   term position; the statement of a proof is not one, even when its head is
-   such a type -- the type [wrap True] of a proof, a proposition by template
-   polymorphism while the arity of [wrap] ends in [Type] -- since
-   [prop_to_formula] converts it as a formula, without the hook of [convert].
-   A type definition gets no bridge: its unfolding axiom states the
-   equivalence of its membership and the guard at its body.  The head is read
-   from its declaration before anything is reduced, so the cache of
-   [add_membership_bridge] is consulted for inductive types only and not at
-   every application a translation meets. *)
-let is_membership_candidate ty =
-  !opt_membership_bridge &&
-  match flatten_app ty with
-  | Const c, _ ->
-     begin match Coq_erasure.get_inductive c with
-     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
-     | None -> false
-     end
-  | _ -> false
-
-(* Whether a variable of the context slice of [ty] in [ctx] stands for a type
-   or a type family: its type has a sort as its target. *)
-let slice_binds_type ctx ty =
-  List.exists
-    (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
-    (Coq_erasure.context_slice ctx [ty])
-
-(* Whether the occurrence [ty] in [ctx] of an [is_membership_candidate] gets a
-   membership bridge: [guard_leaf] expands a guard at it, and no free variable
-   of the occurrence stands for a type or a type family, that is, no variable
-   of its context slice has a type whose target is a sort.  The class of an
-   instance is decided in [ctx], which fixes the sort of such a variable:
-   [wrap R] for [R : Prop] is an enumeration, since the field of [Wrap] is a
-   proof there.  The bridge quantifies the variable over every object, and its
-   typing atom is the one of every instance of the family, so it would speak
-   for [wrap nat] as well, where [Wrap 0] and [Wrap 1] differ; a variable
-   [A : Type] stands for a proposition too, by cumulativity.  A variable that
-   is a term of a data type, such as [n] in [{m : nat | m < n}], does not
-   decide the class, and the bridge is closed over it.  Even so, the
-   occurrence gets no bridge when its bridge mints a lift that the cache does
-   not share, which [add_membership_bridge] tells by building it. *)
-let has_membership_bridge ctx ty =
-  not (slice_binds_type ctx ty) && expanded_occurrence ctx ty <> None
+  Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
+    (Coq_erasure.guard_occurrence
+       (Coq_erasure.classify ~siblings:index_siblings) ctx ty)
 
 (* The stack of the types whose guards [guard_leaf] is expanding, innermost
    first, each as the canonical form of the type in the slice of the context
    it depends on.  [guard_leaf] pushes a type before it expands the guard and
    pops it when the expansion returns or raises, so the stack is empty
    whenever no guard is being expanded, and in particular between two
-   translations. *)
+   translations.  The type is the one written at the guard: without the
+   bounds, a type that reaches itself through a let whose value is a type,
+   in its own payload, is not cut by the stack, since the variable of the
+   let stands for a symbol minted at each conversion ([guard_leaf]). *)
 let expanding_guards = ref []
 
 (* The key of [ty] in [ctx] on [expanding_guards].  The canonical form
@@ -960,15 +871,28 @@ let guard_key ctx ty =
     (Hashing.key_context key, Hashing.key_term key))
 
 (* The [guard_key]s of the types whose membership bridge was asked for while
-   the guard at the type was being expanded: a type that occurs as a term in
-   its own payload, such as [L] of [Inductive L := l0 | l1 : inhabited L -> L].
-   The bridge built there states the membership by the typing atom that
-   [expanding_guards] puts in place of the expansion, and the bridge of the
-   type is that tautology whenever it is first asked for there.  Every
-   building of the bridge of such a type expands its guard and asks for the
-   bridge again, so the type is recorded as soon as its bridge exists,
-   whichever occurrence asks for it first.  Kept with the cache of the
-   bridges, [coqterm_hash]. *)
+   the guard at the type was being expanded.  The bridge built there states
+   the membership by the typing atom that [expanding_guards] puts in place of
+   the expansion, and the bridge of the type is that tautology whenever it is
+   first asked for there.  Every building of the bridge of such a type
+   expands its guard and asks for the bridge again, so the type is recorded
+   as soon as its bridge exists, whichever occurrence asks for it first.
+
+   With [opt_guard_expansion_bounds] set, a type whose bridge its own
+   expansion asks for through the walk of [Coq_erasure.walk_expansion] is on
+   a cycle and regular: [L] of [Inductive L := l0 | l1 : inhabited L -> L]
+   has the typing atom as its guard, and no bridge.  An entry is recorded
+   there in two cases only.  The first is the re-entry that [expanding_guards]
+   cuts, at the guarded term substituted into a payload, which is the subject
+   of a subset: the lifted match of [{b : bool | if b then True else False}]
+   converts the type of its scrutinee.  The subject of an enumeration occurs
+   in its constructor tags alone, which hold no guard, so the enumerations
+   that [membership_atom] asks about are never recorded so.  The second is a
+   type that the walk could not read, whose failed walk answers bounded
+   ([Coq_erasure.expansion_verdict]).  With the bounds unset, every type that
+   occurs as a term in its own payload is recorded, [L] among them.  The
+   table is kept as a guard of [membership_atom] that does not depend on the
+   walk.  Kept with the cache of the bridges, [coqterm_hash]. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
@@ -1303,18 +1227,6 @@ let rigid_clash ctx u t =
   in
   try clash u t with _ -> false
 
-(* True only for a proposition whose formula rendering is `p(t)' for a
-   Const-headed application `t': then, and only then, does the definitional
-   equivalence have a genuine term on each side and may be duplicated as a
-   term-level equation.  A logical connective, `$True'/`$False' or any head
-   other than a constant (a quantifier, a lambda, a case, an equality, or a
-   Var-headed diagonal like `Proper') renders as a compound formula, which is
-   not a term. *)
-let is_atomic_prop_body body =
-  match flatten_app body with
-  | (Const(c), _) -> not (is_logop c) && c <> "$True" && c <> "$False"
-  | _ -> false
-
 let rec add_inversion_axioms0 mkinv indname axname fvars lvars constrs matched_term f =
   (* Note: the correctness of calling `prop_to_formula' below
      depends on the implementation of `convert_term' (that it
@@ -1402,8 +1314,8 @@ and emit_definition_equation ?premise axname name fvars lvars body =
      `opt_prop_def_term_eqs'.  A premised or WF-marked equation is not a
      conversion, so it gets no term-level counterpart. *)
   let term_eq =
-    opt_prop_def_term_eqs && premise = None && not !wf_mark &&
-    body_is_prop && is_atomic_prop_body body
+    premise = None && not !wf_mark && body_is_prop &&
+    Coq_erasure.has_term_equation body
   in
   close_formula mk_eqv
   >>=
@@ -1585,10 +1497,8 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
           in
           if sibling j = None then
             try
-              let sort =
-                if Coq_typing.check_prop [] ty2 then SortProp else SortType
-              in
-              Defhash.add (mk_def name2 (Const(name2)) ty2 sort)
+              Defhash.add
+                (Coq_erasure.closed_definition name2 (Const(name2)) ty2)
             with _ -> ())
         (List.combine names2 types);
       let recarg_is_prop recarg ty =
@@ -2239,22 +2149,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                 if !translation_owner <> dependency_owner then
                   Translation_effects.case_dependency !translation_owner indname
               in
-              let rec return_target_is_prop ctx = function
-                | Lam(name, ty, body) -> return_target_is_prop ((name, ty) :: ctx) body
-                | SortProp -> true
-                | Quant(_) | Equal(_) -> true
-                | target ->
-                   let raw_logic_head =
-                     match flatten_app target with
-                     | Const name, _ ->
-                        List.exists
-                          (fun basename -> Coq_stdnames.is_init_logic basename name)
-                          [ "True"; "False"; "and"; "or"; "iff"; "eq"; "ex" ]
-                     | _ -> false
-                   in
-                   raw_logic_head || Coq_typing.check_prop ctx target
-              in
-              if return_target_is_prop (List.rev vars) return_type then
+              if Coq_erasure.returns_proposition (List.rev vars) return_type
+              then
                 if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
                   (* Both propositional bounds quantify over all branches. *)
                   log 2 ("case-axiom-omitted: propositional bounds unavailable " ^ axname);
@@ -2516,7 +2412,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    ([add_membership_bridge]). *)
 and convert ctx tm =
   match tm with
-  | App(_) | Const(_) when is_membership_candidate tm ->
+  | App(_) | Const(_) when Coq_erasure.is_membership_candidate tm ->
      add_membership_bridge ctx tm >>
      convert_unbridged ctx tm
   | _ ->
@@ -2588,7 +2484,7 @@ and convert_unbridged ctx tm =
                begin match rest_args with
                | arg :: args2 ->
                   if formal_is_prop &&
-                       not (proof_like_after_erasure ctx arg) &&
+                       not (Coq_erasure.proof_like_after_erasure ctx arg) &&
                        List.length rest_args <=
                          required_nonprop_count
                            ((formal_name, formal_ty) :: formals)
@@ -2754,18 +2650,9 @@ and convert_quant ctx op (name, ty, body) convert_body =
 
 and convert_term ctx tm =
   debug 3 (fun () -> print_header "convert_term" tm ctx);
-  if proof_like_after_erasure ctx tm then
+  if Coq_erasure.proof_like_after_erasure ctx tm then
     return (Const("$Proof"))
-  else
-  let should_lift =
-    match tm with
-    | Var(_) | Const(_) -> false
-    | App(App(Const(c), _), _) when is_bin_logop c -> true
-    | App(Const("~"), _) -> true
-    | App(_) -> false
-    | _ -> Coq_typing.check_prop ctx tm
-  in
-  if should_lift then
+  else if Coq_erasure.lifts_proposition ctx tm then
     let name = unshared_lift_name "$_prop_"
     in
     let fvars = get_fvars ctx tm
@@ -2817,19 +2704,33 @@ and guarded_binder ctx vname ty =
 
 (* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
    function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
-   the expansion of a guard: a path by which an expansion comes to hold
-   another guard must be an edge of that walk, or the bounds do not see it.
-   The bounds make the instances on a cycle of declarations regular, so that
-   their guards are atoms.  A guard at a type is expanded at most once on any
-   path of the translation, by [expanding_guards], for the re-entries that
-   are not such a cycle: a lift in the payload that closes over the variable
-   whose guard is being expanded -- the match of
-   [{b : bool | if b then A else B}], lifted with that variable -- and a type
-   that occurs as a term in its own payload, whose bridge is built while its
-   guard is expanded and meets that guard again -- [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L].  Expanding the guard there
-   would never end.  A guard at a type on the stack is the typing atom
-   [$HasType(x, T)], which states the same membership as the expansion. *)
+   the expansion of a guard: the guards an expansion holds, those of the
+   axioms of the lifts it mints, and those it reaches through the variable of
+   a let, whose symbol [Defhash] unfolds, are the edges of that walk, and the
+   bounds make the instances on a cycle regular, so that their guards are
+   atoms.  A guard at a type as written is expanded at most once on any path
+   of the translation, by [expanding_guards].  With the bounds set, one
+   re-entry remains, which is no edge: the expansion substitutes the guarded
+   term for the carrier of the telescope, and a lift in a payload that closes
+   over that term guards it at the type being expanded -- the match of
+   [{b : bool | if b then A else B}], lifted over the variable [x] whose
+   guard is expanded, while the walk reads the carrier at [bool]
+   (membership_bridge_transl.v, [q_self]).  The stack cuts it: a guard at a
+   type on the stack is the typing atom [$HasType(x, T)], which states the
+   same membership as the expansion.  With the bounds unset nothing walks,
+   and the instance keeps its class; after a failed walk the instance takes
+   the verdict of its declaration and otherwise keeps its class
+   ([Coq_erasure.expansion_verdict]), its expansion then being cut only where
+   [expanding_guards] cuts, on the cycles on which the guard at a type meets
+   the guard at the same type as written: [loopE] of
+   [loopE : (exists _ : loopE, True) -> loopE], and [L] of
+   [Inductive L := l0 | l1 : inhabited L -> L], whose bridge, asked for by
+   its payload, is built while its guard is expanded and meets that guard
+   again.  It does not cut a type that reaches itself through a let whose
+   value is a type, in its own payload: [Lt] of
+   [lt1 : (let T := Lt in exists _ : T, True) -> Lt] meets its guard again at
+   the [$_let_] symbol that each conversion of the let mints anew, which no
+   key on the stack matches, and its expansion does not end. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -3124,8 +3025,8 @@ and prefix_formula axiom prefix =
    asks for no bridge that the rule alone would build. *)
 and membership_atom binder =
   let ctx = binder.binder_context and ty = binder.binder_type in
-  if not (is_membership_candidate ty) || binder.binder_unshared ||
-     slice_binds_type ctx ty
+  if not (Coq_erasure.is_membership_candidate ty) || binder.binder_unshared ||
+     Coq_erasure.slice_binds_type ctx ty
   then
     return None
   else
@@ -3376,21 +3277,14 @@ and remove_cast ctx tm =
   debug 3 (fun () -> print_header "remove_cast" tm ctx);
   match tm with
   | Cast(trm, ty) ->
-      let fvars = get_fvars ctx tm
-      and fname = unshared_lift_name "$_cast_"
+      let fname = unshared_lift_name "$_cast_"
       in
-      convert ctx (mk_long_app (Const(fname)) (mk_vars fvars)) >>= fun tm2 ->
-      let ty2 = mk_long_prod fvars ty
+      let (def, occurrence) = Coq_erasure.lift_definition ctx fname trm ty
       in
-      let srt = if Coq_typing.check_prop [] ty2 then SortProp else SortType
-      in
-      if srt <> SortProp then
-        begin
-          let def = mk_def fname (mk_long_lam fvars trm) ty2 srt
-          in
-          add_def_eq_axiom def >>
-          return tm2
-        end
+      convert ctx occurrence >>= fun tm2 ->
+      if coqdef_sort def <> SortProp then
+        add_def_eq_axiom def >>
+        return tm2
       else
         return (Const("$Proof"))
   | _ ->
@@ -3410,18 +3304,12 @@ and remove_let ctx tm =
   match tm with
   | Let(value, (name, ty, body)) ->
       let name2 = unshared_lift_name ("$_let_" ^ name ^ "_")
-      and fvars = get_fvars ctx (App(value, ty))
       in
-      let ty2 = mk_long_prod fvars ty
-      and val2 = mk_long_app (Const(name2)) (mk_vars fvars)
-      in
-      let srt = if Coq_typing.check_prop [] ty2 then SortProp else SortType
-      in
-      let def = mk_def name2 (mk_long_lam fvars value) ty2 srt
+      let (def, val2) = Coq_erasure.lift_definition ctx name2 value ty
       in
       Defhash.add def;
       begin
-        if srt <> SortProp then
+        if coqdef_sort def <> SortProp then
           add_def_eq_axiom def
         else
           return ()
@@ -3443,11 +3331,7 @@ and remove_type ctx ty =
      from the term spine, so [P -> B] is not a function object and its
      unfolding is not the one [$_arrow] stands for.  Dependent products have
      no canonical former yet. *)
-  let eligible =
-    match ty with
-    | Prod(vname, ty1, ty2) ->
-       not (var_occurs vname ty2) && not (Coq_typing.check_prop ctx ty1)
-    | _ -> false
+  let eligible = Coq_erasure.is_arrow ctx ty
   in
   with_lift_dependencies (fun () ->
     Hashing.find_or_insert coqterm_hash ctx ty
@@ -3601,7 +3485,8 @@ and add_type_unfolding_axiom axname fvars ty subject =
   add_axiom (mk_axiom axname r)
 
 (* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
-   [ty] that [has_membership_bridge] accepts, or nothing for another
+   [ty] that [Coq_erasure.has_membership_bridge] accepts at the
+   [expanded_occurrence] of [ty], or nothing for another
    [is_membership_candidate]: [G] is the expansion of [guard_leaf] at [ty], and
    [fv] are the free variables of the occurrence.  It is the unfolding axiom
    of a type that is not a product, an equivalence.  [T] is converted without
@@ -3645,7 +3530,8 @@ and add_membership_bridge ctx ty =
       Hashing.find_or_insert_keyed "member" coqterm_hash
         (Coq_erasure.context_slice ctx [ty]) ty
         begin fun cctx cty ->
-          if has_membership_bridge cctx cty then
+          if Coq_erasure.has_membership_bridge expanded_occurrence cctx cty
+          then
             let name = "$_member_" ^ unique_id ()
             and vars = ctx_to_vars cctx
             in
@@ -3802,14 +3688,14 @@ and add_def_eq_axiom (name, value, ty, srt) =
   debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
   let axname = "$_def_" ^ name
   in
-  match value with
-  | Lam(_) ->
+  match Coq_erasure.definition_statement name value ty with
+  | Coq_erasure.Def_lambda ->
      lambda_lifting [] axname name [] [] value >>
      return ()
-  | Fix(_) ->
+  | Coq_erasure.Def_fixpoint ->
      fix_lifting [] axname name [] [] value >>
      return ()
-  | Case(_) ->
+  | Coq_erasure.Def_case ->
      case_lifting [] axname name [] [] value >>= fun replacement ->
      begin
        match replacement with
@@ -3831,31 +3717,23 @@ and add_def_eq_axiom (name, value, ty, srt) =
                add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
           end
      end
-  | Const(c) when c = name ->
+  | Coq_erasure.Def_none ->
      return ()
-  | _ ->
-      begin
-        match ty with
-        | SortProp ->
-           begin
-             prop_to_formula [] value >>= fun r ->
-             add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
-             (* the definition also occurs in term position; see
-                `opt_prop_def_term_eqs' *)
-             if opt_prop_def_term_eqs && is_atomic_prop_body value then
-               convert [] value >>= fun r2 ->
-               add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
-             else
-               return ()
-           end
-        | SortType | SortSet ->
-           add_def_eq_type_axiom axname name [] value
-        | _ ->
-           begin
-             convert [] value >>= fun r ->
-             add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
-           end
-      end
+  | Coq_erasure.Def_type_unfolding ->
+     add_def_eq_type_axiom axname name [] value
+  | Coq_erasure.Def_equivalence term_equation ->
+     prop_to_formula [] value >>= fun r ->
+     add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
+     (* the definition also occurs in term position; see
+        `opt_prop_def_term_eqs' *)
+     if term_equation then
+       convert [] value >>= fun r2 ->
+       add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
+     else
+       return ()
+  | Coq_erasure.Def_equation ->
+     convert [] value >>= fun r ->
+     add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
 
 (* A declaration that erases to its carrier at every occurrence has no
    constructor symbol left for the declaration-level structural axioms to

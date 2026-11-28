@@ -10,8 +10,10 @@
    product exceeds 8, each of them is the typing atom $HasType(x, T), with
    the membership bridge of T among the axioms; a guard whose type gets no
    bridge keeps its expansion, and so do the guards of the conjecture.
-   Hammer_transl keeps its caches across calls, so every flip of an option is
-   followed by Hammer_cleanup; hammer_dump cleans the translation itself.
+   Hammer_transl keeps its caches across calls, so every change of a switch
+   between translations is followed by Hammer_cleanup, or by hammer_dump,
+   which cleans the translation itself: the lifted axioms cached under one
+   setting would otherwise be emitted under the other.
 
    The part "pinned" is the translation of a_list, dep, three_all and andb
    with every option at its default, after a Hammer_cleanup, which restarts
@@ -70,10 +72,10 @@ Definition flag := bool.
 Parameter Pf : flag -> flag -> flag -> flag -> Prop.
 Axiom flag_all : forall f1 f2 f3 f4 : flag, Pf f1 f2 f3 f4.
 
-(* A type that occurs as a term in its own payload: its bridge, when asked for
-   while its guard is expanded, is the tautology of its typing atom.  The
-   guard of xl is expanded, so translating xl first makes that tautology the
-   bridge of L. *)
+(* A type that occurs as a term in its own payload, on a cycle through its
+   bridge: the payload asks for the bridge of L, which holds the expansion
+   of the guard at L.  L is regular, so its guards are typing atoms and it
+   gets no bridge, whether xl or l_all is translated first. *)
 Inductive L : Set := l0 : L | l1 : inhabited L -> L.
 Parameter xl : L.
 Parameter Pl : L -> L -> L -> L -> Prop.
@@ -140,12 +142,11 @@ Goal True.
   exact I.
 Qed.
 
-(* The bridge of L made a tautology first, by the expansion of the guard of
-   xl. *)
+(* The guard of xl translated first. *)
 Hammer_cleanup.
 Goal True.
-  idtac "guard_clause_factor: tautology xl". Hammer_transl "xl".
-  idtac "guard_clause_factor: tautology l_all". Hammer_transl "l_all".
+  idtac "guard_clause_factor: xlfirst xl". Hammer_transl "xl".
+  idtac "guard_clause_factor: xlfirst l_all". Hammer_transl "l_all".
   exact I.
 Qed.
 

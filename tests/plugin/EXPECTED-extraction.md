@@ -801,18 +801,141 @@ fresh identifiers. No prover runs.
   constructor `ixc` applied, the typing of `ixu` is the atom, `ixget` has the
   equation of `ixc`, and the bundle of `IxT` has its inversion and
   injectivity axioms.
-- `L`, whose payload `inhabited L` holds `L` as a term, stays an
-  enumeration: the typing of `xl` is its expansion, and the bridge of `L`,
-  built while that guard is expanded, is the typing atom on both sides.
+- `L`, whose payload `inhabited L` holds `L` as a term, is on a cycle
+  through its bridge, which the payload asks for and which holds the
+  expansion of the guard at `L`: `L` is regular, the typing of `xl` is the
+  atom, and `L` has no bridge.
+- Each lift that the translation mints at every conversion is an edge of
+  the walk, which a fixture of its own exercises. `Lp`, whose payload
+  `holds (exists _ : Lp, True)` is a proposition in term position, lifted to
+  a `$_prop_` symbol, is regular: the typings of `lpx` and `lpc` are the
+  atom, the definition of `lpc` keeps `lp1` applied, `lpm` has an equation
+  for each constructor, and `Lp` has its inversion axiom, which guards its
+  subject by the atom, and its discrimination axiom. In the chain `F0`, ...,
+  `F7`, each with the payload `holds (forall x y : F<k>, x = y)`, `F6` stays
+  an enumeration, whose expansion holds 63 `$_prop_` axioms, one per
+  expansion of the guards below it, and `F7` is regular. `Llet` and `Lcast`,
+  whose payloads hold a `let` and a cast around a proposition over the type
+  itself, are regular. In the chain `Q0`, ..., `Q4`, each with the payload
+  `forall p : pw, match p with pwc => forall x y : Q<k>, x = y end`, a case
+  over the erased proof, `Q3` stays an enumeration, whose expansion holds 7
+  lifted cases, and `Q4` is regular. A declaration cannot match on a
+  variable around itself, so that lift makes no cycle.
+- A `let` or a cast whose value is a type is followed into its value: the
+  guard at the variable of a `let` is the guard at its value, and the axiom
+  of a closed definition of a type is its unfolding, which holds the guard
+  at the value. In the chain `Ha0`, ..., `Ha5`, each with the payload
+  `let T := Ha<k> in forall x y : T, x = y`, `Ha4` stays an enumeration,
+  whose expansion holds 40 unfolding axioms of `$_let_` symbols, and `Ha5`
+  is regular; so with the payloads `inhabited (let T := Hl<k> in T) /\
+  inhabited (let T := Hl<k> in T)` and `inhabited (Hc<k> <: Set) /\
+  inhabited (Hc<k> <: Set)`, where `Hl6` and `Hc6` hold 126 unfolding axioms
+  of `$_let_` and `$_cast_` symbols and `Hl7` and `Hc7` are regular. `Lt`,
+  whose payload `let T := Lt in exists _ : T, True` reaches `Lt` through the
+  variable of the `let`, is on a cycle and regular, with the bridge and,
+  in the part `off`, with `Hammer MembershipBridge` unset. Each compilation
+  runs under a timeout of 300 s, which an expansion that does not end
+  exceeds.
+- The definition of the symbol of a `let` is stated as the translation
+  states it. In the chain `Hd0`, ..., `Hd7`, each with the payload
+  `let Q := fun b : bool => forall x y : Hd<k>, x = y in Q true`, the
+  definition of the symbol is the lifting of the function under its name,
+  whose equation holds the two guards at `Hd<k>`: `Hd6` stays an
+  enumeration, whose expansion holds 63 definitions of `$_let_` symbols,
+  and `Hd7` is regular.
+- A lift of a term that mentions the symbol of a `let` is built at each
+  conversion of the `let`. In the chain `Hw0`, ..., `Hw6`, each with the
+  payload `let T := Hw<k> in inhabited (Wb T) /\ inhabited (Wb T)`, the
+  membership bridge of `Wb T` holds a symbol minted at each conversion and
+  the expansion of the guard at `Hw<k>`. The translation builds it at each
+  conversion and emits it unless building it mints a lift, which drops it:
+  the bundle of `Hw5` holds the one bridge of the `let` of `Hw1`, whose
+  value `Hw0` holds no `let`. `Hw5` stays an enumeration and `Hw6` is
+  regular. `Eb`, whose payload nests 26 `let`s, each the sum of the
+  previous variable with itself, stays an enumeration, whose expansion
+  holds 26 definitions of `$_let_` symbols, one per `let`.
+- In the chain `Hn0`, ..., `Hn6`, each with the payload `let f := fun o :
+  option bool => match o with Some c => match c with true => ib (forall x
+  y : Hn<k>, x = y) | false => true end | None => true end in f (Some true)
+  = true`, a `let` of a function whose case on its argument holds, in the
+  branch of `Some c`, a case on the argument `c` of the branch, whose leaf
+  holds a proposition in term position with two guards at `Hn<k>`, `Hn5`
+  stays an enumeration and `Hn6` is regular. The inner case, on a variable
+  of the lift, `c`, is compiled inline in the definition of the symbol of
+  the `let`, with no lift of its own.
+- The parameters of the instance of a case compiled inline are converted
+  in the constructor pattern of each of its equations. In the chain `Hp0`,
+  ..., `Hp3`, each with the payload `let f := fun s : {forall x y : Hp<k>,
+  x = y} + {True} => match s with left _ => true | right _ => false end in
+  f (right I) = true`, the first parameter of the sum is a proposition in
+  term position with two guards at `Hp<k>`, lifted at each conversion: the
+  bundle of `Hp2` holds 14 patterns whose parameter is a lifted
+  proposition, two per conversion of the `let`, `Hp2` stays an enumeration
+  and `Hp3` is regular.
+- A lift whose key in the translation holds a symbol minted at each
+  conversion is built at each conversion, whether the symbol is in the
+  lifted term or in the type of a variable of its context. In the chain
+  `Hs0`, ..., `Hs4`, each with the payload `let T := Hs<k> in forall x : T,
+  qs (fun b : bool => forall u v : Hs<k>, x = x)`, the variable `x` of the
+  function has the type `T`: the bundle of `Hs3` holds
+  21 lifted functions, one per conversion of a `let`, `Hs3` stays an
+  enumeration and `Hs4` is regular.
+- The indices of an occurrence are converted within its expansion wherever
+  the occurrence is, in a shared lift too. In the chain `Hi1`, ..., `Hi4`,
+  whose payload holds the function `fun c : bool => exists z : Ib t<k>, c =
+  true`, where `Ib` is indexed by a proposition, `t<0>` is `True` and
+  `t<j+1>` is `exists z : Ib t<j>, True`, the expansion of the guard at `Ib
+  t<j+1>` converts its index three times, each a proposition in term
+  position: the bundle of `Hi3` holds one lifted function and 39 lifted
+  propositions, `Hi3` stays an enumeration and `Hi4` is regular.
+- A shared lift is emitted once per problem, and an expansion that meets
+  it holds its occurrence: the symbol of the lift applied to the free
+  variables of the lifted term, for a case on a term that is not a variable
+  too, whose link axiom equates it with the lift of the case on a variable
+  applied to the converted term; `$_arrow(A', B')` for an arrow `A -> B`,
+  its domain and codomain converted; and nothing for a membership bridge,
+  an axiom with no occurrence. `Hb8`, with the payload `forall f : (forall
+  b : bool, b = b -> Byte.byte), f = f`, `Hb2`, with the payload `forall b :
+  Byte.byte, b = b`, and `Hb1`, with the payload `forall f : bool ->
+  Byte.byte, f = f`, stay enumerations, `Hb1` also in the part `off`. In
+  each bundle the axiom that holds the expansion of the guard at
+  `Byte.byte` holds its last tag `xff`: the unfolding axiom of the lifted
+  type of `f` (`$_type_` for `Hb8`, `$_arrow_` for `Hb1`) or the typing of
+  `xhb2`. No axiom of the bundle but the membership bridge of `Byte.byte`
+  holds a typing atom at `Byte.byte`, whatever its subject.
+- Ordinary types over `Byte.byte` keep their classes: the record `Vrec`,
+  whose proof field matches its byte, `vsel`, `{b : Byte.byte | match b
+  with ... end = 1}`, `vnat`, a subset of `nat` whose predicate matches
+  `Byte.of_nat n` twice, and `vfun`, a subset of `bool` whose predicate
+  applies two functions over bytes. The cases of `vnat` and the functions
+  of `vfun` are shared lifts whose axioms together hold more symbols than
+  the budget. The typings of `xvrec` and `xvsel` hold the expansion of the
+  guard at `Byte.byte`, with its tag `xff`, that of `xvnat` the guard at
+  `nat` and that of `xvfun` the tags of `bool`, and no axiom of their
+  bundles but the bridge of `Byte.byte` holds a typing atom at `Byte.byte`.
+- The decider `vdec`, of type `forall l : list ascii, {List.Forall P l} +
+  {~ List.Forall P l}` where `P` matches a character, is an ordinary
+  declaration: the function and the case of `P` are shared lifts, and the
+  typing of `vdec` applied holds the expanded guard at its `sumbool`.
+- `U`, whose payload holds primitive strings, which the translation cannot
+  read, is no enumeration: inside the expansion of the guard at `T`, of
+  `xt`, the guard at `U` is its typing atom.
 - In the part `prim`, the conversion of `pj1`, with 32 literals of
-  primitive integers, is first made by the walk of the guard at `pR`; the
-  literal of `pk`, converted afterwards, has a name none of the 32 has.
+  primitive integers, is first made by the walk of the guard at `pR`, which
+  stays an enumeration. The 32 literals of `pj1` are distinct, the literal
+  of `pk`, converted afterwards, has a name none of the 32 has, and no
+  bound variable of the part has the number of a literal.
 - `Byte.byte`, the largest expansion among the extraction fixtures below,
   `sumbool` and `sig` stay expanded.
 - Each log holds exactly the lines `class<TAB><declaration><TAB><parameters>
-  <TAB><kind>` of `loopE`, `cycA`, `cycB` and `usub` (`cycle`) and of `E7`,
-  the instance of `pbox` at `pheavy`, and `IxT` at its formal parameter and
-  at `fun _ => 0` (`budget`), and none for the instances that stay expanded.
+  <TAB><kind>` of `loopE`, `cycA`, `cycB`, `usub`, `L`, `Lp`, `Llet`,
+  `Lcast` and `Lt` (`cycle`) and of `E7`, `F7`, `Q4`, `Ha5`, `Hl7`, `Hc7`,
+  `Hd7`, `Hw6`, `Hn6`, `Hp3`, `Hs4`, `Hi4`, the instance of `pbox` at
+  `pheavy`, and `IxT` at its formal parameter and at `fun _ => 0`
+  (`budget`), and none for the instances that stay expanded, such as `pR`,
+  `Ha4`, `Hd6`, `Hw5`, `Hn5`, `Hp2`, `Hs3`, `Hi3`, `Eb`, `Hb8`, `Hb2`,
+  `Hb1`, `Vrec`, `vsel`, `vnat`, `vfun` and the `sumbool` of `vdec`, or
+  that the translation cannot read, such as `U`.
 
 The budget `opt_guard_expansion_budget` of `coq_transl_opts.ml` is 2048,
 twice the largest count of the walk over the enumeration and subset
@@ -820,15 +943,18 @@ instances the extraction fixtures classify, measured with the bounds
 disabled. The count estimates the number of symbols of the expansion: each
 connective, binder, equation and atom term node, a constructor tag counting
 4 and the size of its parameters, a guard at an instance on a cycle counting
-as its atom (see "Bounds on guard expansion" in `coq_erasure.ml` for what it
-does not model).
+as its atom, a lift that the translation mints at every conversion counting
+its symbol, its axioms and all they hold at each meeting but the lifts the
+translation shares, and a lift that the translation shares counting its
+occurrence alone (see "Bounds on guard expansion" in `coq_erasure.ml` for
+where the count differs from what is emitted).
 
 | Fixture | Largest count | Instance | Next largest |
 |---|---|---|---|
-| `extraction_transl.v` | 1024 | `Byte.byte` | `sumbool` 89, `reflect` 49 |
-| `extraction_deptypes.v` | 1024 | `Byte.byte` | `sumbool` 105, `BinOp` 51 |
+| `extraction_transl.v` | 1024 | `Byte.byte` | `sumbool` 171, `reflect` 75 |
+| `extraction_deptypes.v` | 1024 | `Byte.byte` | `sumbool` 215, `BinOp` 51 |
 | `extraction_indexed.v` | none | (declares only) | |
-| `extraction_matches.v` | 1024 | `Byte.byte` | `sumbool` 105, `UnOp` 33 |
+| `extraction_matches.v` | 1024 | `Byte.byte` | `sumbool` 215, `reflect` 55 |
 | `membership_transl.v` | 8 | `bool` | `sig` 7 |
 | `singleton_premises.v` | none | (no enumeration or subset) | |
 
@@ -928,19 +1054,22 @@ identifiers, which the bridges shift, and the part `pinned` byte for byte.
 - The guards whose types get no bridge keep their expansions whatever the
   product: `pw A` at `A : Prop` (`pw_all`), `{0 = 1} + {0 <> 1}`
   (`sb_all`), `tag` at a cast, a let and a match on a proof (`cast_all`,
-  `let_all`, `case_all`), the type definition `flag := bool` (`flag_all`),
-  and `L`, which occurs as a term in its own payload, both when `l_all`
-  asks for its bridge first and when the expansion of the guard of `xl` has
-  made that bridge the tautology of its atom.
+  `let_all`, `case_all`) and the type definition `flag := bool`
+  (`flag_all`).
+- `L`, which occurs as a term in its own payload, is on a cycle through its
+  bridge and regular: the four guards of `l_all` are its typing atoms and
+  `L` has no bridge, whether `l_all` or `xl` is translated first. With the
+  bridge off, `L` is on no cycle, and the guards keep their expansions.
 - With the bridge off, the applied typing of `Ascii` keeps its eight
   expanded guards.
 - The decision log holds exactly the lines `atoms<TAB><axiom><TAB><product>`
   of the applied typings of `Ascii`, `Quad`, and of `P5` and `Pm`, which the
   problems of the goals about them hold, and of `five_all`, `pw_mixed`,
   `after_premise`, `subset_mixed` and `ie_all`, with their products, and none
-  for an axiom that keeps its expansions or for the conjecture. With the log
-  in a directory that does not exist, the output and the problems are the same
-  and one warning names the log.
+  for an axiom that keeps its expansions or for the conjecture, and the line
+  `class<TAB>L<TAB>[]<TAB>cycle`. With the log in a directory that does not
+  exist, the output and the problems are the same and one warning names the
+  log.
 - In `five-goal.p` the premise `five_all` has five atoms and the conjecture,
   the same statement, five expansions. The premise is the same in
   `five-other.p`, another problem, and `five-on2.p`, made after the bridge

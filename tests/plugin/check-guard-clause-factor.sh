@@ -6,11 +6,11 @@
 # COQHAMMER_STAGE_R_LOG set, and again with the dumps in $1/unwritable and
 # the log in a directory that does not exist.  Its output is split at the
 # lines "guard_clause_factor: <part> <declaration>": the part "default" is
-# translated with every option at its default, the part "tautology" after
-# the expansion of the guard of xl has made the bridge of L a tautology, the
-# part "off" with Hammer MembershipBridge unset, and the part "pinned", which
-# is compared with guard_clause_factor.expected, after a Hammer_cleanup with
-# every option at its default.
+# translated with every option at its default, the part "xlfirst" with the
+# guard of xl translated first, the part "off" with Hammer MembershipBridge
+# unset, and the part "pinned", which is compared with
+# guard_clause_factor.expected, after a Hammer_cleanup with every option at
+# its default.
 #
 # The shape assertions need no prover.  Then E counts the clauses of the
 # applied typing of Ascii with the bridge on and off, and E and Vampire run
@@ -84,11 +84,23 @@ read_axiom() {
   line=$(printf '%s\n' "$unique_line" | canonical_ids line)
 }
 
-# Each line of stdin with every expanded guard of a variable at bool stated
-# by its typing atom instead.
-atomize_bool() {
-  sed -E 's/\(\(\| @ \(\(& @ \(([^ ()]+) = '"$dt"'\.true\)\) @ \$True\)\) @ \(\(& @ \(\1 = '"$dt"'\.false\)\) @ \$True\)\)/(($HasType @ \1) @ '"$dt"'.bool)/g'
+# The extended regular expression of the expanded guard of a variable, \1,
+# at an enumeration of the two constructors <c1> and <c2> with the payloads
+# <p1> and <p2>, all four regular expressions.
+enum2_expansion() {
+  printf '%s' '\(\(\| @ \(\(& @ \(([^ ()]+) = '"$1"'\)\) @ '"$2"'\)\) @ \(\(& @ \(\1 = '"$3"'\)\) @ '"$4"'\)\)'
 }
+
+# Each line of stdin with every guard of a variable that is the expansion
+# <expansion>, an extended regular expression in which \1 is the variable,
+# stated by its typing atom at <type> instead.
+atomize() {
+  sed -E 's/'"$2"'/(($HasType @ \1) @ '"$1"')/g'
+}
+
+bool_expansion=$(enum2_expansion "$dt\.true" '\$True' "$dt\.false" '\$True')
+l_expansion=$(enum2_expansion "$m\.l0" '\$True' "$m\.l1" \
+  "\\(Corelib\\.Init\\.Logic\\.inhabited @ $m\\.L\\)")
 
 # The bundle of <part> <declaration> holds the bridge of bool, which is not
 # the tautology of its typing atom.
@@ -111,7 +123,7 @@ require_atoms() {
   require_text_count_exact "off:$declaration $name" "$off" "$bool_atom_text" 0
   read_axiom default "$declaration" "$name"
   require_text_count_exact "$current $name" "$line" "$bool_atom_text" "$n"
-  [ "$line" = "$(printf '%s\n' "$off" | atomize_bool)" ] ||
+  [ "$line" = "$(printf '%s\n' "$off" | atomize "$dt.bool" "$bool_expansion")" ] ||
     fail "$current $name (expected the translation with the bridge off with its bool guards as atoms; found: $line; off: $off)"
   require_bool_bridge default "$declaration"
 }
@@ -190,29 +202,42 @@ require_text_count_exact "$current $ascii_applied" "$line" "= $dt.true)) @ \$Tru
 
 # The enumerations that get no bridge keep their expansions: an instance at
 # a variable that is a proposition, a sumbool of two propositions, an
-# instance whose parameter holds a cast, a let or a match on a proof, a type
-# definition, and a type that occurs as a term in its own payload, whether
-# its bridge is first asked for by the statement or is the tautology the
-# expansion of the guard of xl made it.
-for declaration in pw_all sb_all cast_all let_all case_all flag_all l_all; do
+# instance whose parameter holds a cast, a let or a match on a proof, and a
+# type definition.
+for declaration in pw_all sb_all cast_all let_all case_all flag_all; do
   require_expansions default "$declaration" "$m.$declaration"
 done
-require_expansions tautology l_all "$m.l_all"
-bundle tautology l_all
-read_unique_line "$current bridge of L" '$_member_'
-[ "$(printf '%s\n' "$unique_line" | canonical_ids line)" = '$_member_#1: ![var_#2 : $Any]: (((<=> @ (($HasType @ var_#2) @ '"$m"'.L)) @ (($HasType @ var_#2) @ '"$m"'.L)))' ] ||
-  fail "$current (the bridge of L is not the tautology: $unique_line)"
+
+# L, a type that occurs as a term in its own payload, is on a cycle through
+# its bridge and regular: l_all is its translation with the bridge off, where
+# L is on no cycle and its four guards keep their expansions, with exactly
+# those guards stated by typing atoms, and L gets no bridge, whether xl or
+# l_all is translated first.
+read_axiom off l_all "$m.l_all"
+off=$line
+require_text_count_exact "$current $m.l_all" "$off" '$HasType' 0
+for part in default xlfirst; do
+  read_axiom "$part" l_all "$m.l_all"
+  [ "$line" = "$(printf '%s\n' "$off" | atomize "$m.L" "$l_expansion")" ] ||
+    fail "$current $m.l_all (expected the translation with the bridge off with its L guards as atoms; found: $line; off: $off)"
+  bundle "$part" l_all
+  forbid_line "$current bridge of L" '$_member_'
+done
 
 # The decision log holds, each at least once, exactly the lines of the axioms
 # that take atoms, with their products: the applied typings of Ascii and Quad
 # and the statements five_all, pw_mixed, after_premise, subset_mixed and
 # ie_all, and the applied typings of P5 and Pm, which the problems of the
-# goals about them hold.
-expected_log=$(printf 'atoms\t%s\t%s\n' \
-  "$ascii_applied" 256 "\$_typeof_$m.Quad\$applied" 16 \
-  "\$_typeof_$m.P5\$applied" 32 "\$_typeof_$m.Pm\$applied" 12 \
-  "$m.five_all" 32 "$m.pw_mixed" 12 "$m.after_premise" 16 \
-  "$m.subset_mixed" 16 "$m.ie_all" 9 | LC_ALL=C sort)
+# goals about them hold, and the line of the cycle of L.
+expected_log=$(
+  {
+    printf 'atoms\t%s\t%s\n' \
+      "$ascii_applied" 256 "\$_typeof_$m.Quad\$applied" 16 \
+      "\$_typeof_$m.P5\$applied" 32 "\$_typeof_$m.Pm\$applied" 12 \
+      "$m.five_all" 32 "$m.pw_mixed" 12 "$m.after_premise" 16 \
+      "$m.subset_mixed" 16 "$m.ie_all" 9
+    printf 'class\t%s\t[]\tcycle\n' "$m.L"
+  } | LC_ALL=C sort)
 found_log=$(LC_ALL=C sort -u "$log")
 [ "$found_log" = "$expected_log" ] ||
   fail "decision log (expected the lines: $expected_log; found: $found_log)"
