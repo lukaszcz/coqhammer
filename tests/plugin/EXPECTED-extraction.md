@@ -571,6 +571,32 @@ argument, and `pick`; `check-switches-off-transl.sh` asserts on the output:
 - The bundles of `dec_all` and `pick` are byte for byte those of
   `switches_off_transl.expected`, fresh identifiers included.
 
+## inverse_shapes
+
+### Enforced now
+
+`inverse_shapes_transl.v` prints with `Hammer_transl`, by default, with
+`Hammer InversionGuardOmission` unset and with `Hammer ClosureGuards` set,
+the bundles of `bool`, `True`, `False`, `Empty_set` and of its families
+`tpred`, a Prop-sorted family with no parameter and no index whose
+constructor has fields, `edata` and `epred`, which have no constructor,
+`pbox`, at a proposition parameter, `pparam`, with a proof parameter and a
+payload, `pindex`, with a proof index, `rsym`, whose arity ends in the
+definition `rel A`, `dindex`, a data family with a proof index, `pfirst`,
+whose constructor has a payload before an informative field, the mutual
+pair `evn` and `odn`, `pchoice`, a Prop-sorted family with parameters whose
+constructors have no field, and `K`, whose index is typed by a let, last in
+each part. `check-inverse-shapes-transl.sh` keeps of the output the marker
+lines `inverse_shapes: <part> <declaration>` and the `$_inversion_` axioms
+and compares them, line by line up to fresh identifiers, with
+`inverse_shapes_transl.expected`, which pins:
+
+- A family with no constructor has no inverse: no axiom follows its marker.
+- The inverse of a Prop-sorted family with no parameter and no index is
+  `$True` under the family.
+- Each other family has one inverse, that of the expected file; the
+  alternatives of `pchoice` are `$True`.
+
 ## mutual_fixpoints
 
 ### Enforced now

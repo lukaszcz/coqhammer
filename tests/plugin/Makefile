@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -10,9 +10,10 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # membership_transl.vo, link_erasure_transl.vo, defterm_transl.vo,
 # singleton_premises.vo, guard_omission_transl.vo, prop_param_transl.vo,
 # membership_bridge_transl.vo, applied_typing_transl.vo,
-# switches_off_transl.vo, mutual_fixpoints_transl.vo, index_terms_transl.vo and
-# guard_expansion_bounds.vo assert on the axioms the translation emits and prove
-# nothing -- arrow_transl.vo, type_sharing_transl.vo, lambda_reuse_transl.vo,
+# switches_off_transl.vo, mutual_fixpoints_transl.vo, index_terms_transl.vo,
+# guard_expansion_bounds.vo and inverse_shapes_transl.vo assert on the axioms
+# the translation emits and prove nothing -- arrow_transl.vo,
+# type_sharing_transl.vo, lambda_reuse_transl.vo,
 # guard_omission_transl.vo, prop_param_transl.vo, membership_bridge_transl.vo and
 # applied_typing_transl.vo also dump problems for aborted goals,
 # mutual_fixpoints_transl.vo dumps the closures of declarations and writes
@@ -41,7 +42,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo inverse_shapes_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -275,6 +276,13 @@ applied_typing_canaries.vo: applied_typing_canaries.v applied_typing_defs.v chec
 
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v
+
+inverse_shapes_transl.vo: inverse_shapes_transl.v inverse_shapes_transl.expected check-inverse-shapes-transl.sh transl-assert-lib.sh
+	@set -e; \
+	$(COQC) inverse_shapes_transl.v > inverse_shapes_transl.out 2>&1 && \
+	bash ./check-inverse-shapes-transl.sh inverse_shapes_transl.out || { \
+	  cat inverse_shapes_transl.out; rm -f inverse_shapes_transl.vo inverse_shapes_transl.out; exit 1; }; \
+	rm -f inverse_shapes_transl.out
 
 spec_template.vo: spec_template.v spec_defs.vo spec_template.expected check-spec-template.sh transl-assert-lib.sh
 	@set -e; \

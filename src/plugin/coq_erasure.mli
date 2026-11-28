@@ -465,8 +465,11 @@ val family_argument_mask :
     the inductive [family] to [args] in [ctx], whether each of [args] is
     informative, its type in the arity of [family] instantiated with the
     arguments before it being no proposition; [None] for any other
-    application, or when that is not decided.  The fresh identifiers the
-    reading consumes are given back. *)
+    application, or when that is not decided.  The application is saturated
+    when [args] are as many as the products of the evaluated arity
+    ([Coq_typing.get_type_args]), which counts those of a definition the
+    arity ends in, as [relation A].  The fresh identifiers the reading
+    consumes are given back. *)
 
 val same_mutual_block : string -> string -> bool
 (** [same_mutual_block indname family] is whether the inductive [family] is

@@ -2618,14 +2618,16 @@ let constructor_argument_mask ~siblings ctx cname args =
 
 let family_argument_mask ctx family args =
   match get_inductive family with
-  | Some (_, _, ind_ty, _)
-       when List.length args = telescope_length ind_ty ->
+  | Some (_, _, ind_ty, _) ->
       with_unique_ids_returned (fun () ->
         try
-          Option.map (fun formals -> argument_mask ctx formals args)
-            (split_arity (List.length args) ind_ty)
+          if List.compare_lengths args (Coq_typing.get_type_args ind_ty) <> 0
+          then None
+          else
+            Option.map (fun formals -> argument_mask ctx formals args)
+              (split_arity (List.length args) ind_ty)
         with Not_classifiable -> None)
-  | _ -> None
+  | None -> None
 
 let same_mutual_block indname family =
   List.mem family

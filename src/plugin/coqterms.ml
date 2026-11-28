@@ -197,7 +197,6 @@ let rec mk_long f varlst body =
     body
 
 let mk_long_forall = mk_long mk_forall
-let mk_long_exists = mk_long mk_exists
 let mk_long_lam = mk_long (fun var varty body -> Lam(var, varty, body))
 let mk_long_prod = mk_long (fun var varty body -> Prod(var, varty, body))
 
