@@ -3,8 +3,8 @@
 # lines "spec_template: <part>" the file prints, and the template of a family
 # within a part at the line "spec_template <family>" the command prints.  A
 # family prints its template, then the line "refreshed" and its template
-# asked for a second time, then the inductives of the constructors and the
-# scope, the first of which matches $facts.
+# asked for a second time, then the inductives of the constructors, the
+# scope and the number of weaker guards, the first of which matches $facts.
 set -euo pipefail
 
 all=$1
@@ -134,6 +134,26 @@ require_exact_line "scope of $current" "scope: " "scope: no (no inversion)"
 template hidden spec_template.sbox
 require_exact_line "template of $current" "no template: " \
   "no template: missing constructor spec_template.hiddenc"
+
+# The fields whose type is a function applied to a field that the inverse
+# solves, and whose guard holds a typing atom at a type that mentions it: of
+# cfam, the fields of cft and cfu, at the fixpoint ct and the definition cu;
+# not that of cfp, whose guard the translation computed away, nor those at a
+# closed term, at a family or at a field the inverse does not solve.  Of
+# cf2, the field at csg, whose guard is expanded around the typing atom at
+# ct.  Families whose fields are not of such types have none.
+template families spec_template.cfam
+require_exact_line "weaker guards of $current" "weaker guards: " \
+  "weaker guards: 2"
+template families spec_template.cf2
+require_exact_line "weaker guards of $current" "weaker guards: " \
+  "weaker guards: 1"
+for family in spec_defs.ev spec_defs.fin spec_defs.vec spec_defs.packet \
+              spec_template.J spec_template.stepv; do
+  template families "$family"
+  require_exact_line "weaker guards of $current" "weaker guards: " \
+    "weaker guards: 0"
+done
 
 # The inductive of a constructor and whether it has a dependent field, read
 # from the kernel.

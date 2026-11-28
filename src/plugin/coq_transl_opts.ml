@@ -83,6 +83,21 @@ let opt_mutual_fixpoints = ref true
    Unsetting Hammer IndexTerms evaluates the declared result type to normal
    form instead. *)
 let opt_index_terms = ref true
+(* should the generic inversion axiom of an inductive family solve the
+   constructor fields that are bare result indices?  A field [n] that a
+   constructor's result index is, at an informative position, is solved by
+   the index formal [i] of that position: the axiom states [i] in place of
+   [n], with no witness for [n] and no equation [i = n], and the guard of
+   [n] at [i], so that [pack : forall n, nat -> nat -> P n -> packet n]
+   gives [Nat(i) & ?[x]: (Nat(x) & ?[y]: (Nat(y) & (P(i) & X = pack(i,x,y))))]
+   under [$HasType(X, packet(i))].  A field met at a second position leaves
+   the equation of the two formals, and every other index its equation.
+   This is the one-point rule [(?[y]: (y = t & F(y))) <=> F(t)], so the
+   axiom is equivalent to the one with the witnesses and the equations, and
+   it is the only inversion axiom of the family either way.  Unsetting Hammer
+   InversionSimplification states every field as a witness and every index
+   by its equation. *)
+let opt_inversion_simplification = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

@@ -60,6 +60,7 @@ type branch = {
   br_indices : pat list;
   br_spine : coqterm option;
   br_recursive : (string * string option * pat list option) list;
+  br_computed : (string * string list) list;
 }
 
 type formal =
@@ -120,7 +121,10 @@ let refresh_template tm =
           (fun (family, subject, ps) ->
              (family, Option.map rename subject,
               Option.map (List.map subst_pat) ps))
-          br.br_recursive }
+          br.br_recursive;
+      br_computed =
+        List.map (fun (y, ys) -> (rename y, List.map rename ys))
+          br.br_computed }
   in
   { tm_params = subst_formals tm.tm_params;
     tm_formals = subst_formals tm.tm_formals;
@@ -340,3 +344,133 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
   in
   ((if !clash then Clash else Match (solved, residual)),
    { local_eqs = List.rev !consulted; dependent_injectivity = !dependent })
+
+type link =
+  | Witness of string
+  | Conjunct of coqterm
+
+type alternative = {
+  alt_links : link list;
+  alt_equations : coqterm list;
+}
+
+let is_identity t =
+  match t with
+  | Equal (a, b) -> a = b
+  | _ -> false
+
+let alternative ~subject br solved residual =
+  let reject what =
+    raise (Hammer_errors.HammerError
+             ("internal translation error: " ^ what ^ " of " ^ br.br_ctor))
+  in
+  List.iter
+    (fun (y, p) ->
+       List.iter
+         (function
+           | Field (f, _) when pat_mentions f p ->
+              reject ("the solution of " ^ y ^ " mentions the field " ^ f)
+           | Field _ | Payload _ -> ())
+         br.br_telescope;
+       if List.exists (fun (t, q) -> pat_mentions y t || pat_mentions y q)
+            residual
+       then
+         reject ("a residual mentions the solved field " ^ y))
+    solved;
+  let solutions = List.map (fun (y, p) -> (y, lazy (term_of_pat p))) solved in
+  let substitute t =
+    if List.exists (fun (y, _) -> var_occurs y t) solved then
+      dsubst solutions t
+    else
+      t
+  in
+  let conjunct t =
+    let t' = substitute t in
+    if is_identity t' && not (is_identity t) then [] else [Conjunct t']
+  in
+  let links =
+    List.concat_map
+      (function
+        | Field (y, guard) ->
+           (if List.mem_assoc y solved then [] else [Witness y])
+           @ conjunct guard
+        | Payload prop -> conjunct prop)
+      br.br_telescope
+  in
+  let residuals =
+    List.filter (fun eq -> not (is_identity eq))
+      (List.rev_map (fun (t, p) -> mk_eq (term_of_pat t) (term_of_pat p))
+         residual)
+  in
+  let subject =
+    match subject, br.br_spine with
+    | Some x, Some spine -> [mk_eq (Var x) (substitute spine)]
+    | _, None -> []
+    | None, Some _ ->
+       raise (Hammer_errors.HammerError
+                ("internal translation error: no subject of " ^ br.br_ctor))
+  in
+  { alt_links = links; alt_equations = residuals @ subject }
+
+let formula_of_alternative alt =
+  List.fold_right
+    (fun link body ->
+       match link with
+       | Witness y -> mk_exists y type_any body
+       | Conjunct c -> mk_and c body)
+    alt.alt_links
+    (match alt.alt_equations with
+     | [] -> Const "$True"
+     | equations -> join_right mk_and equations)
+
+let conjuncts alt =
+  List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
+    alt.alt_links
+  @ alt.alt_equations
+
+let shared_conjuncts alternatives =
+  let escapes alt c =
+    List.exists
+      (function Witness y -> var_occurs y c | Conjunct _ -> false)
+      alt.alt_links
+  in
+  match alternatives with
+  | first :: _ :: _ ->
+     List.fold_left
+       (fun shared c ->
+          if List.mem c shared ||
+               List.exists
+                 (fun alt -> escapes alt c || not (List.mem c (conjuncts alt)))
+                 alternatives
+          then shared
+          else shared @ [c])
+       [] (conjuncts first)
+  | _ -> []
+
+let rule ~outer ~atom ~hoist alternatives =
+  let hoisted = if hoist then shared_conjuncts alternatives else [] in
+  let remaining alt =
+    { alt_links =
+        List.filter
+          (function Conjunct c -> not (List.mem c hoisted) | Witness _ -> true)
+          alt.alt_links;
+      alt_equations =
+        List.filter (fun c -> not (List.mem c hoisted)) alt.alt_equations }
+  in
+  match alternatives with
+  | [] -> outer (mk_not atom)
+  | _ ->
+     outer
+       (mk_impl atom
+          (List.fold_right mk_and hoisted
+             (join_right mk_or
+                (List.map
+                   (fun alt -> formula_of_alternative (remaining alt))
+                   alternatives))))
+
+let weaker_guards br solved =
+  List.filter_map
+    (fun (y, ys) ->
+       if List.exists (fun z -> List.mem_assoc z solved) ys then Some y
+       else None)
+    br.br_computed

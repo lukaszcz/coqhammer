@@ -73,6 +73,18 @@ type branch = {
      knows nothing of.  A coinductive family has its entries too, so a
      caller that needs well-foundedness must ask for the inductive's
      finiteness *)
+  br_computed : (string * string list) list;
+  (* each informative field whose type, as the telescope states it, is a
+     function applied to arguments that mention earlier informative fields,
+     and whose translated guard holds, anywhere in it, a typing atom whose
+     type argument mentions one of those fields, in telescope order, with
+     the fields that the arguments and the type argument of such an atom
+     both mention: a function is an abstraction, a fixpoint or a constant
+     defined by a value other than an inductive type.  A guard that the
+     translation computed away, such as the expansion of an enumeration,
+     holds no such atom, and its field is not recorded.  At a solution of
+     one of those fields the guard holds the type uncomputed
+     ([weaker_guards]) *)
 }
 
 (* A variable of the outer part of an inverse, as the inverse states it. *)
@@ -248,3 +260,82 @@ val match_indices :
   ctor_inductive:(string -> string) ->
   local_eqs:(string * pat * pat) list ->
   targets:pat list -> branch -> outcome * used
+
+(* An alternative of a rule: the disjunct a constructor contributes, kept in
+   pieces.  [alt_links] are the witnesses and the conjuncts of its fields and
+   payloads, in telescope order; a witness binds the links after it and the
+   equations.  [alt_equations] are its equations, stated after the links. *)
+type link =
+  | Witness of string
+  | Conjunct of coqterm
+
+type alternative = {
+  alt_links : link list;
+  alt_equations : coqterm list;
+}
+
+(* [alternative ~subject br solved residual] is the alternative of the branch
+   [br] at the match [Match (solved, residual)] of [match_indices], with
+   [subject] the variable of the inhabitant of a data family.  The terms of
+   the solutions, by [term_of_pat], are substituted for the solved fields in
+   the guards, the payloads and the spine, all at once, by [dsubst], which
+   avoids capture by renaming every binder of a term it substitutes in; a
+   term that mentions no solved field is left as it is.  Each unsolved field
+   is a witness, in telescope order, followed by its guard; a solved field
+   has no witness, and its guard, at its solution, stands in its place.  A
+   payload is a conjunct in its place.  The equations are the residuals,
+   [term_of_pat target = term_of_pat pattern], in the reverse of their order
+   in [residual], and then, with a subject, the equation of the subject with
+   the spine.  A conjunct that the substitution turns into an equation of
+   two equal terms is dropped, and so is a residual of two equal terms.  The
+   same witnesses serve all conjuncts.  The residuals are taken as given,
+   with no substitution.  As [match_indices] gives them, a solution holds no
+   field and the residuals are at the solution: a solution that mentions a
+   field of [br], which a witness would capture, and a residual that
+   mentions a solved field, which would stay free, raise
+   [Hammer_errors.HammerError].
+
+   The match that states every index equation, [Match ([], List.combine
+   targets br.br_indices)], gives the alternative of the unsimplified
+   inverse: the equations of the last position first.  At the index formals
+   of a template, which no pattern mentions, with nothing solved,
+   [match_indices] gives that match, its residuals in the order of the
+   positions, so its alternative is that one.  A branch with a subject and
+   no spine has no equation of the subject; one with a spine and no subject
+   raises [Hammer_errors.HammerError]. *)
+val alternative :
+  subject:string option -> branch -> (string * pat) list ->
+  (pat * pat) list -> alternative
+
+(* The formula of an alternative: the links nested to the right, a witness
+   [? [y : $Any]: f] over what follows it and a conjunct [c & f], over the
+   conjunction of the equations nested to the right, or [$True] when there
+   is none. *)
+val formula_of_alternative : alternative -> coqterm
+
+(* The conjuncts shared by all of [alternatives], links and equations, that
+   mention no witness of any of them, in their order in the first, each
+   once; none for fewer than two alternatives.  Such a conjunct holds in
+   every alternative whatever its witnesses, so it may stand outside their
+   disjunction. *)
+val shared_conjuncts : alternative list -> coqterm list
+
+(* [rule ~outer ~atom ~hoist alternatives] is the rule whose antecedent is
+   [outer], applied to what follows its last premise, and the family atom
+   [atom]: [outer (atom => a1 | ... | an)], the alternatives disjoined to
+   the right.  With [hoist], the [shared_conjuncts] of the alternatives are
+   removed from each of them, every occurrence, and conjoined before their
+   disjunction: [outer (atom => c1 & ... & (a1 | ... | an))].  With no
+   alternative it is the negated atom under the antecedent, [outer (~
+   atom)]: the caller gives no alternative only when every constructor of
+   the family clashes with the targets. *)
+val rule :
+  outer:(coqterm -> coqterm) -> atom:coqterm -> hoist:bool ->
+  alternative list -> coqterm
+
+(* [weaker_guards br solved] are the fields of [br.br_computed] whose type
+   mentions a field of [solved], in telescope order: the fields whose guard
+   an alternative at [solved] states at a type that might compute at the
+   solution, as [T n] might at [n := S k], and that the alternative keeps
+   uncomputed, a guard weaker than the one at the computed type. *)
+val weaker_guards : branch -> (string * pat) list -> string list

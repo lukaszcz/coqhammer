@@ -4,8 +4,9 @@
    and payloads in telescope order, its index patterns, its spine and its
    recursive entries; then the template asked for a second time, refreshed;
    then the inductive of each constructor printed and whether it has a
-   dependent field, and whether the family is in the scope of the optional
-   rules.
+   dependent field, whether the family is in the scope of the optional
+   rules, and the number of fields whose type is a function applied to a
+   field that the simplification of the inverse solves.
    check-spec-template.sh reads the output, split at the lines
    "spec_template: <part>" the file prints; within a part, each family begins
    with the line "spec_template <family>" the command prints. *)
@@ -123,6 +124,26 @@ Inductive pkm : forall n : nat, True -> n = n -> Prop :=
 | pkm0 : pkm 0 I eq_refl
 | pkmS : forall n (h : n = n), pkm n I h -> pkm (S n) I eq_refl.
 
+(* Fields whose types are functions of a field the index solves, a fixpoint
+   at it, a definition at it and a fixpoint at a successor of it, beside a
+   fixpoint at a closed term, a family at the field, and a fixpoint at a
+   field the index does not solve. *)
+Fixpoint ct (n : nat) : Type := match n with 0 => unit | S _ => bool end.
+Definition cu (n : nat) : Type := ct n.
+Inductive cfam : nat -> Type :=
+| cft : forall n, ct n -> cfam n
+| cfu : forall n, cu n -> cfam n
+| cfp : forall k, ct (S k) -> cfam k
+| cfz : forall n, ct 0 -> cfam n
+| cff : forall n, fin n -> cfam n
+| cfs : forall k, ct k -> cfam (S k).
+
+(* A field whose type is a definition at the field the index solves, and
+   whose guard, expanded, holds a typing atom at a type that mentions that
+   field. *)
+Definition csg (n : nat) : Type := {y : ct n | True}.
+Inductive cf2 : nat -> Type := cfy : forall n, csg n -> cf2 n.
+
 (* A family whose constructor is hidden from the search. *)
 Inductive sbox : nat -> Set := hiddenc : forall n, sbox (S n).
 
@@ -160,6 +181,8 @@ Hammer_spec_template "eq".
 Hammer_spec_template "pkq".
 Hammer_spec_template "pkd".
 Hammer_spec_template "pkm".
+Hammer_spec_template "cfam".
+Hammer_spec_template "cf2".
 
 (* The families whose proof arguments the translation keeps are
    translated. *)

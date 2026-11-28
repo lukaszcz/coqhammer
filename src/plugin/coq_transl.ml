@@ -3969,13 +3969,60 @@ let recursive_entries indname ctx vars subject ty translated =
      end
   | _ -> []
 
+(* The fields that an informative field is recorded with in [br_computed]
+   ([Spec_rules.branch]), given its type [ty], its translated guard [guard]
+   and the informative fields [vars] before it, last first.  Where [ty], as
+   the telescope states it, is a function applied to arguments, they are the
+   fields that those arguments mention and that the type argument [T] of
+   some typing atom [$HasType(t, T)] of [guard], anywhere in it, mentions,
+   in telescope order; otherwise none, and a field with none is not
+   recorded.  A function is an abstraction, a fixpoint or a constant
+   defined by a value other than an inductive type.  A guard that the
+   translation computed away, such as the expansion of an enumeration,
+   holds no typing atom at a type that mentions a field, so its field is
+   not recorded.  The head constant of [ty] is looked up only for a field
+   that [Coq_typing.check_prop] has found informative, and [check_prop],
+   which reads the type of the head constant of an application, has looked
+   it up first ([Defhash.find]), converting its declaration; so the lookup
+   here draws no fresh identifier. *)
+let computed_type_fields vars ty guard =
+  let is_function head =
+    match head with
+    | Lam _ | Fix _ -> true
+    | Const c when Defhash.mem c ->
+       begin match coqdef_value (Defhash.find c) with
+       | IndType _ -> false
+       | Const c' -> c' <> c
+       | _ -> true
+       end
+    | _ -> false
+  in
+  match flatten_app ty with
+  | (head, (_ :: _ as args)) when is_function head ->
+     let typed =
+       fold_coqterm
+         (fun ctx acc t ->
+            match t with
+            | App (App (Const "$HasType", _), typ) ->
+               List.filter
+                 (fun y -> not (List.mem_assoc y ctx) && var_occurs y typ)
+                 vars
+               @ acc
+            | _ -> acc)
+         [] guard
+     in
+     List.filter
+       (fun y -> List.mem y typed && List.exists (var_occurs y) args)
+       (List.rev vars)
+  | _ -> []
+
 (* The branch of the constructor [cname] in the template of [indname] in
    [ctx], from the instantiated [fields] and index [patterns] of its reading;
    [params] are the parameters and [index_mask] the informative index
    positions.  Each field is classified, guarded and substituted away as
    [convert_quant] does for an existential; then the index patterns are
    translated, the last position first, and the spine, in the order of the
-   equations of the inverse ([branch_formula]). *)
+   equations of the inverse ([Spec_rules.alternative] at [root_match]). *)
 let template_branch indname ctx ~data ~index_mask params
       (cname, (patterns, fields)) =
   if List.compare_lengths patterns index_mask <> 0 then
@@ -3986,7 +4033,7 @@ let template_branch indname ctx ~data ~index_mask params
     if data then Some (mk_long_app (Const cname) (params @ mk_vars fields))
     else None
   in
-  let rec walk ctx fields patterns spine items vars recursive =
+  let rec walk ctx fields patterns spine items vars recursive computed =
     match fields with
     | (name, ty) :: fields' ->
        if Coq_typing.check_prop ctx ty then
@@ -3996,16 +4043,21 @@ let template_branch indname ctx ~data ~index_mask params
          walk ctx (List.map (fun (x, t) -> (x, sub t)) fields')
            (List.map sub patterns) (Option.map sub spine)
            (Spec_rules.Payload prop :: items) vars
-           (List.rev entries @ recursive)
+           (List.rev entries @ recursive) computed
        else
          let ctx = (name, ty) :: ctx in
          make_guard ctx ty (Var name) >>= fun guard ->
          let entries =
            recursive_entries indname ctx vars (Some name) ty guard
          in
+         let computed =
+           match computed_type_fields vars ty guard with
+           | [] -> computed
+           | ys -> (name, ys) :: computed
+         in
          walk ctx fields' patterns spine
            (Spec_rules.Field (name, guard) :: items) (name :: vars)
-           (List.rev entries @ recursive)
+           (List.rev entries @ recursive) computed
     | [] ->
        let selected =
          List.filter_map
@@ -4020,9 +4072,10 @@ let template_branch indname ctx ~data ~index_mask params
        return
          { Spec_rules.br_ctor = cname; br_telescope = List.rev items;
            br_indices = List.rev indices; br_spine = spine;
-           br_recursive = List.rev recursive }
+           br_recursive = List.rev recursive;
+           br_computed = List.rev computed }
   in
-  walk ctx fields patterns spine [] [] []
+  walk ctx fields patterns spine [] [] [] []
 
 (* How the template of the inverse of a family is built, in two stages: the
    first decides whether the family is a data family, whether it has no
@@ -4050,7 +4103,7 @@ type template_stages = {
 
    The outer part is what the generic inverse states of its variables, the
    formals and the subject, under the current setting of Hammer
-   ClosureGuards ([inverse_formula]).  The subject's type mentions every
+   ClosureGuards ([inverse_antecedent]).  The subject's type mentions every
    formal.  Without ClosureGuards a variable that is a proof is a premise
    and is substituted by proof casts, and an informative one has the guard
    that [inversion_keeps_guard] keeps, or none; with it every variable is
@@ -4249,20 +4302,22 @@ let optional_scope ctx indname params =
 (******************************************************************************)
 (* The generic inverse and the axioms of a declaration *)
 
-(* The generic inverse of the family of the template [tm] with [body] under
-   its outer part.  Without Hammer ClosureGuards every informative variable
-   is universally quantified, in the order of the variables, the subject
-   last, over the premises and the guards the template states, in the same
-   order; with it each variable is quantified in turn over its guard. *)
-let inverse_formula tm body =
+(* The antecedent of the generic inverse of the family of the template [tm]
+   applied to [body], what follows the last premise, the statement of the
+   subject ([Spec_rules.rule]).  Without Hammer ClosureGuards every
+   informative variable is universally quantified, in the order of the
+   variables, the subject last, over the premises and the guards the template
+   states, in the same order; with it each variable is quantified in turn
+   over its guard, and the subject over [body]. *)
+let inverse_antecedent tm body =
+  let open Spec_rules in
   let variables =
     List.map
       (function
-       | Spec_rules.Informative (x, guard) -> (Some x, guard)
-       | Spec_rules.Proof (x, premise) ->
+       | Informative (x, guard) -> (Some x, guard)
+       | Proof (x, premise) ->
           ((if !opt_closure_guards then Some x else None), Some premise))
-      (tm.Spec_rules.tm_params @ tm.Spec_rules.tm_formals)
-    @ [(tm.Spec_rules.tm_subject, Some tm.Spec_rules.tm_atom)]
+      (tm.tm_params @ tm.tm_formals)
   in
   if !opt_closure_guards then
     List.fold_right
@@ -4270,90 +4325,115 @@ let inverse_formula tm body =
          match variable with
          | (Some x, Some guard) -> mk_forall x type_any (mk_impl guard body)
          | _ -> internal_error "a variable of an inverse with no guard")
-      variables body
+      variables
+      (match tm.tm_subject with
+       | Some x -> mk_forall x type_any body
+       | None -> internal_error "an inverse with no subject")
   else
     mk_long_forall
       (List.filter_map
-         (fun (x, _) -> Option.map (fun x -> (x, type_any)) x) variables)
+         (fun (x, _) -> Option.map (fun x -> (x, type_any)) x)
+         (variables @ [(tm.tm_subject, None)]))
       (List.fold_right mk_impl (List.filter_map snd variables) body)
 
-(* The alternative of the branch [br] in the inverse of the family of the
-   template [tm]: its informative fields existentially quantified in
-   telescope order, each over its guard, and its payloads, over the
-   conjunction of the index equations [formal = pattern], the last position
-   first, and of the equation of the subject with the spine, for a data
-   family; [$True] when there is no equation.  A data family states the
-   index equations only with [opt_precise_inversion]; since [template_branch]
-   translates the index patterns either way, with it off the bundle holds the
-   lifts of patterns that the inverse does not state. *)
-let branch_formula tm br =
+(* The match of the index patterns of the branch [br] of the template [tm]
+   at its informative index formals, the targets, as the solutions and the
+   residuals of a [Spec_rules.Match]: with [simplify] those that
+   [Spec_rules.match_indices] gives, and otherwise those of the match that
+   states every index equation.  The formals are distinct rigid variables
+   that no pattern mentions, so at each pair of a formal and a pattern one
+   step of the matcher applies: a pattern that is a bare field, not solved
+   yet, is solved by the formal, and any other pattern, a field solved by
+   another formal included, is a residual.  No clash occurs, and a clash is
+   an internal error: no inverse is a negated atom.  A data family states
+   the index equations only with [opt_precise_inversion]: without it the
+   match has no equation to solve or to state, and, since [template_branch]
+   translates the index patterns either way, the bundle holds the lifts of
+   patterns that the inverse does not state. *)
+let root_match ~simplify tm br =
   let open Spec_rules in
-  let formals =
+  let targets =
     List.filter_map
-      (function Informative (x, _) -> Some x | Proof _ -> None)
+      (function Informative (x, _) -> Some (PVar x) | Proof _ -> None)
       tm.tm_formals
   in
-  if List.compare_lengths formals br.br_indices <> 0 then
+  if List.compare_lengths targets br.br_indices <> 0 then
     internal_error
       (string_of_int (List.length br.br_indices) ^ " indices of "
-       ^ br.br_ctor ^ " for " ^ string_of_int (List.length formals)
+       ^ br.br_ctor ^ " for " ^ string_of_int (List.length targets)
        ^ " informative index formals");
-  let indices =
-    if opt_precise_inversion || br.br_spine = None then
-      List.rev_map2 (fun x p -> mk_eq (Var x) (term_of_pat p))
-        formals br.br_indices
-    else
-      []
-  in
-  let subject =
-    match tm.tm_subject, br.br_spine with
-    | Some x, Some spine -> [mk_eq (Var x) spine]
-    | _, None -> []
-    | None, Some _ -> internal_error ("no subject of " ^ br.br_ctor)
-  in
-  List.fold_right
-    (fun item body ->
-       match item with
-       | Field (x, guard) -> mk_exists x type_any (mk_and guard body)
-       | Payload prop -> mk_and prop body)
-    br.br_telescope
-    (match indices @ subject with
-     | [] -> Const "$True"
-     | equations -> join_right mk_and equations)
+  if not (opt_precise_inversion || br.br_spine = None) then
+    ([], [])
+  else if simplify then
+    match
+      match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
+        ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[] ~targets br
+    with
+    | (Match (solved, residual), _) -> (solved, residual)
+    | (Clash, _) ->
+       internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
+  else
+    ([], List.combine targets br.br_indices)
+
+(* The alternatives of the generic inverse of the template [tm], one per
+   branch in constructor order, at the matches of [root_match]: with Hammer
+   InversionSimplification the bare fields solved, and otherwise each a
+   witness with the index equations of the last position first. *)
+let inverse_alternatives tm =
+  List.map
+    (fun br ->
+       let (solved, residual) =
+         root_match ~simplify:!opt_inversion_simplification tm br
+       in
+       Spec_rules.alternative ~subject:tm.Spec_rules.tm_subject br solved
+         residual)
+    tm.Spec_rules.tm_branches
+
+let weaker_guard_count tm =
+  List.fold_left
+    (fun count br ->
+       let (solved, _) = root_match ~simplify:true tm br in
+       count + List.length (Spec_rules.weaker_guards br solved))
+    0 tm.Spec_rules.tm_branches
 
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration
-   ([declaration_template]).  There is no inverse unless every constructor is
+   ([declaration_template]): the rule of the alternatives of its branches
+   ([inverse_alternatives]) under its antecedent ([inverse_antecedent]), in
+   place, the only inverse of the family whatever the setting of Hammer
+   InversionSimplification.  There is no inverse unless every constructor is
    among the declarations: search filters can omit a constructor
    independently of its inductive, and exhaustiveness over a partial list of
    constructors would be unsound.  Two shapes are decided from the first
    stage of the template, before anything is translated ([template_stages]):
    a family with no constructor has no inverse, and a [Prop]-sorted family
    with no parameter and no index that has a constructor has the inverse
-   [$True] under its outer part, which is built alone, with no constructor
-   read.  The inverse of any other family is assembled from the template as
-   built by the stages of this call where no use of the template precedes
-   the inverse since the caches of the declarations were last cleared, and
-   otherwise from the cached template refreshed, with its axioms delivered
-   again; the identifiers that the first stage drew here, the arity
-   telescope and the subject's name [X<id>], then go unused. *)
+   [$True] under its antecedent, one alternative that states nothing, with
+   the outer part built alone and no constructor read.  The inverse of any
+   other family is assembled from the template as built by the stages of
+   this call where no use of the template precedes the inverse since the
+   caches of the declarations were last cleared, and otherwise from the
+   cached template refreshed, with its axioms delivered again; the
+   identifiers that the first stage drew here, the arity telescope and the
+   subject's name [X<id>], then go unused. *)
 let add_inversion_axioms indname =
   debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
-  let axiom tm body =
-    add_axiom (mk_axiom ("$_inversion_" ^ indname) (inverse_formula tm body))
+  let axiom tm alternatives =
+    add_axiom
+      (mk_axiom ("$_inversion_" ^ indname)
+         (Spec_rules.rule ~outer:(inverse_antecedent tm)
+            ~atom:tm.Spec_rules.tm_atom ~hoist:false alternatives))
   in
   match template_stages [] indname declaration_instance with
   | None | Some { ts_empty = true; _ } -> return ()
   | Some ({ ts_data = false; ts_nullary = true; _ } as stages) ->
-     stages.ts_build ~branches:false >>= fun tm -> axiom tm (Const "$True")
+     stages.ts_build ~branches:false >>= fun tm ->
+     axiom tm [{ Spec_rules.alt_links = []; alt_equations = [] }]
   | Some stages ->
      cached_template indname (fun () ->
        stages.ts_build ~branches:true >>= fun tm -> return (Some tm))
      >>= function
-     | Some tm ->
-        axiom tm
-          (join_right mk_or
-             (List.map (branch_formula tm) tm.Spec_rules.tm_branches))
+     | Some tm -> axiom tm (inverse_alternatives tm)
      | None -> internal_error ("no template of " ^ indname)
 
 let add_def_axioms ((name, value, ty, srt) as def) =

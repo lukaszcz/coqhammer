@@ -9,8 +9,10 @@
    The bundle of each declaration is printed after a line "index_terms:
    <part> <declaration>", which the checker splits the output at.  The part
    "on" is translated with the switches at their defaults, "nomutual" with
-   Hammer MutualFixpoints unset, "off" with Hammer IndexTerms unset and
-   "again" with it set again in the same process.  Hammer_transl keeps its
+   Hammer MutualFixpoints unset, "off" with Hammer IndexTerms unset,
+   "unsimplified-off" with Hammer InversionSimplification unset as well,
+   "unsimplified" with Hammer InversionSimplification alone unset, and
+   "again" with both set again in the same process.  Hammer_transl keeps its
    caches across calls, so every flip of an option is followed by
    Hammer_cleanup. *)
 
@@ -221,7 +223,22 @@ Goal True.
   exact I.
 Qed.
 
+Unset Hammer InversionSimplification.
+Hammer_cleanup.
+Goal True.
+  idtac "index_terms: unsimplified-off fam_ty". Hammer_transl "fam_ty".
+  exact I.
+Qed.
+
 Set Hammer IndexTerms.
+Hammer_cleanup.
+Goal True.
+  idtac "index_terms: unsimplified fam_id". Hammer_transl "fam_id".
+  idtac "index_terms: unsimplified fam_pr". Hammer_transl "fam_pr".
+  exact I.
+Qed.
+
+Set Hammer InversionSimplification.
 Hammer_cleanup.
 Goal True.
   idtac "index_terms: again app3". Hammer_transl "app3".

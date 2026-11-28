@@ -288,3 +288,15 @@ Hammer_cleanup.
 Hammer_transl "even".
 Hammer_transl "odd".
 Set Hammer MutualFixpoints.
+
+(* The inverse of tagged once more, with Hammer InversionSimplification
+   unset and every other option at its default: the field of tg, which the
+   inverse solves by the index by default, has its witness and the equation
+   of the index.  check-extraction-transl.sh asserts on these lines apart
+   from the rest of the output. *)
+Goal True. idtac "extraction_transl: unsimplified inverses". exact I. Qed.
+
+Unset Hammer InversionSimplification.
+Hammer_cleanup.
+Hammer_transl "tagged".
+Set Hammer InversionSimplification.

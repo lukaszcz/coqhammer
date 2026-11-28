@@ -141,6 +141,17 @@ Hammer_transl "ev".
 Unset Hammer ClosureGuards.
 Hammer_cleanup.
 
+(* With Hammer InversionSimplification unset, the field of pack that is the
+   index of packet keeps its witness. *)
+Goal True. idtac "guard_omission: unsimplified". exact I. Qed.
+
+Unset Hammer InversionSimplification.
+Hammer_cleanup.
+Hammer_transl "packet".
+
+Set Hammer InversionSimplification.
+Hammer_cleanup.
+
 (* On, off and on again in one process, through the problem of one goal. *)
 Set Hammer Predictions 16.
 

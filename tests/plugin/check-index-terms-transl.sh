@@ -4,8 +4,10 @@
 # Checks the output of index_terms_transl.v ($1).  The output is split at
 # the lines "index_terms: <part> <declaration>" the file prints: the part
 # "on" is translated with the switches at their defaults, "nomutual" with
-# Hammer MutualFixpoints unset, "off" with Hammer IndexTerms unset, and
-# "again" with it set again in the same process.
+# Hammer MutualFixpoints unset, "off" with Hammer IndexTerms unset,
+# "unsimplified-off" with Hammer InversionSimplification unset as well,
+# "unsimplified" with Hammer InversionSimplification alone unset, and
+# "again" with both set again in the same process.
 set -euo pipefail
 
 all=$1
@@ -112,10 +114,15 @@ require_introduction on mkl \
 
 # An index that reduces to a field: the family stays forded, with the field
 # as the index, and the enumeration typing of its constructor states the
-# index as written.
+# index as written.  The inverse solves the field by the index; with Hammer
+# InversionSimplification unset it states the equation of the index with the
+# field.
 require_fragment on fam_id "\$_inversion_$m.fam_id" \
   "(=> @ ((& @ (X#2 = ($m.mkid @ $i))) @ \$True))"
-require_fragment on fam_id "\$_inversion_$m.fam_id" "((& @ ($i = $n)) @ (X#2 = ($m.mkid @ $n)))"
+require_fragment on fam_id "\$_inversion_$m.fam_id" \
+  "((& @ ((\$HasType @ $i) @ $D.nat)) @ (X#2 = ($m.mkid @ $i)))"
+require_fragment unsimplified fam_id "\$_inversion_$m.fam_id" \
+  "((& @ ($i = $n)) @ (X#2 = ($m.mkid @ $n)))"
 require_fragment on mkid "\$_typeof_$m.mkid\$applied" \
   "(($m.mkid @ $n1) = ($m.mkid @ (($D.id @ $D.nat) @ $n1)))"
 
@@ -157,10 +164,14 @@ forbid_fresh_fix on Desc
 
 # A type and a proof at an index position are not exposed: the type is the
 # index as written, and the proof, which the translation erases, leaves no
-# equation.
+# equation.  The field that the first index of fam_pr reduces to is solved;
+# with Hammer InversionSimplification unset the index has its equation.
 require_inverse on fam_ty "($i = (($D.id @ Type) @ var_0_A_#3))"
 require_fragment on fam_pr "\$_inversion_$m.fam_pr" \
-  "?[$n : \$Any]: (((& @ ((\$HasType @ $n) @ $D.nat)) @ ((& @ (var_0_n_#1 = $n)) @ (X#2 = ($m.mkpr @ $n))))"
+  "@ ((& @ ((\$HasType @ $n1) @ $D.nat)) @ (X#2 = ($m.mkpr @ $n1)))"
+require_fragment unsimplified fam_pr "\$_inversion_$m.fam_pr" \
+  "?[$n : \$Any]: (((& @ ((\$HasType @ $n) @ $D.nat))"\
+" @ ((& @ ($n1 = $n)) @ (X#2 = ($m.mkpr @ $n))))"
 
 # A constructor-valued index whose constructor's result holds 10^5
 # successors: the reader takes the constructor's telescope as written, and
@@ -221,13 +232,18 @@ while read -r part decl; do
 done < <(sed -nE 's/^index_terms: (on|nomutual|again) (.*)$/\1 \2/p' "$all")
 
 # With Hammer IndexTerms unset the result type is evaluated: the recursive
-# calls are fresh fixpoint symbols and the type index is reduced.
+# calls are fresh fixpoint symbols and the type index is reduced, to the
+# field that the inverse solves.
 for decl in app3 stepv fam_m Desc; do
   bundle off "$decl"
   grep -q "^\\\$_inversion_.*\\\$_fix_" "$out" ||
     fail "$current (expected a fresh fixpoint symbol in the inverse)"
 done
-require_fragment off fam_ty "\$_inversion_$m.fam_ty" "($i = var_0_A_#3)"
+require_fragment off fam_ty "\$_inversion_$m.fam_ty" \
+  "((& @ ((\$HasType @ var_1_\$Anonymous_#3) @ $i))"\
+" @ (X#2 = (($m.mkty @ $i) @ "
+require_fragment unsimplified-off fam_ty "\$_inversion_$m.fam_ty" \
+  "($i = var_0_A_#3)"
 
 # Set again after it was unset, in one process: the bundles are those of
 # the first part.

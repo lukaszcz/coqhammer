@@ -152,7 +152,26 @@ require_omitted "$m.packet" 2 \
   "((\$HasType @ <2>) @ ($m.packet @ <1>))" -- \
   "((\$HasType @ <1>) @ $nat)" \
   "((\$HasType @ <2>) @ ($m.packet @ <1>))"
+# The field n of pack is the index, solved: the index stands for it, in its
+# guard too, and the inverse states no equation of the index.
 part default
+read_axiom "\$_inversion_$m.packet" 2
+index=${binders[0]}
+parse_binders "packet inverse fields" "$line" existential 2 packet_fields
+last_field=${packet_fields[1]}
+require_text "packet inverse keeps the erased proposition" "$line" \
+  "((& @ ((Corelib.Init.Peano.lt @ Corelib.Init.Datatypes.O) @ $index))"
+require_text "packet inverse guards the solved field at the index" "$line" \
+  "@ ((& @ ((\$HasType @ $index) @ $nat)) @ ?[${packet_fields[0]} : \$Any]: "
+require_text "packet inverse keeps the field guards" "$line" \
+  "?[$last_field : \$Any]: (((& @ ((\$HasType @ $last_field) @ $nat))"
+require_text "packet inverse writes pack without its proof field" "$line" \
+  "((($m.pack @ $index) @ ${packet_fields[0]}) @ ${packet_fields[1]}))"
+forbid_text "packet inverse states no equation of the index" "$line" \
+  "($index = "
+
+# With the simplification unset, every field of pack has a witness.
+part unsimplified
 read_axiom "\$_inversion_$m.packet" 2
 parse_binders "packet inverse fields" "$line" existential 3 packet_fields
 require_text "packet inverse keeps the proposition of the erased field" "$line" \

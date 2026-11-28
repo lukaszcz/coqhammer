@@ -87,6 +87,7 @@ let branch fields indices = {
   br_indices = indices;
   br_spine = None;
   br_recursive = [];
+  br_computed = [];
 }
 
 let run ?(local_eqs = []) targets br =
@@ -147,7 +148,8 @@ let sample (a, h, i, x, n, v, z, m) = {
     br_indices =
       [succ (PVar n); cons (Var a) (PVar n) (PStuck (App (c "f", Var n)))];
     br_spine = Some (mk_long_app (c "vcons") [Var a; Var n; Var v]);
-    br_recursive = ["vec", Some v, Some [PVar n]; "vec", None, None] }] }
+    br_recursive = ["vec", Some v, Some [PVar n]; "vec", None, None];
+    br_computed = [v, [n]] }] }
 
 (* The binder names of a template of the shape of [sample]. *)
 let names_of tm =
@@ -190,13 +192,16 @@ let show_template tm =
                    ^ match ps with
                      | Some ps -> String.concat ", " (List.map string_of_pat ps)
                      | None -> "?")
-                br.br_recursive)
+                br.br_recursive
+            @ List.map (fun (y, ys) -> y ^ " of " ^ String.concat ", " ys)
+                br.br_computed)
          tm.tm_branches)
 
 (* The binders of the template are drawn in order, and the names replaced
    consistently everywhere: the guards, the propositions of the proof
    formals, the payloads, the patterns, their parameters and stuck terms,
-   the spine, the recursive entries and the atom.
+   the spine, the recursive entries, the fields of computed types and the
+   atom.
    The binders inside a payload are refreshed too, the one that hides the
    field [n] apart from it, and a name the template does not bind is kept. *)
 let () =
@@ -380,6 +385,7 @@ let () =
     br_indices = [f_n; PVar "x"];
     br_spine = None;
     br_recursive = [];
+    br_computed = [];
   } in
   check_match "dependent-field family" [stuck "k"; stuck "y"] br
     (Match (["x", stuck "y"], [stuck "k", f_n]))
@@ -790,6 +796,273 @@ let () =
     [stuck "k'"; stuck "k"; succ (stuck "m")] br
     (Match (["n", stuck "k'"],
             [stuck "k", stuck "k'"; stuck "k'", succ (stuck "m")]))
+
+(******************************************************************************)
+(* Alternatives and rules *)
+
+let nat_guard x = has_type x (c "nat")
+
+let show_link = function
+  | Witness y -> "? " ^ y
+  | Conjunct t -> string_of_coqterm t
+
+let show_alternative alt =
+  "[" ^ String.concat "; " (List.map show_link alt.alt_links) ^ "] ["
+  ^ String.concat "; " (List.map string_of_coqterm alt.alt_equations) ^ "]"
+
+let check_alternative label expected actual =
+  if expected <> actual then
+    report label (show_alternative expected) (show_alternative actual)
+
+(* [pack : forall n, nat -> nat -> P n -> packet n], its fields [n], [x],
+   [y] and its payload *)
+let packet = {
+  br_ctor = "pack";
+  br_telescope =
+    [Field ("n", nat_guard "n"); Field ("x", nat_guard "x");
+     Field ("y", nat_guard "y"); Payload (App (c "P", Var "n"))];
+  br_indices = [PVar "n"];
+  br_spine = Some (mk_long_app (c "pack") [Var "n"; Var "x"; Var "y"]);
+  br_recursive = [];
+  br_computed = [];
+}
+
+(* At the index formal [i] the field [n] is solved: no witness and no
+   equation for it, its guard stated at [i] in its place, and [i] in the
+   payload and the spine. *)
+let () =
+  let (outcome, _) = run [PVar "i"] packet in
+  check_outcome "packet at its formal" (Match (["n", PVar "i"], [])) outcome;
+  let alt = alternative ~subject:(Some "X") packet ["n", PVar "i"] [] in
+  check_alternative "packet solved"
+    { alt_links =
+        [Conjunct (nat_guard "i"); Witness "x"; Conjunct (nat_guard "x");
+         Witness "y"; Conjunct (nat_guard "y");
+         Conjunct (App (c "P", Var "i"))];
+      alt_equations =
+        [mk_eq (Var "X") (mk_long_app (c "pack") [Var "i"; Var "x"; Var "y"])] }
+    alt;
+  check_term "packet solved: formula"
+    (mk_and (nat_guard "i")
+       (mk_exists "x" type_any
+          (mk_and (nat_guard "x")
+             (mk_exists "y" type_any
+                (mk_and (nat_guard "y")
+                   (mk_and (App (c "P", Var "i"))
+                      (mk_eq (Var "X")
+                         (mk_long_app (c "pack")
+                            [Var "i"; Var "x"; Var "y"]))))))))
+    (formula_of_alternative alt)
+
+(* The match that states every index equation gives each field a witness,
+   its guard after it, and the equations after the payloads. *)
+let () =
+  let alt = alternative ~subject:(Some "X") packet [] [PVar "i", PVar "n"] in
+  check_term "packet unsimplified: formula"
+    (mk_exists "n" type_any
+       (mk_and (nat_guard "n")
+          (mk_exists "x" type_any
+             (mk_and (nat_guard "x")
+                (mk_exists "y" type_any
+                   (mk_and (nat_guard "y")
+                      (mk_and (App (c "P", Var "n"))
+                         (mk_and (mk_eq (Var "i") (Var "n"))
+                            (mk_eq (Var "X")
+                               (mk_long_app (c "pack")
+                                  [Var "n"; Var "x"; Var "y"]))))))))))
+    (formula_of_alternative alt)
+
+(* The residual equations are stated last first, so that a match with
+   nothing solved at the formals is the match that states every index
+   equation; with no equation the alternative ends in [$True]. *)
+let () =
+  let mul = PStuck (mk_long_app (c "mul") [Var "n"; Var "m"]) in
+  let add = succ (PStuck (mk_long_app (c "add") [Var "n"; Var "m"])) in
+  let stepv = branch ["n"; "m"] [mul; add] in
+  let targets = [PVar "i"; PVar "j"] in
+  let (outcome, _) = run targets stepv in
+  check_outcome "stuck indices" (Match ([], [PVar "i", mul; PVar "j", add]))
+    outcome;
+  (match outcome with
+   | Match (solved, residual) ->
+      check_alternative "stuck indices: nothing solved"
+        (alternative ~subject:None stepv [] (List.combine targets [mul; add]))
+        (alternative ~subject:None stepv solved residual)
+   | Clash -> ());
+  check_alternative "equations last first"
+    { alt_links =
+        [Witness "n"; Conjunct (c "$True"); Witness "m"; Conjunct (c "$True")];
+      alt_equations =
+        [mk_eq (Var "j") (term_of_pat add); mk_eq (Var "i") (term_of_pat mul)] }
+    (alternative ~subject:None stepv [] [PVar "i", mul; PVar "j", add]);
+  check_term "no equation" (mk_and (c "$True") (c "$True"))
+    (formula_of_alternative
+       (alternative ~subject:None (branch ["n"] [PVar "n"]) ["n", PVar "i"]
+          []));
+  check_term "nothing at all" (c "$True")
+    (formula_of_alternative { alt_links = []; alt_equations = [] })
+
+(* A repeated index: one solution, and the equation of the two formals. *)
+let () =
+  let rep = branch ["n"] [PVar "n"; PVar "n"] in
+  match run [PVar "i"; PVar "j"] rep with
+  | (Match (solved, residual), _) ->
+     check_alternative "repeated index"
+       { alt_links = [Conjunct (c "$True")];
+         alt_equations = [mk_eq (Var "j") (Var "i")] }
+       (alternative ~subject:None rep solved residual)
+  | (Clash, _) -> report "repeated index" "a match" "Clash"
+
+(* A conjunct that the solution turns into an equation of two equal terms is
+   dropped; one that was such an equation already is kept, and so is the
+   guard of a solved field.  A residual of two equal terms is dropped. *)
+let () =
+  let br = {
+    (branch ["n"] [PVar "n"]) with
+    br_telescope =
+      [Field ("n", nat_guard "n"); Payload (mk_eq (Var "n") (Var "i"));
+       Payload (mk_eq (c "O") (c "O"))] } in
+  check_alternative "identity dropped"
+    { alt_links = [Conjunct (nat_guard "i"); Conjunct (mk_eq (c "O") (c "O"))];
+      alt_equations = [] }
+    (alternative ~subject:None br ["n", PVar "i"] [PVar "j", PVar "j"])
+
+(* [mkJ] at the formals [i] and [j]: [x] is solved by [j] and has no
+   witness; the residual [i = f(n)] stays with the witness [n], which serves
+   the guards, the payload and the equation. *)
+let () =
+  let f n = App (c "f", n) in
+  let br = {
+    (branch ["n"; "x"] [PStuck (f (Var "n")); PVar "x"]) with
+    br_ctor = "mkJ";
+    br_telescope =
+      [Field ("n", nat_guard "n");
+       Field ("x", has_type "x" (App (c "B", f (Var "n"))));
+       Payload (mk_long_app (c "R") [f (Var "n"); Var "x"])] } in
+  match run [PVar "i"; PVar "j"] br with
+  | (Match (solved, residual), _) ->
+     let alt = alternative ~subject:None br solved residual in
+     check_term "dependent field solved"
+       (mk_exists "n" type_any
+          (mk_and (nat_guard "n")
+             (mk_and (has_type "j" (App (c "B", f (Var "n"))))
+                (mk_and (mk_long_app (c "R") [f (Var "n"); Var "j"])
+                   (mk_eq (Var "i") (f (Var "n")))))))
+       (formula_of_alternative alt)
+  | (Clash, _) -> report "dependent field solved" "a match" "Clash"
+
+(* The solution [y := z] meets a payload that binds [z]: the binder is
+   renamed, and [z] stays free.  A solution that mentions a field, which its
+   witness would capture, is rejected, and so is a residual that mentions a
+   solved field, which would stay free. *)
+let () =
+  let br = {
+    (branch ["y"] [PVar "y"]) with
+    br_telescope =
+      [Field ("y", nat_guard "y");
+       Payload
+         (mk_exists "z" type_any (mk_long_app (c "R") [Var "z"; Var "y"]))] } in
+  (match alternative ~subject:None br ["y", PVar "z"] [] with
+   | { alt_links =
+         [Conjunct guard;
+          Conjunct (Quant ("?", (z', _, App (App (Const "R", Var z''), r))))];
+       _ } ->
+      check_term "capture: guard at the solution" (nat_guard "z") guard;
+      check_bool "capture: binder renamed" true (z' <> "z" && z' = z'');
+      check_term "capture: solution free" (Var "z") r
+   | alt -> report "capture" "a guard and a renamed binder"
+              (show_alternative alt));
+  let fields = branch ["n"; "x"] [PVar "n"] in
+  check_rejected "solution mentioning a field" (fun () ->
+    alternative ~subject:None fields ["n", PVar "x"] []);
+  check_rejected "spine with no subject" (fun () ->
+    alternative ~subject:None { fields with br_spine = Some (c "d") } [] []);
+  check_rejected "residual mentioning a solved field" (fun () ->
+    alternative ~subject:None fields ["n", PVar "i"] [PVar "j", PVar "n"])
+
+(* The rule disjoins its alternatives under the antecedent, in order; with
+   none it negates the atom under the antecedent. *)
+let () =
+  let outer f = mk_forall "i" type_any (mk_impl (c "K") f) in
+  let atom = App (c "I", Var "i") in
+  let a1 = { alt_links = [Witness "n"; Conjunct (nat_guard "n")];
+             alt_equations = [mk_eq (Var "i") (Var "n")] } in
+  let a2 = { alt_links = []; alt_equations = [mk_eq (Var "i") (c "O")] } in
+  check_term "rule"
+    (outer (mk_impl atom
+              (mk_or (formula_of_alternative a1) (formula_of_alternative a2))))
+    (rule ~outer ~atom ~hoist:true [a1; a2]);
+  check_term "rule with no survivor" (outer (mk_not atom))
+    (rule ~outer ~atom ~hoist:true [])
+
+(* A conjunct of every alternative moves before their disjunction only if it
+   mentions no witness; with one alternative, or without [hoist], nothing
+   moves. *)
+let () =
+  let atom = App (c "I", Var "i") in
+  let shared_witness = nat_guard "n" in
+  let a1 = { alt_links =
+               [Conjunct (nat_guard "i"); Witness "n"; Conjunct shared_witness];
+             alt_equations = [mk_eq (Var "j") (Var "n")] } in
+  let a2 = { alt_links = [Witness "n"; Conjunct shared_witness];
+             alt_equations = [nat_guard "i"] } in
+  check_names "shared conjuncts" [string_of_coqterm (nat_guard "i")]
+    (List.map string_of_coqterm (shared_conjuncts [a1; a2]));
+  check_term "hoisted"
+    (mk_impl atom
+       (mk_and (nat_guard "i")
+          (mk_or
+             (formula_of_alternative
+                { a1 with alt_links = List.tl a1.alt_links })
+             (formula_of_alternative { a2 with alt_equations = [] }))))
+    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2]);
+  check_term "not hoisted"
+    (mk_impl atom
+       (mk_or (formula_of_alternative a1) (formula_of_alternative a2)))
+    (rule ~outer:Fun.id ~atom ~hoist:false [a1; a2]);
+  check_names "one alternative shares nothing" []
+    (List.map string_of_coqterm (shared_conjuncts [a1]))
+
+(* A shared conjunct that occurs twice in one alternative is removed from
+   it at every occurrence. *)
+let () =
+  let atom = App (c "I", Var "i") in
+  let g = nat_guard "i" in
+  let a1 = { alt_links = [Conjunct g; Witness "n"; Conjunct g];
+             alt_equations = [mk_eq (Var "j") (Var "n")] } in
+  let a2 = { alt_links = []; alt_equations = [g] } in
+  check_term "hoisted at every occurrence"
+    (mk_impl atom
+       (mk_and g
+          (mk_or
+             (formula_of_alternative
+                { a1 with alt_links = [Witness "n"] })
+             (formula_of_alternative { a2 with alt_equations = [] }))))
+    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2])
+
+(* A conjunct of every alternative that mentions a witness of one of them
+   only, the last, is not hoisted. *)
+let () =
+  let atom = App (c "I", Var "i") in
+  let g = nat_guard "n" in
+  let a1 = { alt_links = [Conjunct g];
+             alt_equations = [mk_eq (Var "j") (Var "n")] } in
+  let a2 = { alt_links = [Witness "n"; Conjunct g]; alt_equations = [] } in
+  check_names "witness of one alternative" []
+    (List.map string_of_coqterm (shared_conjuncts [a1; a2]));
+  check_term "witness of one alternative: not hoisted"
+    (mk_impl atom
+       (mk_or (formula_of_alternative a1) (formula_of_alternative a2)))
+    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2])
+
+(* The fields whose type is a function of a solved field. *)
+let () =
+  let br = { (branch ["n"; "m"; "b"; "d"] []) with
+             br_computed = ["b", ["n"]; "d", ["m"; "n"]] } in
+  check_names "weaker guards" ["b"; "d"] (weaker_guards br ["n", PVar "i"]);
+  check_names "weaker guards of another field" ["d"]
+    (weaker_guards br ["m", PVar "i"]);
+  check_names "no weaker guard" [] (weaker_guards br [])
 
 let () =
   if !failures > 0 then

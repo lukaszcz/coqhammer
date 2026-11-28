@@ -247,7 +247,12 @@ structural assertions that hold with the current translator:
   in a section of its own after the line `extraction_transl: guarded
   inverses`; there the guarded forms are checked: the typing guards of the
   parameters and indices are present, and where the chain of antecedents is
-  pinned they come before the guard of the subject. `untag`
+  pinned they come before the guard of the subject. The field of `tg` is
+  the index of `tagged`, which solves it: by default the inverse has no
+  witness for it and states its `nat` guard and `X = tg(i)` at the index;
+  translated once more with `Hammer InversionSimplification` unset, after
+  the line `extraction_transl: unsimplified inverses`, it has its witness
+  `n` with `i = n`. `untag`
   fords the constructor's solved index to the occurrence index without a
   premise, so its equation binds that index once; `ibval` erases the
   `IBounded` package to its carrier and expands the `k < n` payload in its type
@@ -389,9 +394,10 @@ No probe goal is wrapped in `Fail`: all fifteen lemmas close.
 ### Enforced now
 
 `guard_omission_transl.v` prints the declarations of its fixtures with
-`Hammer_transl` in four parts, by default, with `Hammer InversionGuardOmission`
-unset, and under `Set Hammer ClosureGuards` with the option unset and set, and
-dumps one goal three times; `check-guard-omission-transl.sh` asserts on the
+`Hammer_transl` in five parts, by default, with `Hammer InversionGuardOmission`
+unset, under `Set Hammer ClosureGuards` with the option unset and set, and,
+for `packet`, with `Hammer InversionSimplification` unset, and dumps one goal
+three times; `check-guard-omission-transl.sh` asserts on the
 output and the dumps:
 
 - The inverses of `vec`, `fin`, `ev`, `list`, the polymorphic predicate
@@ -403,7 +409,12 @@ output and the dumps:
   parameter and index (the lifted arrow of a product, the expanded `bool`
   disjunction) followed by the same premises and atom. The consequent is the
   same in both up to fresh identifiers; for `packet` it keeps the proposition
-  of the erased field and the guards of the other fields.
+  of the erased field and the guards of the other fields. The field of
+  `pack` that is the index of `packet` is solved: the index stands for it in
+  its guard, the proposition and the constructor term, it has no witness,
+  and no equation of the index is stated. With `Hammer
+  InversionSimplification` unset it has its witness, and the proposition,
+  the guard and the constructor term are at that witness.
 - The inverses of `tagged` (a `bool` index, no payload), `single` (the
   singleton `A -> Type`), `positive` (a `nat` index and a proof payload) and
   `pair_tag` (two `bool` indices), whose subject guard is expanded: by
@@ -556,10 +567,13 @@ conjunction of the membership and the unfolding, with no `$applied` axiom.
 
 `switches_off_transl.v` prints the bundles of `list`, `andb` and `S` by
 default and with `Hammer InversionGuardOmission`, `Hammer MembershipBridge`,
-`Hammer AppliedTyping`, `Hammer MutualFixpoints` and `Hammer IndexTerms`
-unset together, and, with the five unset after `Hammer_cleanup`, the
-bundles of its declarations `dec_all`, whose type has a `{P x} + {~ P x}`
-argument, and `pick`; `check-switches-off-transl.sh` asserts on the output:
+`Hammer AppliedTyping`, `Hammer MutualFixpoints`, `Hammer IndexTerms` and
+`Hammer InversionSimplification` unset together, and, with the six unset
+after `Hammer_cleanup`, the bundles of its declarations `dec_all`, whose type
+has a `{P x} + {~ P x}` argument, `pick`, `pkt`, whose constructor has a bare
+index field, a field whose type depends on it and a payload, and `rpt`,
+which repeats its index; `check-switches-off-transl.sh` asserts on the
+output:
 
 - The inverse of `list` has the typing guard `$HasType(A, Type)` of its
   parameter with the switches unset, and not by default.
@@ -568,8 +582,10 @@ argument, and `pick`; `check-switches-off-transl.sh` asserts on the output:
 - With the switches unset, the typing axiom of `andb`, whose type has
   erasable content, is the conjunction of its two default typing axioms, and
   `S` has its membership alone; neither has an `$applied` axiom.
-- The bundles of `dec_all` and `pick` are byte for byte those of
-  `switches_off_transl.expected`, fresh identifiers included.
+- The bundles of `dec_all`, `pick`, `pkt` and `rpt` are byte for byte those
+  of `switches_off_transl.expected`, fresh identifiers included. The inverses
+  of `pkt` and `rpt` keep the witnesses and the index equations of the
+  fields that `Hammer InversionSimplification` solves by default.
 
 ## inverse_shapes
 
@@ -577,25 +593,62 @@ argument, and `pick`; `check-switches-off-transl.sh` asserts on the output:
 
 `inverse_shapes_transl.v` prints with `Hammer_transl`, by default, with
 `Hammer InversionGuardOmission` unset and with `Hammer ClosureGuards` set,
-the bundles of `bool`, `True`, `False`, `Empty_set` and of its families
-`tpred`, a Prop-sorted family with no parameter and no index whose
-constructor has fields, `edata` and `epred`, which have no constructor,
-`pbox`, at a proposition parameter, `pparam`, with a proof parameter and a
-payload, `pindex`, with a proof index, `rsym`, whose arity ends in the
-definition `rel A`, `dindex`, a data family with a proof index, `pfirst`,
-whose constructor has a payload before an informative field, the mutual
-pair `evn` and `odn`, `pchoice`, a Prop-sorted family with parameters whose
-constructors have no field, and `K`, whose index is typed by a let, last in
-each part. `check-inverse-shapes-transl.sh` keeps of the output the marker
-lines `inverse_shapes: <part> <declaration>` and the `$_inversion_` axioms
-and compares them, line by line up to fresh identifiers, with
+then in the same three settings with `Hammer InversionSimplification` unset,
+and by default once more after the switch is set back, the bundles of `bool`,
+`True`, `False`, `Empty_set` and of its families `tpred`, a Prop-sorted family
+with no parameter and no index whose constructor has fields, `edata` and
+`epred`, which have no constructor, `pbox`, at a proposition parameter,
+`pparam`, with a proof parameter and a payload, `pindex`, with a proof index,
+`rsym`, whose arity ends in the definition `rel A`, `dindex`, a data family
+with a proof index, `pfirst`, whose constructor has a payload before an
+informative field, the mutual pair `evn` and `odn`, `pchoice`, a Prop-sorted
+family with parameters whose constructors have no field, the families of the
+simplification below, and `K`, whose index is typed by a let, last in each
+part. `check-inverse-shapes-transl.sh` keeps of the output the marker lines
+`inverse_shapes: <part> <declaration>` and the `$_inversion_` axioms and
+compares them, line by line up to fresh identifiers, with
 `inverse_shapes_transl.expected`, which pins:
 
 - A family with no constructor has no inverse: no axiom follows its marker.
 - The inverse of a Prop-sorted family with no parameter and no index is
   `$True` under the family.
 - Each other family has one inverse, that of the expected file; the
-  alternatives of `pchoice` are `$True`.
+  alternatives of `pchoice` are `$True`. The checker counts the inverses of
+  every family in every part.
+- In each of the three settings, every family prints axioms of the same
+  names, as a multiset up to fresh identifiers, with `Hammer
+  InversionSimplification` set and unset: the simplified inverse is never
+  supplemented by a second axiom.
+
+By default, `Hammer InversionSimplification` solves in the inverse every
+informative field of a constructor that is, bare, an index of the family:
+the index formal stands for the field, which has no witness, in the guards,
+the payloads and the constructor term, its own guard is stated at the
+formal, and the equation of that index is not stated. An equation that the
+solution makes an identity is dropped; a remaining alternative with no
+equation ends in `$True`. The solved inverse has the name of the
+unsimplified one, and it is the only inverse of its family. The checker
+asserts on the families:
+
+- `packet`, `pack : forall n, nat -> nat -> P n -> packet n`: no equation of
+  the index and no witness of `n`; the consequent has the guard `nat` of the
+  index, `P` at the index and `pack` at the index.
+- `rep`, `rp : forall n, rep n n`: one solution and one equation, of the
+  second index with the first, and no witness.
+- `J`, `mkJ : forall n (x : JB (jf n)), JR (jf n) x -> J (jf n) x`: the field
+  `x`, solved by the second index, has no witness, and its guard is at that
+  index; the equation `i = jf(n)` of the first index keeps its witness `n`.
+- `cfam`, `cfc : forall n, T n -> cfam n`, `T` a fixpoint: the guard of the
+  second field is `T` at the index, not computed.
+- `stepv`, whose indices are stuck terms, and `ev`, `vec` and `fin`, whose
+  indices are constructor terms: nothing is solved, and in each of the three
+  settings the inverse is the one with the switch unset.
+- The consequents of `packet` and `cfam` are the same with `Hammer
+  InversionGuardOmission` set and unset, and their outer antecedents differ.
+- After the switch is set back each inverse is the default one. With the
+  switch unset every inverse is the unsimplified one, which the expected
+  file pins in the three parts with the switch unset.
+- `pindex`, `rsym` and `dindex` have their bare fields solved by default.
 
 ## mutual_fixpoints
 
@@ -656,8 +709,9 @@ the closures compared with the switch unset are each dumped after
 
 `index_terms_transl.v` prints the bundles of families and constructors whose
 result indices are computations, with the switches at their defaults, with
-`Hammer MutualFixpoints` unset, with `Hammer IndexTerms` unset and with it
-set again in the same process; `check-index-terms-transl.sh` asserts on the
+`Hammer MutualFixpoints` unset, with `Hammer IndexTerms` unset, with `Hammer
+InversionSimplification` unset as well and alone, and with both set again
+in the same process; `check-index-terms-transl.sh` asserts on the
 output, up to fresh identifiers. No prover runs.
 
 - The inverse states each index with its constructor heads exposed and its
@@ -676,7 +730,9 @@ output, up to fresh identifiers. No prover runs.
   `$_fix_` symbol in its bundle.
 - `fam_id`, whose index `id n` reduces to the field, is still forded, with
   the field as the index, and the enumeration typing of `mkid` states
-  `mkid(n) = mkid(id(nat,n))`.
+  `mkid(n) = mkid(id(nat,n))`. The inverse solves the field by the index:
+  it states the `nat` guard of the index and `X = mkid(i)`; with `Hammer
+  InversionSimplification` unset it states `i = n` and `X = mkid(n)`.
 - An index reduced through the other component of a block names it by its
   constant with `Hammer MutualFixpoints` set: `fam_m` `i = S(f2(n))`,
   `fam_t` `i = S(fsize(f))` (over two inductives), `fam_c` `i =
@@ -689,7 +745,9 @@ output, up to fresh identifiers. No prover runs.
   `pow(2,9)`, whose bundle and that of `mkp` stay under 4000 bytes).
 - A type at an index position is not exposed (`fam_ty`, `i = id(Type,A)`),
   and a proof index, which the translation erases, leaves no equation
-  (`fam_pr`).
+  (`fam_pr`). The first index of `fam_pr` reduces to its field, which the
+  inverse solves; with `Hammer InversionSimplification` unset it states
+  `i = n`.
 - `fam_w`, whose constructor-valued index `wr x` has a constructor whose own
   result is `wrap(pow(10,5))`, and whose type index repeats that result,
   translates in under 5 s, as does `mkw`, each bundle under 4000 bytes; so
@@ -712,9 +770,11 @@ output, up to fresh identifiers. No prover runs.
   prefixes `$_let_`, `$_cast_`, `$_fix_`, `$_case_`, `$_lam_`, `$_prop_`
   or `$_type_` only for `fam_am` (`$_case_`) and `fam_lw` (`$_let_`).
 - With `Hammer IndexTerms` unset the inverses of `app3`, `stepv`, `fam_m`
-  and `Desc` hold fresh `$_fix_` symbols, and that of `fam_ty` states
-  `i = A`; set again, the bundles of `app3`, `stepv`, `fam_ty` and `fam_m`
-  are those of the first part.
+  and `Desc` hold fresh `$_fix_` symbols, and the index of `fam_ty`
+  reduces to its field `A`, which the inverse solves: the guard of the
+  field of `mkty` is at the index. With `Hammer InversionSimplification`
+  unset as well that inverse states `i = A`. Set again, the bundles of
+  `app3`, `stepv`, `fam_ty` and `fam_m` are those of the first part.
 
 `check-index-terms-atp.sh` compiles `index_terms_atp.v`, which dumps three
 goals and writes with `hammer_replay_min` the minimized problem of the core

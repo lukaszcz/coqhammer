@@ -9,9 +9,10 @@ assert_context=extraction_transl
 # The output ends with the inverses of six families translated again with
 # Hammer InversionGuardOmission unset, after the line printed below, then
 # with the typing axioms of the last group translated again with Hammer
-# AppliedTyping unset, and then with the block even/odd translated again with
-# Hammer MutualFixpoints unset.
-# Every assertion but the last three groups' reads the output before that
+# AppliedTyping unset, then with the block even/odd translated again with
+# Hammer MutualFixpoints unset, and then with the inverse of tagged
+# translated again with Hammer InversionSimplification unset.
+# Every assertion but the last four groups' reads the output before that
 # line.
 guarded_marker='extraction_transl: guarded inverses'
 make_scratch_dir
@@ -384,16 +385,28 @@ require_text_count_exact "breflect ReflectT reverse branch correlates constructo
 require_text_count_exact "breflect ReflectF forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))) @ ((& @ (~ @ $breflect_p)) @ ($breflect_index = Corelib.Init.Datatypes.false)))" 1
 require_text_count_exact "breflect ReflectF reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ (~ @ $breflect_p)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))))" 1
 
-tagged_line=$(get_unique_line "tagged inversion" '$_inversion_extraction_indexed.tagged:')
-parse_binders "tagged inversion outer" "$tagged_line" universal 2 tagged_outer_binders
-parse_binders "tagged inversion constructor" "$tagged_line" existential 1 tagged_constructor_binders
-tagged_index=${tagged_outer_binders[0]}
-tagged_value=${tagged_outer_binders[1]}
-tagged_n=${tagged_constructor_binders[0]}
 # The guard of the subject is expanded, and the index solves the argument of
-# tg in it, so the index keeps its guard, before that of the subject.
-require_text "tagged inversion begins with the guards of its solved index and its subject" "$tagged_line" "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
-require_text_count_exact "tagged inversion correlates its solved index, RHS, and constructor typing" "$tagged_line" "?[$tagged_n : \$Any]: (((& @ ((\$HasType @ $tagged_n) @ Corelib.Init.Datatypes.nat)) @ ((& @ ($tagged_index = $tagged_n)) @ ($tagged_value = (extraction_indexed.tg @ $tagged_n))))" 1
+# tg in it, so the index keeps its guard, before that of the subject.  The
+# field of tg is the index, solved: it has no witness, and the consequent
+# states its guard and the constructor at the index.
+require_tagged_antecedent() {
+  tagged_line=$(get_unique_line "$1" '$_inversion_extraction_indexed.tagged:')
+  parse_binders "$1 outer" "$tagged_line" universal 2 tagged_outer_binders
+  tagged_index=${tagged_outer_binders[0]}
+  tagged_value=${tagged_outer_binders[1]}
+  require_text "$1 begins with the guards of its solved index and its subject" \
+    "$tagged_line" \
+    "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ "\
+"Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = "\
+"(extraction_indexed.tg @ $tagged_index))) @ \$True))"
+}
+require_tagged_antecedent "tagged inversion"
+parse_binders "tagged inversion constructor" "$tagged_line" existential 0 \
+  tagged_constructor_binders
+require_text_count_exact "tagged inversion states the field at its index" \
+  "$tagged_line" \
+  "@ ((& @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ "\
+"($tagged_value = (extraction_indexed.tg @ $tagged_index)))" 1
 
 okp_line=$(get_unique_line "okp inversion" '$_inversion_extraction_indexed.okp:')
 parse_binders "okp inversion" "$okp_line" universal 2 okp_binders
@@ -837,5 +850,19 @@ require_pattern "odd zero equation with Hammer MutualFixpoints unset" '^\$_def_e
 require_pattern "odd successor equation with Hammer MutualFixpoints unset" '^\$_def_extraction_matches\.odd[$]S:'
 require_pattern "odd translation emits even sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_even[$]O:'
 require_pattern "odd translation emits even sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_even[$]S:'
+
+# With Hammer InversionSimplification unset, the field of tg has its witness
+# and the index its equation.
+select_section "$all" "extraction_transl: " "unsimplified inverses"
+require_tagged_antecedent "unsimplified tagged inversion"
+parse_binders "unsimplified tagged inversion constructor" "$tagged_line" \
+  existential 1 tagged_constructor_binders
+tagged_n=${tagged_constructor_binders[0]}
+require_text_count_exact \
+  "unsimplified tagged inversion correlates its index, RHS, and typing" \
+  "$tagged_line" \
+  "?[$tagged_n : \$Any]: (((& @ ((\$HasType @ $tagged_n) @ "\
+"Corelib.Init.Datatypes.nat)) @ ((& @ ($tagged_index = $tagged_n)) @ "\
+"($tagged_value = (extraction_indexed.tg @ $tagged_n))))" 1
 
 printf 'extraction_transl assertions passed\n'

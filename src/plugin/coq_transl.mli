@@ -124,6 +124,17 @@ val inverse_template :
    does. *)
 val declaration_template : string -> Spec_rules.template option axioms_monad
 
+(* [weaker_guard_count tm] counts the fields of the branches of the template
+   [tm] of a declaration whose guard the simplified inverse states at a
+   solved field and that a computation at the solution might strengthen
+   ([Spec_rules.weaker_guards]): the fields whose type is a function applied
+   to arguments that mention a field solved by matching the branch at the
+   informative index formals, and whose guard holds, anywhere in it, a
+   typing atom whose type argument mentions that field ([br_computed]).  The
+   count is that of the matches of Hammer InversionSimplification, whatever
+   its setting. *)
+val weaker_guard_count : Spec_rules.template -> int
+
 (* [optional_scope ctx indname params] is whether optional output may be
    derived from the inverse of the family [indname] at [params] in [ctx]:
    [Ok ()] for a data family that [Coq_erasure.classify] finds regular at

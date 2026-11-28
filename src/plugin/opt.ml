@@ -514,6 +514,16 @@ let _ =
   in
   declare_bool_option gdopt
 
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"InversionSimplification"];
+      optread=(fun () -> !Coq_transl_opts.opt_inversion_simplification);
+      optwrite=(fun b -> Coq_transl_opts.opt_inversion_simplification := b)}
+  in
+  declare_bool_option gdopt
+
 let filter_program = ref true
 
 let _ =

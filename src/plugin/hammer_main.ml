@@ -1521,8 +1521,10 @@ let hammer_transl name0 =
    [Coq_transl.declaration_template] gives from its cache with fresh binder
    names; for each constructor the template names, its inductive and
    whether it has a dependent field, as the kernel records them
-   ([Coq_erasure.ctor_inductive], [Coq_erasure.dependent_ctor]); and the
-   scope of optional output.
+   ([Coq_erasure.ctor_inductive], [Coq_erasure.dependent_ctor]); the scope
+   of optional output; and, for a template, the line "weaker guards: <n>",
+   with [n] the fields of the template whose guard the simplified inverse
+   states uncomputed at a solved field ([Coq_transl.weaker_guard_count]).
 
    The template is translated as part of the translation of [name]
    ([Coq_transl.as_translation]), as the inverse is, and only its axioms are
@@ -1627,8 +1629,10 @@ let spec_template_lines name =
      | Some tm ->
         List.concat_map ctor_lines
           (Hhlib.sort_uniq String.compare (template_ctors tm))
-     | None -> [])
-  @ [scope]
+        @ [scope;
+           "weaker guards: "
+           ^ string_of_int (Coq_transl.weaker_guard_count tm)]
+     | None -> [scope])
 
 (* Print the template of the inverse of the inductive [name0] (see
    [spec_template_lines]), with the translation state prepared as
