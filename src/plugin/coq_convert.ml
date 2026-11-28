@@ -254,7 +254,7 @@ and to_case_predicate tm =
 
 let to_coqdef (def : hhdef) =
   match def with
-  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, ty, _) ->
+  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, ty, _, _) ->
       (* Search filters apply to each global independently. Exhaustiveness and
          case branch numbers both need the kernel's full constructor order. *)
       let ind = Hhutils.get_inductive indname in
@@ -265,10 +265,10 @@ let to_coqdef (def : hhdef) =
       log 2 ("to_coqdef: " ^ indname);
       (indname, IndType(indname, constrs, int_of_string params_num),
        to_coqterm (force_hhterm ty), to_coqsort kind)
-  | (Comb(Id "$Const", Id name), _, Comb(Id "$Sort", Id "$Prop"), ty, _) ->
+  | (Comb(Id "$Const", Id name), _, Comb(Id "$Sort", Id "$Prop"), ty, _, _) ->
       log 2 ("to_coqdef (omit proof): " ^ name);
       (name, Const(name), to_coqterm (force_hhterm ty), SortProp)
-  | (Comb(Id "$Const", Id name), opaque, kind, ty, prf) ->
+  | (Comb(Id "$Const", Id name), opaque, kind, ty, prf, _) ->
     begin
       log 2 ("to_coqdef: " ^ name);
       let prf =
@@ -284,7 +284,7 @@ let to_coqdef (def : hhdef) =
       in
       (name, prf, to_coqterm (force_hhterm ty), to_coqsort kind)
     end
-  | (Comb(Comb(Id "$Construct", _), Id constrname), _, kind, ty, _) ->
+  | (Comb(Comb(Id "$Construct", _), Id constrname), _, kind, ty, _, _) ->
       log 2 ("to_coqdef: " ^ constrname);
       (constrname, Const(constrname), to_coqterm (force_hhterm ty), to_coqsort kind)
   | _ ->

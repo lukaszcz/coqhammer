@@ -1,4 +1,5 @@
-(* Tests for the index patterns and the index matcher of Spec_rules.
+(* Tests for the index patterns, the templates and the index matcher of
+   Spec_rules.
 
    A clash eliminates a constructor from an inverse, so a clash the
    declarations do not justify is a direct unsoundness; so is a residual
@@ -16,24 +17,18 @@ let report label expected actual =
   incr failures;
   Printf.eprintf "FAIL %s: expected %s, got %s\n" label expected actual
 
-let rec show_pat p =
-  match p with
-  | PVar x -> "?" ^ x
-  | PCtor (d, qs, fs) ->
-     d ^ "{" ^ String.concat ", " (List.map string_of_coqterm qs) ^ "}("
-     ^ String.concat ", " (List.map show_pat fs) ^ ")"
-  | PStuck t -> "[" ^ string_of_coqterm t ^ "]"
-
 let show_outcome o =
   match o with
   | Clash -> "Clash"
   | Match (solved, residual) ->
      "Match ["
      ^ String.concat "; "
-         (List.map (fun (y, p) -> y ^ " := " ^ show_pat p) solved)
+         (List.map (fun (y, p) -> y ^ " := " ^ string_of_pat p) solved)
      ^ "] ["
      ^ String.concat "; "
-         (List.map (fun (t, p) -> show_pat t ^ " = " ^ show_pat p) residual)
+         (List.map
+            (fun (t, p) -> string_of_pat t ^ " = " ^ string_of_pat p)
+            residual)
      ^ "]"
 
 let check_term label expected actual =
@@ -42,7 +37,7 @@ let check_term label expected actual =
 
 let check_pat label expected actual =
   if expected <> actual then
-    report label (show_pat expected) (show_pat actual)
+    report label (string_of_pat expected) (string_of_pat actual)
 
 let check_outcome label expected actual =
   if expected <> actual then
@@ -115,6 +110,117 @@ let () =
        [c "nat"; App (c "S", Var "n"); App (c "f", Var "l")])
     (term_of_pat
        (cons (c "nat") (succ (PVar "n")) (PStuck (App (c "f", Var "l")))))
+
+let () =
+  check_names "string_of_pat"
+    ["PCtor(cons; nat; PVar n, PStuck((f @ l)))"]
+    [string_of_pat
+       (cons (c "nat") (PVar "n") (PStuck (App (c "f", Var "l"))))]
+
+(******************************************************************************)
+(* refresh_template *)
+
+let has_type x ty = App (App (c "$HasType", Var x), ty)
+let vec a i = App (App (c "vec", a), i)
+
+(* The template of a family [vec A i] with one constructor, its binders
+   named [a] (the parameter), [h] (a proof parameter), [i] (the index formal,
+   its guard omitted), [x] (the subject), [n] and [v] (the fields), and the
+   binders [z] and [m] inside its payloads; [free] is bound by none of
+   them.  Its recursive entries are a field with its index patterns and a
+   payload whose patterns are not read. *)
+let sample (a, h, i, x, n, v, z, m) = {
+  tm_params =
+    [Informative (a, Some (has_type a (c "Type")));
+     Proof (h, App (c "P", Var a))];
+  tm_formals = [Informative (i, None)];
+  tm_subject = Some x;
+  tm_atom = has_type x (vec (Var a) (Var i));
+  tm_branches = [{
+    br_ctor = "vcons";
+    br_telescope = [
+      Field (n, has_type n (c "nat"));
+      Field (v, has_type v (vec (Var a) (Var n)));
+      Payload (Quant ("!", (z, c "$Any", mk_long_app (c "R") [Var z; Var n])));
+      Payload
+        (Quant ("?", (m, c "$Any", mk_long_app (c "Q") [Var m; Var "free"])))];
+    br_indices =
+      [succ (PVar n); cons (Var a) (PVar n) (PStuck (App (c "f", Var n)))];
+    br_spine = Some (mk_long_app (c "vcons") [Var a; Var n; Var v]);
+    br_recursive = ["vec", Some v, Some [PVar n]; "vec", None, None] }] }
+
+(* The binder names of a template of the shape of [sample]. *)
+let names_of tm =
+  match tm with
+  | { tm_params = [Informative (a, _); Proof (h, _)];
+      tm_formals = [Informative (i, _)]; tm_subject = Some x;
+      tm_branches =
+        [{ br_telescope =
+             [Field (n, _); Field (v, _); Payload (Quant (_, (z, _, _)));
+              Payload (Quant (_, (m, _, _)))]; _ }]; _ } ->
+     (a, h, i, x, n, v, z, m)
+  | _ -> failwith "names_of"
+
+let list_of_names (a, h, i, x, n, v, z, m) = [a; h; i; x; n; v; z; m]
+
+let show_formal = function
+  | Informative (y, Some g) -> y ^ " : " ^ string_of_coqterm g
+  | Informative (y, None) -> y
+  | Proof (y, p) -> y ^ " proves " ^ string_of_coqterm p
+
+let show_template tm =
+  String.concat " | "
+    (List.map show_formal (tm.tm_params @ tm.tm_formals)
+     @ [string_of_coqterm tm.tm_atom]
+     @ List.concat_map
+         (fun br ->
+            List.map
+              (function
+                | Field (y, g) -> y ^ " : " ^ string_of_coqterm g
+                | Payload p -> string_of_coqterm p)
+              br.br_telescope
+            @ List.map string_of_pat br.br_indices
+            @ (match br.br_spine with
+               | Some t -> [string_of_coqterm t]
+               | None -> [])
+            @ List.map
+                (fun (family, subject, ps) ->
+                   family ^ " "
+                   ^ (match subject with Some y -> y | None -> "-") ^ " "
+                   ^ match ps with
+                     | Some ps -> String.concat ", " (List.map string_of_pat ps)
+                     | None -> "?")
+                br.br_recursive)
+         tm.tm_branches)
+
+(* The binders of the template are drawn in order, and the names replaced
+   consistently everywhere: the guards, the propositions of the proof
+   formals, the payloads, the patterns, their parameters and stuck terms,
+   the spine, the recursive entries and the atom.
+   The binders inside a payload are refreshed too, the one that hides the
+   field [n] apart from it, and a name the template does not bind is kept. *)
+let () =
+  let original = ("A", "h", "i", "X", "n", "v", "z", "n") in
+  reset_unique_id ();
+  let refreshed = refresh_template (sample original) in
+  let names = names_of refreshed in
+  let (a, h, i, x, n, v, z, m) = names in
+  check_names "binders drawn in order"
+    ["var_A_1"; "var_h_2"; "var_i_3"; "var_X_4"; "var_n_5"; "var_v_6"]
+    [a; h; i; x; n; v];
+  check_bool "inner binders refreshed" true
+    (String.starts_with ~prefix:"var_z_" z
+     && String.starts_with ~prefix:"var_n_" m);
+  check_bool "refreshed names distinct" true
+    (List.length (List.sort_uniq compare (list_of_names names)) = 8);
+  let expected = sample names in
+  if refreshed <> expected then
+    report "consistent renaming" (show_template expected)
+      (show_template refreshed);
+  let again = names_of (refresh_template (sample original)) in
+  check_bool "two refreshes share no name" true
+    (List.for_all (fun y -> not (List.mem y (list_of_names names)))
+       (list_of_names again))
 
 (* the solution reaches a field, a parameter and a stuck term, and no other
    variable *)

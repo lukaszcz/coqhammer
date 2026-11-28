@@ -83,6 +83,16 @@ let constructor_formals cname =
      Hashtbl.add constructor_formals_hash cname cargs;
      cargs
 
+(* The templates of the inverses of the declarations at their own parameters
+   ([declaration_template]), by the name of the inductive: the template, the
+   axioms of its translation, compacted, and the inductives whose structural
+   theory that translation collected, which every use delivers again. *)
+let declaration_templates :
+      (string,
+       Spec_rules.template option * (fol_axioms -> fol_axioms) * string list)
+        Hashtbl.t =
+  Hashtbl.create 64
+
 (* The raw definitions that [reinit] adds to [Defhash], by name, for
    [fixpoint_siblings].  A raw term is the kernel term with its primitive
    projections expanded, its universes dropped and Prop and SProp merged, as
@@ -100,16 +110,18 @@ let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
 
 (* Everything remembered about the declarations rather than about the terms
    being translated: the erasure verdicts, the siblings of fixpoint blocks,
-   [Coq_typing]'s constructorhood bits and the constructor telescopes above.
-   None of the four records which [Defhash] entries it was read from -- an
-   erasure verdict is keyed by occurrence, the siblings of a definition are a
-   function of its raw definition and of its candidates' (an absent candidate
-   is rejected), a constructorhood bit is a function of both the name's entry
-   and its inductive's, and a telescope is a function of the name's entry --
-   so none of them can be invalidated selectively, and all four are dropped
-   whole wherever the [Defhash] population changes: [reinit], [remove_def]
-   and [cleanup].  They are cheap to rebuild and each is rebuilt lazily, on
-   the first query that misses.
+   [Coq_typing]'s constructorhood bits, the constructor telescopes and the
+   templates of the inverses above.  None of the five records which [Defhash]
+   entries it was read from -- an erasure verdict is keyed by occurrence, the
+   siblings of a definition are a function of its raw definition and of its
+   candidates' (an absent candidate is rejected), a constructorhood bit is a
+   function of both the name's entry and its inductive's, a telescope is a
+   function of the name's entry, and a template is read from the entries of
+   the inductive, its constructors and every declaration their types
+   mention -- so none of them can be invalidated selectively, and all five
+   are dropped whole wherever the [Defhash] population changes: [reinit],
+   [remove_def] and [cleanup].  They are cheap to rebuild and each is rebuilt
+   lazily, on the first query that misses.
 
    Keeping any of them across such a change is not merely a stale answer: a
    constructorhood bit answered `no' because premise selection had not admitted
@@ -120,6 +132,7 @@ let clear_declaration_caches () =
   Coq_erasure.clear ();
   Coq_typing.clear_constructor_hash ();
   Hashtbl.clear constructor_formals_hash;
+  Hashtbl.clear declaration_templates;
   Hashtbl.clear fixpoint_siblings_memo
 
 (***************************************************************************************)
@@ -141,7 +154,8 @@ let reinit (lst : hhdef list) =
       let name = get_hhdef_name h in
       if not (Defhash.mem name) then
         begin
-          Defhash.add_lazy name (lazy (conv h));
+          Defhash.add_lazy ~facts:(hhdef_kernel_facts h) name
+            (lazy (conv h));
           Hashtbl.replace raw_defs name h
         end;
       add_defs t
@@ -179,7 +193,7 @@ let reinit (lst : hhdef list) =
    conversion. *)
 let raw_value name =
   match Hashtbl.find_opt raw_defs name with
-  | Some (Comb(Id "$Const", Id _), false, kind, ty, value)
+  | Some (Comb(Id "$Const", Id _), false, kind, ty, value, _)
       when kind <> Comb(Id "$Sort", Id "$Prop") ->
      begin
        try
@@ -239,13 +253,17 @@ let fixpoint_siblings name =
 let index_siblings name =
   if !opt_mutual_fixpoints then fixpoint_siblings name else []
 
+(* Raises the error of a broken invariant of the translation. *)
+let internal_error msg =
+  raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
+
 (***************************************************************************************)
 (* Axioms monad *)
 
 (* the second element is a function which given a list of axioms
    prepends to it a fixed list of axioms (in time proportional to the
    prepended list) and returns the result *)
-(* type 'a axioms_monad = 'a * ((string * fol) -> (string * fol)) *)
+type 'a axioms_monad = 'a * (fol_axioms -> fol_axioms)
 
 let return tm = (tm, fun axs -> axs)
 let bind (x, mk1) f =
@@ -256,6 +274,15 @@ let bind (x, mk1) f =
 let (>>=) = bind
 let (>>) m1 m2 = bind m1 (fun _ -> m2)
 let lift f m = m >>= fun x -> return (f x)
+
+(* [f] over [lst], left to right *)
+let rec mapM f lst =
+  match lst with
+  | [] -> return []
+  | h :: t ->
+     f h >>= fun r ->
+     mapM f t >>= fun rs ->
+     return (r :: rs)
 
 let listM_nth lst n =
   let rec hlp i selected lst =
@@ -464,6 +491,30 @@ module Translation_effects = struct
       effects
 end
 
+(* Delivers the structural theory of the inductives [dependencies] with what
+   is being translated: to the declaration being translated, and to the lift
+   being built around it, if any. *)
+let deliver_dependencies dependencies =
+  List.iter
+    (fun dependency ->
+       Translation_effects.case_dependency !translation_owner dependency;
+       Lift_dependencies.record dependency)
+    dependencies
+
+(* [make ()] with the inductives whose structural theory it delivers, which
+   the lifts it builds record ([deliver_dependencies]), collected rather than
+   passed on. *)
+let collecting_dependencies make =
+  let dependencies = ref [] in
+  let previous_collectors = !(Lift_dependencies.collectors) in
+  Lift_dependencies.collectors := dependencies :: previous_collectors;
+  let result =
+    Fun.protect
+      ~finally:(fun () -> Lift_dependencies.collectors := previous_collectors)
+      make
+  in
+  (result, !dependencies)
+
 (* [make] sets [reuses_lift] when the value it returns reuses a lift symbol
    that is already registered -- a replayed cache entry, or a schema applied to
    a matching substitution -- instead of minting one of its own.  The
@@ -480,14 +531,7 @@ end
    [find] computes exactly that union, so one expression serves both and only
    the [add] is suppressed on reuse. *)
 let with_lift_dependencies ?reuses_lift make =
-  let dependencies = ref [] in
-  let previous_collectors = !(Lift_dependencies.collectors) in
-  Lift_dependencies.collectors := dependencies :: previous_collectors;
-  let result =
-    Fun.protect
-      ~finally:(fun () -> Lift_dependencies.collectors := previous_collectors)
-      make
-  in
+  let (result, dependencies) = collecting_dependencies make in
   let reused =
     match reuses_lift with
     | Some flag -> !flag
@@ -499,22 +543,18 @@ let with_lift_dependencies ?reuses_lift make =
          when String.length name >= 2 && String.sub name 0 2 = "$_" ->
        if reused then
          Hhlib.sort_uniq String.compare
-           (!dependencies @ Lift_dependencies.find name)
+           (dependencies @ Lift_dependencies.find name)
        else begin
          (* [add] stores the sorted union with what the symbol already had, and
             nothing else writes the table, so its entry is already the union
             this occurrence must deliver. *)
-         if !dependencies <> [] then
-           Lift_dependencies.add name !dependencies;
+         if dependencies <> [] then
+           Lift_dependencies.add name dependencies;
          Lift_dependencies.find name
        end
-    | _ -> Hhlib.sort_uniq String.compare !dependencies
+    | _ -> Hhlib.sort_uniq String.compare dependencies
   in
-  List.iter
-    (fun dependency ->
-       Translation_effects.case_dependency !translation_owner dependency;
-       Lift_dependencies.record dependency)
-    delivered;
+  deliver_dependencies delivered;
   result
 
 (* A translation made on trial: a schema application whose translated arity
@@ -1098,15 +1138,29 @@ let solving_index_vars ctx ty =
     List.concat_map
       (fun pos -> get_free_varnames (List.nth indices pos)) positions)
 
+(* Whether an inversion axiom in [ctx] over the variables [vars], the
+   subject last, states the guard of the informative variable [name] of
+   [vars]: the subject's always, and without Hammer InversionGuardOmission
+   any other.  With it, only the guard of an index that solves an argument in
+   the expanded guard of the subject ([solving_index_vars]): the expansion
+   reads the index as typed and the consequent states the guard of the
+   argument, so the axiom without that guard would derive it of every
+   object.  A variable of propositional type is always a premise. *)
+let inversion_keeps_guard ctx vars =
+  if !opt_inversion_guard_omission && opt_dependent_types then
+    let kept =
+      match List.rev vars with
+      | (subject, subject_ty) :: _ ->
+         subject :: solving_index_vars ctx subject_ty
+      | [] -> []
+    in
+    fun name -> List.mem name kept
+  else
+    fun _ -> true
+
 (* The guards of [vars] before [tm]: a variable of propositional type is the
-   premise of its type, any other variable the premise $HasType(name, type),
-   which the last variable of [vars], the subject of an inversion axiom,
-   always has and any other variable when [keeps_guard] holds of its name.
-   Under Hammer InversionGuardOmission that is an index that solves an
-   argument in the expanded guard of the subject ([solving_index_vars]): the
-   expansion reads the index as typed and the consequent states the guard of
-   the argument, so the axiom without that guard would derive it of every
-   object. *)
+   premise of its type, any other variable the premise $HasType(name, type)
+   when [keeps_guard] holds of its name ([inversion_keeps_guard]). *)
 let rec mk_guards ~keeps_guard ctx vars tm =
   match vars with
   | (name, ty) :: vars2 ->
@@ -1118,10 +1172,10 @@ let rec mk_guards ~keeps_guard ctx vars tm =
      else
        let tm2 = mk_guards ~keeps_guard ctx2 vars2 tm
        in
-       if vars2 <> [] && not (keeps_guard name) then
-         tm2
-       else
+       if keeps_guard name then
          (mk_impl (App(App(Const("$HasType"), Var(name)), ty)) tm2)
+       else
+         tm2
   | [] ->
      tm
 
@@ -1295,17 +1349,7 @@ let rec add_inversion_axioms0 mkinv indname axname fvars lvars constrs matched_t
          in
          (* The closure and lambda guards above take precedence over the
             omission of the outer typing guards. *)
-         let keeps_guard =
-           if !opt_inversion_guard_omission && opt_dependent_types then
-             let kept =
-               match List.rev vars1 with
-               | (_, subject_ty) :: _ -> solving_index_vars ctx subject_ty
-               | [] -> []
-             in
-             fun name -> List.mem name kept
-           else
-             fun _ -> true
-         in
+         let keeps_guard = inversion_keeps_guard ctx vars1 in
          make_fol_forall [] vars (mk_guards ~keeps_guard [] vars1 inv)
      in
      m >>= fun tm -> add_axiom (mk_axiom axname tm)
@@ -1580,9 +1624,6 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
 
 and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
-  let internal_error msg =
-    raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
-  in
   let dependency_owner =
     let prefix = "$_def_" in
     if String.length axname0 >= String.length prefix &&
@@ -3119,18 +3160,25 @@ and make_fol_forall_keep_prop_premises ctx vars tm =
   hlp ctx vars tm
 
 and make_guarded_forall ctx vars cont =
-  let rec hlp ctx vars =
-    match vars with
-    | (name, ty) :: vars2 ->
-       begin
-         make_guard ((name, ty) :: ctx) ty (Var(name)) >>= fun guard ->
-         hlp ((name, ty) :: ctx) vars2 >>= fun r ->
-         return (mk_forall name type_any (mk_impl guard r))
-       end
-    | [] ->
-       cont ctx
-  in
-  hlp ctx vars
+  binder_guards ctx vars >>= fun (guards, ctx) ->
+  cont ctx >>= fun r ->
+  return
+    (List.fold_right
+       (fun (name, guard) r -> mk_forall name type_any (mk_impl guard r))
+       guards r)
+
+(* The guard of each of the variables [vars] bound after [ctx], in the
+   context that binds it and the variables before it, translated in the
+   order of [vars], with the context that binds them all. *)
+and binder_guards ctx vars =
+  match vars with
+  | (name, ty) :: vars2 ->
+     let ctx = (name, ty) :: ctx in
+     make_guard ctx ty (Var(name)) >>= fun guard ->
+     binder_guards ctx vars2 >>= fun (guards, ctx) ->
+     return ((name, guard) :: guards, ctx)
+  | [] ->
+     return ([], ctx)
 
 and close vars cont =
   if !opt_closure_guards then
@@ -4037,6 +4085,405 @@ and add_def_axioms ((name, value, ty, srt) as def) =
          add_def_eq_axiom def
        end
 
+(******************************************************************************)
+(* The template of a family's inverse *)
+
+(* How the arguments [retained] of the translation of an application line
+   up with its arguments, given by whether each is informative ([mask]).
+   The translation of an application drops an argument that it converts to
+   [$Proof] and keeps any other ([convert_unbridged]): a proof that is a
+   variable is dropped, and one that is a constant or a lemma application is
+   kept.  Which proof is kept is read off the count of [retained] alone, so
+   the arguments are attributed only where the count leaves no choice:
+   [Dropped aligned] when [retained] has one argument for each informative
+   one, every proof dropped, and [Kept aligned] when it has one for each
+   argument and some argument is a proof, every proof kept, where [aligned]
+   has [None] for a proof and the translation of any other argument.  The
+   count is [Unattributed] when it lies strictly between, some proof kept
+   and some dropped, and [Misaligned] when it lies outside, an informative
+   argument dropped. *)
+type alignment =
+  | Dropped of coqterm option list
+  | Kept of coqterm option list
+  | Unattributed
+  | Misaligned
+
+let align_arguments mask retained =
+  let informative = List.length (List.filter Fun.id mask)
+  and retained_num = List.length retained
+  and args_num = List.length mask
+  in
+  if retained_num = informative then
+    let rec dropped mask retained =
+      match mask, retained with
+      | true :: mask', tr :: retained' -> Some tr :: dropped mask' retained'
+      | false :: mask', _ -> None :: dropped mask' retained
+      | _ -> []
+    in
+    Dropped (dropped mask retained)
+  else if retained_num = args_num then
+    Kept
+      (List.map2
+         (fun is_informative tr -> if is_informative then Some tr else None)
+         mask retained)
+  else if informative < retained_num && retained_num < args_num then
+    Unattributed
+  else
+    Misaligned
+
+(* The pattern of the term [t] of [ctx], whose translation is [tr], with the
+   variables [vars] as pattern variables: [pat_of] on a term already
+   translated.  The typed term decides the reading and the translation gives
+   its pieces, aligned argument by argument.  A constructor application is a
+   [PCtor] only when its translation drops every proof argument
+   ([align_arguments]): one with a proof argument that the translation keeps
+   is stuck. *)
+let rec read_pat ctx vars t tr =
+  match t, tr with
+  | Var x, Var x' when x = x' && List.mem x vars -> Spec_rules.PVar x
+  | _ ->
+     match constructor_pattern ctx vars t tr with
+     | Some p -> p
+     | None -> Spec_rules.PStuck tr
+
+and constructor_pattern ctx vars t tr =
+  match flatten_app t, flatten_app tr with
+  | (Const d, args), (Const d', retained) when d = d' ->
+     begin match
+       Coq_erasure.constructor_argument_mask ~siblings:index_siblings ctx d args
+     with
+     | Some (params_num, mask) ->
+        begin match align_arguments mask retained with
+        | Dropped aligned ->
+           let fields =
+             List.filter_map
+               (fun (arg, tr) -> Option.map (read_pat ctx vars arg) tr)
+               (Hhlib.drop params_num (List.combine args aligned))
+           in
+           Some
+             (Spec_rules.PCtor
+                (d, List.filter_map Fun.id (Hhlib.take params_num aligned),
+                 fields))
+        | Kept _ | Unattributed | Misaligned -> None
+        end
+     | None -> None
+     end
+  | _ -> None
+
+(* [read_pat], with the invariant of the patterns checked: the term of the
+   pattern is the translation it is read from. *)
+let checked_pat ctx vars t tr =
+  let p = read_pat ctx vars t tr in
+  if Spec_rules.term_of_pat p <> tr then
+    internal_error
+      ("the pattern of " ^ string_of_coqterm t ^ " is not its translation "
+       ^ string_of_coqterm tr);
+  p
+
+let pat_of ctx ~vars t =
+  convert_term ctx t >>= fun tr ->
+  return (checked_pat ctx vars t tr)
+
+(* The recursive entries of a field [subject], or of a payload when it is
+   [None], of the type [ty] in [ctx], translated to [translated], its guard or
+   its proposition, in a branch of the inverse of [indname] whose earlier
+   fields are [vars]: one entry when [translated] is the typing atom
+   [$HasType(subject, F ...)], or for a payload the atom [F ...], of a family
+   [F] of [indname]'s mutual block, and none otherwise, so a field whose
+   guard is expanded has none.  The arguments of that atom are aligned with
+   the arguments of [ty] by whether each is informative
+   ([Coq_erasure.family_argument_mask], [align_arguments]), so no index is
+   translated again.  Where they are attributed, the index patterns are read
+   off them by [checked_pat] at the index positions whose argument is
+   informative; where some proof is kept and some dropped, the entry has no
+   patterns.  An atom of such a family with an informative argument dropped,
+   or whose arguments are not decided, is an internal error. *)
+let recursive_entries indname ctx vars subject ty translated =
+  let atom =
+    match subject, translated with
+    | Some x, App (App (Const "$HasType", Var x'), atom) when x = x' ->
+       Some atom
+    | Some _, _ -> None
+    | None, atom -> Some atom
+  in
+  match Option.map flatten_app atom with
+  | Some (Const family, retained)
+       when Coq_erasure.same_mutual_block indname family ->
+     let alignment =
+       match flatten_app ty, Coq_erasure.get_inductive family with
+       | (Const f, args), Some (_, params_num, _, _) when f = family ->
+          Option.map
+            (fun mask -> (args, params_num, align_arguments mask retained))
+            (Coq_erasure.family_argument_mask ctx family args)
+       | _ -> None
+     in
+     let read args params_num aligned =
+       List.filter_map
+         (fun (index, tr) -> Option.map (checked_pat ctx vars index) tr)
+         (Hhlib.drop params_num (List.combine args aligned))
+     in
+     begin match alignment with
+     | Some (args, params_num, (Dropped aligned | Kept aligned)) ->
+        [(family, subject, Some (read args params_num aligned))]
+     | Some (_, _, Unattributed) -> [(family, subject, None)]
+     | Some (_, _, Misaligned) | None ->
+        internal_error
+          ("the atom " ^ string_of_coqterm translated
+           ^ " does not line up with the informative arguments of "
+           ^ string_of_coqterm ty)
+     end
+  | _ -> []
+
+(* The branch of the constructor [cname] in the template of [indname] in
+   [ctx], from the instantiated [fields] and index [patterns] of its reading;
+   [params] are the parameters and [index_mask] the informative index
+   positions.  Each field is classified, guarded and substituted away as
+   [convert_quant] does for an existential; then the index patterns are
+   translated, the last position first, and the spine, as the equations of
+   the precise inversion are ([mk_inversion_conjs]). *)
+let template_branch indname ctx ~data ~index_mask params
+      (cname, (patterns, fields)) =
+  if List.compare_lengths patterns index_mask <> 0 then
+    internal_error
+      (string_of_int (List.length patterns) ^ " indices of " ^ cname ^ " for "
+       ^ string_of_int (List.length index_mask) ^ " index positions");
+  let spine =
+    if data then Some (mk_long_app (Const cname) (params @ mk_vars fields))
+    else None
+  in
+  let rec walk ctx fields patterns spine items vars recursive =
+    match fields with
+    | (name, ty) :: fields' ->
+       if Coq_typing.check_prop ctx ty then
+         prop_to_formula ctx ty >>= fun prop ->
+         let entries = recursive_entries indname ctx vars None ty prop in
+         let sub = subst_proof name ty in
+         walk ctx (List.map (fun (x, t) -> (x, sub t)) fields')
+           (List.map sub patterns) (Option.map sub spine)
+           (Spec_rules.Payload prop :: items) vars
+           (List.rev entries @ recursive)
+       else
+         let ctx = (name, ty) :: ctx in
+         make_guard ctx ty (Var name) >>= fun guard ->
+         let entries =
+           recursive_entries indname ctx vars (Some name) ty guard
+         in
+         walk ctx fields' patterns spine
+           (Spec_rules.Field (name, guard) :: items) (name :: vars)
+           (List.rev entries @ recursive)
+    | [] ->
+       let selected =
+         List.filter_map
+           (fun (p, informative) -> if informative then Some p else None)
+           (List.combine patterns index_mask)
+       in
+       mapM (pat_of ctx ~vars) (List.rev selected) >>= fun indices ->
+       begin match spine with
+       | Some tm -> convert_term ctx tm >>= fun tm -> return (Some tm)
+       | None -> return None
+       end >>= fun spine ->
+       return
+         { Spec_rules.br_ctor = cname; br_telescope = List.rev items;
+           br_indices = List.rev indices; br_spine = spine;
+           br_recursive = List.rev recursive }
+  in
+  walk ctx fields patterns spine [] [] []
+
+(* The template of the inverse of [indname] in [ctx] at the instance that
+   [instance params_num args] gives from the refreshed arity telescope [args]:
+   the formal parameters, the parameters and the index formals.  [None] where
+   no inverse is emitted ([add_def_axioms], [add_inversion_axioms]).
+
+   The outer part states what [add_inversion_axioms0] states over the formals
+   and the subject, the variables of the inverse, under the current setting
+   of Hammer ClosureGuards; [opt_lambda_guards] is false.  The subject's type
+   mentions every formal, so all of them are the variables of the subject
+   there.  Without ClosureGuards a formal that is a proof is a premise and
+   is substituted by its proof casts, as [mk_guards] and [make_fol_forall]
+   do, and an informative one has the guard that [inversion_keeps_guard]
+   keeps, or none; with it every variable is bound with its guard, as
+   [make_guarded_forall] binds it ([binder_guards]), and nothing is
+   substituted.  Two shapes are translated here where the inverse
+   translates less: a [Prop]-sorted family with no parameter and no index
+   that has a constructor, whose inverse is [$True] ([mk_prop_inversion]),
+   and a family with no constructor, whose inverse is not emitted
+   ([add_inversion_axioms0]).
+
+   Wherever [Coq_typing.check_prop] draws no identifier, the fresh
+   identifiers are drawn in the order in which the inverse draws them: the
+   arity telescope with the subject's name, every constructor's reading,
+   the proof casts of [mk_guards] and then of [make_fol_forall], and only
+   then the translations: the premises and the guards the inverse states,
+   in the order of the variables, the subject's last, and then the branches
+   in constructor order, each in the context of all the variables.
+   [check_prop] draws on a type with a [let] whose body binds a variable,
+   and where evaluating the type reads back a substitution into a term that
+   binds one, and the inverse asks it more often: of each variable twice
+   ([mk_guards], [make_fol_forall]) where [classify] below asks once, of the
+   index formals once per constructor ([mk_inversion_conjs]), and of a
+   formal and the subject in the equations it converts ([convert_term]),
+   which are not converted here.  On such a type the two differ by a
+   renaming of fresh identifiers only. *)
+let make_template ctx indname instance =
+  match Coq_erasure.get_inductive indname with
+  | None -> internal_error ("no inductive declaration of " ^ indname)
+  | Some (constrs, params_num, indtype, _) ->
+     let data = not (Coq_typing.check_type_target_is_prop indtype) in
+     if not (List.for_all Defhash.mem constrs) ||
+          (data &&
+             with_unique_ids_returned (fun () ->
+               skip_refinement_decl_axioms indname))
+     then
+       return None
+     else
+       let args = Coq_typing.get_type_args indtype
+       and vname = "X" ^ unique_id ()
+       in
+       let (param_formals, params, formals) = instance params_num args in
+       let vty = mk_long_app (Const indname) (params @ mk_vars formals) in
+       let vars = param_formals @ formals @ [(vname, vty)] in
+       let outer = List.rev vars @ ctx in
+       let readings =
+         List.map
+           (fun cname ->
+              (cname,
+               Coq_erasure.constructor_index_data ~siblings:index_siblings
+                 params params_num cname))
+           constrs
+       in
+       let index_mask =
+         Coq_erasure.informative_index_mask (List.rev param_formals @ ctx)
+           formals
+       in
+       (* each variable with whether it is a proof *)
+       let rec classify prefix = function
+         | [] -> []
+         | (name, ty) :: rest ->
+            (name, ty, Coq_typing.check_prop prefix ty)
+            :: classify ((name, ty) :: prefix) rest
+       in
+       let classified = classify ctx vars in
+       let proof_casts () =
+         List.fold_left
+           (fun sub (name, ty, proof) ->
+              if proof then
+                let cast = subst_proof name ty in
+                fun tm -> cast (sub tm)
+              else
+                sub)
+           Fun.id classified
+       in
+       begin
+         if !opt_closure_guards then
+           binder_guards ctx vars >>= fun (guards, _) ->
+           return
+             (Fun.id,
+              List.map2
+                (fun (name, _, proof) (_, guard) ->
+                   if proof then Spec_rules.Proof (name, guard)
+                   else Spec_rules.Informative (name, Some guard))
+                classified guards)
+         else
+           let keeps_guard = inversion_keeps_guard outer vars in
+           let body_casts = proof_casts () in
+           let outer_casts = proof_casts () in
+           mapM
+             (fun (name, ty, proof) ->
+                let ty = outer_casts ty in
+                if proof then
+                  prop_to_formula outer ty >>= fun premise ->
+                  return (Spec_rules.Proof (name, premise))
+                else if keeps_guard name then
+                  make_guard outer ty (Var name) >>= fun guard ->
+                  return (Spec_rules.Informative (name, Some guard))
+                else
+                  return (Spec_rules.Informative (name, None)))
+             classified >>= fun translated ->
+           return ((fun tm -> outer_casts (body_casts tm)), translated)
+       end >>= fun (sub, translated) ->
+       let readings =
+         List.map
+           (fun (cname, (patterns, fields)) ->
+              (cname,
+               (List.map sub patterns,
+                List.map (fun (x, ty) -> (x, sub ty)) fields)))
+           readings
+       in
+       mapM
+         (template_branch indname outer ~data ~index_mask (List.map sub params))
+         readings >>= fun tm_branches ->
+       let nparams = List.length param_formals in
+       let (tm_subject, tm_atom) =
+         match List.rev translated with
+         | Spec_rules.Informative (x, Some guard) :: _ -> (Some x, guard)
+         | Spec_rules.Proof (x, atom) :: _ ->
+            ((if !opt_closure_guards then Some x else None), atom)
+         | _ -> internal_error ("no guard of the subject of " ^ indname)
+       in
+       return
+         (Some
+            { Spec_rules.tm_params = Hhlib.take nparams translated;
+              tm_formals =
+                Hhlib.take (List.length formals)
+                  (Hhlib.drop nparams translated);
+              tm_subject; tm_atom; tm_branches })
+
+let inverse_template ctx indname params =
+  make_template ctx indname
+    (fun params_num args ->
+       ([], params, Coq_erasure.index_formals_of args params params_num))
+
+let declaration_template indname =
+  match Hashtbl.find_opt declaration_templates indname with
+  | Some (template, axioms, dependencies) ->
+     deliver_dependencies dependencies;
+     record_bundle_owners (template, axioms);
+     (Option.map Spec_rules.refresh_template template, axioms)
+  | None ->
+     let (built, dependencies) =
+       collecting_dependencies (fun () ->
+         compact_axioms
+           (make_template [] indname
+              (fun params_num args ->
+                 let param_formals = Hhlib.take params_num args in
+                 (param_formals, mk_vars param_formals,
+                  Hhlib.drop params_num args))))
+     in
+     let dependencies = Hhlib.sort_uniq String.compare dependencies in
+     Hashtbl.replace declaration_templates indname
+       (fst built, snd built, dependencies);
+     deliver_dependencies dependencies;
+     built
+
+let optional_scope ctx indname params =
+  match Coq_erasure.get_inductive indname with
+  | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
+     if Coq_typing.check_type_target_is_prop indtype then
+       if not opt_prop_inversion_axioms ||
+            indname = Hhutils.lib_ref_name "core.eq.type"
+       then Error "no inversion"
+       else if constrs = [] then Error "empty"
+       else Ok ()
+     else if not opt_inversion_axioms then
+       Error "no inversion"
+     else if with_unique_ids_returned (fun () ->
+               skip_refinement_decl_axioms indname)
+     then
+       Error "subset"
+     else
+       begin match
+         with_unique_ids_returned (fun () ->
+           Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
+             indname params)
+       with
+       | Coq_erasure.CRegular -> Ok ()
+       | Coq_erasure.CEnum _ -> Error "enum"
+       | Coq_erasure.CSubset _ -> Error "subset"
+       | Coq_erasure.CPropSingleton -> Error "singleton"
+       | Coq_erasure.CEmpty -> Error "empty"
+       end
+  | _ -> Error "no inversion"
+
 (***************************************************************************************)
 (* Axioms hash *)
 
@@ -4056,17 +4503,18 @@ end
 (***************************************************************************************)
 (* Translation *)
 
-let translate name =
+let as_translation name make =
   wf_mark := false;
   proof_case_counter := 0;
   log 1 ("translate: " ^ name);
   let previous_owner = !translation_owner in
   translation_owner := name;
-  let axs =
-    Fun.protect ~finally:(fun () -> translation_owner := previous_owner)
-      (fun () -> extract_axioms (add_def_axioms (Defhash.find name)))
-  in
-  compose_axioms [axs]
+  Fun.protect ~finally:(fun () -> translation_owner := previous_owner) make
+
+let translate name =
+  compose_axioms
+    [as_translation name (fun () ->
+       extract_axioms (add_def_axioms (Defhash.find name)))]
 
 let retranslate lst =
   List.iter

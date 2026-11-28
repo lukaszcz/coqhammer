@@ -47,6 +47,10 @@ VERNAC COMMAND EXTEND Hammer_plugin_transl CLASSIFIED AS QUERY
 | [ "Hammer_transl" string(name) ] -> { hammer_transl name }
 END
 
+VERNAC COMMAND EXTEND Hammer_plugin_spec_template CLASSIFIED AS QUERY
+| [ "Hammer_spec_template" string(name) ] -> { hammer_spec_template name }
+END
+
 VERNAC COMMAND EXTEND Hammer_plugin_dump_transl CLASSIFIED AS QUERY
 | [ "Hammer_dump_transl" string(name) string(fname) ] ->
   { hammer_dump_transl name fname }

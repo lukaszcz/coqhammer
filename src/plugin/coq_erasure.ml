@@ -2554,6 +2554,86 @@ let classify_decl ~siblings indname =
        with Failure _ -> None)
   | None -> None
 
+(* The facts the kernel records of the declaration [name] in [Defhash], when
+   [select] reads them; an internal error otherwise. *)
+let declared_facts what select name =
+  match Option.bind (Defhash.kernel_facts name) select with
+  | Some facts -> facts
+  | None ->
+      raise (Hammer_errors.HammerError
+               ("internal translation error: no kernel record of the "
+                ^ what ^ " " ^ name))
+
+let constructor_facts =
+  declared_facts "constructor"
+    (function Hh_term.Constructor_facts (ind, dep) -> Some (ind, dep)
+            | Hh_term.Inductive_facts _ | Hh_term.No_facts -> None)
+
+let ctor_inductive cname = fst (constructor_facts cname)
+
+let dependent_ctor cname = snd (constructor_facts cname)
+
+(* Whether each of the arguments [args] in [ctx] of a head of the telescope
+   [telescope] is informative: its type, instantiated with the arguments
+   before it, is not a proposition.  [Not_classifiable] when that is not
+   decided. *)
+let argument_mask ctx telescope args =
+  let rec hlp formals actuals acc telescope args =
+    match telescope, args with
+    | (name, ty) :: telescope', arg :: args' ->
+        let informative =
+          not (check_prop ctx (subst_params formals actuals ty))
+        in
+        hlp ((name, ty) :: formals) (arg :: actuals) (informative :: acc)
+          telescope' args'
+    | _ -> List.rev acc
+  in
+  hlp [] [] [] telescope args
+
+let constructor_argument_mask ~siblings ctx cname args =
+  if not (Defhash.mem cname && Coq_typing.is_constructor cname) then
+    None
+  else
+    with_unique_ids_returned (fun () ->
+      try
+        match split_constructor cname with
+        | Some (indname, params_num, ind_ty, _, telescope)
+             when List.compare_lengths args telescope = 0 ->
+            begin match get_inductive indname with
+            | Some (constrs, _, _, ind_sort)
+                 when not (is_prop_inductive ind_sort ind_ty) &&
+                      List.for_all Defhash.mem constrs ->
+                begin match
+                  classify ~memoized:false ~siblings ctx indname
+                    (Hhlib.take params_num args)
+                with
+                | CSubset _ | CPropSingleton | CEmpty -> None
+                | CEnum _ | CRegular ->
+                    Some (params_num, argument_mask ctx telescope args)
+                end
+            | _ -> None
+            end
+        | _ -> None
+      with Not_classifiable -> None)
+
+let family_argument_mask ctx family args =
+  match get_inductive family with
+  | Some (_, _, ind_ty, _)
+       when List.length args = telescope_length ind_ty ->
+      with_unique_ids_returned (fun () ->
+        try
+          Option.map (fun formals -> argument_mask ctx formals args)
+            (split_arity (List.length args) ind_ty)
+        with Not_classifiable -> None)
+  | _ -> None
+
+let same_mutual_block indname family =
+  List.mem family
+    (declared_facts "inductive"
+       (function Hh_term.Inductive_facts block -> Some block
+               | Hh_term.Constructor_facts _ | Hh_term.No_facts -> None)
+       indname)
+
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer
    holding the occurrence's indices can instantiate.  A consumer holding the

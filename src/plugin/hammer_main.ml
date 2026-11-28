@@ -30,8 +30,10 @@ let tuple (l : Hh_term.hhterm list) =
   | h :: t ->
     List.fold_left mk_app h t
 
-let hhterm_of_global glob =
-  mk_id (Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr glob)))
+let global_name glob =
+  Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr glob))
+
+let hhterm_of_global glob = mk_id (global_name glob)
 
 let hhterm_of_sort s = match s with
   (* SProp is intentionally collapsed to Prop: like Prop it is
@@ -195,6 +197,53 @@ let hhproof_of env sigma c =
   | exception Not_found -> mk_id "$Axiom"
   end
 
+(* Whether one of the constructor field declarations [fields], given outermost
+   first, is a field whose type depends on an earlier field, as the second
+   field of [existT] does.  A let-in is not a field, but a field that uses a
+   let-in whose body or type depends on an earlier field depends on that
+   field. *)
+let has_dependent_field fields =
+  (* [marks]: one flag per earlier declaration, innermost first, telling
+     whether it is a field or a let-in that depends on one. *)
+  let rec check marks = function
+    | [] -> false
+    | decl :: rest ->
+       let uses c =
+         List.exists_i
+           (fun i is_field -> is_field && not (Vars.noccurn i c)) 1 marks
+       in
+       let ty = Rel.Declaration.get_type decl in
+       match Rel.Declaration.get_value decl with
+       | None -> uses ty || check (true :: marks) rest
+       | Some body -> check ((uses body || uses ty) :: marks) rest
+  in
+  check [] fields
+
+(* Whether the constructor [j], counted from 0, of the inductive body [mip]
+   has a field whose type depends on an earlier field ([has_dependent_field]),
+   read from its type in normal form. *)
+let ctor_has_dependent_field mip j =
+  has_dependent_field
+    (List.rev
+       (List.firstn mip.Declarations.mind_consnrealdecls.(j)
+          (fst mip.Declarations.mind_nf_lc.(j))))
+
+(* The facts the kernel records of the declaration [glob_ref]
+   ([Hh_term.kernel_facts]), under the names of [hhterm_of_global]. *)
+let kernel_facts env glob_ref =
+  match glob_ref with
+  | Names.GlobRef.IndRef (mind, _) ->
+     let mib = Environ.lookup_mind mind env in
+     Hh_term.Inductive_facts
+       (List.init (Array.length mib.Declarations.mind_packets)
+          (fun k -> global_name (Names.GlobRef.IndRef (mind, k))))
+  | Names.GlobRef.ConstructRef (ind, j) ->
+     let (_, mip) = Inductive.lookup_mind_specif env ind in
+     Hh_term.Constructor_facts
+       (global_name (Names.GlobRef.IndRef ind),
+        ctor_has_dependent_field mip (j - 1))
+  | Names.GlobRef.ConstRef _ | Names.GlobRef.VarRef _ -> Hh_term.No_facts
+
 let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   let glob_ref = Globnames.canonical_gr glob_ref in
   let ty = fst (Typeops.type_of_global_in_context env glob_ref) in
@@ -225,7 +274,9 @@ let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   in
   (filename,
    (const, opaque, hhterm_of kind,
-    Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma ty)), term))
+    Hh_term.delay_hhterm
+      (fun () -> hhterm_of (without_projections env sigma ty)),
+    term, lazy (kernel_facts env glob_ref)))
 
 let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   let kind = get_type_of env sigma ty in
@@ -240,7 +291,9 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
     | None -> true
   in
   (mk_comb(mk_id "$Const", mk_id (Id.to_string id)), opaque, hhterm_of kind,
-   Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma ty)), body)
+   Hh_term.delay_hhterm
+     (fun () -> hhterm_of (without_projections env sigma ty)),
+   body, lazy Hh_term.No_facts)
 
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
@@ -263,7 +316,8 @@ let get_goal gl =
      hhterm_of (without_projections env sigma
                   (EConstr.to_constr sigma (Proofview.Goal.concl gl)))),
    Hh_term.delay_hhterm (fun () ->
-     mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name)))
+     mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name)),
+   lazy Hh_term.No_facts)
 
 let my_search env =
   let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in
@@ -504,27 +558,6 @@ let check_goal_prop gl =
   | Sort s -> Sorts.is_prop s || Sorts.is_sprop s
   | _ -> false
 
-(* Whether one of the constructor field declarations [fields], given outermost
-   first, is a field whose type depends on an earlier field, as the second
-   field of [existT] does.  A let-in is not a field, but a field that uses a
-   let-in whose body or type depends on an earlier field depends on that
-   field. *)
-let has_dependent_field fields =
-  (* [marks]: one flag per earlier declaration, innermost first, telling
-     whether it is a field or a let-in that depends on one. *)
-  let rec check marks = function
-    | [] -> false
-    | decl :: rest ->
-       let uses c =
-         List.exists_i (fun i is_field -> is_field && not (Vars.noccurn i c)) 1 marks
-       in
-       match Rel.Declaration.get_value decl with
-       | None -> uses (Rel.Declaration.get_type decl) || check (true :: marks) rest
-       | Some body ->
-          check ((uses body || uses (Rel.Declaration.get_type decl)) :: marks) rest
-  in
-  check [] fields
-
 (* Whether eliminating a hypothesis whose type is in the family [ind] calls
    for the dependent tactics ("dep: on", [sdepinvert]).  Decided from the
    declarations of the global environment [env] alone, never from an ATP
@@ -549,9 +582,8 @@ let needs_dep_elim env ind =
     match Constr.kind (fst (Constr.decompose_app (Reduction.whd_all env ty))) with
     | Ind (ind', _) ->
        let (_, mip') = Inductive.lookup_mind_specif env ind' in
-       Array.exists2
-         (fun (ctx, _) nfields -> has_dependent_field (List.rev (List.firstn nfields ctx)))
-         mip'.mind_nf_lc mip'.mind_consnrealdecls
+       List.exists (ctor_has_dependent_field mip')
+         (List.init (Array.length mip'.mind_nf_lc) Fun.id)
     | _ -> false
   in
   (* The index declarations, outermost first, each checked in the context of
@@ -1445,7 +1477,9 @@ let hammer_print name =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   try
     let glob = Utils.get_global name in
-    let (_, (const, opaque, kind, ty, trm)) = hhdef_of_global env sigma glob in
+    let (_, (const, opaque, kind, ty, trm, _)) =
+      hhdef_of_global env sigma glob
+    in
     Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
     Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
     Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));
@@ -1454,14 +1488,23 @@ let hammer_print name =
   with Not_found ->
     Msg.error ("Not found: " ^ name)
 
+(* The name of the global [name0] in the translation, with the translation
+   state prepared to translate it afresh: its entry and the caches of the
+   declarations dropped ([Coq_transl.remove_def]), and the declarations of
+   the environment added again ([Coq_transl.reinit]), read under the current
+   settings.  [Not_found] when there is no such global. *)
+let prepare_declaration env sigma name0 =
+  let glob = Utils.get_global name0 in
+  let (_, def) = hhdef_of_global env sigma glob in
+  let name = Hh_term.get_hhdef_name def in
+  Coq_transl.remove_def name;
+  Coq_transl.reinit (get_defs env sigma);
+  name
+
 let hammer_transl name0 =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   try
-    let glob = Utils.get_global name0 in
-    let (_, def) = hhdef_of_global env sigma glob in
-    let name = Hh_term.get_hhdef_name def in
-    Coq_transl.remove_def name;
-    Coq_transl.reinit (get_defs env sigma);
+    let name = prepare_declaration env sigma name0 in
     List.iter
       begin fun (n, a) ->
         if not (Hhlib.string_begins_with n "_HAMMER_") then
@@ -1470,6 +1513,135 @@ let hammer_transl name0 =
       (Coq_transl.translate name)
   with Not_found ->
     Msg.error ("Not found: " ^ name0)
+
+(* The lines of the diagnostic [Hammer_spec_template] for the inductive
+   [name] of the declarations: the template of its inverse at its own
+   parameters, one item per line, or the reason it has none; after the line
+   "refreshed", the template asked for a second time, which
+   [Coq_transl.declaration_template] gives from its cache with fresh binder
+   names; for each constructor the template names, its inductive and
+   whether it has a dependent field, as the kernel records them
+   ([Coq_erasure.ctor_inductive], [Coq_erasure.dependent_ctor]); and the
+   scope of optional output.
+
+   The template is translated as part of the translation of [name]
+   ([Coq_transl.as_translation]), as the inverse is, and only its axioms are
+   dropped.  A lift it mints stays registered with its axioms, as a lift of
+   a translation does.  The ownership of lifts and the dependencies it
+   delivers go to [name], as those of the inverse do in the translation of
+   [name], which delivers them itself, and [Coq_transl.remove_def] drops
+   them with the declaration.  A later translation that meets the lift's
+   term reuses it and states its axioms again, as a second translation in
+   one session would, so it differs from the translation alone in fresh
+   identifiers only. *)
+let spec_template_lines name =
+  let open Spec_rules in
+  let term = Coqterms.string_of_coqterm in
+  let (constrs, params_num, ind_ty, _) =
+    match Coq_erasure.get_inductive name with
+    | Some decl -> decl
+    | None -> raise (HammerError ("Not an inductive type: " ^ name))
+  in
+  let (template, refreshed) =
+    Coq_transl.as_translation name (fun () ->
+      let (template, _) = Coq_transl.declaration_template name in
+      let (refreshed, _) = Coq_transl.declaration_template name in
+      (template, refreshed))
+  in
+  let rec pattern_ctors p =
+    match p with
+    | PCtor (d, _, fs) -> d :: List.concat_map pattern_ctors fs
+    | PVar _ | PStuck _ -> []
+  in
+  let formal_lines kind = function
+    | Informative (x, Some g) -> [kind ^ " " ^ x ^ " : " ^ term g]
+    | Informative (x, None) -> [kind ^ " " ^ x]
+    | Proof (x, prop) -> [kind ^ " " ^ x; "proof " ^ term prop]
+  in
+  let template_lines tm =
+    List.concat_map (formal_lines "param") tm.tm_params
+    @ List.concat_map (formal_lines "formal") tm.tm_formals
+    @ (match tm.tm_subject with Some x -> ["subject " ^ x] | None -> [])
+    @ ["atom " ^ term tm.tm_atom]
+    @ List.concat_map
+        (fun br ->
+           ["constructor " ^ br.br_ctor]
+           @ List.map
+               (function
+                 | Field (x, g) -> "Field " ^ x ^ " : " ^ term g
+                 | Payload prop -> "Payload " ^ term prop)
+               br.br_telescope
+           @ List.map (fun p -> "index " ^ string_of_pat p) br.br_indices
+           @ (match br.br_spine with
+              | Some s -> ["spine " ^ term s]
+              | None -> [])
+           @ List.map
+               (fun (family, subject, ps) ->
+                  "recursive " ^ family ^ " "
+                  ^ (match subject with Some x -> x | None -> "-") ^ " "
+                  ^ match ps with
+                    | Some ps ->
+                       "[" ^ String.concat "; " (List.map string_of_pat ps)
+                       ^ "]"
+                    | None -> "?")
+               br.br_recursive)
+        tm.tm_branches
+  in
+  let template_ctors tm =
+    List.concat_map
+      (fun br ->
+         br.br_ctor
+         :: List.concat_map pattern_ctors
+              (br.br_indices
+               @ List.concat_map
+                   (fun (_, _, ps) -> Option.default [] ps)
+                   br.br_recursive))
+      tm.tm_branches
+  in
+  let ctor_lines cname =
+    ["inductive " ^ cname ^ ": " ^ Coq_erasure.ctor_inductive cname;
+     "dependent " ^ cname ^ ": "
+     ^ if Coq_erasure.dependent_ctor cname then "yes" else "no"]
+  in
+  let formals = Hhlib.take params_num (Coq_typing.get_type_args ind_ty) in
+  let scope =
+    match
+      Coq_transl.optional_scope (List.rev formals) name
+        (Coqterms.mk_vars formals)
+    with
+    | Ok () -> "scope: yes"
+    | Error reason -> "scope: no (" ^ reason ^ ")"
+  in
+  let copy_lines = function
+    | Some tm -> template_lines tm
+    | None ->
+       ["no template: "
+        ^ match List.find_opt (fun c -> not (Defhash.mem c)) constrs with
+          | Some c -> "missing constructor " ^ c
+          | None -> "declaration-level subset"]
+  in
+  ("spec_template " ^ name)
+  :: copy_lines template
+  @ ["refreshed"] @ copy_lines refreshed
+  @ (match template with
+     | Some tm ->
+        List.concat_map ctor_lines
+          (Hhlib.sort_uniq String.compare (template_ctors tm))
+     | None -> [])
+  @ [scope]
+
+(* Print the template of the inverse of the inductive [name0] (see
+   [spec_template_lines]), with the translation state prepared as
+   [hammer_transl] prepares it.  An error, such as a name that is no
+   inductive, is printed as [Hammer_errors.try_cmd] prints it. *)
+let hammer_spec_template name0 =
+  let env, sigma = let e = Global.env () in e, Evd.from_env e in
+  try_cmd (fun () ->
+    try
+      let name = prepare_declaration env sigma name0 in
+      List.iter Msg.notice (spec_template_lines name)
+    with Not_found ->
+      Msg.error ("Not found: " ^ name0))
 
 (* Report how many speculative schema-application candidates were rejected
    after having produced dependency or ownership effects, and how many such

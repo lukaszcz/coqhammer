@@ -14,7 +14,13 @@ type pat =
      and rigid *)
   | PCtor of string * coqterm list * pat list
   (* a constructor of a data inductive; its translated, retained parameters;
-     its informative fields in order, proof fields skipped *)
+     its informative fields in order, proof fields skipped.  The
+     translation of an application drops a proof argument that it converts
+     to [$Proof], such as a variable, and keeps one that is a constant or a
+     lemma application; an application with a proof argument that the
+     translation keeps is a [PStuck].  A constructor of a coinductive type
+     is one too, so a caller that needs a well-founded order on patterns
+     must ask for the inductive's finiteness *)
   | PStuck of coqterm
   (* any other term, translated; compared by identity only *)
 
@@ -52,24 +58,69 @@ type branch = {
   br_spine : coqterm option;
   (* the translation of the constructor applied to the parameters and the
      fields, for a data family *)
-  br_recursive : (string * string option * pat list) list;
-  (* each field or payload typed in a family of the inductive's mutual block:
-     the family, the subject field if informative, the index patterns *)
+  br_recursive : (string * string option * pat list option) list;
+  (* each field whose translated guard is the typing atom of a family of
+     the inductive's mutual block, and each payload whose translated
+     proposition is the atom of one, in telescope order: the family, the
+     subject field if informative, the index patterns, read off the
+     arguments of the atom.  A field whose guard is expanded has none.  The
+     retained arguments of the atom are attributed to the arguments of the
+     type by their count: where every proof argument is dropped, or every
+     one kept (see [PCtor]).  The patterns are [None] where a proof argument
+     that the translation keeps stands among the arguments beside one that
+     it drops, so that the retained arguments cannot be attributed; a
+     caller that needs the indices treats such an occurrence as one it
+     knows nothing of.  A coinductive family has its entries too, so a
+     caller that needs well-foundedness must ask for the inductive's
+     finiteness *)
 }
+
+(* A variable of the outer part of an inverse, as the inverse states it. *)
+type formal =
+  | Informative of string * coqterm option
+  (* an informative variable, bound, with its translated guard, or [None]
+     where the inverse omits it (Hammer InversionGuardOmission) *)
+  | Proof of string * coqterm
+  (* a variable whose type is a proposition: its translated proposition, a
+     premise of the inverse, in which the variable is substituted by its
+     proof cast and so occurs nowhere; under Hammer ClosureGuards the inverse
+     binds it instead, and the term is its translated guard *)
 
 (* The generic inverse of a family at one instance of its parameters, kept in
    pieces. *)
 type template = {
-  tm_params : (string * coqterm) list;
-  (* the formal parameters with their guards; empty at actual parameters *)
-  tm_formals : (string * coqterm) list;
-  (* the informative index formals with their guards *)
+  tm_params : formal list;
+  (* the formal parameters, in telescope order; empty at actual
+     parameters *)
+  tm_formals : formal list;
+  (* the index formals, in telescope order: their informative entries are
+     in the order of the positions of [br_indices] *)
   tm_subject : string option;
-  (* the variable of the inhabitant, for a data family *)
+  (* the variable of the inhabitant, bound, for a data family, and under
+     Hammer ClosureGuards for a [Prop]-sorted one *)
   tm_atom : coqterm;
-  (* the family atom over the formals and the subject *)
+  (* what the inverse states of the subject: its guard at the family when
+     it is bound, else the family's proposition over the formals *)
   tm_branches : branch list;
 }
+
+(* [refresh_template tm] is [tm] with fresh names for its binders: the
+   parameters, the index formals, the subject and the fields of every branch,
+   drawn with [refresh_varname] in that order.  The names are replaced
+   consistently by one simultaneous [dsubst] in the guards, the payloads, the
+   spines, the atom and the terms of the patterns, which also refreshes the
+   binders it meets inside them, as [substvar] does; the translated terms of
+   the patterns are first-order, so there it only renames.  A name that the
+   template does not bind, such as a variable of the context of a template at
+   actual parameters, is left as it is.  A template is used as built once,
+   and every further formula takes it through this function, so that no two
+   formulas share a binder name. *)
+val refresh_template : template -> template
+
+(* The pattern in the form of the diagnostics: [PVar x], [PCtor(d; q1, ...;
+   f1, ...)] with the fields printed in turn, and [PStuck(t)], the terms as
+   [string_of_coqterm] prints them. *)
+val string_of_pat : pat -> string
 
 type outcome =
   | Clash

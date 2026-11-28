@@ -59,16 +59,82 @@ type branch = {
   br_telescope : item list;
   br_indices : pat list;
   br_spine : coqterm option;
-  br_recursive : (string * string option * pat list) list;
+  br_recursive : (string * string option * pat list option) list;
 }
 
+type formal =
+  | Informative of string * coqterm option
+  | Proof of string * coqterm
+
 type template = {
-  tm_params : (string * coqterm) list;
-  tm_formals : (string * coqterm) list;
+  tm_params : formal list;
+  tm_formals : formal list;
   tm_subject : string option;
   tm_atom : coqterm;
   tm_branches : branch list;
 }
+
+let refresh_template tm =
+  let fields =
+    List.concat_map
+      (fun br ->
+         List.filter_map
+           (function Field (y, _) -> Some y | Payload _ -> None)
+           br.br_telescope)
+      tm.tm_branches
+  in
+  let formal_name = function Informative (x, _) | Proof (x, _) -> x in
+  let names =
+    List.map formal_name (tm.tm_params @ tm.tm_formals)
+    @ (match tm.tm_subject with Some x -> [x] | None -> []) @ fields
+  in
+  let renaming = List.map (fun x -> (x, refresh_varname x)) names in
+  let rename x =
+    match List.assoc_opt x renaming with Some y -> y | None -> x
+  in
+  let subst =
+    dsubst (List.map (fun (x, y) -> (x, lazy (Var y))) renaming)
+  in
+  let rec subst_pat p =
+    match p with
+    | PVar x -> PVar (rename x)
+    | PCtor (d, qs, fs) -> PCtor (d, List.map subst qs, List.map subst_pat fs)
+    | PStuck t -> PStuck (subst t)
+  in
+  let subst_formals =
+    List.map (function
+      | Informative (x, g) -> Informative (rename x, Option.map subst g)
+      | Proof (x, prop) -> Proof (rename x, subst prop))
+  in
+  let subst_item = function
+    | Field (y, g) -> Field (rename y, subst g)
+    | Payload prop -> Payload (subst prop)
+  in
+  let subst_branch br =
+    { br with
+      br_telescope = List.map subst_item br.br_telescope;
+      br_indices = List.map subst_pat br.br_indices;
+      br_spine = Option.map subst br.br_spine;
+      br_recursive =
+        List.map
+          (fun (family, subject, ps) ->
+             (family, Option.map rename subject,
+              Option.map (List.map subst_pat) ps))
+          br.br_recursive }
+  in
+  { tm_params = subst_formals tm.tm_params;
+    tm_formals = subst_formals tm.tm_formals;
+    tm_subject = Option.map rename tm.tm_subject;
+    tm_atom = subst tm.tm_atom;
+    tm_branches = List.map subst_branch tm.tm_branches }
+
+let rec string_of_pat p =
+  match p with
+  | PVar x -> "PVar " ^ x
+  | PCtor (d, qs, fs) ->
+     "PCtor(" ^ d ^ "; " ^ String.concat ", " (List.map string_of_coqterm qs)
+     ^ "; " ^ String.concat ", " (List.map string_of_pat fs) ^ ")"
+  | PStuck t -> "PStuck(" ^ string_of_coqterm t ^ ")"
 
 type outcome =
   | Clash

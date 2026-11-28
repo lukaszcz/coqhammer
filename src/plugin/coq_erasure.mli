@@ -429,6 +429,52 @@ val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
     parameters return [None], because later parameter instantiations may change
     the proof/content classification. *)
 
+val ctor_inductive : string -> string
+(** [ctor_inductive cname] is the inductive of the constructor [cname], as
+    the kernel records it with the entry of [cname] in [Defhash]
+    ([Hh_term.Constructor_facts]).  A name with no such record raises
+    [Hammer_errors.HammerError]: the name is asked of a constructor met in a
+    pattern or a branch, whose declaration the caller has read. *)
+
+val dependent_ctor : string -> bool
+(** [dependent_ctor cname] is whether the constructor [cname] has a field
+    whose type depends on an earlier field, as the second field of [existT]
+    does, a proof field included ([evSS]), as the kernel records it with the
+    entry of [cname] in [Defhash]: [Hammer_main.has_dependent_field], the
+    notion on which reconstruction chooses the dependent tactics.  A name
+    with no such record raises [Hammer_errors.HammerError]. *)
+
+val constructor_argument_mask :
+  siblings:fixpoint_siblings -> coqcontext -> string -> coqterm list ->
+  (int * bool list) option
+(** [constructor_argument_mask ~siblings ctx cname args] is, when the
+    application of [cname] to [args] in [ctx] is represented by a constructor
+    pattern, the number of parameters of its inductive and whether each of
+    [args] is informative: its type in the telescope of [cname], instantiated
+    with the arguments before it, is not a proposition.  It is represented
+    when [cname] is a constructor in [Defhash] of an inductive outside [Prop]
+    and [SProp] whose constructors are all there; the application is
+    saturated; the class of the inductive at the parameters among [args] is
+    neither [CSubset], [CPropSingleton] nor [CEmpty], read with
+    [~memoized:false]; and every argument is decided to be informative or
+    not.  The fresh identifiers the reading consumes are given back. *)
+
+val family_argument_mask :
+  coqcontext -> string -> coqterm list -> bool list option
+(** [family_argument_mask ctx family args] is, for a saturated application of
+    the inductive [family] to [args] in [ctx], whether each of [args] is
+    informative, its type in the arity of [family] instantiated with the
+    arguments before it being no proposition; [None] for any other
+    application, or when that is not decided.  The fresh identifiers the
+    reading consumes are given back. *)
+
+val same_mutual_block : string -> string -> bool
+(** [same_mutual_block indname family] is whether the inductive [family] is
+    of the mutual block of the inductive [indname], [indname] included, as
+    the kernel records it with the entry of [indname] in [Defhash]
+    ([Hh_term.Inductive_facts]).  An [indname] with no such record raises
+    [Hammer_errors.HammerError]. *)
+
 val has_erasable_content :
   siblings:fixpoint_siblings -> coqcontext -> coqterm -> bool
 (** [has_erasable_content ~siblings ctx ty] scans [ty] for an inductive

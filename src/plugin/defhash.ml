@@ -2,15 +2,17 @@
 
 open Coqterms
 
+(* Each entry is kept with the facts the kernel records of its declaration,
+   so that the facts of a declaration exist exactly when its entry does. *)
 let defhash = Hashtbl.create 1024
 
-let add_lazy name x =
+let add_lazy ~facts name x =
   if Hashtbl.mem defhash name then
     failwith ("duplicate global definition of " ^ name);
-  Hashtbl.add defhash name (ref x)
+  Hashtbl.add defhash name (ref x, facts)
 
 let add x =
-  add_lazy (coqdef_name x) (lazy x)
+  add_lazy ~facts:(lazy Hh_term.No_facts) (coqdef_name x) (lazy x)
 
 let remove name =
   Hashtbl.remove defhash name
@@ -22,9 +24,13 @@ let clear () = Hashtbl.clear defhash
    with the fresh identifiers its conversion consumed. *)
 let find name =
   try
-    let entry = !(Hashtbl.find defhash name) in
+    let entry = !(fst (Hashtbl.find defhash name)) in
     keeping_unique_ids (fun () -> Lazy.force entry)
   with Not_found ->
     failwith ("Defhash.find: " ^ name)
 
 let mem name = Hashtbl.mem defhash name
+
+let kernel_facts name =
+  Option.map (fun (_, facts) -> Lazy.force facts)
+    (Hashtbl.find_opt defhash name)
