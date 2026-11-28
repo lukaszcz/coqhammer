@@ -1,0 +1,695 @@
+(* Tests for the index patterns and the index matcher of Spec_rules.
+
+   A clash eliminates a constructor from an inverse, so a clash the
+   declarations do not justify is a direct unsoundness; so is a residual
+   equation, a solution or a decomposition that is not a consequence of the
+   branch's index equations.  The recorded local equalities and the use of
+   dependent injectivity are what reconstruction is told a rule rests on, so
+   a missing record hides an assumption. *)
+
+open Coqterms
+open Spec_rules
+
+let failures = ref 0
+
+let report label expected actual =
+  incr failures;
+  Printf.eprintf "FAIL %s: expected %s, got %s\n" label expected actual
+
+let rec show_pat p =
+  match p with
+  | PVar x -> "?" ^ x
+  | PCtor (d, qs, fs) ->
+     d ^ "{" ^ String.concat ", " (List.map string_of_coqterm qs) ^ "}("
+     ^ String.concat ", " (List.map show_pat fs) ^ ")"
+  | PStuck t -> "[" ^ string_of_coqterm t ^ "]"
+
+let show_outcome o =
+  match o with
+  | Clash -> "Clash"
+  | Match (solved, residual) ->
+     "Match ["
+     ^ String.concat "; "
+         (List.map (fun (y, p) -> y ^ " := " ^ show_pat p) solved)
+     ^ "] ["
+     ^ String.concat "; "
+         (List.map (fun (t, p) -> show_pat t ^ " = " ^ show_pat p) residual)
+     ^ "]"
+
+let check_term label expected actual =
+  if expected <> actual then
+    report label (string_of_coqterm expected) (string_of_coqterm actual)
+
+let check_pat label expected actual =
+  if expected <> actual then
+    report label (show_pat expected) (show_pat actual)
+
+let check_outcome label expected actual =
+  if expected <> actual then
+    report label (show_outcome expected) (show_outcome actual)
+
+let check_names label expected actual =
+  if expected <> actual then
+    report label
+      ("[" ^ String.concat "; " expected ^ "]")
+      ("[" ^ String.concat "; " actual ^ "]")
+
+let check_bool label expected actual =
+  if expected <> actual then
+    report label (string_of_bool expected) (string_of_bool actual)
+
+(******************************************************************************)
+(* Building patterns and branches *)
+
+let c name = Const name
+let stuck name = PStuck (Const name)
+let zero = PCtor ("O", [], [])
+let succ p = PCtor ("S", [], [p])
+let nil a = PCtor ("nil", [a], [])
+let cons a x l = PCtor ("cons", [a], [x; l])
+let existt a b x y = PCtor ("existT", [a; b], [x; y])
+let pair a b x y = PCtor ("pair", [a; b], [x; y])
+(* the constructors [P : t -> nat -> t] and [Q : t -> t] *)
+let ctor_p x y = PCtor ("P", [], [x; y])
+let ctor_q x = PCtor ("Q", [], [x])
+
+let ctor_inductive d =
+  match d with
+  | "O" | "S" -> "nat"
+  | "nil" | "cons" -> "list"
+  | "existT" -> "sigT"
+  | "pair" -> "prod"
+  | "P" | "Q" -> "t"
+  | _ -> failwith ("ctor_inductive: " ^ d)
+
+let dependent_ctor d = d = "existT"
+
+(* a branch whose fields are [fields] and whose index patterns are
+   [indices] *)
+let branch fields indices = {
+  br_ctor = "c";
+  br_telescope = List.map (fun y -> Field (y, Const "$True")) fields;
+  br_indices = indices;
+  br_spine = None;
+  br_recursive = [];
+}
+
+let run ?(local_eqs = []) targets br =
+  match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br
+
+let check_match ?local_eqs label targets br expected =
+  check_outcome label expected (fst (run ?local_eqs targets br))
+
+(******************************************************************************)
+(* term_of_pat *)
+
+let () =
+  check_term "term_of_pat of a variable" (Var "x") (term_of_pat (PVar "x"));
+  check_term "term_of_pat of a stuck term"
+    (App (c "f", Var "n")) (term_of_pat (PStuck (App (c "f", Var "n"))));
+  check_term "term_of_pat of a constant constructor" (c "O")
+    (term_of_pat zero);
+  (* parameters first, then the fields, nested ones by their own spines *)
+  check_term "term_of_pat of a constructor"
+    (mk_long_app (c "cons")
+       [c "nat"; App (c "S", Var "n"); App (c "f", Var "l")])
+    (term_of_pat
+       (cons (c "nat") (succ (PVar "n")) (PStuck (App (c "f", Var "l")))))
+
+(* the solution reaches a field, a parameter and a stuck term, and no other
+   variable *)
+let () =
+  check_pat "subst_pat"
+    (cons (App (c "B", c "k")) (succ (stuck "k"))
+       (PStuck (mk_long_app (c "f") [c "k"; Var "m"])))
+    (subst_pat "n" (stuck "k")
+       (cons (App (c "B", Var "n")) (succ (PVar "n"))
+          (PStuck (mk_long_app (c "f") [Var "n"; Var "m"]))))
+
+(* Patterns of different shapes are compared by their terms. *)
+let () =
+  check_match "identity of a constructor and a stuck term"
+    [PStuck (App (c "S", c "a"))] (branch [] [succ (stuck "a")])
+    (Match ([], []));
+  check_match "identity of a variable and a stuck term" [PVar "i"]
+    (branch [] [PStuck (Var "i")]) (Match ([], []))
+
+(******************************************************************************)
+(* Fields *)
+
+let () =
+  check_match "bare field solved" [stuck "k"] (branch ["n"] [PVar "n"])
+    (Match (["n", stuck "k"], []))
+
+(* [(n, n)] at [(i, j)] solves [n := i] once and then compares [i] with [j] *)
+let () =
+  check_match "repeated field" [PVar "i"; PVar "j"]
+    (branch ["n"] [PVar "n"; PVar "n"])
+    (Match (["n", PVar "i"], [PVar "j", PVar "i"]))
+
+(* the second [j = i] is the pair compared already, so it is dropped *)
+let () =
+  check_match "repeated residual kept once" [PVar "i"; PVar "j"; PVar "j"]
+    (branch ["n"] [PVar "n"; PVar "n"; PVar "n"])
+    (Match (["n", PVar "i"], [PVar "j", PVar "i"]))
+
+(* a variable that is not a field of the branch is rigid *)
+let () =
+  check_match "variable that is not a field" [stuck "k"]
+    (branch [] [PVar "n"])
+    (Match ([], [stuck "k", PVar "n"]))
+
+(******************************************************************************)
+(* Constructors *)
+
+let () =
+  check_match "distinct constructors clash" [succ (stuck "k")]
+    (branch [] [zero]) Clash;
+  check_match "clash at depth 2" [succ zero]
+    (branch ["n"] [succ (succ (PVar "n"))]) Clash;
+  check_match "injectivity at depth 2" [succ (succ (PVar "k"))]
+    (branch ["n"] [succ (succ (PVar "n"))])
+    (Match (["n", PVar "k"], []))
+
+(* Two constructors of different inductives cannot meet at one position of
+   well-typed inputs; the matcher keeps the equation rather than refute the
+   branch.  The same two names, read as constructors of one inductive,
+   clash. *)
+let () =
+  check_match "constructors of different inductives" [zero]
+    (branch [] [nil (c "A")])
+    (Match ([], [zero, nil (c "A")]));
+  check_outcome "constructors read as of one inductive" Clash
+    (fst (match_indices ~dependent_ctor ~ctor_inductive:(fun _ -> "nat")
+            ~local_eqs:[] ~targets:[zero] (branch [] [nil (c "A")])))
+
+(* A rigid variable against a constructor is the equation that demands a
+   split. *)
+let () =
+  check_match "variable against a constructor" [PVar "k"]
+    (branch ["n"] [succ (PVar "n")])
+    (Match ([], [PVar "k", succ (PVar "n")]))
+
+let () =
+  let f_n = PStuck (App (c "f", Var "n")) in
+  check_match "stuck pattern" [zero] (branch ["n"] [f_n])
+    (Match ([], [zero, f_n]));
+  check_match "stuck target" [PStuck (App (c "g", c "a"))]
+    (branch ["n"] [succ (PVar "n")])
+    (Match ([], [PStuck (App (c "g", c "a")), succ (PVar "n")]))
+
+(* Equal constructors at different parameters: the equation is kept whole,
+   and the fields are not compared, which would have solved [x] and
+   clashed at [l]. *)
+let () =
+  check_match "parameter mismatch" [cons (c "A") (stuck "a") zero]
+    (branch ["x"; "l"] [cons (c "B") (PVar "x") (succ (PVar "l"))])
+    (Match ([],
+            [cons (c "A") (stuck "a") zero,
+             cons (c "B") (PVar "x") (succ (PVar "l"))]))
+
+(******************************************************************************)
+(* Local equalities *)
+
+(* The same index terms in two scopes; only the second has [e : A = B], so
+   only there are the fields compared. *)
+let () =
+  let targets = [cons (c "A") (stuck "a") (stuck "l")] in
+  let br = branch ["x"; "l0"] [cons (c "B") (PVar "x") (PVar "l0")] in
+  let (outcome, used) = run targets br in
+  check_outcome "scope without the parameter equality"
+    (Match ([], [List.hd targets, List.hd br.br_indices])) outcome;
+  check_names "scope without the parameter equality: used" [] used.local_eqs;
+  let local_eqs = ["e", stuck "A", stuck "B"; "e2", stuck "C", zero] in
+  let (outcome, used) = run ~local_eqs targets br in
+  check_outcome "scope with the parameter equality"
+    (Match (["x", stuck "a"; "l0", stuck "l"], [])) outcome;
+  check_names "scope with the parameter equality: used" ["e"] used.local_eqs;
+  let (_, used) = run ~local_eqs:["e", stuck "B", stuck "A"] targets br in
+  check_names "parameter equality in the other orientation" ["e"]
+    used.local_eqs
+
+(* A stuck target continues at the constructor a local equality gives it, in
+   either orientation. *)
+let () =
+  let br = branch ["n"] [succ (PVar "n")] in
+  let (outcome, used) =
+    run ~local_eqs:["e", stuck "k", succ (stuck "m")] [stuck "k"] br in
+  check_outcome "stuck target through a local equality"
+    (Match (["n", stuck "m"], [])) outcome;
+  check_names "stuck target through a local equality: used" ["e"]
+    used.local_eqs;
+  let (_, used) =
+    run ~local_eqs:["e", succ (stuck "m"), stuck "k"] [stuck "k"] br in
+  check_names "local equality in the other orientation" ["e"] used.local_eqs
+
+(* A local equality consulted in a trial that then clashes is recorded: at
+   the position itself, and for a parameter before the fields clash. *)
+let () =
+  let (outcome, used) =
+    run ~local_eqs:["e", stuck "k", zero] [stuck "k"]
+      (branch ["n"] [succ (PVar "n")]) in
+  check_outcome "clash through a local equality" Clash outcome;
+  check_names "clash through a local equality: used" ["e"] used.local_eqs;
+  let (outcome, used) =
+    run ~local_eqs:["e", stuck "A", stuck "B"]
+      [cons (c "A") zero (stuck "l")]
+      (branch ["n"; "l0"] [cons (c "B") (succ (PVar "n")) (PVar "l0")]) in
+  check_outcome "clash after a parameter equality" Clash outcome;
+  check_names "clash after a parameter equality: used" ["e"] used.local_eqs
+
+(******************************************************************************)
+(* Dependent fields *)
+
+(* [mkJ : forall n (x : B (f n)), R (f n) x -> J (f n) x] at [h : J k y]:
+   the stuck index leaves [k = f(n)] and the field [x] is solved by [y]. *)
+let () =
+  let f_n = PStuck (App (c "f", Var "n")) in
+  let br = {
+    br_ctor = "mkJ";
+    br_telescope =
+      [Field ("n", App (c "Nat", Var "n"));
+       Field ("x", mk_hastype (Var "x") (App (c "B", App (c "f", Var "n"))));
+       Payload (mk_long_app (c "R") [App (c "f", Var "n"); Var "x"])];
+    br_indices = [f_n; PVar "x"];
+    br_spine = None;
+    br_recursive = [];
+  } in
+  check_match "dependent-field family" [stuck "k"; stuck "y"] br
+    (Match (["x", stuck "y"], [stuck "k", f_n]))
+
+let () =
+  let sigma = existt (c "nat") (c "P") in
+  let (outcome, used) =
+    run [sigma (stuck "a") (stuck "b")]
+      (branch ["n"; "x"] [sigma (PVar "n") (PVar "x")]) in
+  check_outcome "existT decomposed"
+    (Match (["n", stuck "a"; "x", stuck "b"], [])) outcome;
+  check_bool "existT decomposed: dependent injectivity" true
+    used.dependent_injectivity;
+  let prod = pair (c "nat") (c "nat") in
+  let (_, used) =
+    run [prod (stuck "a") (stuck "b")]
+      (branch ["n"; "x"] [prod (PVar "n") (PVar "x")]) in
+  check_bool "pair decomposed: no dependent injectivity" false
+    used.dependent_injectivity;
+  let (_, used) =
+    run [existt (c "nat") (c "Q") (stuck "a") (stuck "b")]
+      (branch ["n"; "x"] [sigma (PVar "n") (PVar "x")]) in
+  check_bool "existT not decomposed: no dependent injectivity" false
+    used.dependent_injectivity;
+  let (_, used) =
+    run [sigma (stuck "a") (stuck "b")] (branch ["s"] [PVar "s"]) in
+  check_bool "existT solved whole: no dependent injectivity" false
+    used.dependent_injectivity
+
+(******************************************************************************)
+(* Solutions applied to what follows and to what came before *)
+
+let () =
+  check_match "solution inside a later stuck term"
+    [stuck "a"; PStuck (App (c "f", c "a"))]
+    (branch ["n"] [PVar "n"; PStuck (App (c "f", Var "n"))])
+    (Match (["n", stuck "a"], []));
+  check_match "solution inside an earlier residual"
+    [stuck "b"; stuck "a"]
+    (branch ["n"] [PStuck (App (c "f", Var "n")); PVar "n"])
+    (Match (["n", stuck "a"], [stuck "b", PStuck (App (c "f", c "a"))]));
+  check_match "solution inside a later parameter"
+    [stuck "a"; nil (App (c "B", c "a"))]
+    (branch ["n"] [PVar "n"; nil (App (c "B", Var "n"))])
+    (Match (["n", stuck "a"], []))
+
+(******************************************************************************)
+(* Rigid patterns on the pattern side *)
+
+(* After [n := S m] or [n := k] the second position compares two rigid
+   patterns, and the rules apply to it up to orientation. *)
+let () =
+  let br = branch ["n"] [PVar "n"; PVar "n"] in
+  List.iter
+    begin fun (label, targets) ->
+      let (outcome, used) = run ~local_eqs:["e", stuck "k", zero] targets br in
+      check_outcome label Clash outcome;
+      check_names (label ^ ": used") ["e"] used.local_eqs
+    end
+    ["rigid stuck target against a constructor", [succ (stuck "m"); stuck "k"];
+     "rigid stuck pattern against a constructor",
+     [stuck "k"; succ (stuck "m")]];
+  check_match "rigid variable target against a constructor"
+    [succ (stuck "m"); PVar "i"] br
+    (Match (["n", succ (stuck "m")], [PVar "i", succ (stuck "m")]));
+  check_match "rigid variable pattern against a constructor"
+    [PVar "i"; succ (stuck "m")] br
+    (Match (["n", PVar "i"], [PVar "i", succ (stuck "m")]))
+
+(* A residual that a solution changes is compared again; one it leaves
+   alone stays where it is, so the residuals are in the order of their last
+   comparison. *)
+let () =
+  let b x = App (c "B", x) in
+  check_match "residual compared again after a solution"
+    [cons (b (c "a")) zero (stuck "l"); stuck "a"]
+    (branch ["n"; "x"; "l0"]
+       [cons (b (Var "n")) (succ (PVar "x")) (PVar "l0"); PVar "n"])
+    Clash;
+  check_match "residual deleted after a solution" [nil (b (c "a")); stuck "a"]
+    (branch ["n"] [nil (b (Var "n")); PVar "n"])
+    (Match (["n", stuck "a"], []));
+  check_match "residuals in the order of their last comparison"
+    [PVar "i"; PVar "k"; PVar "j"; stuck "a"; PVar "k2"]
+    (branch ["n"]
+       [succ (PVar "n"); succ (stuck "b"); succ (succ (PVar "n")); PVar "n";
+        succ (stuck "c")])
+    (Match (["n", stuck "a"],
+            [PVar "k", succ (stuck "b"); PVar "i", succ (stuck "a");
+             PVar "j", succ (succ (stuck "a")); PVar "k2", succ (stuck "c")]));
+  check_match "field under a constructor, then bare" [PVar "i"; PVar "j"]
+    (branch ["n"] [succ (PVar "n"); PVar "n"])
+    (Match (["n", PVar "j"], [PVar "i", succ (PVar "j")]))
+
+(******************************************************************************)
+(* The record of local equalities *)
+
+let () =
+  let local_eqs =
+    ["e2", stuck "k2", succ (stuck "m2"); "e1", stuck "k1", succ (stuck "m1")]
+  in
+  let br =
+    branch ["n"; "p"; "q"] [succ (PVar "n"); succ (PVar "p"); succ (PVar "q")]
+  in
+  let (_, used) = run ~local_eqs [stuck "k2"; stuck "k1"; stuck "k2"] br in
+  check_names "each equality once, in the order of first use" ["e2"; "e1"]
+    used.local_eqs;
+  let (_, used) = run ~local_eqs [stuck "k1"; stuck "k2"; stuck "k1"] br in
+  check_names "order of first use, not of the list" ["e1"; "e2"]
+    used.local_eqs
+
+(* The walk goes on past a clash, so both clashes are on record. *)
+let () =
+  let (outcome, used) =
+    run ~local_eqs:["e1", stuck "k1", zero; "e2", stuck "k2", zero]
+      [stuck "k1"; stuck "k2"]
+      (branch ["n"; "p"] [succ (PVar "n"); succ (PVar "p")]) in
+  check_outcome "two clashes" Clash outcome;
+  check_names "two clashes: used" ["e1"; "e2"] used.local_eqs
+
+(* A replacement whose constructor then differs in its parameters leaves
+   the equation of the two constructors, and the replacement is on
+   record. *)
+let () =
+  let (outcome, used) =
+    run ~local_eqs:["e", stuck "k", nil (c "A")] [stuck "k"]
+      (branch [] [nil (c "B")]) in
+  check_outcome "replacement, then a parameter mismatch"
+    (Match ([], [nil (c "A"), nil (c "B")])) outcome;
+  check_names "replacement, then a parameter mismatch: used" ["e"]
+    used.local_eqs
+
+(* Equal constructors with different numbers of fields are a residual; the
+   equality that identified their parameters is not on record. *)
+let () =
+  let short = PCtor ("cons", [c "A"], [stuck "a"]) in
+  let br = branch ["x"; "l0"] [cons (c "B") (PVar "x") (PVar "l0")] in
+  let (outcome, used) = run ~local_eqs:["e", stuck "A", stuck "B"] [short] br in
+  check_outcome "field counts differ"
+    (Match ([], [short, List.hd br.br_indices])) outcome;
+  check_names "field counts differ: used" [] used.local_eqs
+
+(* Replacements follow chains of equalities that end, and not those that
+   lead back to the term they replace. *)
+let () =
+  let local_eqs =
+    ["e1", stuck "k", succ (stuck "k2"); "e2", succ zero, stuck "k2"] in
+  let (outcome, used) =
+    run ~local_eqs [stuck "k"] (branch ["n"] [succ (succ (succ (PVar "n")))])
+  in
+  check_outcome "chain of replacements" Clash outcome;
+  check_names "chain of replacements: used" ["e1"; "e2"] used.local_eqs;
+  let local_eqs = ["e1", stuck "k", succ (stuck "a"); "e2", stuck "a",
+                   succ (stuck "a")] in
+  let (outcome, used) =
+    run ~local_eqs [stuck "k"] (branch ["n"] [succ (succ (PVar "n"))]) in
+  check_outcome "chain into a cycle"
+    (Match ([], [stuck "a", succ (PVar "n")])) outcome;
+  check_names "chain into a cycle: used" ["e1"] used.local_eqs;
+  let local_eqs =
+    ["e1", stuck "a", ctor_p (ctor_q (stuck "a")) zero;
+     "e2", stuck "c", ctor_q (ctor_p (stuck "c") zero)] in
+  let pc = ctor_p (stuck "c") zero in
+  let (outcome, used) =
+    run ~local_eqs [pc; stuck "a"] (branch ["n"] [PVar "n"; PVar "n"]) in
+  check_outcome "cycle through both sides"
+    (Match (["n", pc], [stuck "a", pc])) outcome;
+  check_names "cycle through both sides: used" [] used.local_eqs
+
+(* With [ea_i : a_i = ((a_(i+1), a_(i+1)), (a_(i+1), a_(i+1)))] and the same
+   [eb_i] for [b_i], both sides of [b_0 = (a_0, a_0)] unfold through the
+   chains, and 4 ^ depth paths lead to the one residual
+   [b_depth = (a_depth, a_depth)].  Each pair is compared once, so the
+   residual is kept once. *)
+let () =
+  let depth = 6 in
+  let prod = pair (c "T") (c "T") in
+  let a i = stuck ("a" ^ string_of_int i)
+  and b i = stuck ("b" ^ string_of_int i) in
+  let quad x = prod (prod x x) (prod x x) in
+  let local_eqs =
+    List.concat_map
+      (fun i ->
+         ["ea" ^ string_of_int i, a i, quad (a (i + 1));
+          "eb" ^ string_of_int i, b i, quad (b (i + 1))])
+      (List.init depth Fun.id)
+  in
+  let (outcome, used) =
+    run ~local_eqs [prod (a 0) (a 0); b 0]
+      (branch ["n"] [PVar "n"; PVar "n"]) in
+  check_outcome "doubling chains"
+    (Match (["n", prod (a 0) (a 0)], [b depth, prod (a depth) (a depth)]))
+    outcome;
+  check_names "doubling chains: used"
+    (List.concat_map
+       (fun i -> ["eb" ^ string_of_int i; "ea" ^ string_of_int i])
+       (List.init depth Fun.id))
+    used.local_eqs
+
+(******************************************************************************)
+(* Inputs that violate the preconditions *)
+
+let check_rejected label f =
+  match f () with
+  | exception Hammer_lib.Hammer_errors.HammerError _ -> ()
+  | _ -> report label "HammerError" "a result"
+
+let () =
+  let br = branch ["n"] [PVar "n"] in
+  let n_in = PStuck (App (c "f", Var "n")) in
+  check_rejected "fewer targets than indices" (fun () -> run [] br);
+  check_rejected "more targets than indices"
+    (fun () -> run [stuck "a"; stuck "b"] br);
+  check_rejected "field as a target" (fun () -> run [PVar "n"] br);
+  check_rejected "field in a stuck target" (fun () -> run [n_in] br);
+  check_rejected "field in a parameter of a target"
+    (fun () -> run [nil (Var "n")] br);
+  check_rejected "field in the left side of a local equality"
+    (fun () -> run ~local_eqs:["e", n_in, zero] [stuck "a"] br);
+  check_rejected "field in the right side of a local equality"
+    (fun () -> run ~local_eqs:["e", stuck "k", succ (PVar "n")] [stuck "a"]
+                 br)
+
+(******************************************************************************)
+(* The order of the positions *)
+
+(* The equations of a result: the solutions as equations, and the
+   residuals. *)
+let equations outcome =
+  match outcome with
+  | Clash -> []
+  | Match (solved, residual) ->
+     List.map (fun (y, p) -> (PVar y, p)) solved @ residual
+
+let rec subpatterns p =
+  match p with
+  | PCtor (_, _, fs) -> p :: List.concat_map subpatterns fs
+  | _ -> [p]
+
+(* whether [a = b] follows from [eqs] by symmetry, transitivity and
+   congruence of constructors *)
+let implied eqs (a, b) =
+  let universe =
+    List.sort_uniq compare
+      (List.concat_map (fun (l, r) -> subpatterns l @ subpatterns r)
+         ((a, b) :: eqs))
+  in
+  (* each pattern of the universe with the representative of its class *)
+  let find classes x = List.assoc x classes in
+  let merge classes x y =
+    let rx = find classes x and ry = find classes y in
+    List.map (fun (z, r) -> (z, if r = ry then rx else r)) classes
+  in
+  let congruent classes x y =
+    match x, y with
+    | PCtor (d, qs, fs), PCtor (d', qs', fs') ->
+       d = d' && qs = qs' && List.compare_lengths fs fs' = 0
+       && List.for_all2 (fun f f' -> find classes f = find classes f') fs fs'
+    | _ -> false
+  in
+  let rec close classes =
+    let unmerged =
+      List.concat_map (fun x -> List.map (fun y -> (x, y)) universe) universe
+      |> List.find_opt
+           (fun (x, y) ->
+              find classes x <> find classes y && congruent classes x y)
+    in
+    match unmerged with
+    | Some (x, y) -> close (merge classes x y)
+    | None -> classes
+  in
+  let classes =
+    close
+      (List.fold_left (fun classes (l, r) -> merge classes l r)
+         (List.map (fun x -> (x, x)) universe) eqs)
+  in
+  find classes a = find classes b
+
+let rec bare_fields fields p =
+  match p with
+  | PVar y when List.mem y fields -> [y]
+  | PCtor (_, _, ps) -> List.concat_map (bare_fields fields) ps
+  | _ -> []
+
+let rec permutations l =
+  match l with
+  | [] -> [[]]
+  | _ ->
+     List.concat_map
+       (fun x ->
+          List.map (fun p -> x :: p)
+            (permutations (List.filter (( <> ) x) l)))
+       l
+
+(* Permuting the positions gives a result that agrees on a clash, on the
+   equalities used and on dependent injectivity, and whose equations
+   together with the equalities used imply the original ones and back;
+   where no field occurs twice as a bare variable, the solutions and
+   residuals are the same up to order. *)
+let check_permutations ?(local_eqs = []) label targets fields indices =
+  let br = branch fields indices in
+  let (outcome, used) = run ~local_eqs targets br in
+  let sort l = List.sort compare l in
+  let used_equations used =
+    List.filter_map
+      (fun (e, l, r) -> if List.mem e used.local_eqs then Some (l, r) else None)
+      local_eqs
+  in
+  let bare = List.concat_map (bare_fields fields) indices in
+  let exact = List.length (List.sort_uniq compare bare) = List.length bare in
+  List.iter
+    begin fun perm ->
+      let permute l = List.map (List.nth l) perm in
+      let (outcome', used') =
+        run ~local_eqs (permute targets)
+          { br with br_indices = permute indices }
+      in
+      let same_equations =
+        match outcome, outcome' with
+        | Clash, Clash -> true
+        | Match (s, r), Match (s', r') when exact ->
+           sort s = sort s' && sort r = sort r'
+        | Match _, Match _ ->
+           let eqs = equations outcome @ used_equations used
+           and eqs' = equations outcome' @ used_equations used' in
+           List.for_all (implied eqs) eqs' && List.for_all (implied eqs') eqs
+        | _ -> false
+      in
+      let label =
+        label ^ " permuted by ["
+        ^ String.concat " " (List.map string_of_int perm) ^ "]"
+      in
+      if not same_equations then
+        report label (show_outcome outcome) (show_outcome outcome');
+      check_names (label ^ ": used") (sort used.local_eqs)
+        (sort used'.local_eqs);
+      check_bool (label ^ ": dependent injectivity")
+        used.dependent_injectivity used'.dependent_injectivity
+    end
+    (permutations (List.init (List.length targets) Fun.id))
+
+let () =
+  let nn = [PVar "n"; PVar "n"] in
+  let b x = App (c "B", x) in
+  let f_n = PStuck (App (c "f", Var "n")) in
+  let sigma = existt (c "nat") (c "P") in
+  let prod = pair (c "nat") (c "nat") in
+  check_permutations "rigid stuck against a constructor"
+    ~local_eqs:["e", stuck "k", zero] [succ (stuck "m"); stuck "k"] ["n"] nn;
+  check_permutations "rigid variable against a constructor"
+    [succ (stuck "m"); PVar "i"] ["n"] nn;
+  check_permutations "repeated field at variables" [PVar "i"; PVar "j"] ["n"]
+    nn;
+  check_permutations "residual compared again"
+    [cons (b (c "a")) zero (stuck "l"); stuck "a"] ["n"; "x"; "l0"]
+    [cons (b (Var "n")) (succ (PVar "x")) (PVar "l0"); PVar "n"];
+  check_permutations "residual deleted" [nil (b (c "a")); stuck "a"] ["n"]
+    [nil (b (Var "n")); PVar "n"];
+  check_permutations "field under a constructor, then bare"
+    [PVar "i"; PVar "j"] ["n"] [succ (PVar "n"); PVar "n"];
+  check_permutations "field through a replacement"
+    ~local_eqs:["e", stuck "b", succ (stuck "c")] [stuck "b"; stuck "a"] ["n"]
+    [succ (PVar "n"); PVar "n"];
+  check_permutations "a replacement inside a rigid comparison"
+    ~local_eqs:["e", stuck "k", zero]
+    [prod zero (stuck "m"); prod (stuck "k") (stuck "m'")] ["n"] nn;
+  check_permutations "a field solved through a replacement, then compared"
+    ~local_eqs:["e", stuck "k", succ zero] [stuck "k"; stuck "k"] ["n"]
+    [succ (PVar "n"); PVar "n"];
+  check_permutations "equalities once, in the order of first use"
+    ~local_eqs:["e2", stuck "k2", succ (stuck "m2");
+                "e1", stuck "k1", succ (stuck "m1")]
+    [stuck "k2"; stuck "k1"; stuck "k2"] ["n"; "p"; "q"]
+    [succ (PVar "n"); succ (PVar "p"); succ (PVar "q")];
+  check_permutations "two clashes"
+    ~local_eqs:["e1", stuck "k1", zero; "e2", stuck "k2", zero]
+    [stuck "k1"; stuck "k2"] ["n"; "p"] [succ (PVar "n"); succ (PVar "p")];
+  check_permutations "dependent-field family" [stuck "k"; stuck "y"]
+    ["n"; "x"] [f_n; PVar "x"];
+  check_permutations "existT and its first field"
+    [sigma (stuck "a") (stuck "b"); stuck "a"] ["n"; "x"]
+    [sigma (PVar "n") (PVar "x"); PVar "n"];
+  check_permutations "solution inside a later stuck term"
+    [stuck "a"; PStuck (App (c "f", c "a"))] ["n"] [PVar "n"; f_n];
+  check_permutations "solution inside an earlier residual"
+    [stuck "b"; stuck "a"] ["n"] [f_n; PVar "n"];
+  check_permutations "solution inside a later parameter"
+    [stuck "a"; nil (b (c "a"))] ["n"] [PVar "n"; nil (b (Var "n"))];
+  check_permutations "solution inside stuck terms"
+    [stuck "b"; stuck "a"; PStuck (App (c "f", c "a"))] ["n"]
+    [f_n; PVar "n"; f_n];
+  check_permutations "solution inside a parameter"
+    [stuck "a"; nil (b (c "a")); PVar "i"] ["n"]
+    [PVar "n"; nil (b (Var "n")); succ (stuck "c")];
+  check_permutations "cycle through both sides"
+    ~local_eqs:["e1", stuck "a", ctor_p (ctor_q (stuck "a")) zero;
+                "e2", stuck "c", ctor_q (ctor_p (stuck "c") zero)]
+    [ctor_p (stuck "c") zero; stuck "a"] ["n"] nn
+
+(* A field met by three targets is compared from the first of them only, so
+   here the order decides whether the clash through [e] is found. *)
+let () =
+  let br = branch ["n"] [PVar "n"; PVar "n"; PVar "n"] in
+  let local_eqs = ["e", stuck "k", zero] in
+  check_match ~local_eqs "three targets of a field, first through e"
+    [stuck "k"; stuck "k'"; succ (stuck "m")] br Clash;
+  check_match ~local_eqs "three targets of a field, first not through e"
+    [stuck "k'"; stuck "k"; succ (stuck "m")] br
+    (Match (["n", stuck "k'"],
+            [stuck "k", stuck "k'"; stuck "k'", succ (stuck "m")]))
+
+let () =
+  if !failures > 0 then
+    begin
+      Printf.eprintf "%d index matcher check(s) failed\n" !failures;
+      exit 1
+    end
+  else
+    print_endline "index matcher checks passed"

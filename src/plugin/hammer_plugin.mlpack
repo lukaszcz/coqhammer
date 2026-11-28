@@ -4,6 +4,7 @@ Timeout
 Coq_transl_opts
 Coq_stdnames
 Coqterms
+Spec_rules
 Defhash
 Coq_typing
 Hashing
