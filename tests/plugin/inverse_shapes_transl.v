@@ -13,7 +13,9 @@
    solves or leaves: a field that is the index (packet), a field at two
    positions (rep), a dependent field at the second index beside a stuck
    first one (J), a field whose type is a fixpoint at the solved field
-   (cfam), stuck indices (stepv), constructor indices (ev, vec, fin); and a
+   (cfam), stuck indices (stepv), constructor indices (ev, vec, fin); the
+   families with a field or a payload typed by a let whose body is the
+   family, which the translation turns into its atom (lt2, evl); and a
    family whose index is typed by a let (K), last in each part, since its
    fresh identifiers shift those of what follows.  The declarations are
    printed by default, with Hammer InversionGuardOmission unset and with
@@ -71,6 +73,12 @@ Inductive vec (A : Type) : nat -> Type :=
 Inductive fin : nat -> Set :=
 | F1 : forall n, fin (S n)
 | FS : forall n, fin n -> fin (S n).
+Inductive lt2 : nat -> Type :=
+| l0 : lt2 0
+| l1 : forall n, (let k := n in lt2 k) -> lt2 (S n).
+Inductive evl : nat -> Prop :=
+| evl0 : evl 0
+| evlS : forall n, (let k := n in evl k) -> evl (S (S n)).
 Inductive K : (let T := nat in T -> T) -> Type :=
 | kc : forall n : nat, K (fun x => x + n).
 
@@ -99,6 +107,8 @@ Goal True.
   idtac "inverse_shapes: default ev". Hammer_transl "ev".
   idtac "inverse_shapes: default vec". Hammer_transl "vec".
   idtac "inverse_shapes: default fin". Hammer_transl "fin".
+  idtac "inverse_shapes: default lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: default evl". Hammer_transl "evl".
   idtac "inverse_shapes: default K". Hammer_transl "K".
   exact I.
 Qed.
@@ -130,6 +140,8 @@ Goal True.
   idtac "inverse_shapes: guarded ev". Hammer_transl "ev".
   idtac "inverse_shapes: guarded vec". Hammer_transl "vec".
   idtac "inverse_shapes: guarded fin". Hammer_transl "fin".
+  idtac "inverse_shapes: guarded lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: guarded evl". Hammer_transl "evl".
   idtac "inverse_shapes: guarded K". Hammer_transl "K".
   exact I.
 Qed.
@@ -162,6 +174,8 @@ Goal True.
   idtac "inverse_shapes: closure ev". Hammer_transl "ev".
   idtac "inverse_shapes: closure vec". Hammer_transl "vec".
   idtac "inverse_shapes: closure fin". Hammer_transl "fin".
+  idtac "inverse_shapes: closure lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: closure evl". Hammer_transl "evl".
   idtac "inverse_shapes: closure K". Hammer_transl "K".
   exact I.
 Qed.
@@ -195,6 +209,8 @@ Goal True.
   idtac "inverse_shapes: unsimplified default ev". Hammer_transl "ev".
   idtac "inverse_shapes: unsimplified default vec". Hammer_transl "vec".
   idtac "inverse_shapes: unsimplified default fin". Hammer_transl "fin".
+  idtac "inverse_shapes: unsimplified default lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: unsimplified default evl". Hammer_transl "evl".
   idtac "inverse_shapes: unsimplified default K". Hammer_transl "K".
   exact I.
 Qed.
@@ -227,6 +243,8 @@ Goal True.
   idtac "inverse_shapes: unsimplified guarded ev". Hammer_transl "ev".
   idtac "inverse_shapes: unsimplified guarded vec". Hammer_transl "vec".
   idtac "inverse_shapes: unsimplified guarded fin". Hammer_transl "fin".
+  idtac "inverse_shapes: unsimplified guarded lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: unsimplified guarded evl". Hammer_transl "evl".
   idtac "inverse_shapes: unsimplified guarded K". Hammer_transl "K".
   exact I.
 Qed.
@@ -260,6 +278,8 @@ Goal True.
   idtac "inverse_shapes: unsimplified closure ev". Hammer_transl "ev".
   idtac "inverse_shapes: unsimplified closure vec". Hammer_transl "vec".
   idtac "inverse_shapes: unsimplified closure fin". Hammer_transl "fin".
+  idtac "inverse_shapes: unsimplified closure lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: unsimplified closure evl". Hammer_transl "evl".
   idtac "inverse_shapes: unsimplified closure K". Hammer_transl "K".
   exact I.
 Qed.
@@ -292,6 +312,8 @@ Goal True.
   idtac "inverse_shapes: again ev". Hammer_transl "ev".
   idtac "inverse_shapes: again vec". Hammer_transl "vec".
   idtac "inverse_shapes: again fin". Hammer_transl "fin".
+  idtac "inverse_shapes: again lt2". Hammer_transl "lt2".
+  idtac "inverse_shapes: again evl". Hammer_transl "evl".
   idtac "inverse_shapes: again K". Hammer_transl "K".
   exact I.
 Qed.

@@ -431,10 +431,11 @@ val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 
 val ctor_inductive : string -> string
 (** [ctor_inductive cname] is the inductive of the constructor [cname], as
-    the kernel records it with the entry of [cname] in [Defhash]
-    ([Hh_term.Constructor_facts]).  A name with no such record raises
-    [Hammer_errors.HammerError]: the name is asked of a constructor met in a
-    pattern or a branch, whose declaration the caller has read. *)
+    the name term of the kernel's declaration of [cname] records it
+    ([Defhash.source], [Hh_term.constructor_inductive]); asking it converts
+    nothing.  A name with no such record raises [Hammer_errors.HammerError]:
+    the name is asked of a constructor met in a pattern or a branch, whose
+    declaration the caller has read. *)
 
 val dependent_ctor : string -> bool
 (** [dependent_ctor cname] is whether the constructor [cname] has a field

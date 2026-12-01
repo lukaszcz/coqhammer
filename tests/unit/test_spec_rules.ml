@@ -148,7 +148,11 @@ let sample (a, h, i, x, n, v, z, m) = {
     br_indices =
       [succ (PVar n); cons (Var a) (PVar n) (PStuck (App (c "f", Var n)))];
     br_spine = Some (mk_long_app (c "vcons") [Var a; Var n; Var v]);
-    br_recursive = ["vec", Some v, Some [PVar n]; "vec", None, None];
+    br_recursive =
+      [{ re_family = "vec"; re_subject = Some v; re_same_params = true;
+         re_indices = Some [PVar n] };
+       { re_family = "vec"; re_subject = None; re_same_params = false;
+         re_indices = None }];
     br_computed = [v, [n]] }] }
 
 (* The binder names of a template of the shape of [sample]. *)
@@ -186,10 +190,11 @@ let show_template tm =
                | Some t -> [string_of_coqterm t]
                | None -> [])
             @ List.map
-                (fun (family, subject, ps) ->
-                   family ^ " "
-                   ^ (match subject with Some y -> y | None -> "-") ^ " "
-                   ^ match ps with
+                (fun entry ->
+                   entry.re_family ^ " "
+                   ^ (match entry.re_subject with Some y -> y | None -> "-")
+                   ^ (if entry.re_same_params then " same " else " other ")
+                   ^ match entry.re_indices with
                      | Some ps -> String.concat ", " (List.map string_of_pat ps)
                      | None -> "?")
                 br.br_recursive
@@ -608,6 +613,111 @@ let () =
   check_rejected "field in the right side of a local equality"
     (fun () -> run ~local_eqs:["e", stuck "k", succ (PVar "n")] [stuck "a"]
                  br)
+
+(******************************************************************************)
+(* A branch at targets *)
+
+(* A template with the informative index formals [i] and [j] and the proof
+   formal [h] between them, and a branch whose pieces mention the formals
+   through lifted symbols: the guards, a payload under a binder [z], the
+   index patterns, the spine and the patterns of a recursive entry. *)
+let lifted args = mk_long_app (c "$_lift_") args
+
+let formal_template br = {
+  tm_params = [];
+  tm_formals =
+    [Informative ("i", None); Proof ("h", c "$True"); Informative ("j", None)];
+  tm_subject = Some "X";
+  tm_atom = has_type "X" (mk_long_app (c "fam") [Var "i"; Var "j"]);
+  tm_branches = [br] }
+
+let formal_branch = {
+  br_ctor = "d";
+  br_telescope =
+    [Field ("f", has_type "f" (lifted [Var "i"; Var "j"]));
+     Field ("y", has_type "y" (lifted [Var "i"; Var "j"; Var "f"]));
+     Payload (mk_forall "z" type_any
+                (mk_long_app (c "R") [Var "z"; Var "i"; Var "y"]))];
+  br_indices = [PStuck (lifted [Var "i"; Var "j"; Var "f"]); PVar "y"];
+  br_spine = Some (mk_long_app (c "d") [lifted [Var "j"]; Var "f"; Var "y"]);
+  br_recursive =
+    [{ re_family = "fam"; re_subject = Some "y"; re_same_params = true;
+       re_indices = Some [PStuck (lifted [Var "i"]); PVar "j"] }];
+  br_computed = ["y", ["f"]] }
+
+let mentions_formal t = var_occurs "i" t || var_occurs "j" t
+
+(* The terms of the targets replace the informative formals everywhere, the
+   binder [z] of the payload renamed apart from the target [z], a [PVar] of
+   a formal replaced by its target, and the fields kept. *)
+let () =
+  let k = succ (stuck "k") in
+  let tm = formal_template formal_branch in
+  let br = branch_at_targets tm ~targets:[PVar "z"; k] formal_branch in
+  let ty args = lifted (Var "z" :: term_of_pat k :: args) in
+  (match br.br_telescope with
+   | [Field ("f", gf); Field ("y", gy);
+      Payload (Quant ("!", (z', _, App (App (App (Const "R", Var z''), r),
+                                        _))))] ->
+      check_term "at targets: guard" (has_type "f" (ty [])) gf;
+      check_term "at targets: dependent guard"
+        (has_type "y" (ty [Var "f"])) gy;
+      check_bool "at targets: binder renamed" true (z' <> "z" && z' = z'');
+      check_term "at targets: target free under the binder" (Var "z") r
+   | _ -> report "at targets: telescope" "two fields and a payload"
+            (show_template (formal_template br)));
+  check_bool "at targets: index patterns" true
+    (br.br_indices = [PStuck (ty [Var "f"]); PVar "y"]);
+  check_bool "at targets: spine" true
+    (br.br_spine
+     = Some (mk_long_app (c "d") [lifted [term_of_pat k]; Var "f"; Var "y"]));
+  check_bool "at targets: recursive entry" true
+    (br.br_recursive
+     = [{ re_family = "fam"; re_subject = Some "y"; re_same_params = true;
+          re_indices = Some [PStuck (lifted [Var "z"]); k] }]);
+  check_bool "at targets: computed fields kept" true
+    (br.br_computed = ["y", ["f"]]);
+  match
+    (branch_at_targets tm ~targets:[PVar "j"; PVar "i"] formal_branch)
+      .br_telescope
+  with
+  | Field (_, g) :: _ ->
+     check_term "at targets: formals substituted at once"
+       (has_type "f" (lifted [Var "j"; Var "i"])) g
+  | _ -> report "at targets: formals substituted at once" "a field" "none"
+
+(* A target count other than that of the informative formals, and a target
+   that mentions a field, are rejected. *)
+let () =
+  let tm = formal_template formal_branch in
+  check_rejected "at targets: too few targets" (fun () ->
+    branch_at_targets tm ~targets:[stuck "a"] formal_branch);
+  check_rejected "at targets: a target of a proof formal"
+    (fun () -> branch_at_targets tm ~targets:[stuck "a"; stuck "h"; stuck "b"]
+                 formal_branch);
+  check_rejected "at targets: a field as a target" (fun () ->
+    branch_at_targets tm ~targets:[stuck "a"; PVar "f"] formal_branch);
+  check_rejected "at targets: a field in a target" (fun () ->
+    branch_at_targets tm ~targets:[PStuck (App (c "g", Var "y")); stuck "a"]
+      formal_branch)
+
+(* Matched at targets of its own, the branch gives an alternative with no
+   formal free only once it is at those targets. *)
+let () =
+  let tm = formal_template formal_branch in
+  let targets = [succ (stuck "k"); PVar "m"] in
+  let formula br =
+    match run targets br with
+    | (Match (solved, residual), _) ->
+       formula_of_alternative
+         (alternative ~subject:(Some "X") br solved residual)
+    | (Clash, _) -> c "Clash"
+  in
+  check_bool "at targets: no formal free" false
+    (mentions_formal
+       (formula (branch_at_targets tm ~targets formal_branch)));
+  check_bool "formals free in the branch as it is" true
+    (mentions_formal (formula formal_branch))
 
 (******************************************************************************)
 (* The order of the positions *)

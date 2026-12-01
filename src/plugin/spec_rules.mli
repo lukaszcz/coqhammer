@@ -47,6 +47,59 @@ type item =
   | Payload of coqterm
   (* a proof field, as its translated proposition *)
 
+(* A field whose translated guard is the typing atom of a family of the
+   inductive's mutual block, or a payload whose translated proposition is
+   the atom of one: an occurrence of the block in a branch.
+
+   The arguments of the atom are read against the type of the field as the
+   telescope states it.  Where that type is an application of the family of
+   the atom, the retained arguments of the atom are attributed to its
+   arguments by their count: where every proof argument is dropped, or every
+   one kept (see [PCtor]).  The occurrence is known where they are
+   attributed: [re_indices] are then the index patterns, read off the
+   arguments of the atom.  It is one that nothing is known of, with
+   [re_indices = None] and [re_same_params = false], where a proof argument
+   that the translation keeps stands among the arguments beside one that it
+   drops, so that the retained arguments cannot be attributed; where the
+   type is not an application of the family of the atom, such as a [let]
+   that the translation turned into the atom; and where it is not decided
+   which of the arguments are informative.  A caller
+   that needs the indices treats such an occurrence as one it knows nothing
+   of.
+
+   The occurrence is at the same parameters ([re_same_params]) when it is
+   known and its parameter arguments are, position by position, the
+   parameters of the branch's own family instance, syntactically, as the
+   telescope and the constructor's conclusion state them at the instance of
+   the template: the formals of the declaration's parameters, or the actual
+   parameters of a template at actual parameters.  A proof argument is
+   compared as any other, whether the translation drops it or keeps it,
+   since a proof that it keeps stands in the spine.  A sibling in the
+   mutual block has as many parameters as the family, and an occurrence of
+   a sibling is at the same parameters when its parameters are those of the
+   instance: the template of the sibling at that instance is the one that
+   applies to it.  A non-uniform parameter at another argument, as
+   [nest (A * A)] in a branch of [nest A], is not at the same parameters.
+
+   No entry does not make a branch non-recursive: an occurrence that the
+   translation does not turn into the atom of the family has none, such as
+   one behind a definition ([id (evi n)]), under a binder
+   ([forall y, R y x -> accn R y], [nat -> fnest n]), inside another type
+   ([list rose]), or one whose guard or proposition is lifted (a cast
+   payload [(evc n : Prop)]) or expanded.  A coinductive family has its
+   entries too, so a caller that needs well-foundedness must ask for the
+   inductive's finiteness. *)
+type recursive_entry = {
+  re_family : string;
+  (* the family of the atom *)
+  re_subject : string option;
+  (* the field, for a field, and [None] for a payload *)
+  re_same_params : bool;
+  re_indices : pat list option;
+  (* the patterns of the informative index positions, with the earlier
+     informative fields as variables *)
+}
+
 (* One constructor of a family, translated once at the template's
    parameters. *)
 type branch = {
@@ -58,21 +111,9 @@ type branch = {
   br_spine : coqterm option;
   (* the translation of the constructor applied to the parameters and the
      fields, for a data family *)
-  br_recursive : (string * string option * pat list option) list;
-  (* each field whose translated guard is the typing atom of a family of
-     the inductive's mutual block, and each payload whose translated
-     proposition is the atom of one, in telescope order: the family, the
-     subject field if informative, the index patterns, read off the
-     arguments of the atom.  A field whose guard is expanded has none.  The
-     retained arguments of the atom are attributed to the arguments of the
-     type by their count: where every proof argument is dropped, or every
-     one kept (see [PCtor]).  The patterns are [None] where a proof argument
-     that the translation keeps stands among the arguments beside one that
-     it drops, so that the retained arguments cannot be attributed; a
-     caller that needs the indices treats such an occurrence as one it
-     knows nothing of.  A coinductive family has its entries too, so a
-     caller that needs well-foundedness must ask for the inductive's
-     finiteness *)
+  br_recursive : recursive_entry list;
+  (* the occurrences of the mutual block in the fields and payloads, in
+     telescope order *)
   br_computed : (string * string list) list;
   (* each informative field whose type, as the telescope states it, is a
      function applied to arguments that mention earlier informative fields,
@@ -116,6 +157,27 @@ type template = {
   tm_branches : branch list;
 }
 
+(* The pieces of a branch can mention the informative index formals of its
+   template, though no index of a constructor does.  The translation applies
+   a lifted symbol, such as the [$_lam_] of an abstraction or the [$_type_]
+   of a product, to each variable of the context that its term mentions or
+   that the type of a later variable of the context mentions
+   ([Coqterms.get_fvars]).  A branch is translated in the context of the
+   template's variables, and the type of the subject mentions every formal,
+   so a lifted symbol of a guard, a payload, an index or the spine is
+   applied to the informative index formals whether its term uses them or
+   not.  So the index of [fnd : forall f, fni f -> fni (fun x => S (f x))]
+   is [PStuck($_lam_ @ i @ f)] at the formal [i], and a field of type
+   [forall m, m < n -> nat] has the guard [$HasType(y, $_type_ @ i @ n)].
+   The formulas are sound: the axioms of a lifted symbol quantify over
+   every argument.  The subject itself occurs in no piece, since no term of
+   a branch and no type of a field mentions it, and neither does a proof
+   formal, which the translation drops from every application.  A formula
+   assembled from a branch at targets other than the formals, by
+   [match_indices], [alternative] and [rule], has the formals free in it
+   unless the targets are put in their place in every piece first
+   ([branch_at_targets]). *)
+
 (* [refresh_template tm] is [tm] with fresh names for its binders: the
    parameters, the index formals, the subject and the fields of every branch,
    drawn with [refresh_varname] in that order.  The names are replaced
@@ -128,6 +190,34 @@ type template = {
    and every further formula takes it through this function, so that no two
    formulas share a binder name. *)
 val refresh_template : template -> template
+
+(* [branch_at_targets tm ~targets br] is the branch [br] of the template
+   [tm] with the targets in the place of the informative index formals of
+   [tm], one target per formal, in order.  The terms of the targets, by
+   [term_of_pat], are substituted for the formals in the guards, the
+   payloads and the spine, all at once, by [dsubst], which avoids capture
+   by renaming every binder of a term it substitutes in; and the targets
+   are substituted for the formals in the index patterns and in the
+   patterns of the recursive entries, as [subst_pat] substitutes, all at
+   once.  A term that mentions no formal is left as it is.  The names of
+   the fields are kept, in the telescope, in the recursive entries and in
+   [br_computed].  A caller that matches [br] at targets of its own
+   ([match_indices]) and assembles the alternative ([alternative]) takes
+   the branch through this function first, so that no formal is free in
+   the formula ([template]).
+
+   Inputs.  There is one target per informative index formal, and no field
+   of [br] occurs free in a target, as [match_indices] requires.  Both are
+   checked, and a violation raises [Hammer_errors.HammerError].
+
+   The atom of the family at the targets is the caller's, which [rule]
+   takes apart from the alternatives: a branch holds no atom, and the atom
+   that a rule states is not always the template's, as the typing atom of a
+   hypothesis, translated as it stands, is not; [tm.tm_atom] at the targets
+   is the same substitution applied to it.  The subject of [tm] occurs in
+   no piece of a branch ([template]), and the caller names its own subject
+   to [alternative]. *)
+val branch_at_targets : template -> targets:pat list -> branch -> branch
 
 (* The pattern in the form of the diagnostics: [PVar x], [PCtor(d; q1, ...;
    f1, ...)] with the fields printed in turn, and [PStuck(t)], the terms as
@@ -157,7 +247,9 @@ type used = { local_eqs : string list; dependent_injectivity : bool }
    of its [Field] items, and they are fresh: none occurs free in a target or
    in a side of a local equality.  Both are checked on every call, and a
    violation raises [Hammer_errors.HammerError].  A [PVar] on the pattern
-   side that is not a field is rigid, as the targets are.  The caller reads
+   side that is not a field is rigid, as the targets are, and a pattern may
+   mention a variable of a target, as the pieces of a template mention its
+   index formals ([template]).  The caller reads
    the callbacks from the declarations: [ctor_inductive d] is the inductive
    of the constructor [d], and must answer for every constructor name in the
    targets, the patterns and the local equalities; [dependent_ctor d] says
@@ -298,11 +390,16 @@ type alternative = {
    The match that states every index equation, [Match ([], List.combine
    targets br.br_indices)], gives the alternative of the unsimplified
    inverse: the equations of the last position first.  At the index formals
-   of a template, which no pattern mentions, with nothing solved,
-   [match_indices] gives that match, its residuals in the order of the
-   positions, so its alternative is that one.  A branch with a subject and
-   no spine has no equation of the subject; one with a spine and no subject
-   raises [Hammer_errors.HammerError]. *)
+   of a template, distinct rigid variables, [match_indices] solves a bare
+   field by the formal of its first position and keeps every other pair as
+   a residual.  A pattern can mention the formals inside its translated
+   terms ([template]), but none is a bare formal, and the matcher compares
+   a translated term only as a whole, with the term of the other side, so
+   a formal inside a pattern changes no step.  Where nothing is solved, it
+   gives that match, its residuals in the order of the positions, and its
+   alternative is that one.  A branch with a subject and no spine has no
+   equation of the subject; one with a spine and no subject raises
+   [Hammer_errors.HammerError]. *)
 val alternative :
   subject:string option -> branch -> (string * pat) list ->
   (pat * pat) list -> alternative

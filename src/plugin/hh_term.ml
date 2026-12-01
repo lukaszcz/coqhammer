@@ -12,9 +12,9 @@ type kernel_facts =
   | Inductive_facts of string list
   (* an inductive: the inductives of its mutual block, itself included, in
      the order of the block *)
-  | Constructor_facts of string * bool
-  (* a constructor: its inductive, and whether it has a field whose type
-     depends on an earlier field *)
+  | Constructor_facts of bool
+  (* a constructor: whether it has a field whose type depends on an earlier
+     field; its inductive is in its name term ([constructor_inductive]) *)
   | No_facts
   (* any other declaration *)
 

@@ -239,9 +239,7 @@ let kernel_facts env glob_ref =
           (fun k -> global_name (Names.GlobRef.IndRef (mind, k))))
   | Names.GlobRef.ConstructRef (ind, j) ->
      let (_, mip) = Inductive.lookup_mind_specif env ind in
-     Hh_term.Constructor_facts
-       (global_name (Names.GlobRef.IndRef ind),
-        ctor_has_dependent_field mip (j - 1))
+     Hh_term.Constructor_facts (ctor_has_dependent_field mip (j - 1))
   | Names.GlobRef.ConstRef _ | Names.GlobRef.VarRef _ -> Hh_term.No_facts
 
 let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
@@ -1578,10 +1576,11 @@ let spec_template_lines name =
               | Some s -> ["spine " ^ term s]
               | None -> [])
            @ List.map
-               (fun (family, subject, ps) ->
-                  "recursive " ^ family ^ " "
-                  ^ (match subject with Some x -> x | None -> "-") ^ " "
-                  ^ match ps with
+               (fun entry ->
+                  "recursive " ^ entry.re_family ^ " "
+                  ^ (match entry.re_subject with Some x -> x | None -> "-")
+                  ^ (if entry.re_same_params then " same " else " other ")
+                  ^ match entry.re_indices with
                     | Some ps ->
                        "[" ^ String.concat "; " (List.map string_of_pat ps)
                        ^ "]"
@@ -1596,7 +1595,7 @@ let spec_template_lines name =
          :: List.concat_map pattern_ctors
               (br.br_indices
                @ List.concat_map
-                   (fun (_, _, ps) -> Option.default [] ps)
+                   (fun entry -> Option.default [] entry.re_indices)
                    br.br_recursive))
       tm.tm_branches
   in

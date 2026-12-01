@@ -22,20 +22,22 @@ let rec pat_mentions y p =
      List.exists (var_occurs y) qs || List.exists (pat_mentions y) fs
   | PStuck t -> var_occurs y t
 
+(* [p] with [term] applied to its translated terms and [var] to its
+   variables *)
+let rec map_pat ~term ~var p =
+  match p with
+  | PVar x -> var x
+  | PCtor (d, qs, fs) ->
+     PCtor (d, List.map term qs, List.map (map_pat ~term ~var) fs)
+  | PStuck t -> PStuck (term t)
+
 let subst_pat y p =
   let tm = term_of_pat p in
   (* translated terms in patterns are first-order, so [substvar] has no
      binder to rename, and a term without [y] is left as it is rather than
      walked *)
-  let subst_term t = if var_occurs y t then substvar y tm t else t in
-  let rec hlp q =
-    match q with
-    | PVar x when x = y -> p
-    | PVar _ -> q
-    | PCtor (d, qs, fs) -> PCtor (d, List.map subst_term qs, List.map hlp fs)
-    | PStuck t -> PStuck (subst_term t)
-  in
-  hlp
+  let term t = if var_occurs y t then substvar y tm t else t in
+  map_pat ~term ~var:(fun x -> if x = y then p else PVar x)
 
 (* whether two patterns have one term; patterns of one shape are compared
    as patterns, so that the terms are built only for a constructor against
@@ -54,12 +56,19 @@ type item =
   | Field of string * coqterm
   | Payload of coqterm
 
+type recursive_entry = {
+  re_family : string;
+  re_subject : string option;
+  re_same_params : bool;
+  re_indices : pat list option;
+}
+
 type branch = {
   br_ctor : string;
   br_telescope : item list;
   br_indices : pat list;
   br_spine : coqterm option;
-  br_recursive : (string * string option * pat list option) list;
+  br_recursive : recursive_entry list;
   br_computed : (string * string list) list;
 }
 
@@ -75,15 +84,35 @@ type template = {
   tm_branches : branch list;
 }
 
+let field_names br =
+  List.filter_map (function Field (y, _) -> Some y | Payload _ -> None)
+    br.br_telescope
+
+(* [br] with [term] applied to its translated terms, [var] to the variables
+   of its patterns and [name] to the names of its fields *)
+let map_branch ~term ~var ~name br =
+  let pat = map_pat ~term ~var in
+  { br with
+    br_telescope =
+      List.map
+        (function
+          | Field (y, g) -> Field (name y, term g)
+          | Payload prop -> Payload (term prop))
+        br.br_telescope;
+    br_indices = List.map pat br.br_indices;
+    br_spine = Option.map term br.br_spine;
+    br_recursive =
+      List.map
+        (fun entry ->
+           { entry with
+             re_subject = Option.map name entry.re_subject;
+             re_indices = Option.map (List.map pat) entry.re_indices })
+        br.br_recursive;
+    br_computed =
+      List.map (fun (y, ys) -> (name y, List.map name ys)) br.br_computed }
+
 let refresh_template tm =
-  let fields =
-    List.concat_map
-      (fun br ->
-         List.filter_map
-           (function Field (y, _) -> Some y | Payload _ -> None)
-           br.br_telescope)
-      tm.tm_branches
-  in
+  let fields = List.concat_map field_names tm.tm_branches in
   let formal_name = function Informative (x, _) | Proof (x, _) -> x in
   let names =
     List.map formal_name (tm.tm_params @ tm.tm_formals)
@@ -96,41 +125,50 @@ let refresh_template tm =
   let subst =
     dsubst (List.map (fun (x, y) -> (x, lazy (Var y))) renaming)
   in
-  let rec subst_pat p =
-    match p with
-    | PVar x -> PVar (rename x)
-    | PCtor (d, qs, fs) -> PCtor (d, List.map subst qs, List.map subst_pat fs)
-    | PStuck t -> PStuck (subst t)
-  in
   let subst_formals =
     List.map (function
       | Informative (x, g) -> Informative (rename x, Option.map subst g)
       | Proof (x, prop) -> Proof (rename x, subst prop))
   in
-  let subst_item = function
-    | Field (y, g) -> Field (rename y, subst g)
-    | Payload prop -> Payload (subst prop)
-  in
-  let subst_branch br =
-    { br with
-      br_telescope = List.map subst_item br.br_telescope;
-      br_indices = List.map subst_pat br.br_indices;
-      br_spine = Option.map subst br.br_spine;
-      br_recursive =
-        List.map
-          (fun (family, subject, ps) ->
-             (family, Option.map rename subject,
-              Option.map (List.map subst_pat) ps))
-          br.br_recursive;
-      br_computed =
-        List.map (fun (y, ys) -> (rename y, List.map rename ys))
-          br.br_computed }
-  in
   { tm_params = subst_formals tm.tm_params;
     tm_formals = subst_formals tm.tm_formals;
     tm_subject = Option.map rename tm.tm_subject;
     tm_atom = subst tm.tm_atom;
-    tm_branches = List.map subst_branch tm.tm_branches }
+    tm_branches =
+      List.map
+        (map_branch ~term:subst ~var:(fun x -> PVar (rename x)) ~name:rename)
+        tm.tm_branches }
+
+let branch_at_targets tm ~targets br =
+  let formals =
+    List.filter_map (function Informative (x, _) -> Some x | Proof _ -> None)
+      tm.tm_formals
+  in
+  let reject what =
+    raise (Hammer_errors.HammerError
+             ("internal translation error: " ^ what ^ " of " ^ br.br_ctor))
+  in
+  if List.compare_lengths targets formals <> 0 then
+    reject
+      (string_of_int (List.length targets) ^ " targets for the "
+       ^ string_of_int (List.length formals) ^ " index formals");
+  List.iter
+    (fun y ->
+       if List.exists (pat_mentions y) targets then
+         reject ("a target that mentions the field " ^ y))
+    (field_names br);
+  let solutions = List.combine formals targets in
+  let terms = List.map (fun (x, p) -> (x, lazy (term_of_pat p))) solutions in
+  let term t =
+    if List.exists (fun (x, _) -> var_occurs x t) solutions then
+      dsubst terms t
+    else
+      t
+  in
+  let var x =
+    match List.assoc_opt x solutions with Some p -> p | None -> PVar x
+  in
+  map_branch ~term ~var ~name:Fun.id br
 
 let rec string_of_pat p =
   match p with
@@ -147,10 +185,7 @@ type outcome =
 type used = { local_eqs : string list; dependent_injectivity : bool }
 
 let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
-  let fields =
-    List.filter_map
-      (function Field (y, _) -> Some y | Payload _ -> None) br.br_telescope
-  in
+  let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
   let check_fresh where p =
     match field_in p with

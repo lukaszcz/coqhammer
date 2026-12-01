@@ -93,7 +93,7 @@ for family in stepv ev vec fin; do
   done
 done
 for family in bool True tpred pparam pindex pbox rsym dindex pfirst evn odn \
-              pchoice packet rep J cfam stepv ev vec fin K; do
+              pchoice packet rep J cfam stepv ev vec fin lt2 evl K; do
   [ "$(inverse again "$family")" = "$(inverse default "$family")" ] ||
     fail "again $family (differs from the default inverse)"
 done

@@ -89,7 +89,8 @@ val pat_of :
    by [pat_of] with the informative fields as [vars].  [br_spine] is the
    translation of the constructor applied to the parameters and the fields.
    [br_recursive] is read off the translated guards and payloads, with the
-   earlier informative fields as [vars] ([Spec_rules.branch]).
+   earlier informative fields as [vars], against the types of the fields
+   and the parameters [params] ([Spec_rules.recursive_entry]).
 
    The fresh identifiers are drawn in this order: the arity telescope and
    the subject's name, then the reading of every constructor, then the proof

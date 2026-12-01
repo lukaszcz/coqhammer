@@ -42,6 +42,7 @@ save_part "guard omission set" omission-set
 save_part "translation alone" alone
 save_part "translation after the template" after
 save_part "hidden constructor" hidden
+save_part "recursive occurrences" recursive
 save_part "kept proofs translated" kept-translated
 
 # Point $out at the template of <family> in the part in $scratch/<file>,
@@ -108,8 +109,8 @@ done
 # The templates and the verdicts of the families, up to fresh identifiers,
 # are spec_template.expected.
 expected=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/spec_template.expected
-cat "$scratch/families" "$scratch/hidden" | first_copies | canonical_ids file \
-  > "$scratch/pinned"
+cat "$scratch/families" "$scratch/hidden" "$scratch/recursive" | first_copies |
+  canonical_ids file > "$scratch/pinned"
 diff -u "$expected" "$scratch/pinned" >&2 ||
   fail "templates (differ from $expected up to fresh identifiers)"
 
@@ -177,13 +178,13 @@ done
 # dropped; the families are translated.
 template families spec_template.pkq
 require_line_matching "every proof kept in $current" "recursive " \
-  "^recursive spec_template\\.pkq - \\[PVar var_0_n_$n\\]$"
+  "^recursive spec_template\\.pkq - same \\[PVar var_0_n_$n\\]$"
 template families spec_template.pkd
 require_line_matching "every proof kept in $current" "recursive " \
-  "^recursive spec_template\\.pkd $anon \\[PVar var_0_n_$n\\]$"
+  "^recursive spec_template\\.pkd $anon same \\[PVar var_0_n_$n\\]$"
 template families spec_template.pkm
 require_exact_line "a proof kept and one dropped in $current" "recursive " \
-  "recursive spec_template.pkm - ?"
+  "recursive spec_template.pkm - other ?"
 out=$scratch/kept-translated
 for family in pkq pkd pkm; do
   current="translation of $family"
@@ -202,20 +203,65 @@ forbid_line "report of the diagnostic" "CoqHammer bug"
 # the block, of a family of another block, or of an expanded guard.
 template families spec_template.fo
 require_line_matching "member of the block in $current" "recursive " \
-  "^recursive spec_template\\.tr $anon \\[\\]$"
+  "^recursive spec_template\\.tr $anon same \\[\\]$"
 template families spec_template.cs
 succ="PCtor\\($dt\\.S; ; PVar var_0_n_$n\\)"
 require_line_matching "coinductive member in $current" "recursive " \
-  "^recursive spec_template\\.cs $anon \\[$succ\\]$"
+  "^recursive spec_template\\.cs $anon same \\[$succ\\]$"
 template hidden spec_template.m1
 require_line_matching "atom of the block in $current" "recursive " \
-  "^recursive spec_template\\.m2 $anon \\[PVar var_0_n_$n\\]$"
+  "^recursive spec_template\\.m2 $anon same \\[PVar var_0_n_$n\\]$"
 for part_family in families:spec_template.tr families:spec_template.usehb \
                    families:spec_template.m1 families:spec_template.e1 \
                    hidden:spec_template.usehb; do
   template "${part_family%%:*}" "${part_family#*:}"
   forbid_line "recursive entry in $current" "recursive "
 done
+# An occurrence that is not attributed is not at the same parameters, and
+# nothing is known of it: of a family of the block hidden from the search,
+# and of one typed by a let, at a field and at a payload.
+template hidden spec_template.hsib1
+require_line_matching "hidden member of the block in $current" "recursive " \
+  "^recursive spec_template\\.hsib2 $anon other \\?$"
+template recursive spec_template.lt2
+require_line_matching "field typed by a let in $current" "recursive " \
+  "^recursive spec_template\\.lt2 $anon other \\?$"
+template recursive spec_template.evl
+require_exact_line "payload typed by a let in $current" "recursive " \
+  "recursive spec_template.evl - other ?"
+# An occurrence at the parameters of its own instance is at the same
+# parameters, of the family and of the other family of a block, and one at
+# a non-uniform parameter is not.
+template families spec_template.pvec
+require_line_matching "same parameters in $current" "recursive " \
+  "^recursive spec_template\\.pvec $anon same \\[PVar var_1_n_$n\\]$"
+template recursive spec_template.nu
+require_line_matching "other parameters in $current" "recursive " \
+  "^recursive spec_template\\.nu $anon other \\[PVar var_2_m_$n\\]$"
+template recursive spec_template.tre
+require_line_matching "the other family of the block in $current" \
+  "recursive " "^recursive spec_template\\.fore $anon same \\[\\]$"
+template recursive spec_template.fore
+mapfile -t entries < <(lines_with_prefix "recursive ")
+[[ ${#entries[@]} -eq 2 && ${entries[0]} == "recursive spec_template.tre "* &&
+   ${entries[0]} == *" same []" && ${entries[1]} == *" same []" ]] ||
+  fail "entries of $current (${entries[*]})"
+# The index formal under a lifted symbol: in the stuck index of fnd, and in
+# the guard of the field of bc typed by a product.
+template recursive spec_template.fni
+formal=$(sed -n 's/^formal //p' "$out")
+read_unique_line "formal in a stuck index in $current" "index PStuck"
+require_text "lift in a stuck index in $current" "$unique_line" \
+  "index PStuck(((\$_lam_"
+require_text "formal in a stuck index in $current" "$unique_line" \
+  " @ $formal) @ var_0_f_"
+template recursive spec_template.bnd
+formal=$(sed -n 's/^formal //p' "$out")
+guard=$(grep -F '(($_type_' "$out") || fail "no lifted product in $current"
+require_text "lifted product in a field guard in $current" "$guard" \
+  "Field var_1_"
+require_text "formal in a field guard in $current" "$guard" \
+  " @ $formal) @ var_0_n_"
 # The equation of e1a is lifted once.
 template families spec_template.e1
 lifts=$(grep -Eo '\$_prop_[0-9]+' "$out" | sort -u | wc -l)

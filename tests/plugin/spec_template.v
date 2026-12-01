@@ -2,7 +2,9 @@
    Hammer_spec_template: the guards of the parameters and the index formals,
    the subject and the atom of the family, and for each constructor its fields
    and payloads in telescope order, its index patterns, its spine and its
-   recursive entries; then the template asked for a second time, refreshed;
+   recursive entries, each with whether it is at the same parameters as the
+   family ("same" or "other"); then the template asked for a second time,
+   refreshed;
    then the inductive of each constructor printed and whether it has a
    dependent field, whether the family is in the scope of the optional
    rules, and the number of fields whose type is a function applied to a
@@ -147,6 +149,43 @@ Inductive cf2 : nat -> Type := cfy : forall n, csg n -> cf2 n.
 (* A family whose constructor is hidden from the search. *)
 Inductive sbox : nat -> Set := hiddenc : forall n, sbox (S n).
 
+(* A family of a block hidden from the search, at a field of the other
+   family of the block. *)
+Inductive hsib1 : nat -> Set := hsib1c : forall n, hsib2 n -> hsib1 (S n)
+with hsib2 : nat -> Set := hsib2c : forall n, hsib2 n.
+
+(* Recursive occurrences typed by a let whose body is the family, which the
+   translation turns into the atom of the family, at a field (lt2) and at a
+   payload (evl): nothing is known of them. *)
+Inductive lt2 : nat -> Type :=
+| l0 : lt2 0
+| l1 : forall n, (let k := n in lt2 k) -> lt2 (S n).
+Inductive evl : nat -> Prop :=
+| evl0 : evl 0
+| evlS : forall n, (let k := n in evl k) -> evl (S (S n)).
+
+(* Recursive occurrences at parameters other than those of the family
+   (nu, non-uniform) and at the same ones, of the family itself (vec) and
+   of the other family of a block (tre, fore). *)
+Inductive nu (A : Type) (n : nat) : nat -> Type :=
+| nu0 : nu A n n
+| nu1 : forall m, nu (A * A) (S n) m -> nu A n (S m).
+Inductive tre (A : Type) : Type := tnode : A -> fore A -> tre A
+with fore (A : Type) : Type :=
+| fnil : fore A
+| fcons : tre A -> fore A -> fore A.
+
+(* The index formal in the pieces of a branch, under a lifted symbol: in
+   the stuck index of fnd, an abstraction over its field, and in the guard
+   of the field of bc whose type is a product over the field the index
+   solves. *)
+Inductive fni : (nat -> nat) -> Type :=
+| fnc : forall f : nat -> nat, f 0 = 0 -> fni f
+| fnd : forall f, fni f -> fni (fun x => S (f x)).
+Inductive bnd : nat -> Type :=
+| bc : forall n, (forall m, m < n -> nat) -> (exists k, k = n) -> bnd n
+| bd : forall n, bnd n -> bnd (S n).
+
 Goal True. idtac "spec_template: families". exact I. Qed.
 Hammer_spec_template "ev".
 Hammer_spec_template "fin".
@@ -221,9 +260,19 @@ Goal True. idtac "spec_template: translation after the template". exact I. Qed.
 Hammer_transl "lfam".
 Goal True. idtac "spec_template: hidden constructor". exact I. Qed.
 
-Add Search Blacklist "hiddenc" "hboxc" "m2c".
+Add Search Blacklist "hiddenc" "hboxc" "m2c" "hsib2".
 Hammer_cleanup.
 Hammer_spec_template "sbox".
 Hammer_spec_template "usehb".
 Hammer_spec_template "m1".
-Remove Search Blacklist "hiddenc" "hboxc" "m2c".
+Hammer_spec_template "hsib1".
+Remove Search Blacklist "hiddenc" "hboxc" "m2c" "hsib2".
+Goal True. idtac "spec_template: recursive occurrences". exact I. Qed.
+Hammer_cleanup.
+Hammer_spec_template "lt2".
+Hammer_spec_template "evl".
+Hammer_spec_template "nu".
+Hammer_spec_template "tre".
+Hammer_spec_template "fore".
+Hammer_spec_template "fni".
+Hammer_spec_template "bnd".

@@ -7,7 +7,7 @@ constructor spec_defs.evSS
 Field var_0_n_#2 : (($HasType @ var_0_n_#2) @ Corelib.Init.Datatypes.nat)
 Payload (spec_defs.ev @ var_0_n_#2)
 index PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#2))
-recursive spec_defs.ev - [PVar var_0_n_#2]
+recursive spec_defs.ev - same [PVar var_0_n_#2]
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -31,7 +31,7 @@ Field var_0_n_#6 : (($HasType @ var_0_n_#6) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#7 : (($HasType @ var_1_$Anonymous_#7) @ (spec_defs.fin @ var_0_n_#6))
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#6)
 spine ((spec_defs.FS @ var_0_n_#6) @ var_1_$Anonymous_#7)
-recursive spec_defs.fin var_1_$Anonymous_#7 [PVar var_0_n_#6]
+recursive spec_defs.fin var_1_$Anonymous_#7 same [PVar var_0_n_#6]
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.S: no
 inductive spec_defs.F1: spec_defs.fin
@@ -54,7 +54,7 @@ Field var_2_$Anonymous_#12 : (($HasType @ var_2_$Anonymous_#12) @ var_0_A_#8)
 Field var_3_$Anonymous_#13 : (($HasType @ var_3_$Anonymous_#13) @ ((spec_defs.vec @ var_0_A_#8) @ var_1_n_#11))
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_1_n_#11)
 spine ((((spec_defs.vcons @ var_0_A_#8) @ var_1_n_#11) @ var_2_$Anonymous_#12) @ var_3_$Anonymous_#13)
-recursive spec_defs.vec var_3_$Anonymous_#13 [PVar var_1_n_#11]
+recursive spec_defs.vec var_3_$Anonymous_#13 same [PVar var_1_n_#11]
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -131,7 +131,7 @@ Field var_1_x_#34 : (($HasType @ var_1_x_#34) @ var_0_A_#32)
 Field var_2_l_#35 : (($HasType @ var_2_l_#35) @ (Corelib.Init.Datatypes.list @ var_0_A_#32))
 Payload ((spec_template.onlist @ var_0_A_#32) @ var_2_l_#35)
 index PCtor(Corelib.Init.Datatypes.cons; var_0_A_#32; PVar var_1_x_#34, PVar var_2_l_#35)
-recursive spec_template.onlist - [PVar var_2_l_#35]
+recursive spec_template.onlist - same [PVar var_2_l_#35]
 inductive Corelib.Init.Datatypes.cons: Corelib.Init.Datatypes.list
 dependent Corelib.Init.Datatypes.cons: no
 inductive spec_template.onl: spec_template.onlist
@@ -201,7 +201,7 @@ Field var_2_$Anonymous_#49 : (($HasType @ var_2_$Anonymous_#49) @ var_0_A_#45)
 Field var_3_$Anonymous_#50 : (($HasType @ var_3_$Anonymous_#50) @ ((spec_template.pvec @ var_0_A_#45) @ var_1_n_#48))
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_1_n_#48)
 spine ((((spec_template.pcons @ var_0_A_#45) @ var_1_n_#48) @ var_2_$Anonymous_#49) @ var_3_$Anonymous_#50)
-recursive spec_template.pvec var_3_$Anonymous_#50 [PVar var_1_n_#48]
+recursive spec_template.pvec var_3_$Anonymous_#50 same [PVar var_1_n_#48]
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -340,7 +340,7 @@ atom (($HasType @ X#77) @ spec_template.fo)
 constructor spec_template.fc
 Field var_0_$Anonymous_#78 : (($HasType @ var_0_$Anonymous_#78) @ spec_template.tr)
 spine (spec_template.fc @ var_0_$Anonymous_#78)
-recursive spec_template.tr var_0_$Anonymous_#78 []
+recursive spec_template.tr var_0_$Anonymous_#78 same []
 inductive spec_template.fc: spec_template.fo
 dependent spec_template.fc: no
 scope: yes
@@ -374,7 +374,7 @@ Field var_0_n_#87 : (($HasType @ var_0_n_#87) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#88 : (($HasType @ var_1_$Anonymous_#88) @ (spec_template.cs @ (Corelib.Init.Datatypes.S @ var_0_n_#87)))
 index PVar var_0_n_#87
 spine ((spec_template.ccons @ var_0_n_#87) @ var_1_$Anonymous_#88)
-recursive spec_template.cs var_1_$Anonymous_#88 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#87)]
+recursive spec_template.cs var_1_$Anonymous_#88 same [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#87)]
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.S: no
 inductive spec_template.ccons: spec_template.cs
@@ -449,7 +449,7 @@ constructor spec_template.pkqS
 Field var_0_n_#102 : (($HasType @ var_0_n_#102) @ Corelib.Init.Datatypes.nat)
 Payload ((spec_template.pkq @ var_0_n_#102) @ Corelib.Init.Logic.I)
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#102)
-recursive spec_template.pkq - [PVar var_0_n_#102]
+recursive spec_template.pkq - same [PVar var_0_n_#102]
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -474,7 +474,7 @@ Field var_0_n_#106 : (($HasType @ var_0_n_#106) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#107 : (($HasType @ var_1_$Anonymous_#107) @ ((spec_template.pkd @ var_0_n_#106) @ (spec_template.pkl @ var_0_n_#106)))
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#106)
 spine ((spec_template.pkdS @ var_0_n_#106) @ var_1_$Anonymous_#107)
-recursive spec_template.pkd var_1_$Anonymous_#107 [PVar var_0_n_#106]
+recursive spec_template.pkd var_1_$Anonymous_#107 same [PVar var_0_n_#106]
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -499,7 +499,7 @@ Field var_0_n_#111 : (($HasType @ var_0_n_#111) @ Corelib.Init.Datatypes.nat)
 Payload (var_0_n_#111 = var_0_n_#111)
 Payload ((spec_template.pkm @ var_0_n_#111) @ Corelib.Init.Logic.I)
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#111)
-recursive spec_template.pkm - ?
+recursive spec_template.pkm - other ?
 inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.O: no
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
@@ -595,10 +595,168 @@ Field var_0_n_#134 : (($HasType @ var_0_n_#134) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#135 : (($HasType @ var_1_$Anonymous_#135) @ (spec_template.m2 @ var_0_n_#134))
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#134)
 spine ((spec_template.m1c @ var_0_n_#134) @ var_1_$Anonymous_#135)
-recursive spec_template.m2 var_1_$Anonymous_#135 [PVar var_0_n_#134]
+recursive spec_template.m2 var_1_$Anonymous_#135 same [PVar var_0_n_#134]
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.S: no
 inductive spec_template.m1c: spec_template.m1
 dependent spec_template.m1c: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.hsib1
+formal var_0_$Anonymous_#136
+subject X#137
+atom (($HasType @ X#137) @ (spec_template.hsib1 @ var_0_$Anonymous_#136))
+constructor spec_template.hsib1c
+Field var_0_n_#138 : (($HasType @ var_0_n_#138) @ Corelib.Init.Datatypes.nat)
+Field var_1_$Anonymous_#139 : (($HasType @ var_1_$Anonymous_#139) @ (spec_template.hsib2 @ var_0_n_#138))
+index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#138)
+spine ((spec_template.hsib1c @ var_0_n_#138) @ var_1_$Anonymous_#139)
+recursive spec_template.hsib2 var_1_$Anonymous_#139 other ?
+inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.S: no
+inductive spec_template.hsib1c: spec_template.hsib1
+dependent spec_template.hsib1c: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.lt2
+formal var_0_$Anonymous_#1
+subject X#130
+atom (($HasType @ X#130) @ (spec_template.lt2 @ var_0_$Anonymous_#1))
+constructor spec_template.l0
+index PCtor(Corelib.Init.Datatypes.O; ; )
+spine spec_template.l0
+constructor spec_template.l1
+Field var_0_n_#2 : (($HasType @ var_0_n_#2) @ Corelib.Init.Datatypes.nat)
+Field var_1_$Anonymous_#140 : (($HasType @ var_1_$Anonymous_#140) @ (spec_template.lt2 @ (($_let_var_1_k_#141_#135 @ var_0_$Anonymous_#1) @ var_0_n_#2)))
+index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#2)
+spine ((spec_template.l1 @ var_0_n_#2) @ var_1_$Anonymous_#140)
+recursive spec_template.lt2 var_1_$Anonymous_#140 other ?
+inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.O: no
+inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.S: no
+inductive spec_template.l0: spec_template.lt2
+dependent spec_template.l0: no
+inductive spec_template.l1: spec_template.lt2
+dependent spec_template.l1: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.evl
+formal var_0_$Anonymous_#142
+atom (spec_template.evl @ var_0_$Anonymous_#142)
+constructor spec_template.evl0
+index PCtor(Corelib.Init.Datatypes.O; ; )
+constructor spec_template.evlS
+Field var_0_n_#143 : (($HasType @ var_0_n_#143) @ Corelib.Init.Datatypes.nat)
+Payload (spec_template.evl @ (($_let_var_1_k_#144_#145 @ var_0_$Anonymous_#142) @ var_0_n_#143))
+index PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#143))
+recursive spec_template.evl - other ?
+inductive Corelib.Init.Datatypes.O: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.O: no
+inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.S: no
+inductive spec_template.evl0: spec_template.evl
+dependent spec_template.evl0: no
+inductive spec_template.evlS: spec_template.evl
+dependent spec_template.evlS: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.nu
+param var_0_A_#146
+param var_1_n_#147
+formal var_2_$Anonymous_#148
+subject X#149
+atom (($HasType @ X#149) @ (((spec_template.nu @ var_0_A_#146) @ var_1_n_#147) @ var_2_$Anonymous_#148))
+constructor spec_template.nu0
+index PStuck(var_1_n_#147)
+spine ((spec_template.nu0 @ var_0_A_#146) @ var_1_n_#147)
+constructor spec_template.nu1
+Field var_2_m_#150 : (($HasType @ var_2_m_#150) @ Corelib.Init.Datatypes.nat)
+Field var_3_$Anonymous_#151 : (($HasType @ var_3_$Anonymous_#151) @ (((spec_template.nu @ ((Corelib.Init.Datatypes.prod @ var_0_A_#146) @ var_0_A_#146)) @ (Corelib.Init.Datatypes.S @ var_1_n_#147)) @ var_2_m_#150))
+index PCtor(Corelib.Init.Datatypes.S; ; PVar var_2_m_#150)
+spine ((((spec_template.nu1 @ var_0_A_#146) @ var_1_n_#147) @ var_2_m_#150) @ var_3_$Anonymous_#151)
+recursive spec_template.nu var_3_$Anonymous_#151 other [PVar var_2_m_#150]
+inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.S: no
+inductive spec_template.nu0: spec_template.nu
+dependent spec_template.nu0: no
+inductive spec_template.nu1: spec_template.nu
+dependent spec_template.nu1: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.tre
+param var_0_A_#152
+subject X#153
+atom (($HasType @ X#153) @ (spec_template.tre @ var_0_A_#152))
+constructor spec_template.tnode
+Field var_1_$Anonymous_#154 : (($HasType @ var_1_$Anonymous_#154) @ var_0_A_#152)
+Field var_2_$Anonymous_#155 : (($HasType @ var_2_$Anonymous_#155) @ (spec_template.fore @ var_0_A_#152))
+spine (((spec_template.tnode @ var_0_A_#152) @ var_1_$Anonymous_#154) @ var_2_$Anonymous_#155)
+recursive spec_template.fore var_2_$Anonymous_#155 same []
+inductive spec_template.tnode: spec_template.tre
+dependent spec_template.tnode: no
+scope: yes
+weaker guards: 0
+spec_template spec_template.fore
+param var_0_A_#156
+subject X#157
+atom (($HasType @ X#157) @ (spec_template.fore @ var_0_A_#156))
+constructor spec_template.fnil
+spine (spec_template.fnil @ var_0_A_#156)
+constructor spec_template.fcons
+Field var_1_$Anonymous_#29 : (($HasType @ var_1_$Anonymous_#29) @ (spec_template.tre @ var_0_A_#156))
+Field var_2_$Anonymous_#158 : (($HasType @ var_2_$Anonymous_#158) @ (spec_template.fore @ var_0_A_#156))
+spine (((spec_template.fcons @ var_0_A_#156) @ var_1_$Anonymous_#29) @ var_2_$Anonymous_#158)
+recursive spec_template.tre var_1_$Anonymous_#29 same []
+recursive spec_template.fore var_2_$Anonymous_#158 same []
+inductive spec_template.fcons: spec_template.fore
+dependent spec_template.fcons: no
+inductive spec_template.fnil: spec_template.fore
+dependent spec_template.fnil: no
+scope: yes
+weaker guards: 0
+spec_template spec_template.fni
+formal var_0_$Anonymous_#159
+subject X#160
+atom (($HasType @ X#160) @ (spec_template.fni @ var_0_$Anonymous_#159))
+constructor spec_template.fnc
+Field var_0_f_#161 : (($HasType @ var_0_f_#161) @ (($_arrow @ Corelib.Init.Datatypes.nat) @ Corelib.Init.Datatypes.nat))
+Payload ((var_0_f_#161 @ Corelib.Init.Datatypes.O) = Corelib.Init.Datatypes.O)
+index PVar var_0_f_#161
+spine (spec_template.fnc @ var_0_f_#161)
+constructor spec_template.fnd
+Field var_0_f_#162 : (($HasType @ var_0_f_#162) @ (($_arrow @ Corelib.Init.Datatypes.nat) @ Corelib.Init.Datatypes.nat))
+Field var_1_$Anonymous_#163 : (($HasType @ var_1_$Anonymous_#163) @ (spec_template.fni @ var_0_f_#162))
+index PStuck((($_lam_#35 @ var_0_$Anonymous_#159) @ var_0_f_#162))
+spine ((spec_template.fnd @ var_0_f_#162) @ var_1_$Anonymous_#163)
+recursive spec_template.fni var_1_$Anonymous_#163 same [PVar var_0_f_#162]
+inductive spec_template.fnc: spec_template.fni
+dependent spec_template.fnc: yes
+inductive spec_template.fnd: spec_template.fni
+dependent spec_template.fnd: yes
+scope: yes
+weaker guards: 0
+spec_template spec_template.bnd
+formal var_0_$Anonymous_#164
+subject X#165
+atom (($HasType @ X#165) @ (spec_template.bnd @ var_0_$Anonymous_#164))
+constructor spec_template.bc
+Field var_0_n_#166 : (($HasType @ var_0_n_#166) @ Corelib.Init.Datatypes.nat)
+Field var_1_$Anonymous_#167 : (($HasType @ var_1_$Anonymous_#167) @ (($_type_#168 @ var_0_$Anonymous_#164) @ var_0_n_#166))
+Payload ?[var_2_k_#169 : $Any]: (((& @ (($HasType @ var_2_k_#169) @ Corelib.Init.Datatypes.nat)) @ (var_2_k_#169 = var_0_n_#166)))
+index PVar var_0_n_#166
+spine ((spec_template.bc @ var_0_n_#166) @ var_1_$Anonymous_#167)
+constructor spec_template.bd
+Field var_0_n_#170 : (($HasType @ var_0_n_#170) @ Corelib.Init.Datatypes.nat)
+Field var_1_$Anonymous_#171 : (($HasType @ var_1_$Anonymous_#171) @ (spec_template.bnd @ var_0_n_#170))
+index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#170)
+spine ((spec_template.bd @ var_0_n_#170) @ var_1_$Anonymous_#171)
+recursive spec_template.bnd var_1_$Anonymous_#171 same [PVar var_0_n_#170]
+inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
+dependent Corelib.Init.Datatypes.S: no
+inductive spec_template.bc: spec_template.bnd
+dependent spec_template.bc: yes
+inductive spec_template.bd: spec_template.bnd
+dependent spec_template.bd: yes
 scope: yes
 weaker guards: 0

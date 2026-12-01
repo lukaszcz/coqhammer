@@ -2554,24 +2554,35 @@ let classify_decl ~siblings indname =
        with Failure _ -> None)
   | None -> None
 
-(* The facts the kernel records of the declaration [name] in [Defhash], when
-   [select] reads them; an internal error otherwise. *)
-let declared_facts what select name =
-  match Option.bind (Defhash.kernel_facts name) select with
-  | Some facts -> facts
+(* What [read] finds of the kernel's declaration [name] in [Defhash]; an
+   internal error when it finds nothing. *)
+let kernel_record what read name =
+  match read name with
+  | Some record -> record
   | None ->
       raise (Hammer_errors.HammerError
                ("internal translation error: no kernel record of the "
                 ^ what ^ " " ^ name))
 
-let constructor_facts =
+(* The facts the kernel records of the declaration [name] in [Defhash], when
+   [select] reads them; an internal error otherwise. *)
+let declared_facts what select =
+  kernel_record what
+    (fun name -> Option.bind (Defhash.kernel_facts name) select)
+
+(* The inductive is read from the name term of the constructor's source in
+   [Defhash], which is never delayed, so that asking it forces neither the
+   conversion of the entry nor its kernel facts: [Hh_term.Constructor_facts]
+   does not repeat it. *)
+let ctor_inductive =
+  kernel_record "constructor"
+    (fun cname ->
+       Option.bind (Defhash.source cname) Hh_term.constructor_inductive)
+
+let dependent_ctor =
   declared_facts "constructor"
-    (function Hh_term.Constructor_facts (ind, dep) -> Some (ind, dep)
+    (function Hh_term.Constructor_facts dep -> Some dep
             | Hh_term.Inductive_facts _ | Hh_term.No_facts -> None)
-
-let ctor_inductive cname = fst (constructor_facts cname)
-
-let dependent_ctor cname = snd (constructor_facts cname)
 
 (* Whether each of the arguments [args] in [ctx] of a head of the telescope
    [telescope] is informative: its type, instantiated with the arguments

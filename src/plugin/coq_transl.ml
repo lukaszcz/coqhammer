@@ -154,8 +154,7 @@ let reinit (lst : hhdef list) =
       let name = get_hhdef_name h in
       if not (Defhash.mem name) then
         begin
-          Defhash.add_lazy ~facts:(hhdef_kernel_facts h) name
-            (lazy (conv h));
+          Defhash.add_lazy ~source:h name (lazy (conv h));
           Hashtbl.replace raw_defs name h
         end;
       add_defs t
@@ -3921,19 +3920,25 @@ let pat_of ctx ~vars t =
 
 (* The recursive entries of a field [subject], or of a payload when it is
    [None], of the type [ty] in [ctx], translated to [translated], its guard or
-   its proposition, in a branch of the inverse of [indname] whose earlier
-   fields are [vars]: one entry when [translated] is the typing atom
-   [$HasType(subject, F ...)], or for a payload the atom [F ...], of a family
-   [F] of [indname]'s mutual block, and none otherwise, so a field whose
-   guard is expanded has none.  The arguments of that atom are aligned with
-   the arguments of [ty] by whether each is informative
-   ([Coq_erasure.family_argument_mask], [align_arguments]), so no index is
-   translated again.  Where they are attributed, the index patterns are read
-   off them by [checked_pat] at the index positions whose argument is
-   informative; where some proof is kept and some dropped, the entry has no
-   patterns.  An atom of such a family with an informative argument dropped,
-   or whose arguments are not decided, is an internal error. *)
-let recursive_entries indname ctx vars subject ty translated =
+   its proposition, in a branch of the inverse of [indname] at the
+   parameters [params] whose earlier informative fields are [vars]: one
+   entry when [translated] is the typing atom [$HasType(subject, F ...)], or
+   for a payload the atom [F ...], of a family [F] of [indname]'s mutual
+   block, and none otherwise, so a field whose guard is expanded has none
+   ([Spec_rules.recursive_entry]).  Where [ty] is an application of [F],
+   the arguments of the atom are aligned with its arguments by whether each
+   is informative ([Coq_erasure.family_argument_mask], [align_arguments]),
+   so no index is translated again.  Where they are attributed, the index
+   patterns are read off them by [checked_pat] at the index positions whose
+   argument is informative, and the parameter arguments of [ty] are
+   compared with [params].  The entry is one that nothing is known of where
+   some proof is kept and some dropped, where it is not decided which
+   arguments are informative, and where [ty] is not an application of [F]
+   but a term that the translation turned into its atom, such as a [let]:
+   nothing is reduced to recover an application.  An application of [F]
+   whose atom has an informative argument dropped, or more arguments than
+   it, is an internal error: the reading and the translation disagree. *)
+let recursive_entries indname ctx vars params subject ty translated =
   let atom =
     match subject, translated with
     | Some x, App (App (Const "$HasType", Var x'), atom) when x = x' ->
@@ -3944,28 +3949,33 @@ let recursive_entries indname ctx vars subject ty translated =
   match Option.map flatten_app atom with
   | Some (Const family, retained)
        when Coq_erasure.same_mutual_block indname family ->
-     let alignment =
-       match flatten_app ty, Coq_erasure.get_inductive family with
-       | (Const f, args), Some (_, params_num, _, _) when f = family ->
-          Option.map
-            (fun mask -> (args, params_num, align_arguments mask retained))
-            (Coq_erasure.family_argument_mask ctx family args)
-       | _ -> None
+     let entry same_params indices =
+       [{ Spec_rules.re_family = family; re_subject = subject;
+          re_same_params = same_params; re_indices = indices }]
      in
-     let read args params_num aligned =
-       List.filter_map
-         (fun (index, tr) -> Option.map (checked_pat ctx vars index) tr)
-         (Hhlib.drop params_num (List.combine args aligned))
-     in
-     begin match alignment with
-     | Some (args, params_num, (Dropped aligned | Kept aligned)) ->
-        [(family, subject, Some (read args params_num aligned))]
-     | Some (_, _, Unattributed) -> [(family, subject, None)]
-     | Some (_, _, Misaligned) | None ->
-        internal_error
-          ("the atom " ^ string_of_coqterm translated
-           ^ " does not line up with the informative arguments of "
-           ^ string_of_coqterm ty)
+     let unknown = entry false None in
+     begin match flatten_app ty, Coq_erasure.get_inductive family with
+     | (Const f, args), Some (_, params_num, _, _) when f = family ->
+        begin match Coq_erasure.family_argument_mask ctx family args with
+        | None -> unknown
+        | Some mask ->
+           begin match align_arguments mask retained with
+           | Dropped aligned | Kept aligned ->
+              entry (Hhlib.take params_num args = params)
+                (Some
+                   (List.filter_map
+                      (fun (index, tr) ->
+                         Option.map (checked_pat ctx vars index) tr)
+                      (Hhlib.drop params_num (List.combine args aligned))))
+           | Unattributed -> unknown
+           | Misaligned ->
+              internal_error
+                ("the atom " ^ string_of_coqterm translated
+                 ^ " does not line up with the informative arguments of "
+                 ^ string_of_coqterm ty)
+           end
+        end
+     | _ -> unknown
      end
   | _ -> []
 
@@ -4038,7 +4048,9 @@ let template_branch indname ctx ~data ~index_mask params
     | (name, ty) :: fields' ->
        if Coq_typing.check_prop ctx ty then
          prop_to_formula ctx ty >>= fun prop ->
-         let entries = recursive_entries indname ctx vars None ty prop in
+         let entries =
+           recursive_entries indname ctx vars params None ty prop
+         in
          let sub = subst_proof name ty in
          walk ctx (List.map (fun (x, t) -> (x, sub t)) fields')
            (List.map sub patterns) (Option.map sub spine)
@@ -4048,7 +4060,7 @@ let template_branch indname ctx ~data ~index_mask params
          let ctx = (name, ty) :: ctx in
          make_guard ctx ty (Var name) >>= fun guard ->
          let entries =
-           recursive_entries indname ctx vars (Some name) ty guard
+           recursive_entries indname ctx vars params (Some name) ty guard
          in
          let computed =
            match computed_type_fields vars ty guard with
@@ -4340,11 +4352,17 @@ let inverse_antecedent tm body =
    at its informative index formals, the targets, as the solutions and the
    residuals of a [Spec_rules.Match]: with [simplify] those that
    [Spec_rules.match_indices] gives, and otherwise those of the match that
-   states every index equation.  The formals are distinct rigid variables
-   that no pattern mentions, so at each pair of a formal and a pattern one
-   step of the matcher applies: a pattern that is a bare field, not solved
-   yet, is solved by the formal, and any other pattern, a field solved by
-   another formal included, is a residual.  No clash occurs, and a clash is
+   states every index equation.  The formals are distinct rigid variables.
+   A pattern can mention them inside the translated terms of a stuck index
+   or of a constructor's parameters, where the translation applies a lifted
+   symbol to them ([Spec_rules.template]), but no pattern is a bare formal,
+   since an index of a constructor mentions only the parameters and its
+   fields, and the matcher compares a translated term only as a whole, with
+   the term of the other side, which for a formal is the formal.  So at
+   each pair of a formal and a pattern one step of the matcher applies: a
+   pattern that is a bare field, not solved yet, is solved by the formal,
+   and any other pattern, a field solved by another formal included, is a
+   residual.  No clash occurs, and a clash is
    an internal error: no inverse is a negated atom.  A data family states
    the index equations only with [opt_precise_inversion]: without it the
    match has no equation to solve or to state, and, since [template_branch]
