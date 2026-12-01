@@ -1237,6 +1237,27 @@ them, or when a line begins as an inversion axiom and is not one record of
 one line. `tools/inversions.py` defines the forms of the minted numbers and
 the normal form.
 
+`tools/compare-inversions.py --whole-file LEFT RIGHT` compares two whole
+problem files. Every number the translation mints, in a constant, in a
+variable (the subject `X<n>` of an inverse, a fresh or refreshed binder
+`var_…`) or in a record name (`$_link_<n>`, `$_arrow_<n>`, a name that holds
+a minted symbol), is renamed in the order of its first occurrence over a
+canonical order of the records, with one renaming for the whole file. A
+line is compared as its text and its renamed numbers, so no text stands for
+a number. The writer sorts the records by name, so a renaming can move only
+the records whose names hold a minted number: those may stand in another
+order, while every other line must stand in the same order in both files;
+the same lines in another order are a difference. It prints `identical`
+(exit 0) for equal bytes, `identical up to numbering` (exit 3) for the same
+records up to that renaming and those moves, and otherwise a line naming
+the two files and the kind of difference (the line terminators, read from
+the bytes and decided first, the order of the records, or a record),
+followed for the order or a record by the first line of each side that
+differs (exit 1). It exits with 2 when it cannot read its arguments as two
+UTF-8 problem files. The docstrings of the tool and of
+`tools/inversions.py` define the renaming, the canonical order of the
+records and the order the moves keep.
+
 ## Extraction configurations
 
 `rebuild-config.sh` is an implementation helper used by the grid commands.

@@ -37,7 +37,7 @@ TOKEN_RE = re.compile(
     r"|[^\sA-Za-z0-9_$()\[\],'\"%]+",  # connectives
     re.S,
 )
-_ESCAPE_RE = re.compile(r"_(_|[0-9a-f]{2})")
+ESCAPE_RE = re.compile(r"_(_|[0-9a-f]{2})")
 _SUFFIX_RE = re.compile(r"_\$(?:a[0-9]+|t)$")
 
 
@@ -61,7 +61,7 @@ def rocq_name(symbol: str) -> str | None:
     arity or type-predicate suffix; None for any other symbol."""
     if not symbol.startswith("c"):
         return None
-    name = _ESCAPE_RE.sub(
+    name = ESCAPE_RE.sub(
         lambda m: "_" if m.group(1) == "_" else chr(int(m.group(1), 16)), symbol[1:]
     )
     return _SUFFIX_RE.sub("", name)
