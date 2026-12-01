@@ -396,6 +396,26 @@ let map_coqterm f = map_coqterm0 (fun _ ctx x -> f ctx x)
 let fold_coqterm0 g acc tm = snd (map_fold_coqterm0 (fun n ctx acc x -> (x, g n ctx acc x)) acc tm)
 let fold_coqterm g acc = fold_coqterm0 (fun _ ctx acc x -> g ctx acc x) acc
 
+(* The number of nodes of the tree of [tm]: each constructor of [coqterm]
+   counts one, with its subterms -- the type of a bound variable, both
+   return types and the branches of a [Case], the types and the bodies of a
+   [Fix] -- and nothing else: a name, the inductive of a [Case] and the
+   indices of a [Fix] count nothing.  A subterm shared physically counts at
+   each of its occurrences.  The recursion is as deep as the term. *)
+let rec term_size tm =
+  match tm with
+  | Var _ | Const _ | IndType _ | SortProp | SortSet | SortType -> 1
+  | App(t1, t2) | Cast(t1, t2) | Equal(t1, t2)
+  | Lam(_, t1, t2) | Prod(_, t1, t2) | Quant(_, (_, t1, t2)) ->
+    1 + term_size t1 + term_size t2
+  | Let(t1, (_, t2, t3)) -> 1 + term_size t1 + term_size t2 + term_size t3
+  | Case(_, t1, t2, raw_t2, _, cs) ->
+    List.fold_left (fun n (_, u) -> n + term_size u)
+      (1 + term_size t1 + term_size t2 + term_size raw_t2) cs
+  | Fix(_, _, _, _, ts1, ts2) ->
+    let add n t = n + term_size t in
+    List.fold_left add (List.fold_left add 1 ts1) ts2
+
 let term_mentions_const names tm =
   fold_coqterm
     (fun _ acc tm ->

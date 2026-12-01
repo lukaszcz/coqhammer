@@ -446,8 +446,6 @@ exception Exposure_exhausted
 (* The exposed nodes allowed in one index. *)
 let exposure_limit = 256
 
-let term_size = fold_coqterm (fun _ n _ -> n + 1) 0
-
 let free_occurrences name =
   fold_coqterm
     (fun ctx n tm ->

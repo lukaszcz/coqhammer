@@ -1,5 +1,5 @@
-(* Tests for the index patterns, the templates and the index matcher of
-   Spec_rules.
+(* Tests for the index patterns, the templates, the index matcher, the size
+   and the clause estimate of Spec_rules.
 
    A clash eliminates a constructor from an inverse, so a clash the
    declarations do not justify is a direct unsoundness; so is a residual
@@ -1173,6 +1173,195 @@ let () =
   check_names "weaker guards of another field" ["d"]
     (weaker_guards br ["m", PVar "i"]);
   check_names "no weaker guard" [] (weaker_guards br [])
+
+(******************************************************************************)
+(* The size and the clause estimate *)
+
+let show_estimate = function
+  | Some (clauses, literals) -> Printf.sprintf "(%d, %d)" clauses literals
+  | None -> "None"
+
+let check_estimate label polarity expected fm =
+  let actual = clause_estimate polarity fm in
+  if actual <> expected then
+    report label (show_estimate expected) (show_estimate actual)
+
+let check_int label expected actual =
+  if expected <> actual then
+    report label (string_of_int expected) (string_of_int actual)
+
+let atom name = App (c name, Var "x")
+let a = atom "a" and b = atom "b" and c3 = atom "c" and d = atom "d"
+and e = atom "e"
+
+(* Literals: an atom, an equation, a variable, [$True], [$False] and their
+   negations, in both polarities. *)
+let () =
+  List.iter
+    (fun (label, fm) ->
+       check_estimate label Positive (Some (1, 1)) fm;
+       check_estimate (label ^ ", denied") Negative (Some (1, 1)) fm;
+       check_estimate ("negated " ^ label) Positive (Some (1, 1)) (mk_not fm))
+    ["atom", a; "equation", mk_eq (Var "x") (Var "y"); "variable", Var "p";
+     "constant", c "p"; "application of a variable", App (Var "f", c "x");
+     "true", c "$True"; "false", c "$False"];
+  check_estimate "true in a disjunction" Positive (Some (2, 4))
+    (mk_or (mk_and a b) (c "$True"))
+
+(* Conjunction adds, disjunction multiplies, with the literals of each side
+   counted once per clause of the other. *)
+let () =
+  check_estimate "conjunction" Positive (Some (2, 2)) (mk_and a b);
+  check_estimate "disjunction" Positive (Some (1, 2)) (mk_or a b);
+  check_estimate "two conjunctions disjoined" Positive (Some (4, 8))
+    (mk_or (mk_and a b) (mk_and c3 d));
+  (* (3, 3) | (2, 2) is (6, 2 * 3 + 3 * 2), not (6, 3 * 3 + 2 * 2) *)
+  check_estimate "unequal sides disjoined" Positive (Some (6, 12))
+    (mk_or (mk_and a (mk_and b c3)) (mk_and d e));
+  (* (3, 3) | (1, 2) is (3, 1 * 3 + 3 * 2) *)
+  check_estimate "a conjunction and a disjunction" Positive (Some (3, 9))
+    (mk_or (mk_and a (mk_and b c3)) (mk_or d e));
+  check_estimate "denied conjunction" Negative (Some (1, 2)) (mk_and a b);
+  check_estimate "denied disjunction" Negative (Some (2, 2)) (mk_or a b)
+
+(* An implication asserted is the disjunction of its antecedent denied and
+   its consequent; denied, the conjunction of its antecedent and its
+   consequent denied. *)
+let () =
+  let fm = mk_impl (mk_and a b) (mk_or c3 d) in
+  (* ~a | ~b | c | d *)
+  check_estimate "implication" Positive (Some (1, 4)) fm;
+  (* a & b & ~c & ~d *)
+  check_estimate "implication denied" Negative (Some (4, 4)) fm;
+  (* (~a | c) & (~b | c) *)
+  check_estimate "disjunctive antecedent" Positive (Some (2, 4))
+    (mk_impl (mk_or a b) c3);
+  check_estimate "negated implication" Positive (Some (4, 4)) (mk_not fm)
+
+(* An equivalence asserted is its two implications; denied, one side or the
+   other and not both. *)
+let () =
+  let fm = mk_equiv a (mk_and b c3) in
+  (* (~a | b) & (~a | c) & (~b | ~c | a) *)
+  check_estimate "equivalence" Positive (Some (3, 7)) fm;
+  check_estimate "equivalence denied" Negative (Some (3, 7)) fm;
+  check_estimate "negated equivalence" Positive (Some (3, 7)) (mk_not fm);
+  let nested = mk_equiv a (mk_equiv b c3) in
+  check_estimate "nested equivalence" Positive (Some (4, 12)) nested;
+  check_estimate "nested equivalence denied" Negative (Some (4, 12)) nested;
+  check_estimate "equivalence as an antecedent" Positive (Some (2, 6))
+    (mk_impl (mk_equiv a b) c3);
+  check_estimate "equivalence of equivalences denied" Negative
+    (Some (8, 32)) (mk_equiv (mk_equiv a b) (mk_equiv c3 d))
+
+(* Quantifiers are dropped, in both polarities. *)
+let () =
+  let body = mk_or (mk_and a b) (mk_and c3 d) in
+  let fm =
+    mk_forall "x" type_any (mk_exists "y" type_any (mk_not (mk_not body)))
+  in
+  check_estimate "quantified" Positive (clause_estimate Positive body) fm;
+  check_estimate "quantified, denied" Negative
+    (clause_estimate Negative body) fm
+
+(* A disjunction of 64 two-way conjunctions has 2^64 clauses, which a
+   machine integer wraps; the estimate is the cap, and so are its literals.
+   A count at the cap stays there under further disjunction and
+   conjunction. *)
+let () =
+  let conjunctions =
+    List.init 64 (fun i ->
+      mk_and (atom ("p" ^ string_of_int i)) (atom ("q" ^ string_of_int i)))
+  in
+  let wide = join_right mk_or conjunctions in
+  let cap = clause_estimate_cap in
+  check_estimate "saturation" Positive (Some (cap, cap)) wide;
+  check_estimate "saturation under a disjunction" Positive (Some (cap, cap))
+    (mk_or wide wide);
+  check_estimate "saturation under a conjunction" Positive (Some (cap, cap))
+    (mk_and wide wide);
+  (* 2^59 clauses of 59 literals each: the clauses below the cap, the
+     literals above it *)
+  check_estimate "clauses below the cap" Positive (Some (1 lsl 59, cap))
+    (join_right mk_or (List.filteri (fun i _ -> i < 59) conjunctions))
+
+(* What is not a formula has no estimate, wherever it stands; a term that
+   is no formula inside an atom is not looked at. *)
+let () =
+  let lam = Lam ("y", type_any, Var "y") in
+  check_estimate "abstraction" Positive None lam;
+  check_estimate "abstraction in a conjunction" Positive None
+    (mk_and a (mk_or b lam));
+  check_estimate "abstraction under a quantifier, denied" Negative None
+    (mk_forall "x" type_any (mk_impl lam a));
+  check_estimate "connective with one argument" Positive None
+    (mk_and a (App (c "&", b)));
+  check_estimate "connective alone" Positive None (c "|");
+  check_estimate "negation with two arguments" Positive None
+    (App (App (c "~", a), b));
+  check_estimate "application of an abstraction" Positive None
+    (App (lam, Var "x"));
+  check_estimate "abstraction inside an atom" Positive (Some (1, 1))
+    (App (c "p", lam))
+
+(* The size counts every node: an atom [p(x)] is three, a connective three
+   besides its formulas, a quantifier two besides its body. *)
+let () =
+  check_int "size of an atom" 3 (size a);
+  check_int "size of a conjunction" 9 (size (mk_and a b));
+  check_int "size of a negation" 5 (size (mk_not a));
+  check_int "size of an equation" 3 (size (mk_eq (Var "x") (Var "y")));
+  check_int "size of a quantifier" 5 (size (mk_forall "x" type_any a))
+
+(* The words that [f ()] allocates. *)
+let allocated f =
+  let before = Gc.minor_words () in
+  ignore (Sys.opaque_identity (f ()));
+  Gc.minor_words () -. before
+
+(* The estimate's walk is linear: on a chain twice as deep it allocates at
+   most three times as many words, give or take a constant, for chains of
+   each binary connective nested to the right and to the left, of negations
+   and of quantifiers.  A walk that visits a side twice at each level
+   allocates 2^d times as much at depth d, which a chain of depth 16 shows
+   within a fraction of a second. *)
+let () =
+  let depth = 8 in
+  let chain nest n =
+    let rec go d = if d = 0 then a else nest (go (d - 1)) in
+    go n
+  in
+  let nestings =
+    List.concat_map
+      (fun (name, mk) ->
+         [(name ^ "s nested to the right", fun fm -> mk a fm);
+          (name ^ "s nested to the left", fun fm -> mk fm a)])
+      ["conjunction", mk_and; "disjunction", mk_or; "implication", mk_impl;
+       "equivalence", mk_equiv]
+    @ [("negations", mk_not); ("quantifiers", mk_forall "x" type_any)]
+  in
+  List.iter
+    (fun (name, nest) ->
+       let short = chain nest depth and long = chain nest (2 * depth) in
+       let check_linear label polarity =
+         let words fm = allocated (fun () -> clause_estimate polarity fm) in
+         let bound = 3. *. words short +. 64. in
+         let found = words long in
+         if found > bound then
+           report (label ^ " of " ^ name)
+             (Printf.sprintf "at most %.0f words" bound)
+             (Printf.sprintf "%.0f words" found)
+       in
+       check_linear "estimate" Positive;
+       check_linear "denied estimate" Negative)
+    nestings
+
+(* A chain of 100000 conjuncts nested to the right is walked to its end. *)
+let () =
+  let n = 100000 in
+  let chain = join_right mk_and (List.init n (fun _ -> a)) in
+  check_estimate "long chain" Positive (Some (n, n)) chain;
+  check_int "size of a long chain" (3 * n + 3 * (n - 1)) (size chain)
 
 let () =
   if !failures > 0 then

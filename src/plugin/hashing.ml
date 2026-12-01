@@ -274,23 +274,6 @@ let zero_counters = {
    bindings and never fails a match, so the context types constrain nothing
    here and only the terms are measured. *)
 
-(* the number of nodes [do_match] walks; the [Case] inductive name and the
-   [Fix] indices are compared for equality rather than descended into, so they
-   contribute nothing *)
-let rec term_size tm =
-  match tm with
-  | Var _ | Const _ | IndType _ | SortProp | SortSet | SortType -> 1
-  | App(t1, t2) | Cast(t1, t2) | Equal(t1, t2)
-  | Lam(_, t1, t2) | Prod(_, t1, t2) | Quant(_, (_, t1, t2)) ->
-    1 + term_size t1 + term_size t2
-  | Let(t1, (_, t2, t3)) -> 1 + term_size t1 + term_size t2 + term_size t3
-  | Case(_, t1, t2, raw_t2, _, cs) ->
-    List.fold_left (fun n (_, u) -> n + term_size u)
-      (1 + term_size t1 + term_size t2 + term_size raw_t2) cs
-  | Fix(_, _, _, _, ts1, ts2) ->
-    let add n t = n + term_size t in
-    List.fold_left add (List.fold_left add 1 ts1) ts2
-
 (* inclusion of sorted deduplicated name lists, as [get_const_names] returns
    them (it sorts with [Stdlib.compare], which on strings is [String.compare]) *)
 let rec is_subset lst1 lst2 =
@@ -311,7 +294,11 @@ type lift_entry = {
   le_ctx : coqcontext;
   le_tm : coqterm;
   le_consts : string list; (* [get_const_names le_tm], for the subset filter *)
-  le_size : int;           (* [term_size le_tm], for the size filter *)
+  (* [term_size le_tm], for the size filter: the nodes [do_match] walks,
+     which compares the [Case] inductive name and the [Fix] indices for
+     equality rather than descending into them, and [term_size] counts
+     nothing for them *)
+  le_size : int;
 }
 
 type lift_registry = {

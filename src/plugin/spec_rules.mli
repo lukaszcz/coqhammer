@@ -436,3 +436,86 @@ val rule :
    solution, as [T n] might at [n := S k], and that the alternative keeps
    uncomputed, a guard weaker than the one at the computed type. *)
 val weaker_guards : branch -> (string * pat) list -> string list
+
+(* Two measures of a first-order formula as the translation builds it
+   ([Coqterms.is_fol]), by which the size of optional output can be set
+   beside that of a family's generic inverse: the connectives are the
+   applications of the constants [&], [|], [=>], [<=>] to two formulas and
+   of [~] to one, a quantifier is a [Quant] over a binder of type [$Any],
+   and an equation is an [Equal] of two terms. *)
+
+(* [size fm] is the number of nodes of the tree of [fm], formula and terms,
+   as [Coqterms.term_size] counts them: each constructor of [coqterm] counts
+   one.  So an atom [p(x, y)], [App (App (Const p, x), y)], counts five, a
+   binary connective three besides its two formulas, its two applications
+   and its constant, a negation two, a quantifier two, itself and its type
+   [$Any], and an equation one besides its terms.  A subterm shared
+   physically counts at each of its occurrences, as in the printed formula.
+   The time is linear in the result, so the count does not overflow within
+   any time a translation can take. *)
+val size : coqterm -> int
+
+(* The polarity in which a formula is clausified: [Positive] for one that is
+   asserted, as an axiom is, and [Negative] for one that is denied, as the
+   conjecture is. *)
+type polarity = Positive | Negative
+
+(* The value at which the counts of [clause_estimate] saturate: [max_int / 4].
+   A count at the cap stands for every count from the cap up. *)
+val clause_estimate_cap : int
+
+(* [clause_estimate polarity fm] estimates the clauses and the literal
+   occurrences of the clausal normal form of [fm] asserted ([Positive]) or
+   denied ([Negative]), as the pair [(clauses, literals)], by distributing
+   disjunction over conjunction in the negation normal form of [fm] with
+   its quantifiers dropped, which Skolemization leaves as it is: the number
+   of clauses of that conjunctive normal form, before any simplification or
+   any definition a clausifier might introduce, and the number of literals
+   in them.
+
+   The estimate is computed on the formula as it stands, in one walk that
+   gives each subformula its estimates in both polarities: the negation
+   normal form is never built.  At polarity [Positive]:
+   - a literal is [(1, 1)]: an atom, an equation, and their negations.  An
+     atom is any term at the position of a formula that is not a
+     connective, a quantifier or an equation: a variable, a constant, or an
+     application of a variable or of such a constant, its arguments not
+     looked at.  [$True] and [$False] are atoms too: the TPTP writer prints
+     them as the atoms [p($True)] and [p($False)], which the axioms
+     [_HAMMER_COQ_TRUE] and [_HAMMER_COQ_FALSE] decide, so a clausifier
+     keeps them as literals and leaves their deletion to the prover;
+   - a conjunction adds: [(c, L) & (d, M)] is [(c + d, L + M)];
+   - a disjunction multiplies, each clause of one side joined with each of
+     the other: [(c, L) | (d, M)] is [(c * d, d * L + c * M)];
+   - [a => b] is [~a | b], and [a <=> b] the conjunction of its two
+     implications, [(~a | b) & (~b | a)];
+   - [~a] is [a] at the other polarity, and a quantifier is its body.
+   At [Negative], [~(a & b)] is [~a | ~b], [~(a | b)] is [~a & ~b], [~(a =>
+   b)] is [a & ~b], and [~(a <=> b)] is [(a | b) & (~a | ~b)]: one side or
+   the other holds, and not both.  It is that conjunction, not the
+   disjunction [(a & ~b) | (~a & b)] equivalent to it, since distributing
+   the disjunction would count clauses that hold an atom with its negation,
+   such as [a | ~a] and [~b | b].  So each subformula is estimated once per
+   polarity, and the time is linear in the number of connectives and
+   quantifiers of [fm], however deeply its equivalences are nested.  The
+   terms of an atom or of an equation and the type of a bound variable are
+   not walked.
+
+   Both counts saturate at [clause_estimate_cap]: a sum or a product whose
+   value exceeds the cap is the cap, and a product is checked against the
+   cap before it is computed, so no count overflows.  Every count is at
+   least one, since every formula has a clause and a literal, and a count
+   at the cap stays there under any connective.
+
+   [None] where [fm] is not a formula of the language above, which a
+   caller must not bound by an estimate: a [Lam], [Case], [Fix], [Let],
+   [Cast], [Prod], [IndType] or sort at the position of a formula, which
+   [Coqterms.is_fol] rejects; an application whose head is not a variable
+   or a constant, which the TPTP writer cannot print as an atom; a logical
+   constant, [&], [|], [=>], [<=>], [~], [!], [?] or [=], other than at the
+   head of a connective above, such as a connective applied to one argument
+   or standing alone.
+
+   The recursion is as deep as the connectives and quantifiers of [fm] are
+   nested: one frame per level, as the TPTP writer takes to print it. *)
+val clause_estimate : polarity -> coqterm -> (int * int) option

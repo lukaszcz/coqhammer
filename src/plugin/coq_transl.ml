@@ -4282,16 +4282,27 @@ let declaration_template indname =
   cached_template indname (fun () ->
     make_template [] indname declaration_instance)
 
+(* Whether the declarations state the generic inverse of the family
+   [indname], [Prop]-sorted with [prop], where it has a constructor, every
+   one among the declarations, and, for a data family, it is not a subset at
+   the declaration ([add_def_axioms]): inversion axioms are on for its sort,
+   and it is not [eq]. *)
+let inversion_switched_on indname ~prop =
+  if prop then
+    opt_prop_inversion_axioms &&
+      indname <> Hhutils.lib_ref_name "core.eq.type"
+  else
+    opt_inversion_axioms
+
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
      if Coq_typing.check_type_target_is_prop indtype then
-       if not opt_prop_inversion_axioms ||
-            indname = Hhutils.lib_ref_name "core.eq.type"
-       then Error "no inversion"
+       if not (inversion_switched_on indname ~prop:true) then
+         Error "no inversion"
        else if constrs = [] then Error "empty"
        else Ok ()
-     else if not opt_inversion_axioms then
+     else if not (inversion_switched_on indname ~prop:false) then
        Error "no inversion"
      else if with_unique_ids_returned (fun () ->
                skip_refinement_decl_axioms indname)
@@ -4414,6 +4425,32 @@ let weaker_guard_count tm =
        count + List.length (Spec_rules.weaker_guards br solved))
     0 tm.Spec_rules.tm_branches
 
+(* Whether the generic inverse of the family of the stages [stages] states
+   nothing of its constructors, read from the first stage: a [Prop]-sorted
+   family with no parameter and no index, whose inverse is built from the
+   outer part alone ([add_inversion_axioms]). *)
+let inverse_states_nothing stages = not stages.ts_data && stages.ts_nullary
+
+(* The formula of the generic inverse of the family of the stages [stages]
+   from its template [tm]: under the antecedent of the inverse
+   ([inverse_antecedent]), the rule of one alternative that states nothing
+   where [inverse_states_nothing], and otherwise of the alternatives of the
+   branches of [tm] ([inverse_alternatives]). *)
+let inverse_formula stages tm =
+  Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
+    ~hoist:false
+    (if inverse_states_nothing stages then
+       [{ Spec_rules.alt_links = []; alt_equations = [] }]
+     else
+       inverse_alternatives tm)
+
+let generic_inverse indname tm =
+  match template_stages [] indname declaration_instance with
+  | Some ({ ts_empty = false; _ } as stages)
+       when inversion_switched_on indname ~prop:(not stages.ts_data) ->
+     Some (inverse_formula stages tm)
+  | _ -> None
+
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration
    ([declaration_template]): the rule of the alternatives of its branches
@@ -4427,31 +4464,28 @@ let weaker_guard_count tm =
    a family with no constructor has no inverse, and a [Prop]-sorted family
    with no parameter and no index that has a constructor has the inverse
    [$True] under its antecedent, one alternative that states nothing, with
-   the outer part built alone and no constructor read.  The inverse of any
-   other family is assembled from the template as built by the stages of
-   this call where no use of the template precedes the inverse since the
-   caches of the declarations were last cleared, and otherwise from the
-   cached template refreshed, with its axioms delivered again; the
-   identifiers that the first stage drew here, the arity telescope and the
-   subject's name [X<id>], then go unused. *)
+   the outer part built alone and no constructor read ([inverse_formula]).
+   The inverse of any other family is assembled from the template as built
+   by the stages of this call where no use of the template precedes the
+   inverse since the caches of the declarations were last cleared, and
+   otherwise from the cached template refreshed, with its axioms delivered
+   again; the identifiers that the first stage drew here, the arity
+   telescope and the subject's name [X<id>], then go unused. *)
 let add_inversion_axioms indname =
   debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
-  let axiom tm alternatives =
+  let axiom stages tm =
     add_axiom
-      (mk_axiom ("$_inversion_" ^ indname)
-         (Spec_rules.rule ~outer:(inverse_antecedent tm)
-            ~atom:tm.Spec_rules.tm_atom ~hoist:false alternatives))
+      (mk_axiom ("$_inversion_" ^ indname) (inverse_formula stages tm))
   in
   match template_stages [] indname declaration_instance with
   | None | Some { ts_empty = true; _ } -> return ()
-  | Some ({ ts_data = false; ts_nullary = true; _ } as stages) ->
-     stages.ts_build ~branches:false >>= fun tm ->
-     axiom tm [{ Spec_rules.alt_links = []; alt_equations = [] }]
+  | Some stages when inverse_states_nothing stages ->
+     stages.ts_build ~branches:false >>= axiom stages
   | Some stages ->
      cached_template indname (fun () ->
        stages.ts_build ~branches:true >>= fun tm -> return (Some tm))
      >>= function
-     | Some tm -> axiom tm (inverse_alternatives tm)
+     | Some tm -> axiom stages tm
      | None -> internal_error ("no template of " ^ indname)
 
 let add_def_axioms ((name, value, ty, srt) as def) =
@@ -4466,7 +4500,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
          if Coq_typing.check_type_target_is_prop ty then
            begin
              begin
-               if opt_prop_inversion_axioms && name <> Hhutils.lib_ref_name "core.eq.type" then
+               if inversion_switched_on name ~prop:true then
                  (* Status quo structural axiom: propositional inversion remains
                     the exhaustiveness principle used after losing the old
                     packaged case split; this is covered by the split/disjunctive
@@ -4497,7 +4531,9 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                  (return ()) available) >>
             add_constructor_discrimination name (List.length constrs) available >>
             add_typing_axiom name ty >>
-            if opt_inversion_axioms && not skip_refinement_decl then
+            if inversion_switched_on name ~prop:false &&
+                 not skip_refinement_decl
+            then
               (* Status quo structural axiom: inversion remains the emitted
                  exhaustiveness principle; the split/disjunctive-case
                  interderivability theorem justifies relying on it after the old

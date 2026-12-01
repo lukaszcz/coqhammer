@@ -509,3 +509,58 @@ let weaker_guards br solved =
        if List.exists (fun z -> List.mem_assoc z solved) ys then Some y
        else None)
     br.br_computed
+
+let size = term_size
+
+type polarity = Positive | Negative
+
+let clause_estimate_cap = max_int / 4
+
+(* Counts from one to the cap: a sum of two is below [max_int], and a
+   product is computed only once it is known not to exceed the cap. *)
+let saturating_add a b = min clause_estimate_cap (a + b)
+
+let saturating_mul a b =
+  if a > clause_estimate_cap / b then clause_estimate_cap else a * b
+
+let conjoin (c, l) (d, m) = (saturating_add c d, saturating_add l m)
+
+let disjoin (c, l) (d, m) =
+  (saturating_mul c d,
+   saturating_add (saturating_mul d l) (saturating_mul c m))
+
+exception Not_estimable
+
+let clause_estimate polarity fm =
+  let literal = (1, 1) in
+  (* the estimates of [fm] asserted and denied *)
+  let rec both fm =
+    match fm with
+    | Quant (_, (_, _, body)) -> both body
+    | App (Const "~", a) ->
+       let (pa, na) = both a in
+       (na, pa)
+    | App (App (Const ("&" | "|" | "=>" | "<=>" as c), a), b) ->
+       let (pa, na) = both a in
+       let (pb, nb) = both b in
+       begin match c with
+       | "&" -> (conjoin pa pb, disjoin na nb)
+       | "|" -> (disjoin pa pb, conjoin na nb)
+       | "=>" -> (disjoin na pb, conjoin pa nb)
+       | _ ->
+          (conjoin (disjoin na pb) (disjoin nb pa),
+           conjoin (disjoin pa pb) (disjoin na nb))
+       end
+    | Equal _ -> (literal, literal)
+    | Var _ | Const _ | App _ ->
+       begin match fst (flatten_app fm) with
+       | Var _ -> (literal, literal)
+       | Const c when not (is_logop c) -> (literal, literal)
+       | _ -> raise Not_estimable
+       end
+    | _ -> raise Not_estimable
+  in
+  match both fm with
+  | (asserted, denied) ->
+     Some (match polarity with Positive -> asserted | Negative -> denied)
+  | exception Not_estimable -> None

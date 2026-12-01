@@ -1499,18 +1499,38 @@ let prepare_declaration env sigma name0 =
   Coq_transl.reinit (get_defs env sigma);
   name
 
-let hammer_transl name0 =
+(* Print the line [line n a] for each axiom [n] of the translation of the
+   global [name0], [a] its formula, with the translation state prepared by
+   [prepare_declaration]. *)
+let print_translation line name0 =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   try
     let name = prepare_declaration env sigma name0 in
     List.iter
       begin fun (n, a) ->
         if not (Hhlib.string_begins_with n "_HAMMER_") then
-          Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
+          Msg.notice (line n a)
       end
       (Coq_transl.translate name)
   with Not_found ->
     Msg.error ("Not found: " ^ name0)
+
+let hammer_transl =
+  print_translation (fun n a -> n ^ ": " ^ Coqterms.string_of_coqterm a)
+
+(* The clause estimate of the asserted formula [fm]
+   ([Spec_rules.clause_estimate]): "clauses=<c> literals=<l>", or "unknown"
+   where the estimator does not understand [fm]. *)
+let estimate_text fm =
+  match Spec_rules.clause_estimate Spec_rules.Positive fm with
+  | Some (clauses, literals) ->
+     Printf.sprintf "clauses=%d literals=%d" clauses literals
+  | None -> "unknown"
+
+(* Print the clause estimate of each axiom of the translation of the global
+   [name0], as [hammer_transl] prints its formula. *)
+let hammer_estimate_transl =
+  print_translation (fun n a -> n ^ ": " ^ estimate_text a)
 
 (* The lines of the diagnostic [Hammer_spec_template] for the inductive
    [name] of the declarations: the template of its inverse at its own
@@ -1520,9 +1540,16 @@ let hammer_transl name0 =
    names; for each constructor the template names, its inductive and
    whether it has a dependent field, as the kernel records them
    ([Coq_erasure.ctor_inductive], [Coq_erasure.dependent_ctor]); the scope
-   of optional output; and, for a template, the line "weaker guards: <n>",
-   with [n] the fields of the template whose guard the simplified inverse
-   states uncomputed at a solved field ([Coq_transl.weaker_guard_count]).
+   of optional output; for a template, the line "weaker guards: <n>", with
+   [n] the fields of the template whose guard the simplified inverse states
+   uncomputed at a solved field ([Coq_transl.weaker_guard_count]); and last
+   the line "estimate: <estimate>", the clause estimate of the generic
+   inverse that the translation states under the current settings
+   ([estimate_text], [Coq_transl.generic_inverse]), assembled from the
+   first copy of the template, or "estimate: no inverse" where the
+   translation states none.  The fresh identifiers that assembling the
+   inverse draws are given back, and nothing else of it is kept, so a
+   later translation draws the same identifiers as without it.
 
    The template is translated as part of the translation of [name]
    ([Coq_transl.as_translation]), as the inverse is, and only its axioms are
@@ -1621,6 +1648,13 @@ let spec_template_lines name =
           | Some c -> "missing constructor " ^ c
           | None -> "declaration-level subset"]
   in
+  let estimate =
+    "estimate: "
+    ^ Coqterms.with_unique_ids_returned (fun () ->
+        match Option.bind template (Coq_transl.generic_inverse name) with
+        | Some inverse -> estimate_text inverse
+        | None -> "no inverse")
+  in
   ("spec_template " ^ name)
   :: copy_lines template
   @ ["refreshed"] @ copy_lines refreshed
@@ -1632,6 +1666,7 @@ let spec_template_lines name =
            "weaker guards: "
            ^ string_of_int (Coq_transl.weaker_guard_count tm)]
      | None -> [scope])
+  @ [estimate]
 
 (* Print the template of the inverse of the inductive [name0] (see
    [spec_template_lines]), with the translation state prepared as

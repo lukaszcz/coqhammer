@@ -136,6 +136,23 @@ val declaration_template : string -> Spec_rules.template option axioms_monad
    its setting. *)
 val weaker_guard_count : Spec_rules.template -> int
 
+(* [generic_inverse indname tm] is the formula of the generic inverse
+   [$_inversion_<indname>] that the translation states under the current
+   settings, assembled from the template [tm] of the declaration [indname]
+   ([declaration_template]) by the function the translation assembles it
+   with, its shape decided by the same first stage of the template, or
+   [None] where it states none: for a family with no constructor, for [eq],
+   and where inversion axioms are off for the sort of the family.  A family
+   with no template has no inverse either.  For a [Prop]-sorted family with
+   no parameter and no index the inverse is [$True] under the outer part of
+   [tm], one alternative that states nothing; the translation builds that
+   outer part alone, with no constructor read, so its fresh identifiers
+   differ from those of [tm], and the formula is the same up to them.
+   The first stage and the substitution of the solved fields draw fresh
+   identifiers, as in the translation: a caller that only measures the
+   formula gives them back ([Coqterms.with_unique_ids_returned]). *)
+val generic_inverse : string -> Spec_rules.template -> coqterm option
+
 (* [optional_scope ctx indname params] is whether optional output may be
    derived from the inverse of the family [indname] at [params] in [ctx]:
    [Ok ()] for a data family that [Coq_erasure.classify] finds regular at

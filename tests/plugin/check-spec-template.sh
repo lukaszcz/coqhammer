@@ -4,7 +4,8 @@
 # within a part at the line "spec_template <family>" the command prints.  A
 # family prints its template, then the line "refreshed" and its template
 # asked for a second time, then the inductives of the constructors, the
-# scope and the number of weaker guards, the first of which matches $facts.
+# scope and the number of weaker guards, the first of which matches $facts,
+# and last the clause estimate of its generic inverse.
 set -euo pipefail
 
 all=$1
@@ -44,6 +45,7 @@ save_part "translation after the template" after
 save_part "hidden constructor" hidden
 save_part "recursive occurrences" recursive
 save_part "kept proofs translated" kept-translated
+save_part "estimates of the translation" estimates
 
 # Point $out at the template of <family> in the part in $scratch/<file>,
 # with the facts and the scope and without the second copy.
@@ -67,6 +69,8 @@ awk -v dir="$scratch/printed" '
 for printed in "$scratch"/printed/*; do
   current=$(head -n 1 "$printed")
   grep -Fxq refreshed "$printed" || fail "$current (no refreshed copy)"
+  [[ $(tail -n 1 "$printed") == "estimate: "* ]] ||
+    fail "$current (the estimate is not the last line)"
   awk 'NR > 1 && $0 == "refreshed" { exit } NR > 1' "$printed" \
     > "$scratch/first"
   awk -v facts="$facts" '
@@ -154,6 +158,39 @@ for family in spec_defs.ev spec_defs.fin spec_defs.vec spec_defs.packet \
   template families "$family"
   require_exact_line "weaker guards of $current" "weaker guards: " \
     "weaker guards: 0"
+done
+
+# The clause estimate of the generic inverse is that of the inverse the
+# translation states, and every axiom of these translations has one: a
+# [Prop]-sorted family with no parameter and no index states nothing of its
+# constructor, so its inverse is no clause.  A family that the translation
+# states no inverse of, with no constructor, eq, or a subset at the
+# declaration or a constructor hidden from the search, has no estimate.
+for family in spec_defs.ev spec_defs.fin spec_defs.vec spec_template.cfam \
+              spec_template.npf; do
+  template families "$family"
+  estimate=$(tail -n 1 "$out")
+  out=$scratch/estimates
+  current="translation of $family"
+  require_exact_line "estimate of the inverse in $current" \
+    "\$_inversion_$family: " "\$_inversion_$family: ${estimate#estimate: }"
+done
+out=$scratch/estimates
+current="estimates of the translation"
+require_exact_line "estimate of ev" '$_inversion_spec_defs.ev: ' \
+  '$_inversion_spec_defs.ev: clauses=3 literals=9'
+require_exact_line "estimate of npf" '$_inversion_spec_template.npf: ' \
+  '$_inversion_spec_template.npf: clauses=1 literals=2'
+forbid_line "inverse of emptyt" '$_inversion_spec_template.emptyt: '
+if grep -Ev ': clauses=[0-9]+ literals=[0-9]+$' "$out" | grep -q .; then
+  fail "$current (an axiom with no estimate)"
+fi
+for part_family in families:spec_template.emptyt \
+                   families:Corelib.Init.Logic.eq \
+                   families:spec_template.possub hidden:spec_template.sbox; do
+  template "${part_family%%:*}" "${part_family#*:}"
+  require_exact_line "estimate of $current" "estimate: " \
+    "estimate: no inverse"
 done
 
 # The inductive of a constructor and whether it has a dependent field, read

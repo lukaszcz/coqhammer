@@ -7,8 +7,11 @@
    refreshed;
    then the inductive of each constructor printed and whether it has a
    dependent field, whether the family is in the scope of the optional
-   rules, and the number of fields whose type is a function applied to a
-   field that the simplification of the inverse solves.
+   rules, the number of fields whose type is a function applied to a field
+   that the simplification of the inverse solves, and last the clause
+   estimate of the generic inverse, or "no inverse".  The part "estimates of
+   the translation" prints, with Hammer_estimate_transl, the clause estimate
+   of each axiom of the translation of a family.
    check-spec-template.sh reads the output, split at the lines
    "spec_template: <part>" the file prints; within a part, each family begins
    with the line "spec_template <family>" the command prints. *)
@@ -146,6 +149,11 @@ Inductive cfam : nat -> Type :=
 Definition csg (n : nat) : Type := {y : ct n | True}.
 Inductive cf2 : nat -> Type := cfy : forall n, csg n -> cf2 n.
 
+(* A [Prop]-sorted family with no parameter and no index, whose constructor
+   has a field: its inverse is [$True] under the family's proposition, and
+   reads no constructor. *)
+Inductive npf : Prop := npc : nat -> npf.
+
 (* A family whose constructor is hidden from the search. *)
 Inductive sbox : nat -> Set := hiddenc : forall n, sbox (S n).
 
@@ -222,6 +230,7 @@ Hammer_spec_template "pkd".
 Hammer_spec_template "pkm".
 Hammer_spec_template "cfam".
 Hammer_spec_template "cf2".
+Hammer_spec_template "npf".
 
 (* The families whose proof arguments the translation keeps are
    translated. *)
@@ -276,3 +285,14 @@ Hammer_spec_template "tre".
 Hammer_spec_template "fore".
 Hammer_spec_template "fni".
 Hammer_spec_template "bnd".
+
+(* The clause estimate of each axiom of a translation, the generic inverse
+   among them. *)
+Goal True. idtac "spec_template: estimates of the translation". exact I. Qed.
+Hammer_cleanup.
+Hammer_estimate_transl "ev".
+Hammer_estimate_transl "fin".
+Hammer_estimate_transl "vec".
+Hammer_estimate_transl "cfam".
+Hammer_estimate_transl "npf".
+Hammer_estimate_transl "emptyt".
