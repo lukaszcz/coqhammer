@@ -55,7 +55,8 @@ done
 # by a type alone, for W, Wi, Wp and Wm, which are not split, for dnd,
 # whose leaf states a lift of its own, for the subset pos and the
 # enumerations col and indexed, and for the Prop-sorted pm and ev, whose
-# switch is unset.
+# switch is unset; dg at its three leaves, the one at tg1 n O stating
+# n > 0, and Dtb at its three, in every guard setting.
 for part in fresh on; do
   current=$part
   for check in "$vec:$vec\$1 $vec\$2" "$fin:$fin\$1 $fin\$2" \
@@ -66,7 +67,9 @@ for part in fresh on; do
                "$c.grow:$c.grow\$1" "$c.tyt:$c.tyt\$1 $c.tyt\$2" \
                "$c.D:$c.D\$1 $c.D\$3" "$c.tyd:" "$c.W:" "$c.Wi:" \
                "$c.Wp:" "$c.Wm:" "$c.dnd:" "$c.pos:" "$c.col:" \
-               "$c.indexed:" "$c.pm:" "spec_defs.ev:"; do
+               "$c.indexed:" "$c.pm:" "spec_defs.ev:" \
+               "$c.dg:$c.dg\$1 $c.dg\$2 $c.dg\$3" \
+               "$c.Dtb:$c.Dtb\$1 $c.Dtb\$2 $c.Dtb\$3"; do
     family=${check%%:*}
     want=${check#*:}
     want=${want//$c./\$_inversion_$c.}
@@ -76,6 +79,29 @@ for part in fresh on; do
       fail "$part (rules of $family: $got; expected $want)"
   done
 done
+
+for part in guarded closure; do
+  current=$part
+  for family in dg Dtb; do
+    [ "$(rule_names "$part" "$c.$family")" = "\$_inversion_$c.$family\$1 \
+\$_inversion_$c.$family\$2 \$_inversion_$c.$family\$3" ] ||
+      fail "$part (rules of $family: $(rule_names "$part" "$c.$family"))"
+  done
+done
+
+# The proof of n > 0 in the rule of dg at tg1 n O: a conjunct with the
+# guards omitted, before the equation of the spine dg1(n), which has no
+# slot for it; a premise after the guard of n, before the atom, with them
+# stated.
+n='var_0_n_#1'
+positive="((Corelib.Init.Peano.gt @ $n) @ $dt.O)"
+rule=$(formula on "\$_inversion_$c.dg\$2" | canonical_ids line)
+[[ $rule == *"((& @ $positive) @ (var_"*" = ($c.dg1 @ $n)))))))" ]] ||
+  fail "on (the rule of dg at tg1 n O: $rule)"
+rule=$(formula guarded "\$_inversion_$c.dg\$2" | canonical_ids line)
+[[ $rule == *"(((=> @ ((\$HasType @ $n) @ $dt.nat)) @ ((=> @ $positive) @ \
+((=> @ ((\$HasType @ var_"*") @ ($c.dg @ "* ]] ||
+  fail "guarded (the rule of dg at tg1 n O: $rule)"
 
 # The rule of <name> in the part <part>, its variables renumbered.
 canonical_rule() {
@@ -295,6 +321,22 @@ for check in "D:1 3:ds:a3" "indexed::mk:a2"; do
             grep -o "_2e${ctor}___24a[0-9]*" | sort -u)
   [ "$arities" = "_2e${ctor}___24$arity" ] ||
     fail "$current (the generic inverse of $family states $arities)"
+done
+
+# The problem of a goal over dg, Dtb and dnd with the switch set differs
+# from the one with it unset by the rules alone, with the guards omitted
+# and stated: their records have the same names up to fresh numbers, the
+# rules left out.
+current="whole problems"
+for setting in "" guarded-; do
+  off=$dump/data-rules-goal-${setting}off.p
+  on=$dump/data-rules-goal-${setting}on.p
+  diff -u <(record_names "$off") <(record_names "$on") >&2 ||
+    fail "$current (${setting}on states more than the rules)"
+  for family in dg Dtb; do
+    grep -Fq "fof('\$_inversion_$c.$family\$" "$on" ||
+      fail "$current (no rule of $family in ${setting}on)"
+  done
 done
 
 echo "data pattern rules assertions passed"

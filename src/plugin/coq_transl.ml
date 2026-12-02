@@ -4548,11 +4548,13 @@ let index_position ty =
 
 (* A node of the cover of a family: the names of the declaration's formal
    parameters; the context of those parameters and of the node's variables,
-   proofs included, the innermost first; its informative variables in the
-   order of the context, each with what the candidate's antecedent states
-   of it; its target patterns, one per informative index position; and
-   whether building it, or a node above it, added anything to the
-   translation ([cover_children]). *)
+   proofs included, the innermost first; its variables in the order of the
+   context, each with what the candidate's antecedent states of it: the
+   informative ones, and the proofs of the fields of its splits where the
+   candidates state guards ([cover_child]); its target patterns, one per
+   informative index position; and whether building it, or a node above
+   it, added an axiom that the template does not deliver
+   ([cover_child]). *)
 type cover_node = {
   nd_params : string list;
   nd_ctx : coqcontext;
@@ -4561,12 +4563,19 @@ type cover_node = {
   nd_side : bool;
 }
 
+(* The names of the informative variables among [variables]. *)
+let informative_names variables =
+  List.filter_map
+    (function Spec_rules.Informative (x, _) -> Some x | Proof _ -> None)
+    variables
+
 (* Whether the constructor term [c qs fields] of the constructor [c] of
    [I qs], at the fields [fields] of [c] at [qs], is represented by a
-   constructor pattern in the context of [node], with the node's variables
-   and the fields as [varying] ([Coq_erasure.constructor_argument_mask]):
-   the reading of the term that the child of [c] holds ([cover_children]),
-   with nothing translated and the fresh identifiers given back. *)
+   constructor pattern in the context of [node], with the node's
+   informative variables and the fields as [varying]
+   ([Coq_erasure.constructor_argument_mask]): the reading of the term that
+   the child of [c] holds ([cover_child]), with nothing translated and the
+   fresh identifiers given back. *)
 let split_represented node qs params_num c =
   with_unique_ids_returned (fun () ->
     let (_, fields) =
@@ -4574,71 +4583,35 @@ let split_represented node qs params_num c =
         params_num c
     in
     Coq_erasure.constructor_argument_mask ~siblings:index_siblings
-      ~varying:
-        (List.map Spec_rules.formal_name node.nd_variables
-         @ List.map fst fields)
+      ~varying:(informative_names node.nd_variables @ List.map fst fields)
       (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None)
 
 (* The constructors of the type [I qs] of the variable [k] of [node], with
-   the number of parameters of [I] and [qs], where [k] may be split: it is
-   at a stable data position ([index_position]) of a non-indexed inductive
-   whose constructors are all among the declarations, and the constructor
-   term of each constructor is represented by a constructor pattern
-   ([split_represented]: not at [box A], whose constructor is [wrap : A ->
-   box A], with [A] a variable of the node); [None] where it may not. *)
-let cover_split_type node k =
+   the number of parameters of [I] and [qs], where [k] is at a stable data
+   position ([index_position]) of a non-indexed inductive whose
+   constructors are all among the declarations; [None] where it is not.
+   Only the declarations are read: whether the constructor term of each
+   constructor is represented ([split_represented]: not at [box A], whose
+   constructor is [wrap : A -> box A], with [A] a variable of the node) is
+   asked by its child ([cover_split]). *)
+let split_type node k =
   match List.assoc_opt k node.nd_ctx with
   | Some ty when index_position ty = Data_position ->
      begin match inductive_application ty with
      | Some ((constrs, params_num, _, _), qs)
           when List.length qs = params_num &&
-                 List.for_all Defhash.mem constrs &&
-                 List.for_all (split_represented node qs params_num) constrs
-       ->
+                 List.for_all Defhash.mem constrs ->
         Some (constrs, params_num, qs)
      | _ -> None
      end
   | _ -> None
 
-(* [cover_split_type node k] where [k] may be split. *)
-let split_type node k =
-  match cover_split_type node k with
-  | Some split -> split
-  | None -> internal_error ("a split of " ^ k ^ " at no type to split")
-
-(* The work of the split of [node] at [k], in term nodes ([term_size]) of
-   the declarations and of the node, counted with nothing translated or
-   built: for each constructor [c] of the type [I qs] of [k], the nodes of
-   the declared type of [c] (its parameters, fields and conclusion, which
-   the reading of [c] instantiates at [qs] and whose field types the guards
-   of the fields translate), the nodes of [qs] (which the constructor term
-   [c qs fields] holds and [pat_of] translates), and the nodes of the types
-   of the variables of [node] after [k] that mention [k] (in which that
-   term replaces [k], and whose guards are translated again). *)
-let cover_split_work node k =
-  let (constrs, _, qs) = split_type node k in
-  let rec rewritten work ctx =
-    match ctx with
-    | (x, _) :: _ when x = k -> work
-    | (_, ty) :: ctx' ->
-       rewritten (if var_occurs k ty then work + term_size ty else work) ctx'
-    | [] -> internal_error ("no variable " ^ k ^ " in the context of a node")
-  in
-  let per_constructor =
-    List.fold_left (fun work q -> work + term_size q) (rewritten 0 node.nd_ctx)
-      qs
-  in
-  List.fold_left
-    (fun work c ->
-       work + term_size (coqdef_type (Defhash.find c)) + per_constructor)
-    0 constrs
-
-(* The children of [node] at its variable [k], which [cover_split_type]
-   admits, one per constructor [c] of the type [I qs] of [k], in
-   declaration order.  The fields of [c] at the parameters [qs], read with
-   fresh names ([Coq_erasure.constructor_index_data]), take the place of [k]
-   in the context, and [c qs fields] that of [k] in the types of the
-   variables after it.  The constructor term is translated once, by
+(* The child of [node] at its variable [k] for the constructor [cname] of
+   its type [I qs], whose number of parameters is [params_num]
+   ([split_type]).  The fields of [cname] at the parameters [qs], read
+   with fresh names ([Coq_erasure.constructor_index_data]), take the place
+   of [k] in the context, and [cname qs fields] that of [k] in the types of
+   the variables after it.  The constructor term is translated once, by
    [pat_of] with the informative fields as [vars], and the child's targets
    are the node's with that pattern substituted for [k] ([Spec_rules.
    subst_pat]): a target is the pattern of an index term over the node's
@@ -4653,80 +4626,121 @@ let cover_split_work node k =
    informative, and the translation, which says which arguments the term
    retains, agree, so a child's target holds the spine that the translation
    writes for that term and for every term of that instance whose proof
-   arguments it drops ([pat_of]).  A constructor term that fails a
-   representation condition is stuck: it demands no split, and is the term
-   of no child.  So the only translation of a child is that of its
-   constructor term and of the guards of its variables: a field's guard
-   where the candidates state the guards of the node's variables
-   ([guards]), and the guard of a later variable whose type mentions [k]
-   and that has one, at its type with [k] replaced.  The context is walked
-   once, from the outermost entry in, and the node's variables alongside
-   it, in the same order.  Each child is built on trial
-   ([speculate_translation]) and what it adds is dropped
-   ([declaration_cover]): a child is side where it adds an axiom, a
-   structural dependency or an effect, and so is every child of a side
-   node, whose targets hold the node's. *)
-let cover_children ~guards node k =
+   arguments it drops ([pat_of]).
+
+   Where the candidates state the guards of the node's variables
+   ([guards]), each field is a variable of the child, stated as the generic
+   inverse states a formal ([template_stages]): an informative field with
+   its guard, and a proof with its proposition as a premise.  Without
+   Hammer ClosureGuards a proof is no bound variable, so the proofs of the
+   context are replaced by proof casts ([subst_proof]) in the types that
+   are translated, the latest first, so that the cast of a proof whose
+   type mentions an earlier one is cast in turn; with it the proposition is
+   the proof's guard ([binder_guards]), with the proof bound, and nothing is
+   cast.  A later variable whose type mentions [k] is stated again, at its
+   type with [k] replaced, where it has a guard or is a proof.  Where the
+   guards are omitted only the informative fields are variables, with
+   none.  So the only translation of a child is that of its constructor
+   term and of what its variables state.  The context is walked once, from
+   the outermost entry in, and the node's variables alongside it, in the
+   same order.
+
+   The child is built on trial ([speculate_translation]) and what its
+   translation adds is dropped ([declaration_cover]).  It is side where it
+   added an axiom that is not among the axioms of the template of the
+   family, [delivered] says which are, and so is every node below a side
+   one, whose targets hold its node's. *)
+let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let open Spec_rules in
-  let (constrs, params_num, qs) = split_type node k in
-  let child cname =
-    let (_, fields) =
-      Coq_erasure.constructor_index_data ~siblings:index_siblings qs
-        params_num cname
-    in
-    let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
-    let guard ctx x ty =
-      if guards then make_guard ctx ty (Var x) >>= fun g -> return (Some g)
-      else return None
-    in
-    (* the child's context so far, the innermost first, the node's
-       variables not met yet, the child's variables and its informative
-       fields, the latest first, after the fields [fields] *)
-    let rec add_fields (ctx, variables, formals, informative) fields =
-      match fields with
-      | [] -> return (ctx, variables, formals, informative)
-      | (y, ty) :: fields' ->
-         let ctx' = (y, ty) :: ctx in
-         if Coq_typing.check_prop ctx ty then
-           add_fields (ctx', variables, formals, informative) fields'
-         else
-           guard ctx' y ty >>= fun g ->
-           add_fields
-             (ctx', variables, Informative (y, g) :: formals, y :: informative)
-             fields'
-    in
-    (* the same after the node's context [entries], the outermost first *)
-    let rec walk ((ctx, variables, formals, informative) as acc) entries =
-      match entries with
-      | [] -> return acc
-      | (x, ty) :: entries' ->
-         let (formal, variables') =
-           match variables with
-           | (Informative (y, _) as formal) :: rest when y = x ->
-              (Some formal, rest)
-           | _ -> (None, variables)
+  let casting = guards && not !opt_closure_guards in
+  let (_, fields) =
+    Coq_erasure.constructor_index_data ~siblings:index_siblings qs
+      params_num cname
+  in
+  let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
+  (* [casts] with the proof [y] of [ty] cast before the proofs it holds *)
+  let cast_proof casts y ty =
+    if casting then fun tm -> casts (subst_proof y ty tm) else casts
+  in
+  (* the variable [x] of [ty], bound last in [ctx], as the candidates state
+     it, a proof where [proof] *)
+  let state ctx casts x ty ~proof =
+    if proof then
+      begin
+        if casting then prop_to_formula ctx (casts ty)
+        else make_guard ctx ty (Var x)
+      end >>= fun premise ->
+      return (Proof (x, premise))
+    else
+      make_guard ctx (casts ty) (Var x) >>= fun guard ->
+      return (Informative (x, Some guard))
+  in
+  (* the child's context so far, the innermost first, the casts of its
+     proofs, the node's variables not met yet, the child's variables and
+     its informative fields, the latest first, after the fields [fields] *)
+  let rec add_fields (ctx, casts, variables, formals, informative) fields =
+    match fields with
+    | [] -> return (ctx, casts, variables, formals, informative)
+    | (y, ty) :: fields' ->
+       let ctx' = (y, ty) :: ctx in
+       let proof = Coq_typing.check_prop ctx ty in
+       let informative' = if proof then informative else y :: informative in
+       begin
+         if guards then
+           state ctx' casts y ty ~proof >>= fun formal -> return [formal]
+         else if proof then return []
+         else return [Informative (y, None)]
+       end >>= fun formal ->
+       add_fields
+         (ctx', (if proof then cast_proof casts y ty else casts), variables,
+          formal @ formals, informative')
+         fields'
+  in
+  (* the same after the node's context [entries], the outermost first *)
+  let rec walk ((ctx, casts, variables, formals, informative) as acc)
+      entries =
+    match entries with
+    | [] -> return acc
+    | (x, ty) :: entries' ->
+       let (formal, variables') =
+         match variables with
+         | formal :: rest when formal_name formal = x -> (Some formal, rest)
+         | _ -> (None, variables)
+       in
+       if x = k then
+         add_fields (ctx, casts, variables', formals, informative) fields
+         >>= fun acc -> walk acc entries'
+       else
+         let rewritten = var_occurs k ty in
+         let ty = if rewritten then dsubst [(k, lazy ctor)] ty else ty in
+         let ctx' = (x, ty) :: ctx in
+         begin match formal with
+         | Some (Informative (_, Some _)) when rewritten ->
+            state ctx' casts x ty ~proof:false >>= fun f -> return [f]
+         | Some (Proof _) when rewritten ->
+            state ctx' casts x ty ~proof:true >>= fun f -> return [f]
+         | Some formal -> return [formal]
+         | None -> return []
+         end >>= fun formal ->
+         let proof =
+           casting &&
+             match formal with
+             | [Proof _] -> true
+             | [Informative _] -> false
+             | _ -> Coq_typing.check_prop ctx ty
          in
-         if x = k then
-           add_fields (ctx, variables', formals, informative) fields
-           >>= fun acc -> walk acc entries'
-         else
-           let rewritten = var_occurs k ty in
-           let ty = if rewritten then dsubst [(k, lazy ctor)] ty else ty in
-           let ctx = (x, ty) :: ctx in
-           begin match formal with
-           | Some (Informative (_, Some _)) when rewritten ->
-              guard ctx x ty >>= fun g -> return [Informative (x, g)]
-           | Some formal -> return [formal]
-           | None -> return []
-           end >>= fun formal ->
-           walk (ctx, variables', formal @ formals, informative) entries'
-    in
-    walk ([], node.nd_variables, [], []) (List.rev node.nd_ctx)
-    >>= fun (ctx, unmet, formals, informative) ->
+         walk
+           (ctx', (if proof then cast_proof casts x ty else casts),
+            variables', formal @ formals, informative)
+           entries'
+  in
+  let build () =
+    walk ([], Fun.id, node.nd_variables, [], []) (List.rev node.nd_ctx)
+    >>= fun (ctx, _, unmet, formals, informative) ->
     if unmet <> [] then
       internal_error "a variable of a node out of the order of its context";
     let fields = List.rev informative in
-    pat_of ctx ~varying:(List.map formal_name formals) ~vars:fields ctor
+    pat_of ctx ~varying:(informative_names formals) ~vars:fields ctor
     >>= fun p ->
     begin match p with
     | PCtor (d, _, args)
@@ -4742,17 +4756,60 @@ let cover_children ~guards node k =
         nd_targets = List.map (subst_pat k p) node.nd_targets;
         nd_side = node.nd_side }
   in
-  List.map
-    (fun cname ->
-       let ((child, axioms), speculation) =
-         speculate_translation (fun () -> child cname)
-       in
-       { child with
-         nd_side =
-           child.nd_side || axioms [] <> [] ||
-             speculation.spec_dependencies <> [] ||
-             speculation.spec_effects <> [] })
-    constrs
+  let ((child, axioms), _) = speculate_translation build in
+  { child with
+    nd_side =
+      child.nd_side ||
+        List.exists (fun (name, _) -> not (delivered name)) (axioms []) }
+
+(* The split of [node] at its variable [k] ([Spec_rules.cover_oracle]):
+   [None] where [k] is at no type to split ([split_type]), and otherwise a
+   child per constructor [c] of its type [I qs], in declaration order,
+   whose builder gives [None] where the constructor term of [c] is not
+   represented ([split_represented]), and the child ([cover_child])
+   otherwise.  The work of the child is in term nodes ([term_size]) of the
+   declarations and of the node, counted with nothing translated or built:
+   the nodes of the declared type of [c] (its parameters, fields and
+   conclusion, which the reading of [c] instantiates at [qs], which the
+   representation check reads, and whose field types the guards of the
+   fields translate), the nodes of [qs] (which the constructor term
+   [c qs fields] holds and [pat_of] translates), and the nodes of the types
+   of the variables of [node] after [k] that mention [k] (in which that
+   term replaces [k], and whose guards are translated again); the last two
+   are summed once per split and charged with every child. *)
+let cover_split ~guards ~delivered node k =
+  match split_type node k with
+  | None -> None
+  | Some (constrs, params_num, qs) ->
+     let shared =
+       lazy
+         (let rec rewritten work ctx =
+            match ctx with
+            | (x, _) :: _ when x = k -> work
+            | (_, ty) :: ctx' ->
+               rewritten
+                 (if var_occurs k ty then work + term_size ty else work) ctx'
+            | [] ->
+               internal_error
+                 ("no variable " ^ k ^ " in the context of a node")
+          in
+          List.fold_left (fun work q -> work + term_size q)
+            (rewritten 0 node.nd_ctx) qs)
+     in
+     Some
+       (Seq.map
+          (fun c ->
+             { Spec_rules.ch_work =
+                 term_size (coqdef_type (Defhash.find c)) + Lazy.force shared;
+               ch_build =
+                 (fun () ->
+                    if split_represented node qs params_num c then
+                      Some
+                        (cover_child ~guards ~delivered node k (params_num, qs)
+                           c)
+                    else
+                      None) })
+          (List.to_seq constrs))
 
 (* The visit of [node] of the cover of the family of the template [tm],
    whose branches solve [root_solved] fields each at the root
@@ -4861,12 +4918,14 @@ let pattern_rule_emission ~targets candidate =
    [args] renamed to the formals of the template.  With
    [opt_spec_charge_skipped] at 1 every candidate is charged, and at 0 the
    candidates whose rules are emitted ([pattern_rule_emission]).  A split
-   translates the constructor terms and the guards of its children
-   ([cover_children]); the guards of the variables are stated as the
-   generic inverse states those of its formals, none where Hammer
+   translates the constructor terms of its children and what their
+   variables state ([cover_child]): the variables are stated as the
+   generic inverse states its formals, the guards omitted where Hammer
    InversionGuardOmission omits them, and the visits translate nothing.
-   What the cover adds to the translation is the template's
-   ([declaration_cover]). *)
+   The axioms that the template delivers, against which a child is side,
+   are those of its entry in [declaration_templates], which the template
+   has once [declaration_template] returns.  What the cover adds to the
+   translation is the template's ([declaration_cover]). *)
 let make_cover indname args positions =
   let open Spec_rules in
   declaration_template indname >>= function
@@ -4916,6 +4975,15 @@ let make_cover indname args positions =
          tm.tm_branches
      in
      let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
+     let delivered =
+       match Hashtbl.find_opt declaration_templates indname with
+       | Some (_, axioms, _) ->
+          let names = Hashtbl.create 64 in
+          List.iter (fun (name, _) -> Hashtbl.replace names name ())
+            (axioms []);
+          Hashtbl.mem names
+       | None -> internal_error ("no cached template of " ^ indname)
+     in
      let charged targets candidate =
        !opt_spec_charge_skipped = 1 ||
          pattern_rule_emission ~targets candidate = Ok ()
@@ -4925,9 +4993,7 @@ let make_cover indname args positions =
          { co_targets = (fun node -> node.nd_targets);
            co_work = (fun node -> visit_work tm ~targets:node.nd_targets);
            co_visit = cover_visit tm root_solved;
-           co_splittable = (fun node k -> cover_split_type node k <> None);
-           co_split_work = cover_split_work;
-           co_split = cover_children ~guards }
+           co_split = cover_split ~guards ~delivered }
          root
      in
      incr covers_computed;

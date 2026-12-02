@@ -601,13 +601,15 @@ val clause_estimate : polarity -> coqterm -> (int * int) option
    the informative index formals, the root, by splitting a variable of a
    tuple into one child per constructor of its type.  The walk below is
    independent of the translation, which it reaches through an oracle: what
-   a node is, its targets, how much work its visit is, its visit, which of
-   its variables may be split, how much work a split is, and its children
-   at a variable. *)
+   a node is, its targets, how much work its visit is, its visit, and the
+   children of a split at a variable, each with how much work building it
+   is. *)
 
 (* Why a node is a leaf: no survivor demands a split of a variable that may
-   be split ([No_demand]); every such variable is at the depth limit
-   ([Depth]); the candidates of the children do not fit the size allowance
+   be split, and none demands one at the depth limit ([No_demand]); a
+   variable that a survivor demands is at the depth limit, and none below
+   it may be split ([Depth]: whether that variable may be split is not
+   asked); the candidates of the children do not fit the size allowance
    ([Size]) or the clause allowance, or the estimate of a candidate or of
    the generic inverse is unknown ([Clauses]); the work of the walk ran out
    at the node or before it ([Work]). *)
@@ -642,28 +644,36 @@ type 'c visit = {
   vs_candidate : 'c;
 }
 
+(* A child of a split as the oracle offers it: the work of building it,
+   counted without building anything, and the builder, which gives the
+   child, or [None] where its constructor term is not represented by a
+   constructor pattern, which forbids the split. *)
+type 'n child = {
+  ch_work : int;
+  ch_build : unit -> 'n option;
+}
+
 (* The translation's side of a walk over nodes ['n] with candidates ['c].
    [co_targets n] are the target patterns of [n], one per informative index
    position; its variables are those of [pat_variables] below.
    [co_work n] is the work of visiting [n], counted without building
    anything ([visit_work]); [co_visit n] builds its candidate.
-   [co_splittable n k] is whether [k] is at a stable data position of a type
-   that can be split, and [co_split n k] the children of [n] at [k], one per
+   [co_split n k] is [None] where [k] is not at a stable data position of a
+   type that can be split, which the declarations decide, with nothing
+   classified or translated; otherwise the children of [n] at [k], one per
    constructor of [k]'s type in declaration order, their targets those of
-   [n] with [k] replaced by the constructor over fresh variables.
-   [co_split_work n k] is the work of building those
-   children, counted without building anything: the term nodes of the
-   declarations of the constructors of [k]'s type, of its parameters and of
-   the types of the variables of [n] that the split rewrites, which the
-   translation of the children visits (the translation's
-   [cover_split_work] says which). *)
+   [n] with [k] replaced by the constructor over fresh variables, each with
+   its work and its builder ([child]).  The sequence is lazy: the work of a
+   child is counted, and the child built, only when the walk comes to it.
+   The work of a child is the term nodes that building it reads: the
+   declared type of its constructor, the parameters of [k]'s type and the
+   types of the variables of [n] that the split rewrites (the
+   translation's [cover_split] says which). *)
 type ('n, 'c) cover_oracle = {
   co_targets : 'n -> pat list;
   co_work : 'n -> int;
   co_visit : 'n -> 'c visit;
-  co_splittable : 'n -> string -> bool;
-  co_split_work : 'n -> string -> int;
-  co_split : 'n -> string -> 'n list;
+  co_split : 'n -> string -> 'n child Seq.t option;
 }
 
 (* A leaf of a cover: its ordinal, from one in breadth-first order; its
@@ -697,8 +707,8 @@ type 'c cover = {
    variable one and a constructor one besides its parameters and fields;
    the terms are counted by [size].  It walks the pieces and allocates
    nothing.  The work of building a node, its constructor terms and the
-   guards of its variables, is not part of it: that is the work of the split
-   that makes the node ([co_split_work]), charged before the split. *)
+   guards of its variables, is not part of it: that is the work of the
+   child ([child]), charged before it is built. *)
 val visit_work : template -> targets:pat list -> int
 
 (* The variables of [targets] that are patterns themselves, not inside a
@@ -709,28 +719,34 @@ val pat_variables : pat list -> string list
 
 (* [walk_cover limits ~charged oracle root] is the cover grown from the node
    [root], walked breadth-first.  Each node is visited once, after its work
-   is charged: the root
-   first, and the children of a split each in turn.  A node taken from the
-   queue is split at the leftmost of its variables ([pat_variables]) that a
-   survivor of its visit demands, that [co_splittable] admits and that is
-   above the depth limit.  The work of the split ([co_split_work]) is
-   charged before its children are built ([co_split]).  The split is
-   atomic: its children are all visited, and it is admitted where none has
-   an unknown clause estimate and the charge of the family, that of the
+   is charged: the root first, and the children of a split each in turn.  A
+   node taken from the queue is split at the leftmost of its variables
+   ([pat_variables]) that a survivor of its visit demands, that is above
+   the depth limit and that [co_split] splits, every child of it
+   represented.  Only the variables above the depth limit are offered to
+   [co_split], and none where there is no clause allowance.  The children
+   are taken in turn: each is built once its work ([child]) is charged,
+   and visited once the work of its visit is.  A child that is not
+   represented ends the split, and the next variable is tried; a child
+   with an unknown clause estimate ends it too, and the node is a leaf
+   with the reason [Clauses].  The split is atomic: it is admitted where
+   its children are all visited and the charge of the family, that of the
    node split taken out and those of the children put in, is within both
    allowances; a count is within an allowance when it is at most the
    allowance and below the cap of [clause_estimate], since a count at the
    cap stands for any count from it up.  An admitted split puts the
    children at the end of the queue; otherwise the node is a leaf, and so
-   is a node with nothing to split ([stop]).  The charge of a node is the
-   size and the clause estimate of its candidate where [charged targets
-   candidate] holds of its targets and its candidate, and nothing
-   otherwise; the root has no candidate and no charge.
+   is a node with nothing to split ([stop]), and the children built are
+   dropped.  The charge of a node is the size and the clause estimate of
+   its candidate where [charged targets candidate] holds of its targets and
+   its candidate, and nothing otherwise; the root has no candidate and no
+   charge.
 
-   Where the work of a split or of a visit does not fit in what is left of
-   [lm_work], the walk stops: the node being split and every node in the
+   Where the work of a child or of a visit does not fit in what is left of
+   [lm_work], or no work is left when a variable is to be offered to
+   [co_split], the walk stops: the node being split and every node in the
    queue are leaves, with the reason [Work], in queue order, and the
-   children of that split, built or not, are dropped.  A node in the queue
+   children of that split that were built are dropped.  A node in the queue
    was visited when the split that made it was considered, so it keeps that
    visit, and its reason is [Work] whether or not a survivor of it demands
    a split: the walk did not come to it.  The one node that the work can
@@ -738,8 +754,8 @@ val pat_variables : pat list -> string list
    visited and with no candidate.  So every leaf but the root has the visit
    that its parent's split made, and no leaf is partial.  The ordinals are
    given as the nodes become leaves, in breadth-first order.  Without
-   [lm_clauses] no split is made, and a node that would be split is a leaf
-   with the reason [Clauses]. *)
+   [lm_clauses] no split is made, and a node with a demanded variable
+   above the depth limit is a leaf with the reason [Clauses]. *)
 val walk_cover :
   limits -> charged:(pat list -> 'c -> bool) -> ('n, 'c) cover_oracle ->
   'n -> 'c cover
@@ -753,10 +769,11 @@ val walk_cover :
    rule then rests on; the occurrences of the mutual block in the
    alternatives of the survivors, in order ([alt_recursive]); whether the
    rule states nothing ([pattern_consequent] is [Nothing]); whether the
-   translation of the leaf's node, or of a node above it, added anything,
-   an axiom, a structural dependency or an effect such as the ownership of
-   a lift, all of which the caller drops, so that the rule may mention what
-   is not delivered; and the rule, a closed formula. *)
+   translation of the leaf's node, or of a node above it, added an axiom
+   that the translation of the family's template does not deliver, which
+   the caller drops, so that the rule may mention what is not delivered
+   (the translation's [declaration_cover] says why the axioms decide it);
+   and the rule, a closed formula. *)
 type candidate = {
   cd_variables : formal list;
   cd_survivors : string list;

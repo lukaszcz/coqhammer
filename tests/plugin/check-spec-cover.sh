@@ -364,11 +364,12 @@ require_leaves "leaf 1 \\[$succ_re; PVar $v; PVar $v\\] .* stop=size" \
 cover limits spec_cover.ok10
 [ "$(leaves | grep -c 'stop=no demand$')" -eq 10 ] ||
   fail "$current (not every constructor in a leaf of its own)"
-# The work: the walk stops at the split of S(n), whose work, charged
-# before its children are built, would go over the limit.
+# The work: the walk stops in the split of S(n), whose first child, at O,
+# is charged and built, and the visit of that child, charged before it,
+# would go over the limit; the split is refused and the child dropped.
 cover limits spec_defs.ev 4
 require_leaves "leaf 1 $z .* $done_" "leaf 2 \\[$succ_re\\] .* stop=work"
-require_line_matching "work of $current" "family " " work=57/60 "
+require_line_matching "work of $current" "family " " work=58/60 "
 # Within less than the work of its visit the root is not visited.
 cover limits spec_defs.ev 5
 require_leaves "leaf 1 \\[PVar $v\\] unvisited stop=work"

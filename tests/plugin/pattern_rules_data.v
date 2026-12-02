@@ -10,12 +10,14 @@
    (Hammer_spec_stats) under each switch alone; it dumps a goal over vec
    with and without an unrelated hypothesis at two numbers of predictions,
    and the closure of vec; and it dumps goals over families at proposition
-   instances of their parameters, with the switch unset and set.
-   The output is split at the lines "pattern_rules: <part>" the file
-   prints; check-pattern-rules-data.sh compares the rules with
-   pattern_rules_data.expected and asserts on the output and on the dumped
-   problems.  The translation keeps its caches across commands, so each
-   change of a setting is followed by Hammer_cleanup. *)
+   instances of their parameters, with the switch unset and set, and a goal
+   over the families with proof fields and dnd, with the switch unset and
+   set, in both guard settings.  The output is split at the lines
+   "pattern_rules: <part>" the file prints; check-pattern-rules-data.sh
+   compares the rules with pattern_rules_data.expected and asserts on the
+   output and on the dumped problems.  The translation keeps its caches
+   across commands, so each change of a setting is followed by
+   Hammer_cleanup. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -133,6 +135,22 @@ Inductive H (A : Type) : box A -> Type :=
 Inductive D (A : Type) : nat -> Type := ds : A -> nat -> D A 1.
 Inductive indexed (A : Set) : A -> Set := mk : forall x : A, indexed A x.
 
+(* Proof fields of the split constructor.  Where the guards are stated
+   the proof is a premise of the rules below the split: the rule of dg at
+   tg1 n O states n > 0 before its atom, and where they are omitted, a
+   conjunct.  Dtb is indexed by a type with a Prop-sorted field followed by
+   a proof of it. *)
+Inductive tg : Type := tg1 : forall n, n > 0 -> nat -> tg | tg2 : tg.
+Inductive dg : tg -> Type :=
+| dg1 : forall n p, dg (tg1 n p 0)
+| dg2 : dg tg2.
+Inductive tyb : Type :=
+| tyb1 : Type -> tyb
+| tyb2 : forall Q : Prop, Q -> nat -> tyb.
+Inductive Dtb : tyb -> Type :=
+| dtb1 : forall Q q, Dtb (tyb2 Q q 0)
+| dtb2 : Dtb (tyb1 nat).
+
 Test Hammer DataPatternRules.
 
 Set Hammer DataPatternRules.
@@ -161,6 +179,8 @@ Hammer_transl "H".
 Hammer_transl "D".
 Hammer_transl "indexed".
 Hammer_transl "ev".
+Hammer_transl "dg".
+Hammer_transl "Dtb".
 
 Unset Hammer DataPatternRules.
 Hammer_cleanup.
@@ -189,6 +209,8 @@ Hammer_transl "H".
 Hammer_transl "D".
 Hammer_transl "indexed".
 Hammer_transl "ev".
+Hammer_transl "dg".
+Hammer_transl "Dtb".
 
 Set Hammer DataPatternRules.
 Hammer_cleanup.
@@ -217,12 +239,16 @@ Hammer_transl "H".
 Hammer_transl "D".
 Hammer_transl "indexed".
 Hammer_transl "ev".
+Hammer_transl "dg".
+Hammer_transl "Dtb".
 
 Unset Hammer InversionGuardOmission.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: guarded". exact I. Qed.
 Hammer_transl "vec".
 Hammer_transl "fin".
+Hammer_transl "dg".
+Hammer_transl "Dtb".
 Set Hammer InversionGuardOmission.
 
 Set Hammer ClosureGuards.
@@ -230,6 +256,8 @@ Hammer_cleanup.
 Goal True. idtac "pattern_rules: closure". exact I. Qed.
 Hammer_transl "vec".
 Hammer_transl "fin".
+Hammer_transl "dg".
+Hammer_transl "Dtb".
 Unset Hammer ClosureGuards.
 
 (* Why the leaves of tree, fan, fan_all, grow, dnd and D have no rule, and
@@ -336,4 +364,28 @@ Proof. intros A n v. hammer_dump "data-rules-256.p". Abort.
 Goal forall A n (v : vec A (S n)), (forall b : bool, negb (negb b) = b) ->
     exists x t, v = vcons A n x t.
 Proof. intros A n v e. hammer_dump "data-rules-256-extra.p". Abort.
+Unset Hammer DataPatternRules.
+
+(* The problems of a goal over the families with proof fields and over
+   dnd, whose leaf is side, with the switch unset and set, with the guards
+   omitted and stated. *)
+Notation over_families :=
+  (forall t y d (u : dg t) (v : Dtb y) (w : dnd d), u = u /\ v = v /\ w = w).
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "data-rules-goal-off.p". Abort.
+Set Hammer DataPatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "data-rules-goal-on.p". Abort.
+Unset Hammer InversionGuardOmission.
+Unset Hammer DataPatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "data-rules-goal-guarded-off.p". Abort.
+Set Hammer DataPatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "data-rules-goal-guarded-on.p". Abort.
+Set Hammer InversionGuardOmission.
 Unset Hammer DataPatternRules.

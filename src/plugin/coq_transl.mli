@@ -213,12 +213,15 @@ type family_cover = {
    assembled from the template at the leaf, at the node's parameters, its
    variables and its targets ([Spec_rules.template_at_targets]), under the
    antecedent of the generic inverse with the leaf's variables in the place
-   of the informative index formals and their guards stated as the inverse
-   states those of the formals, so that it binds every variable it
-   mentions; its consequent is that of a rule at a pattern
+   of the informative index formals and stated as the inverse states the
+   formals, so that it binds every variable it mentions: where the inverse
+   states guards, the fields of every split are variables, an informative
+   one with its guard and a proof with its proposition, a premise, and
+   where it omits them, only the informative fields are, with no guard.
+   Its consequent is that of a rule at a pattern
    ([Spec_rules.pattern_consequent]), with the premises of that antecedent.
-   Only the constructor terms and the guards of the variables of the
-   children are translated.  Every candidate is charged, or, with
+   Only the constructor terms of the children and what their variables
+   state are translated.  Every candidate is charged, or, with
    [Coq_transl_opts.opt_spec_charge_skipped] at 0, each one whose rule is
    emitted ([Spec_rules.emission]), which reads no switch of the pattern
    rules, so the cover is the same whichever of them is set.
@@ -226,13 +229,35 @@ type family_cover = {
    A cover delivers nothing beyond its template.  Every child of a split is
    built on trial, and what its translation adds, axioms, structural
    dependencies and effects such as the ownership of a lift, is dropped,
-   whether the split is admitted or not.  A child that added anything is
-   side, and so is every node below it ([Spec_rules.candidate]): the rule
-   of a side leaf may mention what was dropped, and is not emitted
-   ([Spec_rules.emission]).  The lifts that a child minted stay in the
-   caches of the translation, with their axioms and dependencies, and a
-   later translation that meets one of them delivers them, as it does for
-   any cached lift.
+   whether the split is admitted or not.  A child is side where its
+   translation adds an axiom that the template does not deliver: one whose
+   name is not among the axioms of the template's entry in the caches of
+   the declarations, which every use of the template adds
+   ([declaration_template]).  Every node below a side child is side too
+   ([Spec_rules.candidate]): the rule of a side leaf may mention what was
+   dropped, and is not emitted ([Spec_rules.emission]).  The rest of what
+   a child adds the template delivers once it delivers the child's axioms.
+   A structural dependency is recorded only with a lift: by the case lift
+   that inspects the inductive, as it is minted, and by every use of a
+   lift, which delivers the dependencies that the lift recorded, those of
+   the lifts inside it included.  An ownership is recorded with a lift
+   too, as it is minted or as a bundle that defines it is replayed.  A
+   minted lift has axioms of its own, with a fresh name.  So a child whose
+   axioms the template has uses only lifts that the template uses, and the
+   template delivers their dependencies and the ownership of every lift
+   that its axioms define with its axioms ([declaration_template]); the
+   one ownership that it does not is that of the head of a replayed lambda
+   lift that names a case or a fixpoint lift, which no translation reads.
+
+   The template is built, or found, before any child, and a lift of a term
+   that the template translated is found in the caches of the translation
+   by the child that translates the term again, so the mark is a function
+   of the declarations and of the settings: it does not depend on what was
+   translated before, on whether the template was cached, or on whether
+   [Hammer_spec_cover] or the translation of a problem asks for the cover.
+   The lifts that a child minted stay in the caches of the translation,
+   with their axioms and dependencies, and a later translation that meets
+   one of them delivers them, as it does for any cached lift.
 
    The cover is computed only when this function is called, which the
    translation of a problem does for a family that it states the generic

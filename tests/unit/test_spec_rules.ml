@@ -1576,6 +1576,99 @@ let () =
     template_at_targets lst_template ~params:["B"]
       ~variables:[Informative ("t", None)] ~targets:[PVar "t"])
 
+(* A node with a proof variable, as a node below a split of the index of
+   [PG : t -> Prop] has where the candidates state guards: [pg1 : forall
+   n (p : G n), PG (P n O)] and [pg2 : forall u, PG (Q u)], at the targets
+   [P x O] with the variables [x] and the proof [h] of [G x].  The
+   proof stays among the formals, in its place, its premise is stated and
+   is no conjunct of the consequent, which without the premise holds it,
+   and the rule binds every variable it mentions.  Refreshing a cover
+   renames the proof and the variables of its proposition with the other
+   variables. *)
+let () =
+  let gt x = App (c "G", Var x) in
+  let t_guard x = has_type x (c "t") in
+  let tm = {
+    tm_params = [];
+    tm_formals = [Informative ("t", None)];
+    tm_subject = None;
+    tm_atom = App (c "PG", Var "t");
+    tm_branches =
+      [{ (branch ["n"] [ctor_p (PVar "n") zero]) with
+         br_ctor = "pg1";
+         br_telescope = [Field ("n", t_guard "n"); Payload (gt "n")] };
+       { (branch ["u"] [ctor_q (PVar "u")]) with br_ctor = "pg2" }] }
+  in
+  let targets = [ctor_p (PVar "x") zero] in
+  let variables =
+    [Informative ("x", Some (t_guard "x")); Proof ("h", gt "x")]
+  in
+  let at = template_at_targets tm ~params:[] ~variables ~targets in
+  check_bool "proof variable: formals" true (at.tm_formals = variables);
+  let alternatives =
+    List.map
+      (fun (br, solved, residual) ->
+         alternative ~subject:at.tm_subject br solved residual)
+      (survivors at targets)
+  in
+  check_int "proof variable: survivors" 1 (List.length alternatives);
+  let premises = [t_guard "x"; gt "x"] in
+  let rec mentions t =
+    t = gt "x" ||
+      match t with
+      | App (a, b) -> mentions a || mentions b
+      | Quant (_, (_, _, body)) -> mentions body
+      | _ -> false
+  in
+  let conjuncts consequent =
+    match consequent with
+    | Implication fm -> mentions fm
+    | Negation | Nothing -> false
+  in
+  check_bool "proof variable: the premise is no conjunct" false
+    (conjuncts (pattern_consequent ~premises alternatives));
+  check_bool "proof variable: the conjunct without the premise" true
+    (conjuncts (pattern_consequent ~premises:[] alternatives));
+  closed "proof variable"
+    (rule
+       ~outer:(fun body ->
+         mk_forall "x" type_any
+           (List.fold_right mk_impl premises body))
+       ~atom:at.tm_atom (pattern_consequent ~premises alternatives));
+  let candidate =
+    { cd_variables =
+        [Informative ("var_0_x_3", Some (t_guard "var_0_x_3"));
+         Proof ("var_1_h_4", gt "var_0_x_3")];
+      cd_survivors = ["pg1"]; cd_eliminated = 1; cd_solved = 0;
+      cd_dependent = false; cd_recursive = []; cd_states_nothing = false;
+      cd_side = false;
+      cd_rule =
+        mk_forall "var_0_x_3" type_any
+          (mk_forall "var_1_h_4" type_any (gt "var_0_x_3")) }
+  in
+  let cover =
+    { cv_leaves =
+        [{ lf_ordinal = 1; lf_targets = [PVar "var_0_x_3"];
+           lf_visited = true; lf_stop = No_demand;
+           lf_visit =
+             Some { vs_demands = []; vs_size = 1; vs_clauses = Some 1;
+                    vs_candidate = candidate } }];
+      cv_limits = { lm_depth = 2; lm_size = 1; lm_clauses = None;
+                    lm_work = 1 };
+      cv_size = 1; cv_clauses = 1; cv_work = 1 }
+  in
+  match (refresh_cover cover).cv_leaves with
+  | [{ lf_targets = [PVar x];
+       lf_visit =
+         Some { vs_candidate =
+                  { cd_variables = [Informative (x', _); Proof (h, p)];
+                    cd_rule; _ }; _ }; _ }] ->
+     check_bool "proof variable: refreshed" true
+       (x = x' && x <> "var_0_x_3" && h <> "var_1_h_4"
+        && String.starts_with ~prefix:"var_1_h_" h && p = gt x
+        && cd_rule = mk_forall x type_any (mk_forall h type_any (gt x)))
+  | _ -> report "proof variable: refreshed" "one leaf" "another shape"
+
 (******************************************************************************)
 (* The cover walk *)
 
@@ -1602,8 +1695,11 @@ let () =
 (* A mock family over tuples of naturals: a node is its tuple of targets, a
    variable splits into [O] and [S] of a variable named after it with a
    prime, and the visit is [visit] of the targets, the candidate the
-   targets printed.  [splittable] says which variables may be split, and
-   [work] is the work of a node.  The number of visits is counted. *)
+   targets printed.  [splittable] says which variables may be split,
+   [represented] which children are represented, [work] is the work of a
+   node and [child_work] that of building a child.  The visits are
+   counted, and so are, in [splits] and [builds], the calls of [co_split]
+   and of the builders. *)
 let rec show_target p =
   match p with
   | PVar x -> x
@@ -1619,20 +1715,30 @@ let mock_visit ?(size = 1) ?(clauses = Some 1) demands targets =
 
 let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
       ?(work_limit = 1000) ?(splittable = fun _ -> true)
-      ?(work = fun _ -> 1) ?(split_work = 0) ?(charged = fun _ _ -> true)
-      ?(splits = ref 0) ~visit root =
+      ?(represented = fun _ -> true) ?(work = fun _ -> 1) ?(child_work = 0)
+      ?(charged = fun _ _ -> true) ?(splits = ref 0) ?(builds = ref 0)
+      ~visit root =
   let visits = ref 0 in
+  let child n k p =
+    { ch_work = child_work;
+      ch_build =
+        (fun () ->
+           incr builds;
+           let child = List.map (subst_pat k p) n in
+           if represented child then Some child else None) }
+  in
   let oracle = {
     co_targets = Fun.id;
     co_work = work;
     co_visit = (fun n -> incr visits; visit n);
-    co_splittable = (fun _ x -> splittable x);
-    co_split_work = (fun _ _ -> split_work);
     co_split =
       (fun n k ->
          incr splits;
-         List.map (fun p -> List.map (subst_pat k p) n)
-           [zero; succ (PVar (k ^ "'"))]) }
+         if splittable k then
+           Some
+             (Seq.map (child n k) (List.to_seq [zero; succ (PVar (k ^ "'"))]))
+         else
+           None) }
   in
   let limits =
     { lm_depth = depth; lm_size = size; lm_clauses = clauses;
@@ -1833,33 +1939,98 @@ let () =
   check_cover "work cutoff with a queue"
     ["1 O,b work"; "2 Sa',b work"] cover
 
-(* The work of a split is charged before its children are built: with
-   each node at 1 and each split at 5, the cover of [ev] costs the three
-   visits, the five nodes, and the two splits.  Within 5 the root is
-   visited and its split is not built; within 12 the second split is not:
-   the node split is a leaf with the reason "work", visited. *)
+(* The work of a child is charged before it is built: with each node at 1
+   and each child at 5, the cover of [ev] costs the five visits and the
+   four children.  Within 5 the root is visited and its first child is not
+   built; within 17 the second split is cut off before its first child: the
+   node split is a leaf with the reason "work", visited. *)
+let () =
+  let visit targets = ev_visit targets in
+  let builds = ref 0 in
+  let (cover, _) = mock_walk ~child_work:5 ~builds ~visit [PVar "n"] in
+  check_int "child work: work" (5 + 4 * 5) cover.cv_work;
+  check_int "child work: builds" 4 !builds;
+  let builds = ref 0 in
+  let (cover, _) =
+    mock_walk ~child_work:5 ~work_limit:5 ~builds ~visit [PVar "n"]
+  in
+  check_cover "child work over the limit at the root" ["1 n work"] cover;
+  check_int "child work over the limit at the root: builds" 0 !builds;
+  check_int "child work over the limit at the root: work" 1 cover.cv_work;
+  check_bool "child work over the limit at the root: visited" true
+    (List.for_all (fun lf -> lf.lf_visited) cover.cv_leaves);
+  let builds = ref 0 in
+  let (cover, _) =
+    mock_walk ~child_work:5 ~work_limit:17 ~builds ~visit [PVar "n"]
+  in
+  check_cover "child work over the limit"
+    ["1 O no demand"; "2 Sn' work"] cover;
+  check_int "child work over the limit: builds" 2 !builds
+
+(* A split cut off between its children: within 10, the root's visit and
+   the first child, built and visited, leave 3, and the second child is
+   not built.  The split is refused, the root is a leaf with the reason
+   "work", and the child built is in no leaf. *)
+let () =
+  let visit targets = ev_visit targets in
+  let builds = ref 0 in
+  let (cover, visits) =
+    mock_walk ~child_work:5 ~work_limit:10 ~builds ~visit [PVar "n"]
+  in
+  check_cover "split cut off between children" ["1 n work"] cover;
+  check_int "split cut off between children: builds" 1 !builds;
+  check_int "split cut off between children: visits" 2 visits;
+  check_int "split cut off between children: work" 7 cover.cv_work;
+  check_int "split cut off between children: charge" 0 cover.cv_size
+
+(* Nothing about a split is asked beyond the limits: at depth 0, and where
+   the root's visit spends all the work, [co_split] is not called; at depth
+   1 it is called once, for the root, and not for [S(n')], whose variable
+   is at the limit. *)
 let () =
   let visit targets = ev_visit targets in
   let splits = ref 0 in
-  let (cover, _) = mock_walk ~split_work:5 ~splits ~visit [PVar "n"] in
-  check_int "split work: work" (5 + 2 * 5) cover.cv_work;
-  check_int "split work: splits" 2 !splits;
+  let (cover, _) = mock_walk ~depth:0 ~splits ~visit [PVar "n"] in
+  check_cover "no split asked at depth 0" ["1 n depth"] cover;
+  check_int "no split asked at depth 0: calls" 0 !splits;
   let splits = ref 0 in
-  let (cover, _) =
-    mock_walk ~split_work:5 ~work_limit:5 ~splits ~visit [PVar "n"]
-  in
-  check_cover "split work over the limit at the root" ["1 n work"] cover;
-  check_int "split work over the limit at the root: splits" 0 !splits;
-  check_int "split work over the limit at the root: work" 1 cover.cv_work;
-  check_bool "split work over the limit at the root: visited" true
-    (List.for_all (fun lf -> lf.lf_visited) cover.cv_leaves);
+  let (cover, _) = mock_walk ~work_limit:1 ~splits ~visit [PVar "n"] in
+  check_cover "no split asked with no work left" ["1 n work"] cover;
+  check_int "no split asked with no work left: calls" 0 !splits;
   let splits = ref 0 in
-  let (cover, _) =
-    mock_walk ~split_work:5 ~work_limit:12 ~splits ~visit [PVar "n"]
+  let (_, _) = mock_walk ~depth:1 ~splits ~visit [PVar "n"] in
+  check_int "no split asked at the depth limit: calls" 1 !splits
+
+(* A child that is not represented ends its split, and the next variable
+   is tried: of [(a, b)], both demanded, the split at [a] stops at its
+   first child, [O], which is not represented, and [b] is split.  Where
+   no variable has a represented split, the node is a leaf with the reason
+   "no demand", or "depth" where a demanded variable is at the limit,
+   though it may not be split. *)
+let () =
+  let visit targets =
+    match targets with
+    | [PVar a; PVar b] -> mock_visit [a; b] targets
+    | _ -> mock_visit [] targets
   in
-  check_cover "split work over the limit"
-    ["1 O no demand"; "2 Sn' work"] cover;
-  check_int "split work over the limit: splits" 1 !splits
+  let represented = function [PCtor ("O", _, _); _] -> false | _ -> true in
+  let builds = ref 0 in
+  let (cover, _) =
+    mock_walk ~represented ~builds ~visit [PVar "a"; PVar "b"]
+  in
+  check_cover "unrepresented child"
+    ["1 a,O no demand"; "2 a,Sb' no demand"] cover;
+  check_int "unrepresented child: builds" 3 !builds;
+  let (cover, _) =
+    mock_walk ~represented:(fun _ -> false) ~visit [PVar "a"; PVar "b"]
+  in
+  check_cover "no represented split" ["1 a,b no demand"] cover;
+  let (cover, _) =
+    mock_walk ~depth:1 ~splittable:(fun x -> x = "n")
+      ~visit:(fun t -> ev_visit t) [PVar "n"]
+  in
+  check_cover "a demanded variable at the limit"
+    ["1 O no demand"; "2 Sn' depth"] cover
 
 (* A split refused by the size allowance leaves its node a leaf, and a
    split whose visits the work cut off adds no leaf of its children.  A
@@ -1918,8 +2089,12 @@ let () =
   in
   let oracle = {
     co_targets = fst; co_work = (fun _ -> 1); co_visit = visit;
-    co_splittable = (fun _ _ -> true); co_split_work = (fun _ _ -> 1);
-    co_split = split }
+    co_split =
+      (fun node k ->
+         Some
+           (Seq.map
+              (fun child -> { ch_work = 1; ch_build = (fun () -> Some child) })
+              (List.to_seq (split node k)))) }
   in
   let limits =
     { lm_depth = 2; lm_size = 100; lm_clauses = Some 100; lm_work = 100 }

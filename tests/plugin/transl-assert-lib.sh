@@ -567,6 +567,13 @@ cover_of() {
     inside' "$scratch/$1" | canonical_ids line
 }
 
+# The names of the records of the problem <file>, but the rules at
+# patterns, with every number replaced by "#", sorted.
+record_names() {
+  grep -o "^fof('[^']*'" "$1" | sed "s/^fof('//; s/'\$//" |
+    grep -Ev '^\$_inversion_.*\$[0-9]+$' | sed -E 's/[0-9]+/#/g' | sort
+}
+
 # The axioms of the problem <file> whose names begin with
 # $_inversion_<family>, the generic inverse and the rules of <family>, each
 # with its variables, the names beginning with "V", numbered by order of

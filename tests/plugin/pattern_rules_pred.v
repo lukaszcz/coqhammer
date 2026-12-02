@@ -4,19 +4,22 @@
    whether the switch is set before anything is translated, then the
    declarations with it set, as the first translation of the process; with
    it unset; set again; with Hammer InversionGuardOmission unset; and with
-   Hammer ClosureGuards set.  It prints the covers of the families whose
-   leaves are skipped, with the reasons, and of pd, whose rules rest on
-   dependent injectivity; the covers of Side, and the rules
-   of Side and Up, at a lowered size allowance in both charging modes, and
-   the covers of ev in both; it counts the covers that dumps compute
-   (Hammer_spec_stats); and it dumps the problems of a goal over ev with
-   and without an unrelated hypothesis at two numbers of predictions, and
-   the closure of ev alone.  The output is split at the lines
-   "pattern_rules: <part>" the file prints; check-pattern-rules-pred.sh
-   compares the rules with pattern_rules_pred.expected and asserts on the
-   output and on the dumped problems.  The translation keeps its caches
-   across commands, so each change of a setting is followed by
-   Hammer_cleanup. *)
+   Hammer ClosureGuards set.  It prints the cover of Ptl with the guards
+   stated, whose leaves are side; the cover of lb computed first and after
+   other families; the covers of the families whose leaves are skipped,
+   with the reasons, and of pd, whose rules rest on dependent injectivity;
+   the covers of Side, and the rules of Side and Up, at a lowered size
+   allowance in both charging modes, and the covers of ev in both; it
+   counts the covers that dumps compute (Hammer_spec_stats); it dumps the
+   problems of a goal over ev with and without an unrelated hypothesis at
+   two numbers of predictions, and the closure of ev alone; and it dumps
+   the problems of a goal over the families with proof fields, membership
+   bridges and side leaves with the switch unset and set, in both guard
+   settings.  The output is split at the lines "pattern_rules: <part>" the
+   file prints; check-pattern-rules-pred.sh compares the rules with
+   pattern_rules_pred.expected and asserts on the output and on the dumped
+   problems.  The translation keeps its caches across commands, so each
+   change of a setting is followed by Hammer_cleanup. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -72,6 +75,53 @@ Inductive pd : dsig -> Prop :=
 | pd1 : forall n v, pd (ds (S n) (vc n v))
 | pd2 : pd (ds 0 vn).
 
+(* Proof fields of the split constructor.  Where the guards are stated
+   the proof is a premise of the rules below the split: the rule of pg at
+   tg1 n (S k) states n > 0 before its atom, and at tg1 n O, where pg1
+   survives, it says nothing; where they are omitted, n > 0 is a conjunct
+   of the rule at tg1 n O.  Itb is indexed by a type with a Prop-sorted
+   field followed by a proof of it, and pq by one with a field typed over
+   an earlier proof field. *)
+Inductive tg : Type := tg1 : forall n, n > 0 -> nat -> tg | tg2 : tg.
+Inductive pg : tg -> Prop :=
+| pg1 : forall n p, pg (tg1 n p 0)
+| pg2 : pg tg2.
+Inductive tyb : Type :=
+| tyb1 : Type -> tyb
+| tyb2 : forall Q : Prop, Q -> nat -> tyb.
+Inductive Itb : tyb -> Prop :=
+| itb1 : forall Q q, Itb (tyb2 Q q 0)
+| itb2 : Itb (tyb1 nat)
+| itb3 : forall Q q n, Itb (tyb2 Q q n) -> Itb (tyb2 Q q (S n)).
+Inductive tq : Type := tq1 : forall n (p : n > 0), p = p -> nat -> tq | tq2.
+Inductive pq : tq -> Prop :=
+| pq1 : forall n p e, pq (tq1 n p e 0)
+| pq2 : pq tq2.
+
+(* Indices of types whose translation states a membership bridge, which
+   the translation of the family states too: their leaves have rules. *)
+Inductive lb : list bool -> Prop :=
+| lb1 : lb nil
+| lb2 : forall l, lb l -> lb (cons true l).
+Inductive ob : option bool -> Prop :=
+| ob1 : ob None
+| ob2 : ob (Some true).
+Inductive nb : nat * bool -> Prop :=
+| nb1 : forall n, nb (S n, true)
+| nb2 : nb (0, false).
+Inductive lu : list unit -> Prop :=
+| lu1 : lu nil
+| lu2 : forall l, lu l -> lu (cons tt l).
+
+(* A side node above leaves that state nothing of their own: where the
+   guards are stated, the guard of the field of tl1 states the lift of a
+   function, which the translation of Ptl does not, and the leaves below
+   the split of the number are side as the node is. *)
+Inductive tl : Type := tl1 : dpair nat (fun _ => nat) -> nat -> tl | tl2.
+Inductive Ptl : tl -> Prop :=
+| ptl1 : forall d, Ptl (tl1 d 0)
+| ptl2 : Ptl tl2.
+
 Test Hammer PredicatePatternRules.
 
 Set Hammer PredicatePatternRules.
@@ -87,6 +137,14 @@ Hammer_transl "ond".
 Hammer_transl "pd".
 Hammer_transl "noidx".
 Hammer_transl "vec".
+Hammer_transl "pg".
+Hammer_transl "Itb".
+Hammer_transl "pq".
+Hammer_transl "lb".
+Hammer_transl "ob".
+Hammer_transl "nb".
+Hammer_transl "lu".
+Hammer_transl "Ptl".
 
 Unset Hammer PredicatePatternRules.
 Hammer_cleanup.
@@ -102,6 +160,14 @@ Hammer_transl "ond".
 Hammer_transl "pd".
 Hammer_transl "noidx".
 Hammer_transl "vec".
+Hammer_transl "pg".
+Hammer_transl "Itb".
+Hammer_transl "pq".
+Hammer_transl "lb".
+Hammer_transl "ob".
+Hammer_transl "nb".
+Hammer_transl "lu".
+Hammer_transl "Ptl".
 
 Set Hammer PredicatePatternRules.
 Hammer_cleanup.
@@ -117,18 +183,35 @@ Hammer_transl "ond".
 Hammer_transl "pd".
 Hammer_transl "noidx".
 Hammer_transl "vec".
+Hammer_transl "pg".
+Hammer_transl "Itb".
+Hammer_transl "pq".
+Hammer_transl "lb".
+Hammer_transl "ob".
+Hammer_transl "nb".
+Hammer_transl "lu".
+Hammer_transl "Ptl".
 
 Unset Hammer InversionGuardOmission.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: guarded". exact I. Qed.
 Hammer_transl "ev".
 Hammer_transl "lastp".
+Hammer_transl "pg".
+Hammer_transl "Itb".
+Hammer_transl "pq".
+Hammer_transl "Ptl".
+Goal True. idtac "pattern_rules: inherited". exact I. Qed.
+Hammer_spec_cover "Ptl".
 Set Hammer InversionGuardOmission.
 
 Set Hammer ClosureGuards.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: closure". exact I. Qed.
 Hammer_transl "ev".
+Hammer_transl "pg".
+Hammer_transl "Itb".
+Hammer_transl "pq".
 Unset Hammer ClosureGuards.
 
 (* Why the leaves of stepv, stk, fw, the mutual block and ond have no
@@ -141,6 +224,18 @@ Hammer_spec_cover "fw".
 Hammer_spec_cover "Up".
 Hammer_spec_cover "Side".
 Hammer_spec_cover "ond".
+
+(* The cover of lb computed first and after the families over other types
+   with a membership bridge. *)
+Hammer_cleanup.
+Goal True. idtac "pattern_rules: cold". exact I. Qed.
+Hammer_spec_cover "lb".
+Hammer_cleanup.
+Goal True. idtac "pattern_rules: warm". exact I. Qed.
+Hammer_transl "ob".
+Hammer_transl "nb".
+Hammer_transl "lu".
+Hammer_spec_cover "lb".
 
 (* The rules of pd rest on dependent injectivity, and are emitted. *)
 Hammer_cleanup.
@@ -211,4 +306,30 @@ Goal forall n, ev (S (S n)) -> ev n.
 Proof. intros n h. hammer_dump "pattern-rules-256.p". Abort.
 Goal forall n, (forall b : bool, negb (negb b) = b) -> ev (S (S n)) -> ev n.
 Proof. intros n e h. hammer_dump "pattern-rules-256-extra.p". Abort.
+Unset Hammer PredicatePatternRules.
+
+(* The problems of a goal over the families with proof fields, membership
+   bridges and a side node, with the switch unset and set, with the guards
+   omitted and stated. *)
+Notation over_families :=
+  (forall t y q z l o p u d,
+     pg t -> Itb y -> pq q -> Ptl z -> lb l -> ob o -> nb p -> lu u ->
+     ond d -> False).
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-off.p". Abort.
+Set Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-on.p". Abort.
+Unset Hammer InversionGuardOmission.
+Unset Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-guarded-off.p". Abort.
+Set Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-guarded-on.p". Abort.
+Set Hammer InversionGuardOmission.
 Unset Hammer PredicatePatternRules.

@@ -1255,9 +1255,14 @@ ordinal of the leaf. A leaf's rule is emitted when it simplifies (a
 constructor eliminated or a field solved), states something, descends at
 every recursive occurrence (the indices of the occurrence are strictly
 smaller in total size than those of the atom, with no variable occurring more
-often) and was built without adding to the translation. A rule may rest on
-the injectivity of a constructor at a dependent field, which the injectivity
-axioms of the constructor state too. With the switch off no cover is
+often) and is not side: no node on its path was built with an axiom that
+the translation of the family does not state. A rule may rest on the
+injectivity of a constructor at a dependent field, which the injectivity
+axioms of the constructor state too. Where the guards are stated, the
+proof fields of a split constructor are premises of the rules below the
+split: their propositions, or with `Hammer ClosureGuards` set the guards of
+the proofs; where they are omitted, a proof field states nothing of its
+own. With the switch off no cover is
 computed and every problem is the one the translation writes without it.
 
 `pattern_rules_pred.v` prints the switch before anything is translated, then
@@ -1266,14 +1271,23 @@ parameter with indices at the type and at lists of it, the mutual block
 `Up`/`Side`, whose rules at successors grow the indices, `fw`, whose rule at
 a successor states a fresh witness, `stepv` and `stk`, at indices that are
 not constructor terms, `ond`, whose leaf states a lift, `pd`, at an index
-whose constructor `ds` has a dependent field, `noidx`, with no index, and
-the data family `vec`: set, as the first translation of the process; unset;
-set again; with `Hammer InversionGuardOmission` unset; and with
-`Hammer ClosureGuards` set. It prints the covers of the families whose leaves
-have no rule, the cover of `pd`, the covers
-and the rules of `Side` and `Up` at a size allowance of once the inverse in
-both charging modes, counts the covers that dumps compute, and dumps a goal
-over `ev` and the closure of `ev`. `check-pattern-rules-pred.sh` asserts:
+whose constructor `ds` has a dependent field, `noidx`, with no index, the
+data family `vec`, `pg`, `Itb` and `pq`, at indices whose constructors have
+a proof field (`tg1 : forall n, n > 0 -> nat -> tg`), a Prop-sorted field
+followed by a proof of it, and a field typed over an earlier proof field,
+`lb`, `ob`, `nb` and `lu`, at `list bool`, `option bool`, `nat * bool` and
+`list unit`, whose translation states a membership bridge, and `Ptl`, at a
+type whose constructor `tl1` has a field of type
+`dpair nat (fun _ => nat)`: set, as the first translation of the process;
+unset; set again; with `Hammer InversionGuardOmission` unset; and with
+`Hammer ClosureGuards` set. It prints the cover of `Ptl` with the guards
+stated, the cover of `lb` computed first and after `ob`, `nb` and `lu`, the
+covers of the families whose leaves have no rule, the cover of `pd`, the
+covers and the rules of `Side` and `Up` at a size allowance of once the
+inverse in both charging modes, counts the covers that dumps compute, dumps
+a goal over `ev` and the closure of `ev`, and dumps a goal over `pg`, `Itb`,
+`pq`, `Ptl`, `lb`, `ob`, `nb`, `lu` and `ond` with the switch unset and set,
+with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
 
 - The rules, the covers and the reasons are `pattern_rules_pred.expected`
   up to fresh identifiers.
@@ -1290,6 +1304,21 @@ over `ev` and the closure of `ev`. `check-pattern-rules-pred.sh` asserts:
   `says nothing` and `side axiom`.
 - `pd` has its rules at `ds O v`, `v = vn`, and at `ds (S k) v`, both of
   whose leaves show `dependent=yes`.
+- By default `pg` has its rules at `tg1 n O`, with `n > 0` a conjunct of
+  the consequent, and at `tg1 n (S k)`, `Itb` at its three leaves, `pq` at
+  `tq1 n p e O` and `tq1 n p e (S k)`. With the guards stated the proof is a
+  premise: `pg`'s rule at `tg1 n (S k)` states `n > 0` after the guard of
+  `n`, before its atom, and the leaves where `pg1`, `itb1` and `pq1`
+  survive say nothing and have no rule. With `Hammer ClosureGuards` set the
+  premise is the guard of the proof, and the rules are those of the default.
+- `lb`, `ob`, `nb` and `lu` have rules by default: the membership bridges
+  that their leaves' translations state are stated by the translation of
+  the family too. `Ptl` has its rules at `tl1 d O` and `tl1 d (S k)` by
+  default; with the guards stated the guard of the field of `tl1` states a
+  lift that the translation of `Ptl` does not, and the leaves below that
+  node, whose own translations state only what that of `Ptl` states, are
+  skipped for `side axiom`, as `ond`'s leaf is by default. The cover of `lb` is the
+  same computed first and after `ob`, `nb` and `lu`.
 - With the switch set the bundle of every family translated, `ond`'s
   included, is the one with it unset, rules left out, up to fresh
   identifiers: no lift axiom is added. Set, unset and set again in one
@@ -1305,6 +1334,9 @@ over `ev` and the closure of `ev`. `check-pattern-rules-pred.sh` asserts:
   the problems of a goal over `ev` with and without an unrelated hypothesis
   at 16 and at 256 predictions, which hold the declaration of `nat`, and in
   the closure of `ev`, which does not.
+- The problem of the goal over `pg`, ..., `ond` with the switch set has the
+  records of the one with it unset, by name up to fresh numbers, and the
+  rules besides, with the guards omitted and stated.
 
 ## pattern_rules_data
 
@@ -1348,16 +1380,18 @@ enumerations `col` and `indexed`, `dnd`, whose leaf states a lift, `W` and
 `H`, over `box A`, whose constructor `wrap` has a field of type `A`, `Wi`,
 `Wp`, `Wm`, `Wl` and `Ws`, over boxes whose field is of type `id A`,
 `forall n, P n`, a match on the box's parameter `b`, `list A` and `Type`,
-`D`, and `ev`: set, as the first translation of the process; unset; set
-again; with `Hammer InversionGuardOmission` unset; and with
-`Hammer ClosureGuards` set. It prints the covers of the families whose
+`D`, `ev`, and `dg` and `Dtb`, at indices whose constructors have a proof
+field and a Prop-sorted field followed by a proof of it: set, as the first
+translation of the process; unset; set again; with
+`Hammer InversionGuardOmission` unset; and with `Hammer ClosureGuards` set. It prints the covers of the families whose
 leaves have no rule or that are not split, `Wf` among them, over a box
 whose field is of type `nat -> A`, and those of `vec` and `fin` in both
 charging modes, counts the covers that dumps compute, dumps a goal over
 `vec` with and without an unrelated hypothesis at 16 and at 256
 predictions and the closure of `vec`, and dumps a goal over `vec`, `W`,
-`Wf` and `Wi` at a proposition, and one over `D` and `indexed` each at
-`nat` and at `True`, with the switch unset and set.
+`Wf` and `Wi` at a proposition, one over `D` and `indexed` each at
+`nat` and at `True`, and one over `dg`, `Dtb` and `dnd`, with the switch
+unset and set, the last with the guards omitted and stated.
 `check-pattern-rules-data.sh` asserts:
 
 - The rules, the covers and the reasons are `pattern_rules_data.expected`
@@ -1412,3 +1446,11 @@ predictions and the closure of `vec`, and dumps a goal over `vec`, `W`,
   `indexed`, and a generic inverse of `indexed` that states `mk` with two
   arguments only. The generic inverses of `vec`, `W`, `Wf`, `Wi`, `D` and
   `indexed` are the same with the switch unset and set.
+- `dg` and `Dtb` have their rules at their three leaves in every guard
+  setting. `dg`'s rule at `tg1 n O` states `n > 0` as a conjunct before the
+  equation of `X` with the spine `dg1(n)`, which has no slot for it, by
+  default, and as a premise after the guard of `n`, before its atom, with
+  the guards stated.
+- The problem of the goal over `dg`, `Dtb` and `dnd` with the switch set
+  has the records of the one with it unset, by name up to fresh numbers,
+  and the rules besides, with the guards omitted and stated.

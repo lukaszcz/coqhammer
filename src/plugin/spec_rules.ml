@@ -686,13 +686,16 @@ type 'c visit = {
   vs_candidate : 'c;
 }
 
+type 'n child = {
+  ch_work : int;
+  ch_build : unit -> 'n option;
+}
+
 type ('n, 'c) cover_oracle = {
   co_targets : 'n -> pat list;
   co_work : 'n -> int;
   co_visit : 'n -> 'c visit;
-  co_splittable : 'n -> string -> bool;
-  co_split_work : 'n -> string -> int;
-  co_split : 'n -> string -> 'n list;
+  co_split : 'n -> string -> 'n child Seq.t option;
 }
 
 type 'c leaf = {
@@ -747,13 +750,24 @@ let pat_variables targets =
 
 (* A node of the walk: the oracle's node, the variables its survivors
    demand a split of, its visit ([None] at the root, which has no
-   candidate) and the layer of each variable of its targets. *)
+   candidate), the layer of each variable of its targets, and its charge in
+   size and in clauses. *)
 type ('n, 'c) entry = {
   en_node : 'n;
   en_demands : string list;
   en_visit : 'c visit option;
   en_layers : (string * int) list;
+  en_charge : int * int;
 }
+
+(* What came of the children of a split, each built and visited in turn:
+   all of them, or the first that was not represented, had an unknown
+   clause estimate, or did not fit in what was left of the work. *)
+type ('n, 'c) split =
+  | Children of ('n, 'c) entry list
+  | Unrepresented
+  | Unknown_estimate
+  | Out_of_work
 
 let walk_cover limits ~charged oracle root =
   let work = ref 0 in
@@ -770,13 +784,6 @@ let walk_cover limits ~charged oracle root =
         lf_visited = visited; lf_visit = entry.en_visit; lf_stop = stop }
       :: !leaves
   in
-  let charge_of entry =
-    match entry.en_visit with
-    | Some v when charged (oracle.co_targets entry.en_node) v.vs_candidate ->
-       (v.vs_size,
-        match v.vs_clauses with Some c -> c | None -> clause_estimate_cap)
-    | Some _ | None -> (0, 0)
-  in
   (* a count at the cap stands for any count from the cap up, so it is
      within no allowance *)
   let fits count allowance =
@@ -785,51 +792,43 @@ let walk_cover limits ~charged oracle root =
   let layer entry x =
     match List.assoc_opt x entry.en_layers with Some l -> l | None -> 0
   in
-  (* the leftmost variable of the targets of [entry] that a survivor demands
-     a split of, that the oracle can split and that is above the depth
-     limit; or why there is none *)
-  let choice entry =
-    let splittable =
-      List.filter
-        (fun x ->
-           List.mem x entry.en_demands &&
-             oracle.co_splittable entry.en_node x)
-        (pat_variables (oracle.co_targets entry.en_node))
+  (* the children of [entry] at [k], each built once its work is charged,
+     and visited once the work of its visit is *)
+  let split entry k children =
+    let rec next acc children =
+      match children () with
+      | Seq.Nil -> Children (List.rev acc)
+      | Seq.Cons (child, rest) ->
+         if not (afford child.ch_work) then Out_of_work else
+         match child.ch_build () with
+         | None -> Unrepresented
+         | Some node ->
+            if not (afford (oracle.co_work node)) then Out_of_work else
+            let v = oracle.co_visit node in
+            match v.vs_clauses with
+            | None -> Unknown_estimate
+            | Some clauses ->
+               let targets = oracle.co_targets node in
+               let layers =
+                 List.map
+                   (fun x ->
+                      (x,
+                       match List.assoc_opt x entry.en_layers with
+                       | Some l -> l
+                       | None -> layer entry k + 1))
+                   (pat_variables targets)
+               in
+               next
+                 ({ en_node = node; en_demands = v.vs_demands;
+                    en_visit = Some v; en_layers = layers;
+                    en_charge =
+                      if charged targets v.vs_candidate then
+                        (v.vs_size, clauses)
+                      else
+                        (0, 0) } :: acc)
+                 rest
     in
-    match
-      List.find_opt (fun x -> layer entry x < limits.lm_depth) splittable
-    with
-    | Some x -> Ok x
-    | None -> Error (if splittable = [] then No_demand else Depth)
-  in
-  (* the children of [entry] at [k], built once the work of the split is
-     charged, and visited in turn, each after its work is charged; [None]
-     where the work of the split or of a visit does not fit *)
-  let visit_children entry k =
-    let rec visit acc children =
-      match children with
-      | [] -> Some (List.rev acc)
-      | child :: rest when afford (oracle.co_work child) ->
-         let v = oracle.co_visit child in
-         let layers =
-           List.map
-             (fun x ->
-                (x,
-                 match List.assoc_opt x entry.en_layers with
-                 | Some l -> l
-                 | None -> layer entry k + 1))
-             (pat_variables (oracle.co_targets child))
-         in
-         visit
-           ({ en_node = child; en_demands = v.vs_demands; en_visit = Some v;
-              en_layers = layers } :: acc)
-           rest
-      | _ :: _ -> None
-    in
-    if afford (oracle.co_split_work entry.en_node k) then
-      visit [] (oracle.co_split entry.en_node k)
-    else
-      None
+    next [] children
   in
   (* the charge of the family *)
   let rec walk (size, clauses) queue =
@@ -837,38 +836,56 @@ let walk_cover limits ~charged oracle root =
     | [] -> (size, clauses)
     | entry :: rest ->
        let stay stop = leaf entry stop; walk (size, clauses) rest in
-       match choice entry, limits.lm_clauses with
-       | Error stop, _ -> stay stop
-       | Ok _, None -> stay Clauses
-       | Ok k, Some clause_allowance ->
-          match visit_children entry k with
-          | None ->
-             List.iter (fun entry -> leaf entry Work) queue;
-             (size, clauses)
-          | Some children ->
-             let (own_size, own_clauses) = charge_of entry in
-             let (size', clauses') =
-               List.fold_left
-                 (fun (s, c) child ->
-                    let (s', c') = charge_of child in
-                    (saturating_add s s', saturating_add c c'))
-                 (size - own_size, clauses - own_clauses) children
-             in
-             if List.exists
-                  (fun child ->
-                     match child.en_visit with
-                     | Some { vs_clauses = None; _ } -> true
-                     | Some _ | None -> false)
-                  children
-             then stay Clauses
-             else if not (fits size' limits.lm_size) then stay Size
-             else if not (fits clauses' clause_allowance) then stay Clauses
-             else walk (size', clauses') (rest @ children)
+       let (below, at_limit) =
+         List.partition
+           (fun x -> layer entry x < limits.lm_depth)
+           (List.filter
+              (fun x -> List.mem x entry.en_demands)
+              (pat_variables (oracle.co_targets entry.en_node)))
+       in
+       let unsplit = if at_limit = [] then No_demand else Depth in
+       let out_of_work () =
+         List.iter (fun entry -> leaf entry Work) queue;
+         (size, clauses)
+       in
+       (* the split at the first of [ks] that the oracle can split, tried
+          while some work is left *)
+       let rec attempt clause_allowance ks =
+         match ks with
+         | [] -> stay unsplit
+         | _ :: _ when !work >= limits.lm_work -> out_of_work ()
+         | k :: ks' ->
+            match oracle.co_split entry.en_node k with
+            | None -> attempt clause_allowance ks'
+            | Some children ->
+               match split entry k children with
+               | Unrepresented -> attempt clause_allowance ks'
+               | Out_of_work -> out_of_work ()
+               | Unknown_estimate -> stay Clauses
+               | Children children ->
+                  let (own_size, own_clauses) = entry.en_charge in
+                  let (size', clauses') =
+                    List.fold_left
+                      (fun (s, c) child ->
+                         let (s', c') = child.en_charge in
+                         (saturating_add s s', saturating_add c c'))
+                      (size - own_size, clauses - own_clauses) children
+                  in
+                  if not (fits size' limits.lm_size) then stay Size
+                  else if not (fits clauses' clause_allowance) then
+                    stay Clauses
+                  else walk (size', clauses') (rest @ children)
+       in
+       match below, limits.lm_clauses with
+       | [], _ -> stay unsplit
+       | _, None -> stay Clauses
+       | _, Some clause_allowance -> attempt clause_allowance below
   in
   let root_entry demands =
     { en_node = root; en_demands = demands; en_visit = None;
       en_layers =
-        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root)) }
+        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root));
+      en_charge = (0, 0) }
   in
   let (size, clauses) =
     if afford (oracle.co_work root) then

@@ -22,14 +22,15 @@ ev=spec_defs.ev
 dt=Corelib.Init.Datatypes
 transl_parts=(fresh off on guarded closure conservative emitted)
 
-for part in "${transl_parts[@]}" skipped dependent stats; do
+for part in "${transl_parts[@]}" inherited cold warm skipped dependent \
+            stats; do
   save_rule_part "$all" "$marker" "$part"
 done
 
 # The rules, the covers and the markers of the parts that print them, up to
 # fresh identifiers, are pattern_rules_pred.expected.
-pinned_rules "$marker" fresh guarded closure skipped dependent conservative \
-  emitted > "$scratch/pinned"
+pinned_rules "$marker" fresh guarded inherited closure skipped dependent \
+  conservative emitted > "$scratch/pinned"
 diff -u "$expected" "$scratch/pinned" >&2 ||
   fail "rules (differ from $expected up to fresh identifiers)"
 
@@ -51,23 +52,86 @@ done
 # Up states the guard of its other index and Side holds in no fiber; fw
 # none, its rule at S(n) stating a fresh witness; stepv at O alone; pd at
 # ds O v and at ds (S k) v; and stk, ond, whose leaf states a lift of its
-# own, noidx, which has no index, and the data family vec none.
+# own, noidx, which has no index, and the data family vec none.  With the
+# guards omitted, pg at tg1 n O, where it states n > 0, and at
+# tg1 n (S k); Itb at its three leaves; pq at tq1 n p e O and
+# tq1 n p e (S k); lb at cons true l and cons false l, ob at Some false, nb
+# at (O, true), (S n, false) and (S n, true), lu at cons tt l, the
+# membership bridges of their index types stated by the translation of the
+# family too; and Ptl at tl1 d O and tl1 d (S k).  With the guards stated
+# the proofs of n > 0 and of Q are premises: pg and pq have no rule at the
+# leaf where their first constructor survives, which says nothing, and Itb
+# none at tyb2 Q q O; Ptl has none, its leaves below a side node.  With
+# ClosureGuards set the premise is the guard of the proof, and the leaves
+# have the rules of the guards omitted.
+# The rules of <family> in the part <part> are <rules>, n for the rule at
+# the leaf n.
+require_rule_names() {
+  local part=$1
+  local family=$2
+  local want=
+  local n got
+  shift 2
+  for n in "$@"; do
+    want+="${want:+ }\$_inversion_$family\$$n"
+  done
+  got=$(rule_names "$part" "$family")
+  [ "$got" = "$want" ] || fail "$part (rules of $family: $got; expected $want)"
+}
 for part in fresh on; do
   current=$part
-  for check in "$ev:$ev\$2 $ev\$3" \
-               "$c.lastp:$c.lastp\$1 $c.lastp\$2 $c.lastp\$3" \
-               "$c.Up:$c.Up\$1" "$c.Side:$c.Side\$1" "$c.fw:" \
-               "$c.stepv:$c.stepv\$1" "$c.stk:" "$c.ond:" \
-               "$c.pd:$c.pd\$1 $c.pd\$2" "$c.noidx:" "spec_defs.vec:"; do
-    family=${check%%:*}
-    want=${check#*:}
-    want=${want//$c./\$_inversion_$c.}
-    want=${want//$ev\$/\$_inversion_$ev\$}
-    got=$(rule_names "$part" "$family")
-    [ "$got" = "$want" ] ||
-      fail "$part (rules of $family: $got; expected $want)"
-  done
+  require_rule_names "$part" "$ev" 2 3
+  require_rule_names "$part" "$c.lastp" 1 2 3
+  require_rule_names "$part" "$c.Up" 1
+  require_rule_names "$part" "$c.Side" 1
+  require_rule_names "$part" "$c.fw"
+  require_rule_names "$part" "$c.stepv" 1
+  require_rule_names "$part" "$c.stk"
+  require_rule_names "$part" "$c.ond"
+  require_rule_names "$part" "$c.pd" 1 2
+  require_rule_names "$part" "$c.noidx"
+  require_rule_names "$part" spec_defs.vec
+  require_rule_names "$part" "$c.pg" 2 3
+  require_rule_names "$part" "$c.Itb" 1 2 3
+  require_rule_names "$part" "$c.pq" 2 3
+  require_rule_names "$part" "$c.lb" 2 3
+  require_rule_names "$part" "$c.ob" 3
+  require_rule_names "$part" "$c.nb" 1 3 4
+  require_rule_names "$part" "$c.lu" 2
+  require_rule_names "$part" "$c.Ptl" 2 3
 done
+current=guarded
+require_rule_names guarded "$c.pg" 3
+require_rule_names guarded "$c.Itb" 1 3
+require_rule_names guarded "$c.pq" 3
+require_rule_names guarded "$c.Ptl"
+current=closure
+require_rule_names closure "$c.pg" 2 3
+require_rule_names closure "$c.Itb" 1 2 3
+require_rule_names closure "$c.pq" 2 3
+
+# The proof of n > 0 in the rules of pg: a conjunct of the consequent at
+# tg1 n O with the guards omitted, a premise after the guard of n at
+# tg1 n (S k) with them stated, and with ClosureGuards set the guard of the
+# proof, bound after n, at tg1 n O.
+n='var_0_n_#1'
+p='var_1_$Anonymous_#2'
+nat="((\$HasType @ $n) @ $dt.nat)"
+positive="((Corelib.Init.Peano.gt @ $n) @ $dt.O)"
+at_o="($c.pg @ (($c.tg1 @ $n) @ $dt.O))"
+rule=$(formula on "\$_inversion_$c.pg\$2" | canonical_ids line)
+[ "$rule" = \
+  "![$n : \$Any]: (((=> @ $at_o) @ ((& @ $nat) @ $positive)))" ] ||
+  fail "on (the rule of pg at tg1 n O: $rule)"
+rule=$(formula guarded "\$_inversion_$c.pg\$3" | canonical_ids line)
+binders="![$n : \$Any]: (![var_"
+[[ $rule == "$binders"*"((=> @ $nat) @ ((=> @ $positive) @ "* ]] ||
+  fail "guarded (the rule of pg at tg1 n (S k): $rule)"
+rule=$(formula closure "\$_inversion_$c.pg\$2" | canonical_ids line)
+proof="((\$HasType @ $p) @ $positive)"
+[[ $rule == "![$n : \$Any]: (((=> @ $nat) @ ![$p : \$Any]: (((=> @ $proof)"* &&
+   $rule == *"@ $positive))))))" ]] ||
+  fail "closure (the rule of pg at tg1 n O: $rule)"
 
 # ev in both guard settings: ~ev(S(O)); ev(S(S(k))) -> Nat(k) & ev(k) with
 # the guards omitted, and Nat(k) -> ev(S(S(k))) -> ev(k) with them stated.
@@ -133,6 +197,22 @@ current="charging modes"
 [ "$(rule_names emitted $c.Side)" = "\$_inversion_$c.Side\$1" ] ||
   fail "$current (the rules of Side when only the emitted rules are charged)"
 
+# The leaves of Ptl below the split of the number, whose own translation
+# states nothing that the translation of Ptl does not, are side as the
+# node above them, whose guard of the field of tl1 states a lift.
+current=inherited
+cover_of inherited "$c.Ptl" > "$scratch/inherited-cover"
+side="^leaf [23] \\[PCtor($c.tl1; .* emit=no:side axiom\$"
+grep -q '^leaf 1 .* emit=no:says nothing$' "$scratch/inherited-cover" &&
+  [ "$(grep -c "$side" "$scratch/inherited-cover")" -eq 2 ] ||
+  fail "$current (the leaves of Ptl)"
+
+# The cover of lb does not depend on what was translated before it.
+current=order
+[ "$(cover_of cold "$c.lb")" = "$(cover_of warm "$c.lb")" ] ||
+  fail "$current (the cover of lb differs after other families)"
+[ -n "$(cover_of cold "$c.lb")" ] || fail "$current (no cover of lb)"
+
 # Why the leaves are skipped.
 current=skipped
 for check in "$c.stepv:no simplification" "$c.fw:recursion" \
@@ -188,6 +268,22 @@ for problem in 16 256; do
   ! grep -Fq "fof('e', " "$dump/pattern-rules-$problem.p" &&
     grep -Fq "fof('e', " "$dump/pattern-rules-$problem-extra.p" ||
     fail "$current (the unrelated hypothesis e at $problem)"
+done
+
+# The problem of a goal over pg, Itb, pq, Ptl, lb, ob, nb, lu and ond
+# with the switch set differs from the one with it unset by the rules
+# alone, with the guards omitted and stated: their records have the same
+# names up to fresh numbers, the rules left out.
+current="whole problems"
+for setting in "" guarded-; do
+  off=$dump/pattern-rules-goal-${setting}off.p
+  on=$dump/pattern-rules-goal-${setting}on.p
+  diff -u <(record_names "$off") <(record_names "$on") >&2 ||
+    fail "$current (${setting}on states more than the rules)"
+  for family in pg Itb pq lb ob lu; do
+    grep -Fq "fof('\$_inversion_$c.$family\$" "$on" ||
+      fail "$current (no rule of $family in ${setting}on)"
+  done
 done
 
 echo "pattern rules assertions passed"
