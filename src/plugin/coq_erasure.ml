@@ -537,6 +537,18 @@ let expose_index siblings ctx tm =
           then exposed
           else written
 
+(* The indices [indices] of the index telescope [index_formals] in [ctx],
+   each at a position of [term_index_mask] exposed ([expose_index]), and
+   all as written where the mask cannot be decided. *)
+let expose_indices siblings ctx index_formals indices =
+  let mask =
+    try term_index_mask ctx index_formals
+    with _ -> List.map (fun _ -> false) indices
+  in
+  List.map2
+    (fun keep tm -> if keep then expose_index siblings ctx tm else tm)
+    mask indices
+
 let read_constructor ~siblings cname =
   let evaluated () =
     let (head, args, fields) =
@@ -555,22 +567,19 @@ let read_constructor ~siblings cname =
             let ctx = List.rev fields in
             let params = Hhlib.take params_num args in
             let indices = Hhlib.drop params_num args in
-            let mask =
-              try
-                term_index_mask ctx (index_formals_of formals params params_num)
-              with _ -> List.map (fun _ -> false) indices
-            in
             let exposed =
-              List.map2
-                (fun keep tm ->
-                   if keep then expose_index siblings ctx tm else tm)
-                mask indices
+              expose_indices siblings ctx
+                (index_formals_of formals params params_num) indices
             in
             { result_head = Const indname; result_exposed = params @ exposed;
               result_fields = fields }
         end
     | None ->
         evaluated ()
+
+let read_occurrence ~siblings ctx index_formals indices =
+  if !opt_index_terms then expose_indices siblings ctx index_formals indices
+  else indices
 
 let constructor_index_data ~siblings params params_num cname =
   let result = read_constructor ~siblings cname in

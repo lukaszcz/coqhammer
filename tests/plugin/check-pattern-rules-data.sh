@@ -237,7 +237,7 @@ done
 out=$scratch/stats
 current=stats
 mapfile -t counts < <(lines_with_prefix "covers=")
-[ "${counts[*]:1}" = "covers=0 covers=0 covers=1 covers=0" ] ||
+[ "${counts[*]:1}" = "$(cover_stats 0 0 1 0)" ] ||
   fail "$current (${counts[*]})"
 for problem in off pred; do
   grep -Fq "fof('\$_inversion_$vec'" "$dump/data-rules-$problem.p" &&

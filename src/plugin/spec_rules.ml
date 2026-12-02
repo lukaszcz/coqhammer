@@ -515,43 +515,62 @@ let alternative ~subject br solved residual =
              re_indices = Option.map (List.map at_solution) re.re_indices })
         br.br_recursive }
 
+(* The operations an assembly of alternatives is read with: a conjunct, a
+   witness over what follows it, and the conjunction and the disjunction of
+   two parts.  [formulas] builds the formula, and [sizes] and [estimates]
+   measure it from the measures of its conjuncts. *)
+type 'a assembly = {
+  as_conjunct : coqterm -> 'a;
+  as_witness : string -> 'a -> 'a;
+  as_and : 'a -> 'a -> 'a;
+  as_or : 'a -> 'a -> 'a;
+}
+
+let formulas = {
+  as_conjunct = Fun.id;
+  as_witness = (fun y f -> mk_exists y type_any f);
+  as_and = mk_and;
+  as_or = mk_or;
+}
+
 (* The conjunction of the links of [alt] and then its equations, the
    conjuncts for which [keep] holds, each witness binding what follows it;
    [None] where nothing is left, a witness over nothing stating nothing. *)
-let kept_formula ~keep alt =
+let kept alg ~keep alt =
   List.fold_right
     (fun link body ->
        match link, body with
        | Witness _, None -> None
-       | Witness y, Some f -> Some (mk_exists y type_any f)
+       | Witness y, Some f -> Some (alg.as_witness y f)
        | Conjunct c, _ when not (keep c) -> body
-       | Conjunct c, None -> Some c
-       | Conjunct c, Some f -> Some (mk_and c f))
+       | Conjunct c, None -> Some (alg.as_conjunct c)
+       | Conjunct c, Some f -> Some (alg.as_and (alg.as_conjunct c) f))
     alt.alt_links
     (match List.filter keep alt.alt_equations with
      | [] -> None
-     | equations -> Some (join_right mk_and equations))
+     | equations ->
+        Some (join_right alg.as_and (List.map alg.as_conjunct equations)))
 
 let formula_of_alternative alt =
   let alt =
     if alt.alt_equations = [] then { alt with alt_equations = [Const "$True"] }
     else alt
   in
-  Option.get (kept_formula ~keep:(fun _ -> true) alt)
+  Option.get (kept formulas ~keep:(fun _ -> true) alt)
 
 let conjuncts alt =
   List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
     alt.alt_links
   @ alt.alt_equations
 
-let shared_conjuncts alternatives =
+let common_conjuncts alternatives =
   let escapes alt c =
     List.exists
       (function Witness y -> var_occurs y c | Conjunct _ -> false)
       alt.alt_links
   in
   match alternatives with
-  | first :: _ :: _ ->
+  | first :: _ ->
      List.fold_left
        (fun shared c ->
           if List.mem c shared ||
@@ -561,6 +580,11 @@ let shared_conjuncts alternatives =
           then shared
           else shared @ [c])
        [] (conjuncts first)
+  | [] -> []
+
+let shared_conjuncts alternatives =
+  match alternatives with
+  | _ :: _ :: _ -> common_conjuncts alternatives
   | _ -> []
 
 type consequent =
@@ -575,21 +599,34 @@ let inverse_consequent alternatives =
      Implication
        (join_right mk_or (List.map formula_of_alternative alternatives))
 
-let pattern_consequent ~premises alternatives =
+(* The consequent of [pattern_consequent], read with [alg]: none where no
+   alternative is left, the conjunction of the hoisted conjuncts and the
+   disjunction of what is left of the alternatives, and nothing where that
+   states nothing. *)
+type 'a assembled = No_alternative | Assembled of 'a | Says_nothing
+
+let assemble alg ~premises alternatives =
   match alternatives with
-  | [] -> Negation
+  | [] -> No_alternative
   | _ ->
      let unstated c = not (List.mem c premises) in
      let hoisted = List.filter unstated (shared_conjuncts alternatives) in
      let keep c = unstated c && not (List.mem c hoisted) in
-     let formulas = List.map (kept_formula ~keep) alternatives in
-     match hoisted, List.mem None formulas with
-     | [], true -> Nothing
-     | _, true -> Implication (join_right mk_and hoisted)
+     let parts = List.map (kept alg ~keep) alternatives in
+     let hoisted = List.map alg.as_conjunct hoisted in
+     match hoisted, List.mem None parts with
+     | [], true -> Says_nothing
+     | _, true -> Assembled (join_right alg.as_and hoisted)
      | _, false ->
-        Implication
-          (List.fold_right mk_and hoisted
-             (join_right mk_or (List.filter_map Fun.id formulas)))
+        Assembled
+          (List.fold_right alg.as_and hoisted
+             (join_right alg.as_or (List.filter_map Fun.id parts)))
+
+let pattern_consequent ~premises alternatives =
+  match assemble formulas ~premises alternatives with
+  | No_alternative -> Negation
+  | Assembled c -> Implication c
+  | Says_nothing -> Nothing
 
 let rule ~outer ~atom consequent =
   outer
@@ -661,6 +698,106 @@ let clause_estimate polarity fm =
   | (asserted, denied) ->
      Some (match polarity with Positive -> asserted | Negative -> denied)
   | exception Not_estimable -> None
+
+let sizes = {
+  as_conjunct = size;
+  as_witness = (fun _ n -> n + 2);
+  as_and = (fun a b -> a + b + 3);
+  as_or = (fun a b -> a + b + 3);
+}
+
+let estimates = {
+  as_conjunct =
+    (fun c ->
+       match clause_estimate Positive c with
+       | Some estimate -> estimate
+       | None -> raise Not_estimable);
+  as_witness = (fun _ estimate -> estimate);
+  as_and = conjoin;
+  as_or = disjoin;
+}
+
+let simplifies ~targets br solved residual =
+  let nontrivial pairs =
+    List.length
+      (List.filter (fun (t, p) -> term_of_pat t <> term_of_pat p) pairs)
+  in
+  solved <> [] ||
+    nontrivial residual < nontrivial (List.combine targets br.br_indices)
+
+type local_limits = {
+  ll_survivors : int;
+  ll_size : int;
+  ll_clauses : int option;
+}
+
+type local_fact =
+  | Full_fact of coqterm
+  | Common_fact of string * coqterm
+  | No_fact of string
+
+(* A record of a local fact, by how it is read with an assembly: [None]
+   where it states nothing. *)
+type record = { read_with : 'a. 'a assembly -> 'a option }
+
+(* The formula of [record] where it is within [limits], measured from its
+   conjuncts before it is built, or why it is not. *)
+let within limits record =
+  match record.read_with sizes with
+  | None -> Error "says nothing"
+  | Some n when n > limits.ll_size -> Error "size"
+  | Some _ ->
+     let estimate =
+       try record.read_with estimates with Not_estimable -> None
+     in
+     match limits.ll_clauses, estimate with
+     | Some allowance, Some (clauses, _)
+          when clauses <= allowance && clauses < clause_estimate_cap ->
+        Ok (Option.get (record.read_with formulas))
+     | _ -> Error "clauses"
+
+let local_fact limits ~constructors ~stated survivors =
+  let alternatives = List.map fst survivors in
+  let survived = List.length alternatives in
+  let full =
+    { read_with =
+        (fun alg ->
+           match assemble alg ~premises:stated alternatives with
+           | No_alternative -> Some (alg.as_conjunct (Const "$False"))
+           | Assembled a -> Some a
+           | Says_nothing -> None) }
+  in
+  let common =
+    match
+      List.filter (fun c -> not (List.mem c stated))
+        (common_conjuncts alternatives)
+    with
+    | [] -> None
+    | cs ->
+       Some
+         { read_with =
+             (fun alg -> Some (join_right alg.as_and
+                                 (List.map alg.as_conjunct cs))) }
+  in
+  let simplified =
+    constructors > survived || constructors = 1 || List.exists snd survivors
+  in
+  if full.read_with sizes = None then
+    No_fact "says nothing"
+  else
+    match
+      if survived > limits.ll_survivors then Error "survivors"
+      else if not simplified then Error "no simplification"
+      else within limits full
+    with
+    | Ok fm -> Full_fact fm
+    | Error why ->
+       match common with
+       | None -> No_fact (why ^ "; no common conjunct")
+       | Some record ->
+          match within limits record with
+          | Ok fm -> Common_fact (why, fm)
+          | Error why_not -> No_fact (why ^ "; common " ^ why_not)
 
 type stop = No_demand | Depth | Size | Clauses | Work
 

@@ -1850,10 +1850,16 @@ let hammer_spec_limits name value =
                     name ^ "=" ^ string_of_int !bound)
                  limits)))
 
-(* Print "covers=<n>", the number of covers computed since the last call
-   ([Coq_transl.take_cover_count]), and set it to zero. *)
+(* Print "covers=<n> hyp_templates=<m>", the numbers of covers computed and
+   of templates of local facts started since the last call
+   ([Coq_transl.take_cover_count], [Coq_transl.take_hyp_template_count]),
+   and set them to zero. *)
 let hammer_spec_stats () =
-  Msg.notice ("covers=" ^ string_of_int (Coq_transl.take_cover_count ()))
+  let covers = Coq_transl.take_cover_count () in
+  let templates = Coq_transl.take_hyp_template_count () in
+  Msg.notice
+    ("covers=" ^ string_of_int covers ^ " hyp_templates="
+     ^ string_of_int templates)
 
 (* Report how many speculative schema-application candidates were rejected
    after having produced dependency or ownership effects, and how many such
@@ -1899,6 +1905,8 @@ let hammer_transl_tac () =
       Coq_transl.remove_def name;
       List.iter (fun d -> Coq_transl.remove_def (Hh_term.get_hhdef_name d)) hyps;
       Coq_transl.reinit (goal :: hyps @ defs);
+      Coq_transl.register_hypotheses
+        (List.rev_map Hh_term.get_hhdef_name hyps);
       List.iter
         begin fun (n, a) ->
           Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)

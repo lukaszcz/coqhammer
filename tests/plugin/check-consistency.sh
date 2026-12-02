@@ -1,8 +1,9 @@
 #!/bin/sh
 # Compiles the canary sources consistency_canaries.v, pattern_rule_canaries.v,
-# applied_typing_defs.v and applied_typing_canaries.v in this directory, with
-# their problems dumped to a temporary directory, checks that each problem
-# holds the formulas its canary is about, and runs the ATPs on the problems.
+# local_fact_canaries.v, applied_typing_defs.v and applied_typing_canaries.v
+# in this directory, with their problems dumped to a temporary directory,
+# checks that each problem holds the formulas its canary is about, and runs
+# the ATPs on the problems.
 #
 # Usage: check-consistency.sh [shapes].  With "shapes", only the applied
 # typing canaries, whose dumps need no prover, are compiled, and only the
@@ -792,58 +793,62 @@ proved_by() {
   return 1
 }
 
-# Derives each pattern rule $_inversion_<family>$<n> of the canaries of
-# pattern_rule_canaries.v in <problem> from that problem with its conjecture
-# and every pattern rule removed: Vampire is asked first, and E where
-# Vampire fails.  Fails if the rules of the families do not number as the
-# <family>:<count>... list says, or if neither prover derives one of them;
-# the rules of the families of the space-separated list <unposed> are
-# counted and not posed.  The variables are named apart from those of
-# start_job and reap_jobs, which it calls.
-derive_pattern_rules() {
+# Derives each axiom of <problem> whose name matches the extended regular
+# expression <pattern> from that problem with its conjecture and every such
+# axiom removed: Vampire is asked first, and E where Vampire fails.  The key
+# of an axiom is its name with the matches of the extended regular
+# expressions <prefix> and <suffix> removed.  Fails if the axioms do not
+# number by key as the <key>:<count>... list says, or if neither prover
+# derives one of them; the axioms of the keys of the space-separated list
+# <unposed> are counted and not posed.  The variables are named apart from
+# those of start_job and reap_jobs, which it calls.
+derive_axioms() {
   rules_problem=$1
-  rules_unposed=$2
-  shift 2
+  rules_pattern=$2
+  rules_prefix=$3
+  rules_suffix=$4
+  rules_unposed=$5
+  shift 5
   rules_stem=$tmpdir/$(basename "$rules_problem" .p)
 
   require_one_conjecture "$rules_problem"
-  awk -v rules="$rules_stem.rules" -v base="$rules_stem.base" '
-    $0 ~ "^fof[(]\047[$]_inversion_[^\047]*[$][0-9]+\047, axiom, " {
+  awk -v rules="$rules_stem.rules" -v base="$rules_stem.base" \
+      -v keys="$rules_stem.keys" -v pattern="$rules_pattern" \
+      -v prefix="$rules_prefix" -v suffix="$rules_suffix" '
+    $0 ~ "^fof[(]\047" pattern "\047, axiom, " {
       print > rules
+      key = $0
+      sub(/^fof[(]\047/, "", key)
+      sub(/\047.*/, "", key)
+      sub(prefix, "", key)
+      sub(suffix, "", key)
+      print key > keys
       next
     }
     $0 !~ /^fof[(].*,[[:space:]]*conjecture,/ { print > base }' \
     "$rules_problem"
-  [ -f "$rules_stem.rules" ] || fail "$rules_problem holds no pattern rule"
+  [ -f "$rules_stem.rules" ] || fail "$rules_problem holds no axiom to derive"
   [ $(($(wc -l <"$rules_stem.rules") + $(wc -l <"$rules_stem.base") + 1)) \
     -eq "$(wc -l <"$rules_problem")" ] ||
-    fail "$rules_problem: the rules and the rest do not make up the problem"
-  rules_found=$(awk -F "'" '{
-      family = $2
-      sub(/^[$]_inversion_pattern_rule_canaries[.]/, "", family)
-      sub(/[$][0-9]+$/, "", family)
-      count[family]++
-    }
-    END { for (f in count) print f ":" count[f] }' "$rules_stem.rules" |
-    sort)
+    fail "$rules_problem: the axioms and the rest do not make up the problem"
+  rules_found=$(sort "$rules_stem.keys" | uniq -c |
+    awk '{ print $2 ":" $1 }')
   rules_expected=$(printf '%s\n' "$@" | sort)
   [ "$rules_found" = "$rules_expected" ] ||
-    fail "$rules_problem: the rules number $(echo $rules_found)," \
+    fail "$rules_problem: the axioms number $(echo $rules_found)," \
       "not $(echo $rules_expected)"
 
   rules_posed=
   rule_index=0
-  while IFS= read -r rule; do
+  while IFS= read -r rule && IFS= read -r key <&3; do
     rule_index=$((rule_index + 1))
-    family=${rule#"fof('\$_inversion_pattern_rule_canaries."}
-    family=${family%%'$'*}
     case " $rules_unposed " in
-      *" $family "*) continue ;;
+      *" $key "*) continue ;;
     esac
     { cat "$rules_stem.base"; printf '%s\n' "$rule" |
         sed 's/, axiom, /, conjecture, /'; } >"$rules_stem-$rule_index.p"
     rules_posed="$rules_posed $rule_index"
-  done <"$rules_stem.rules"
+  done <"$rules_stem.rules" 3<"$rules_stem.keys"
   for rules_prover in Vampire E; do
     have_prover "$rules_prover" || continue
     for rule_index in $rules_posed; do
@@ -861,6 +866,40 @@ derive_pattern_rules() {
       fail "neither Vampire nor E derives" \
         "$(conjecture_name "$rules_stem-$rule_index.p") from $rules_problem"
   done
+}
+
+# Derives each pattern rule $_inversion_<family>$<n> of the canaries of
+# pattern_rule_canaries.v in <problem> (derive_axioms), keyed by <family>:
+# the arguments after <problem> are those of derive_axioms after its
+# <suffix>.
+derive_pattern_rules() {
+  pattern_rules_problem=$1
+  shift
+  derive_axioms "$pattern_rules_problem" '[$]_inversion_[^$]*[$][0-9]+' \
+    '^[$]_inversion_pattern_rule_canaries[.]' '[$][0-9]+$' "$@"
+}
+
+# Fails unless E or Vampire refutes the axioms of <problem>, asked as a
+# refutation question of atp-lib.sh for <timeout> seconds.  No job may be
+# pending.
+assert_refuted() {
+  refuted_problem=$1
+  refuted_stem=$tmpdir/$(basename "$refuted_problem" .p)-refuted
+  write_false_variant "$refuted_problem" "$refuted_stem.p"
+  for refuted_prover in Vampire E; do
+    have_prover "$refuted_prover" || continue
+    case $refuted_prover in
+      Vampire) run_vampire_refutation_on "$refuted_stem.p" "$2" \
+                 "$refuted_stem.Vampire.out" || true ;;
+      E) run_eprover_refutation_on "$refuted_stem.p" "$2" \
+           "$refuted_stem.E.out" || true ;;
+    esac
+    if [ "$(atp_answer "$refuted_stem.$refuted_prover.out")" = proof ]; then
+      echo "CHECK: $refuted_prover refutes $refuted_problem"
+      return 0
+    fi
+  done
+  fail "neither Vampire nor E refutes $refuted_problem"
 }
 
 # Compiles the canary sources <fixture>.v... in this directory, in order, with
@@ -959,7 +998,8 @@ if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
   fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
 fi
 
-compile_canaries consistency_canaries pattern_rule_canaries
+compile_canaries consistency_canaries pattern_rule_canaries \
+  local_fact_canaries
 
 require_bridge_canary "$tmpdir/applied-typing-list-bool.p" "$bridge_bool_atom"
 require_problem_line "$tmpdir/applied-typing-list-bool.p" "$bool_typing" "the typing of bool"
@@ -1045,6 +1085,16 @@ derive_pattern_rules "$tmpdir/pattern-rules-guarded.p" "" \
 derive_pattern_rules "$tmpdir/pattern-rules-closure.p" "pg dg" \
   $pattern_rule_counts pg:2
 
+# The local facts of local_fact_canaries.v, keyed by family, each derived
+# from its problem with the guards omitted, stated and closed; the fact of
+# x : fin 0 is $false, and E or Vampire refutes each of its problems.
+for setting in default guarded closure; do
+  derive_axioms "$tmpdir/local-facts-$setting.p" '[$]_hinv_[^$]*[$][^$]*' \
+    '^[$]_hinv_[^$]*[$]local_fact_canaries[.]' '' "" \
+    dpair:1 ev:1 fin:1 packet:1 vec:2
+  assert_refuted "$tmpdir/local-facts-fin0-$setting.p" "$TIMEOUT"
+done
+
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv3.p" "$TIMEOUT"
@@ -1083,9 +1133,11 @@ assert_unprovable "$tmpdir/consistency-wrap-prop-variable.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-bool-index.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-singleton.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-bridge.p" "$TIMEOUT"
-# The problems of the pattern rules, with the rules, derived above.
+# The problems of the pattern rules and of the local facts, with the rules
+# and the facts, derived above.
 for setting in default guarded closure; do
   assert_unprovable "$tmpdir/pattern-rules-$setting.p" "$TIMEOUT"
+  assert_unprovable "$tmpdir/local-facts-$setting.p" "$TIMEOUT"
 done
 
 if [ "$job_count" -gt 0 ]; then

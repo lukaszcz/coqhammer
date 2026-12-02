@@ -251,7 +251,7 @@ current=dependent
 out=$scratch/stats
 current=stats
 mapfile -t counts < <(lines_with_prefix "covers=")
-[ "${counts[*]:1}" = "covers=0 covers=0 covers=0 covers=1" ] ||
+[ "${counts[*]:1}" = "$(cover_stats 0 0 0 1)" ] ||
   fail "$current (${counts[*]})"
 grep -Fq "fof('\$_inversion_$ev'" "$dump/pattern-rules-off.p" &&
   ! grep -Fq "fof('\$_inversion_$ev\$" "$dump/pattern-rules-off.p" ||

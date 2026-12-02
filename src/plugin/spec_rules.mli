@@ -456,11 +456,15 @@ val alternative :
    is none. *)
 val formula_of_alternative : alternative -> coqterm
 
-(* The conjuncts shared by all of [alternatives], links and equations, that
+(* The conjuncts common to all of [alternatives], links and equations, that
    mention no witness of any of them, in their order in the first, each
-   once; none for fewer than two alternatives.  Such a conjunct holds in
-   every alternative whatever its witnesses, so it may stand outside their
-   disjunction. *)
+   once; none for no alternative.  Such a conjunct holds in every
+   alternative whatever its witnesses, so it holds wherever one of them
+   does. *)
+val common_conjuncts : alternative list -> coqterm list
+
+(* The [common_conjuncts] of [alternatives], and none for fewer than two:
+   the conjuncts that may stand outside their disjunction. *)
 val shared_conjuncts : alternative list -> coqterm list
 
 (* What a rule states after its family atom: [Negation], the negated atom,
@@ -595,6 +599,77 @@ val saturating_mul : int -> int -> int
    The recursion is as deep as the connectives and quantifiers of [fm] are
    nested: one frame per level, as the TPTP writer takes to print it. *)
 val clause_estimate : polarity -> coqterm -> (int * int) option
+
+(* The local fact of a hypothesis [h : I p u] of the goal's context: the
+   inverse of [I] at the actual parameters [p] and indices [u], stated of [h]
+   as a closed formula with no antecedent.  The translation matches each
+   branch of the template of [I] at [p] at the patterns of [u] with
+   [match_indices], with no local equality, and takes the alternative of
+   each survivor with the subject [h] ([alternative]); what is decided from
+   there is below.
+
+   [simplifies ~targets br solved residual] is whether the match [Match
+   (solved, residual)] of the branch [br] at [targets] states the branch in
+   fewer terms than the generic branch at the same indices before root
+   simplification, the match [Match ([], List.combine targets
+   br.br_indices)]: it solves a field, which the generic branch states as a
+   witness, or it leaves fewer residual equations of two different terms
+   than the generic branch has pairs of a target and an index of two
+   different terms.  An equation of two equal terms states nothing, and is
+   counted on neither side. *)
+val simplifies :
+  targets:pat list -> branch -> (string * pat) list -> (pat * pat) list ->
+  bool
+
+(* The bounds of a local fact: the survivors of a full fact, at most
+   [ll_survivors]; its size ([size]), at most [ll_size]; and its clause
+   estimate ([clause_estimate] at [Positive]), at most [ll_clauses], below
+   the cap, with no allowance where [ll_clauses] is [None]. *)
+type local_limits = {
+  ll_survivors : int;
+  ll_size : int;
+  ll_clauses : int option;
+}
+
+(* What a hypothesis states: the full fact; the conjuncts common to every
+   survivor, with why there is no full fact; or nothing, with why. *)
+type local_fact =
+  | Full_fact of coqterm
+  | Common_fact of string * coqterm
+  | No_fact of string
+
+(* [local_fact limits ~constructors ~stated survivors] is the record a
+   hypothesis of a family of [constructors] constructors states, with
+   [survivors] the alternatives of the constructors that survive at its
+   indices, in constructor order, each with whether its match [simplifies];
+   [stated] are formulas that the problem states otherwise, the typings of
+   the context's variables that the caller found among the conjuncts.
+
+   The full fact is the consequent of [pattern_consequent] with [stated] as
+   the premises: the conjuncts of the survivors that are not stated, those
+   common to all of them hoisted out of their disjunction, [c1 & ... & (a1
+   | ... | an)]; [$False] where nothing survives.  It is emitted where at
+   most [ll_survivors] constructors survive and the hypothesis simplifies
+   the generic inverse at its indices: a constructor clashed (fewer
+   survivors than [constructors]), the family has one constructor, or a
+   survivor [simplifies]; and where it is within the size and the clause
+   allowances of [limits].  Otherwise the conjuncts of [common_conjuncts]
+   of the survivors that are not stated, [c1 & ... & cn], are emitted
+   instead where there is one and they are within the allowances, as
+   [Common_fact (why, c)], [why] the reason there is no full fact:
+   "survivors", "no simplification", "size" or "clauses".  Never both.
+   Otherwise there is [No_fact why]: "says nothing", where the full fact
+   states nothing, every conjunct of a survivor being stated, so that no
+   common conjunct is left either; "<reason>; no common conjunct"; or
+   "<reason>; common size" or "<reason>; common clauses".  A record is
+   measured from its conjuncts, size and clause estimate, before its
+   formula is built, so a record over a limit is never built; the measures
+   are those of the formula ([size], [clause_estimate]).  A record is never
+   partial: a survivor's alternative is in a full fact whole, and a common
+   conjunct is one that every survivor states. *)
+val local_fact :
+  local_limits -> constructors:int -> stated:coqterm list ->
+  (alternative * bool) list -> local_fact
 
 (* The cover of a family: the patterns at which the generic inverse is
    specialized, the leaves of a tree of index tuples grown from the tuple of

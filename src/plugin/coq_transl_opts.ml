@@ -119,6 +119,16 @@ let opt_predicate_pattern_rules = ref false
    [~$HasType(w, fin(O))].  With Hammer DataPatternRules unset no cover of
    a data family is computed. *)
 let opt_data_pattern_rules = ref false
+(* should a hypothesis of the goal's context state the inverse of its type at
+   its actual indices?  A local assumption [h : I p u] of an inductive
+   family [I] that states its generic inverse gets, after its own axiom and
+   in its own bundle, the closed fact [$_hinv_<h>$<I>]: the constructors of
+   [I] that survive at [u], each with its unsolved fields as witnesses and,
+   for a data family, the equation of [h] with its spine, as [h = F1(n) |
+   ?[y]: ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)], or
+   [$false] where none survives (Coq_transl.add_local_fact).  With Hammer
+   LocalFacts unset no hypothesis is read for it. *)
+let opt_local_facts = ref false
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)
@@ -226,6 +236,21 @@ let opt_spec_family_clause_factor = ref 4
 let opt_spec_cover_work = ref 16384
 let opt_spec_charge_skipped = ref 1
 
+(* The bounds of the local fact of a hypothesis (Coq_transl.add_local_fact,
+   Spec_rules.local_fact), set as those of the cover are, and read by each
+   hypothesis translated after they are set.  A full fact holds at most
+   [opt_spec_hyp_survivors] constructors.  The fact is within
+   [opt_spec_hyp_size] nodes, and within [opt_spec_hyp_clause_factor] times
+   the clause estimate of the generic inverse at the hypothesis and at most
+   [opt_spec_hyp_clause_cap] estimated clauses.  Reading the declarations,
+   matching the constructors and reading the typings of the context visit
+   at most [opt_spec_hyp_work] term nodes. *)
+let opt_spec_hyp_survivors = ref 2
+let opt_spec_hyp_work = ref 4096
+let opt_spec_hyp_size = ref 4096
+let opt_spec_hyp_clause_factor = ref 4
+let opt_spec_hyp_clause_cap = ref 256
+
 (* The bounds above by their names in Hammer_spec_limits, in the order it
    prints them, each with its largest value. *)
 let spec_limits = [
@@ -234,6 +259,11 @@ let spec_limits = [
   ("family_clause_factor", (opt_spec_family_clause_factor, max_int));
   ("cover_work", (opt_spec_cover_work, max_int));
   ("charge_skipped", (opt_spec_charge_skipped, 1));
+  ("hyp_survivors", (opt_spec_hyp_survivors, max_int));
+  ("hyp_work", (opt_spec_hyp_work, max_int));
+  ("hyp_size", (opt_spec_hyp_size, max_int));
+  ("hyp_clause_factor", (opt_spec_hyp_clause_factor, max_int));
+  ("hyp_clause_cap", (opt_spec_hyp_clause_cap, max_int));
 ]
 
 (***************************************************************************************)

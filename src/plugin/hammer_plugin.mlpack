@@ -2,6 +2,7 @@ Hh_term
 Msg
 Timeout
 Coq_transl_opts
+Atp_names
 Coq_stdnames
 Coqterms
 Spec_rules
@@ -17,7 +18,6 @@ Goal_census
 Opt
 Parallel
 Features
-Atp_names
 Paired_output
 Sha256
 Hook_config

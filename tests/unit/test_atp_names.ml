@@ -129,6 +129,29 @@ let () =
     [ "$_hinv_$Foo.vec"; "$_hinv_h$"; "$_hinv_h$Foo.vec$"; "$_hinv_h";
       "$_hinv_h$Foo.vec$$e" ]
 
+(* [hinv_name] names a local fact as [get_hinvs] reads it back, on the
+   names that tests/plugin/local_facts.v makes the translation emit: an
+   owner with a prime or digits, and a family of a library or of a module
+   of the fixture. *)
+let () =
+  List.iter
+    (fun name ->
+       match Atp_names.get_hinvs [ name ] with
+       | [ h ] when Atp_names.hinv_name h = name -> ()
+       | l -> report "hinv_name read back" name
+                (String.concat "; " (List.map show_hinv l)))
+    [ "$_hinv_h$spec_defs.fin"; "$_hinv_h'$spec_defs.fin";
+      "$_hinv_x1$spec_defs.fin"; "$_hinv_v$spec_defs.vec";
+      "$_hinv_m$local_facts.LfMod.lfam" ];
+  check_strings "hinv_name"
+    [ "$_hinv_h$spec_defs.fin"; "$_hinv_h$spec_defs.fin$e" ]
+    [ Atp_names.hinv_name
+        { Atp_names.hinv_owner = "h"; hinv_ind = "spec_defs.fin";
+          hinv_eqs = [] };
+      Atp_names.hinv_name
+        { Atp_names.hinv_owner = "h"; hinv_ind = "spec_defs.fin";
+          hinv_eqs = [ "e" ] } ]
+
 (* The owners of a core: bare premises, the subjects of typings and
    definitions, and the hypotheses and equalities of local facts.  The goal,
    internal names and inverses own nothing. *)

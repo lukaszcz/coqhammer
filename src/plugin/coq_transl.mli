@@ -8,6 +8,50 @@ open Coqterms
    conjecture asserts, whatever the product of their alternatives. *)
 val conjecture_name : string
 val reinit : hhdef list -> unit
+
+(* [register_hypotheses names] registers the hypotheses of the goal's
+   context, in the order of the context, whose translations may state local
+   facts (Hammer LocalFacts): a local assumption [h : I p u] of an
+   inductive family, decided on its type alone, gets after its own axiom,
+   in its own bundle, the axiom [$_hinv_<h>$<I>] (Atp_names.hinv_name), a
+   closed formula with no antecedent that follows from the axiom of [h],
+   the generic inverse of [I], injectivity, discrimination and the typing
+   axioms: the alternatives of the constructors that survive at [u], or the
+   conjuncts they all state (Spec_rules.local_fact).  A name is admitted
+   only where [reinit] gave it the hypothesis's definition, one with no
+   body: a hypothesis is added before the premises, the first definition of
+   a name is kept, and the name of a global is qualified, so no global
+   takes the place of a hypothesis; a section variable is the hypothesis
+   it names.  The registered hypotheses are those of the problem being
+   translated: they are cleared with the population of [Defhash], by
+   [reinit], which establishes it, and by [cleanup], which drops it, and
+   [register_hypotheses] only adds [names] to them, so a caller registers
+   right after [reinit].  A name translated after a [reinit] with no
+   registration, such as a section variable that a diagnostic translates,
+   states no local fact.
+
+   The template of a hypothesis is built on trial and kept only with a
+   fact, and a fact keeps the whole template: the axioms of the translation
+   of every branch, those of the constructors that the fact eliminates
+   included, such as the typing of an arrow type that only the field of an
+   eliminated constructor has.  They are definitional, as those of the
+   generic inverse are.  So a problem with Hammer LocalFacts set differs
+   from the problem with it unset by the facts and the axioms of the
+   templates committed with them, which are translations of the parameters
+   and the indices of the hypothesis and of the constructors of its family,
+   as the generic inverse of the family at those parameters would state
+   them, and in the numbers of the symbols minted after a template.  A
+   template discarded adds no axiom, and the lifts it registered are
+   unregistered ([Hashing.tentative_registrations]), as are those of the
+   trial translation of the typing axiom of a hypothesis among the
+   solutions, which is always discarded.  The lifts that such a template or
+   trial minted stay in the caches of the translation, with their axioms
+   and dependencies, and a later translation that meets the term of one of
+   them delivers them, as it does for any cached lift.  They are not kept
+   among the lifts that a later lift may be linked to: a link equation
+   delivers nothing, and would name a symbol that the problem does not
+   define. *)
+val register_hypotheses : string list -> unit
 val translate : string (* name *) -> fol_axioms (* axioms *)
 
 (* [as_translation name make] is [make ()] run as [translate name] runs the
@@ -302,6 +346,12 @@ val leaf_emission :
 (* The number of covers computed since it was last taken, by
    [declaration_cover]; taking it sets it to zero. *)
 val take_cover_count : unit -> int
+
+(* The number of templates of local facts started since it was last taken,
+   by the translations of the registered hypotheses whose types are
+   admitted ([register_hypotheses]); taking it sets it to zero.  With Hammer
+   LocalFacts unset no template is started. *)
+val take_hyp_template_count : unit -> int
 
 (* The owners of every axiom of the problem [write_problem] writes for the
    same names, the conjecture included: the declarations (the conjecture,

@@ -113,6 +113,14 @@ let declaration_covers :
    ([take_cover_count]). *)
 let covers_computed = ref 0
 
+(* The registered hypotheses, whose translations may state local facts
+   ([register_hypotheses]). *)
+let local_hypotheses : (string, unit) Hashtbl.t = Hashtbl.create 16
+
+(* The number of templates of local facts started since it was last read
+   ([take_hyp_template_count]). *)
+let hyp_templates_started = ref 0
+
 (* The raw definitions that [reinit] adds to [Defhash], by name, for
    [fixpoint_siblings].  A raw term is the kernel term with its primitive
    projections expanded, its universes dropped and Prop and SProp merged, as
@@ -184,6 +192,7 @@ let reinit (lst : hhdef list) =
         ()
   in
   log 1 "Reinitializing...";
+  Hashtbl.clear local_hypotheses;
   (* The declaration caches are keyed on names and occurrences, not on the
      [Defhash] entries they were read through, so they are valid for one
      population of [Defhash] only.  [reinit] is where that population is
@@ -4424,6 +4433,17 @@ let inverse_antecedent tm body =
          (variables @ [(tm.tm_subject, None)]))
       (List.fold_right mk_impl (List.filter_map snd variables) body)
 
+(* The match of the branch [br] at the targets [targets], with no local
+   equality ([Spec_rules.match_indices]): the solutions, the residuals and
+   what the match used, and [None] where the branch clashes. *)
+let match_at ~targets br =
+  match
+    Spec_rules.match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
+      ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[] ~targets br
+  with
+  | (Spec_rules.Match (solved, residual), used) -> Some (solved, residual, used)
+  | (Spec_rules.Clash, _) -> None
+
 (* The match of the index patterns of the branch [br] of the template [tm]
    at its informative index formals, the targets, as the solutions and the
    residuals of a [Spec_rules.Match]: with [simplify] those that
@@ -4459,13 +4479,9 @@ let root_match ~simplify tm br =
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
   else if simplify then
-    match
-      match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
-        ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[] ~targets br
-    with
-    | (Match (solved, residual), _) -> (solved, residual)
-    | (Clash, _) ->
-       internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
+    match match_at ~targets br with
+    | Some (solved, residual, _) -> (solved, residual)
+    | None -> internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
   else
     ([], List.combine targets br.br_indices)
 
@@ -4490,6 +4506,13 @@ let weaker_guard_count tm =
        count + List.length (Spec_rules.weaker_guards br solved))
     0 tm.Spec_rules.tm_branches
 
+(* The rule of the generic inverse of the template [tm] with the
+   alternatives [alternatives]: their disjunction under the antecedent of
+   the inverse ([inverse_antecedent]). *)
+let inverse_rule tm alternatives =
+  Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
+    (Spec_rules.inverse_consequent alternatives)
+
 (* Whether the generic inverse of the family of the stages [stages] states
    nothing of its constructors, read from the first stage: a [Prop]-sorted
    family with no parameter and no index, whose inverse is built from the
@@ -4502,13 +4525,11 @@ let inverse_states_nothing stages = not stages.ts_data && stages.ts_nullary
    where [inverse_states_nothing], and otherwise of the alternatives of the
    branches of [tm] ([inverse_alternatives]). *)
 let inverse_formula stages tm =
-  Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
-    (Spec_rules.inverse_consequent
-       (if inverse_states_nothing stages then
-          [{ Spec_rules.alt_links = []; alt_equations = [];
-             alt_recursive = [] }]
-        else
-          inverse_alternatives tm))
+  inverse_rule tm
+    (if inverse_states_nothing stages then
+       [{ Spec_rules.alt_links = []; alt_equations = []; alt_recursive = [] }]
+     else
+       inverse_alternatives tm)
 
 let generic_inverse indname tm =
   match template_stages [] indname declaration_instance with
@@ -4850,14 +4871,10 @@ let cover_visit tm root_solved node =
   let survivors =
     List.filter_map
       (fun (br, solved_at_root) ->
-         match
-           match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
-             ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[]
-             ~targets:node.nd_targets br
-         with
-         | (Match (solved, residual), used) ->
-            Some (br, solved, residual, solved_at_root, used)
-         | (Clash, _) -> None)
+         Option.map
+           (fun (solved, residual, used) ->
+              (br, solved, residual, solved_at_root, used))
+           (match_at ~targets:node.nd_targets br))
       (List.combine at.tm_branches root_solved)
   in
   let demands =
@@ -5004,6 +5021,18 @@ let make_cover indname args positions =
      incr covers_computed;
      return { fc_positions = positions; fc_cover = cover }
 
+(* The positions of the informative indices of a family whose arity
+   telescope is [args], its [params_num] parameters first, at the
+   declaration's formal parameters ([index_position]), in order. *)
+let informative_positions args params_num =
+  let index_formals = Hhlib.drop params_num args in
+  List.filter_map
+    (fun ((_, ty), informative) ->
+       if informative then Some (index_position ty) else None)
+    (List.combine index_formals
+       (Coq_erasure.informative_index_mask
+          (List.rev (Hhlib.take params_num args)) index_formals))
+
 let declaration_cover indname =
   match Coq_erasure.get_inductive indname with
   | None -> return (Error "not an inductive")
@@ -5015,13 +5044,7 @@ let declaration_cover indname =
      match optional_scope ctx indname (mk_vars param_formals) with
      | Error reason -> return (Error reason)
      | Ok () ->
-        let positions =
-          List.filter_map
-            (fun ((_, ty), informative) ->
-               if informative then Some (index_position ty) else None)
-            (List.combine index_formals
-               (Coq_erasure.informative_index_mask ctx index_formals))
-        in
+        let positions = informative_positions args params_num in
         if index_formals = [] then
           return (Error "no index")
         else if List.for_all (( = ) Not_stable) positions then
@@ -5121,6 +5144,304 @@ let add_inverse_and_pattern_rules indname ~prop =
   if pattern_rules_switched_on ~prop then add_pattern_rules indname
   else return ()
 
+(******************************************************************************)
+(* The local facts of the hypotheses *)
+
+let register_hypotheses names =
+  List.iter (fun name -> Hashtbl.replace local_hypotheses name ()) names
+
+let take_hyp_template_count () =
+  let count = !hyp_templates_started in
+  hyp_templates_started := 0;
+  count
+
+(* Whether [name] is a local assumption of the goal's context: a registered
+   hypothesis ([register_hypotheses]) whose raw definition [Hammer_main]
+   gives as opaque, with no body, where a local definition is transparent,
+   with its value. *)
+let local_assumption name =
+  Hashtbl.mem local_hypotheses name &&
+    match Hashtbl.find_opt raw_defs name with
+    | Some (_, opaque, _, _, _, _) -> opaque
+    | None -> false
+
+(* The family of the type [ty] of the hypothesis [name] where its
+   translation states a local fact ([add_local_fact]): its name, its
+   constructors, the number of its parameters, its arity and whether it is
+   a data family; the reason otherwise.  It is decided on [name] and [ty]
+   alone, before anything is translated, with the fresh identifiers given
+   back.  Hammer LocalFacts is set; [name] is a local assumption
+   ([local_assumption]); [ty] is a saturated occurrence [I p u] of a family
+   ([Coq_erasure.saturated_occurrence]); [I] states its generic inverse at
+   [p] ([optional_scope]: it is not [eq], every constructor is among the
+   declarations, and a data family is regular at [p]: neither an
+   enumeration, a subset, a singleton nor empty there); its inverse says
+   something of its constructors, so it is no [Prop]-sorted family with no
+   parameter and no index ([inverse_states_nothing]); the arity telescope
+   that the template is built over ([Coq_typing.get_type_args]) is as long
+   as the one the occurrence is read by; an informative index at a type
+   comes with one at a stable data position ([informative_positions]); and
+   a family with no informative index has one constructor: there is no
+   index to specialize its inverse at, which for one constructor is its
+   full fact.  A connective that [Coq_convert] lowers to a formula is no
+   application of a family, and an assumption of [eq] has no inverse. *)
+let local_fact_family name ty =
+  if not !opt_local_facts then Error "switched off"
+  else if not (local_assumption name) then Error "not a local assumption"
+  else
+    with_unique_ids_returned (fun () ->
+      match Coq_erasure.saturated_occurrence ty with
+      | None -> Error "not a family"
+      | Some (indname, params, _) ->
+         match Coq_erasure.get_inductive indname with
+         | None -> Error "not a family"
+         | Some (constrs, params_num, arity, _) ->
+            match optional_scope [] indname params with
+            | Error why -> Error why
+            | Ok () ->
+               let args = Coq_typing.get_type_args arity in
+               let data = not (Coq_typing.check_type_target_is_prop arity) in
+               if List.length args <> Coq_erasure.telescope_length arity then
+                 Error "arity"
+               else if not data && args = [] then
+                 Error "states nothing"
+               else
+                 let positions = informative_positions args params_num in
+                 if List.mem Type_index positions &&
+                      not (List.mem Data_position positions)
+                 then
+                   Error "type index"
+                 else if positions = [] &&
+                           List.compare_length_with constrs 1 <> 0
+                 then
+                   Error "no index"
+                 else
+                   Ok (indname, constrs, params_num, arity, data))
+
+(* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
+   states of [n] at [ty], [None] where it states none.  The translation is
+   made on trial and dropped ([speculate_translation]), the lifts it
+   registers included ([Hashing.without_registrations]), since the axiom
+   belongs to the bundle of [n]; what it adds to the caches of the
+   translation stays ([register_hypotheses]). *)
+let typing_formula n ty =
+  let (((), axioms), speculation) =
+    speculate_translation (fun () ->
+      Hashing.without_registrations (fun () -> add_typing_axiom n ty))
+  in
+  discard_speculation speculation;
+  List.assoc_opt ("$_typeof_" ^ n) (axioms [])
+
+(* The typing axioms of the hypotheses that are solutions in [solved], each
+   once, in the order of their names ([typing_formula]): a guard at such a
+   solution that is one of them is stated by the problem already.  The
+   nodes of each type are charged with [charge] before it is translated,
+   and where [charge] refuses them there is [None]. *)
+let stated_typings ~charge solved =
+  List.fold_left
+    (fun stated n ->
+       Option.bind stated (fun stated ->
+         let ty = coqdef_type (Defhash.find n) in
+         if charge (term_size ty) then
+           match typing_formula n ty with
+           | Some typing -> Some (typing :: stated)
+           | None -> Some stated
+         else
+           None))
+    (Some [])
+    (Hhlib.sort_uniq String.compare
+       (List.filter_map
+          (fun (_, p) ->
+             match Spec_rules.term_of_pat p with
+             | Const n when Hashtbl.mem local_hypotheses n && Defhash.mem n ->
+                Some n
+             | _ -> None)
+          solved))
+
+(* What the hypothesis [name] of a family [indname], data with [data],
+   states of itself at the parameters [params] and the indices [indices] of
+   its type ([Spec_rules.local_fact]), and the axioms of its translation.
+   The template is that of the inverse of [indname] at [params]
+   ([inverse_template]), whose index formals stand for [indices]; the
+   indices are read as the result indices of a constructor are
+   ([Coq_erasure.read_occurrence]), and the targets are the patterns of the
+   informative ones ([pat_of], with no pattern variable).  Each branch is
+   put at the targets ([Spec_rules.branch_at_targets]) and matched there
+   with no local equality ([match_at]): a branch that clashes is
+   eliminated, and a survivor gives its alternative
+   ([Spec_rules.alternative]), with [name] in the place of the subject of a
+   data family in the equation of its spine, and whether its match
+   simplifies the generic branch ([Spec_rules.simplifies]).  A
+   [Prop]-sorted hypothesis is no subject, and its alternatives have no
+   such equation.  The typings that the problem states are those of the
+   hypotheses among the solutions ([stated_typings]).  The bounds are those
+   of [Coq_transl_opts]; the clause allowance is relative to the clause
+   estimate of the generic inverse at [params] ([inverse_rule]), whose
+   index formals, universally quantified, count the clauses of its
+   instance at [indices], and there is none where that estimate is
+   unknown.  The work of the matches ([Spec_rules.visit_work]) and of the
+   typings is charged with [charge] before they are made, and where it is
+   refused there is no fact. *)
+let local_fact_build name ~charge ~data indname arity params_num params
+      indices =
+  let open Spec_rules in
+  inverse_template [] indname params >>= function
+  | None -> internal_error ("no template of " ^ indname)
+  | Some tm ->
+     let index_formals =
+       Coq_erasure.index_formals_of (Coq_typing.get_type_args arity) params
+         params_num
+     in
+     let read =
+       Coq_erasure.read_occurrence ~siblings:index_siblings [] index_formals
+         indices
+     in
+     if List.compare_lengths read tm.tm_formals <> 0 then
+       internal_error ("the indices of " ^ name ^ " for its template");
+     mapM (pat_of [] ~varying:[] ~vars:[])
+       (List.filter_map
+          (function (Informative _, index) -> Some index | (Proof _, _) -> None)
+          (List.combine tm.tm_formals read))
+     >>= fun targets ->
+     if not (charge (visit_work tm ~targets)) then
+       return (No_fact "work")
+     else
+       let subject = if data then tm.tm_subject else None in
+       let at_name =
+         match subject with
+         | Some x -> simple_subst x (Const name)
+         | None -> Fun.id
+       in
+       let survivors =
+         List.filter_map
+           (fun br ->
+              let br = branch_at_targets tm ~targets br in
+              Option.map
+                (fun (solved, residual, _) ->
+                   let alt = alternative ~subject br solved residual in
+                   ({ alt with
+                      alt_equations = List.map at_name alt.alt_equations },
+                    simplifies ~targets br solved residual, solved))
+                (match_at ~targets br))
+           tm.tm_branches
+       in
+       match
+         stated_typings ~charge
+           (List.concat_map (fun (_, _, solved) -> solved) survivors)
+       with
+       | None -> return (No_fact "work")
+       | Some stated ->
+          let limits =
+            { ll_survivors = !opt_spec_hyp_survivors;
+              ll_size = !opt_spec_hyp_size;
+              ll_clauses =
+                Option.map
+                  (fun (clauses, _) ->
+                     min !opt_spec_hyp_clause_cap
+                       (saturating_mul !opt_spec_hyp_clause_factor clauses))
+                  (clause_estimate Positive
+                     (inverse_rule tm (inverse_alternatives tm))) }
+          in
+          return
+            (local_fact limits ~constructors:(List.length tm.tm_branches)
+               ~stated
+               (List.map (fun (alt, simplified, _) -> (alt, simplified))
+                  survivors))
+
+(* The local fact of the hypothesis [name] of the type [ty]: where the type
+   is admitted ([local_fact_family]), the record of [local_fact_build],
+   [Spec_rules.local_fact], as the axiom [$_hinv_<name>$<indname>]
+   ([Atp_names.hinv_name]), a closed formula with no antecedent.  The work
+   of reading the declarations, the nodes of the declared type of every
+   constructor and of the parameters and the indices of [ty], is charged
+   before anything is built, and over [opt_spec_hyp_work] no template is
+   started.  A template that is started is counted
+   ([take_hyp_template_count]) and built on trial
+   ([speculate_translation]), with the lifts it registers kept tentatively
+   ([Hashing.tentative_registrations]).  It is committed together with the
+   fact: what it delivers is delivered, its lifts stay registered, and its
+   axioms, those of every branch, join the bundle with the fact.  Where
+   there is no fact it is discarded, its lifts unregistered, and it adds no
+   axiom; what it added to the caches of the translation stays
+   ([register_hypotheses]).  The conjecture is not read.  With the decision
+   log on ([Coq_erasure.log_decision]) each registered hypothesis that
+   Hammer LocalFacts reads has a line "local_fact", its name, its family,
+   the record ("full", "common" or "none") and the reason, and for a fact
+   its size and its clause estimate ("size=<n>", "clauses=<k>"). *)
+let add_local_fact name ty =
+  match local_fact_family name ty with
+  | Error why ->
+     if !opt_local_facts && Hashtbl.mem local_hypotheses name then
+       Coq_erasure.log_decision (fun () ->
+         ["local_fact"; name; "-"; "none"; why]);
+     return ()
+  | Ok (indname, constrs, params_num, arity, data) ->
+     let decided ?fact record why =
+       Coq_erasure.log_decision (fun () ->
+         ["local_fact"; name; indname; record; why]
+         @ match fact with
+           | Some fm ->
+              ["size=" ^ string_of_int (Spec_rules.size fm);
+               "clauses="
+               ^ (match Spec_rules.clause_estimate Positive fm with
+                  | Some (clauses, _) -> string_of_int clauses
+                  | None -> "-")]
+           | None -> [])
+     in
+     let (params, indices) =
+       match Coq_erasure.saturated_occurrence ty with
+       | Some (_, params, indices) -> (params, indices)
+       | None -> internal_error ("the type of " ^ name ^ " read again")
+     in
+     let work = ref 0 in
+     let charge nodes =
+       work := !work + nodes;
+       !work <= !opt_spec_hyp_work
+     in
+     let declarations =
+       List.fold_left (fun nodes t -> nodes + term_size t)
+         (List.fold_left
+            (fun nodes c -> nodes + term_size (coqdef_type (Defhash.find c)))
+            0 constrs)
+         (params @ indices)
+     in
+     if not (charge declarations) then begin
+       decided "none" "work";
+       return ()
+     end else begin
+       incr hyp_templates_started;
+       let (((record, axioms), retract), speculation) =
+         speculate_translation (fun () ->
+           Hashing.tentative_registrations (fun () ->
+             local_fact_build name ~charge ~data indname arity params_num
+               params indices))
+       in
+       let emit fm =
+         if get_free_varnames fm <> [] then
+           internal_error ("a free variable in the local fact of " ^ name);
+         commit_speculation speculation;
+         (record, axioms) >>= fun _ ->
+         add_axiom
+           (mk_axiom
+              (Atp_names.hinv_name
+                 { Atp_names.hinv_owner = name; hinv_ind = indname;
+                   hinv_eqs = [] })
+              fm)
+       in
+       match record with
+       | Spec_rules.Full_fact fm ->
+          decided ~fact:fm "full" "";
+          emit fm
+       | Spec_rules.Common_fact (why, fm) ->
+          decided ~fact:fm "common" why;
+          emit fm
+       | Spec_rules.No_fact why ->
+          decided "none" why;
+          discard_speculation speculation;
+          retract ();
+          return ()
+     end
+
 let add_def_axioms ((name, value, ty, srt) as def) =
   debug 2 (fun () -> print_endline ("add_def_axioms: " ^ name));
   match value with
@@ -5177,15 +5498,15 @@ let add_def_axioms ((name, value, ty, srt) as def) =
           end
       end
   | _ ->
-     if srt = SortProp then
-       prefix_formula name (statement_prefix [] ty) >>= fun (r, atoms) ->
-       log_prefix_atoms name atoms;
-       add_axiom (mk_axiom name r)
-     else
-       begin
-         add_typing_axiom name ty >>
-         add_def_eq_axiom def
-       end
+     begin
+       if srt = SortProp then
+         prefix_formula name (statement_prefix [] ty) >>= fun (r, atoms) ->
+         log_prefix_atoms name atoms;
+         add_axiom (mk_axiom name r)
+       else
+         add_typing_axiom name ty >> add_def_eq_axiom def
+     end >>= fun () ->
+     add_local_fact name ty
 
 (***************************************************************************************)
 (* Axioms hash *)
@@ -5304,6 +5625,7 @@ let cleanup () =
   discarded_speculation_effects := 0;
   Defhash.clear ();
   Hashtbl.clear raw_defs;
+  Hashtbl.clear local_hypotheses;
   clear_declaration_caches ();
   Axhash.clear ();
   Case_dependencies.clear ();

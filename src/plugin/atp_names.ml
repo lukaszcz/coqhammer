@@ -77,6 +77,9 @@ let get_cases lst =
 
 type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 
+let hinv_name h =
+  "$_hinv_" ^ String.concat "$" (h.hinv_owner :: h.hinv_ind :: h.hinv_eqs)
+
 let get_hinvs lst =
   Hhlib.sort_uniq Stdlib.compare
     (prefixed_subjects "$_hinv_"

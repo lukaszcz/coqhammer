@@ -327,7 +327,9 @@ done
 out=$all
 current=limits
 defaults="spec limits: depth=2 family_size_factor=4 family_clause_factor=4"
-defaults="$defaults cover_work=16384 charge_skipped=1"
+defaults="$defaults cover_work=16384 charge_skipped=1 hyp_survivors=2"
+defaults="$defaults hyp_work=4096 hyp_size=4096 hyp_clause_factor=4"
+defaults="$defaults hyp_clause_cap=256"
 [ "$(lines_with_prefix "spec limits: " | tail -n 1)" = "$defaults" ] ||
   fail "$current (the defaults are not restored)"
 source_v=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/spec_cover.v
@@ -397,7 +399,7 @@ out=$scratch/demand
 current="on demand"
 mapfile -t counts < <(lines_with_prefix "covers=")
 [ "${#counts[@]}" -eq 4 ] || fail "$current (${#counts[@]} counts)"
-[ "${counts[1]} ${counts[2]} ${counts[3]}" = "covers=0 covers=1 covers=0" ] ||
+[ "${counts[*]:1}" = "$(cover_stats 0 1 0)" ] ||
   fail "$current (${counts[*]})"
 [ -s "$dump/spec-cover.p" ] || fail "$current (no problem dumped)"
 
@@ -418,6 +420,6 @@ done
   fail "determinism (the cached cover shares a variable with the first)"
 out=$scratch/determinism
 current=determinism
-require_exact_line "covers computed" "covers=" "covers=4"
+require_exact_line "covers computed" "covers=" "$(cover_stats 4)"
 
 echo "spec cover assertions passed"

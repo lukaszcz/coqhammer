@@ -2424,6 +2424,166 @@ let () =
     ([unknown], "recursion");
   check "a lifted type without its entry" lifted [] ([], "yes")
 
+(******************************************************************************)
+(* The local fact of a hypothesis *)
+
+(* Whether a match simplifies the generic branch at the same targets: a
+   solved field does; a residual equation of the generic branch that the
+   match drops does, and an equation of two equal terms counts on neither
+   side; a match that keeps every equation does not. *)
+let () =
+  let simplified label targets br expected =
+    match run targets br with
+    | (Match (solved, residual), _) ->
+       check_bool label expected (simplifies ~targets br solved residual)
+    | (Clash, _) -> report label "a match" "Clash"
+  in
+  simplified "a solved field" [stuck "i"] packet true;
+  simplified "an unsolved residual" [stuck "k"]
+    (branch ["n"] [succ (PVar "n")]) false;
+  simplified "an equal index" [zero] (branch [] [zero]) false;
+  simplified "a repeated residual dropped"
+    [succ (stuck "k"); succ (stuck "k")]
+    (branch [] [succ (stuck "m"); succ (stuck "m")]) true;
+  simplified "a residual kept" [succ (stuck "k")]
+    (branch [] [succ (stuck "m")]) false
+
+(* The alternatives of [fin] at [S n], with the subject [h]: [F1 n] with no
+   witness, and [FS n y] with the witness [y]. *)
+let fin_guard y = has_type y (App (c "fin", c "n"))
+let at_f1 = { alt_links = [Conjunct (nat_guard "n")];
+              alt_equations = [mk_eq (c "h") (App (c "F1", c "n"))];
+              alt_recursive = [] }
+let at_fs = { alt_links =
+                [Conjunct (nat_guard "n"); Witness "y";
+                 Conjunct (fin_guard "y")];
+              alt_equations =
+                [mk_eq (c "h") (mk_long_app (c "FS") [c "n"; Var "y"])];
+              alt_recursive = [] }
+
+let show_local_fact = function
+  | Full_fact fm -> "Full_fact " ^ string_of_coqterm fm
+  | Common_fact (why, fm) ->
+     "Common_fact (" ^ why ^ ", " ^ string_of_coqterm fm ^ ")"
+  | No_fact why -> "No_fact " ^ why
+
+let check_local_fact label expected actual =
+  if expected <> actual then
+    report label (show_local_fact expected) (show_local_fact actual)
+
+let unbounded = { ll_survivors = 2; ll_size = max_int; ll_clauses = Some 256 }
+
+(* The full fact of [fin (S n)] with the typing of [n] stated by the
+   problem: the two alternatives without it, in constructor order, the
+   witness of the second inside it. *)
+let fin_fact =
+  mk_or (mk_eq (c "h") (App (c "F1", c "n")))
+    (mk_exists "y" type_any
+       (mk_and (fin_guard "y")
+          (mk_eq (c "h") (mk_long_app (c "FS") [c "n"; Var "y"]))))
+
+let () =
+  let fact ?(limits = unbounded) ?(constructors = 2) ?(stated = [])
+        survivors =
+    local_fact limits ~constructors ~stated survivors
+  in
+  check_local_fact "no survivor" (Full_fact (c "$False")) (fact []);
+  check_local_fact "fin at S n"
+    (Full_fact fin_fact)
+    (fact ~stated:[nat_guard "n"] [(at_f1, true); (at_fs, true)]);
+  (* without the typing stated, the guard of [n] is shared and hoisted *)
+  check_local_fact "fin at S n, the guard hoisted"
+    (Full_fact (mk_and (nat_guard "n") fin_fact))
+    (fact [(at_f1, true); (at_fs, true)]);
+  (* a constructor clashed: one survivor of two, no simplification needed *)
+  check_local_fact "a clash"
+    (Full_fact (formula_of_alternative at_fs))
+    (fact [(at_fs, false)]);
+  (* one constructor: its alternative whatever the match *)
+  check_local_fact "one constructor"
+    (Full_fact (formula_of_alternative at_fs))
+    (fact ~constructors:1 [(at_fs, false)]);
+  (* every survivor as generic as the inverse: the common conjuncts *)
+  check_local_fact "no simplification"
+    (Common_fact ("no simplification", nat_guard "n"))
+    (fact [(at_f1, false); (at_fs, false)]);
+  check_local_fact "no simplification, nothing common"
+    (No_fact "no simplification; no common conjunct")
+    (fact ~stated:[nat_guard "n"] [(at_f1, false); (at_fs, false)]);
+  (* an alternative that states only what the problem states *)
+  let stated_only = { alt_links = [Conjunct (nat_guard "n")];
+                      alt_equations = []; alt_recursive = [] } in
+  check_local_fact "says nothing" (No_fact "says nothing")
+    (fact ~constructors:1 ~stated:[nat_guard "n"] [(stated_only, false)])
+
+(* The survivor bound at its boundary, and the fallback to the conjuncts
+   common to the survivors, which mention no witness. *)
+let () =
+  let third =
+    { at_fs with
+      alt_links =
+        [Conjunct (nat_guard "n"); Witness "z"; Conjunct (nat_guard "z")] }
+  in
+  let survivors = [(at_f1, true); (at_fs, true); (third, true)] in
+  let fact n =
+    local_fact { unbounded with ll_survivors = n } ~constructors:3 ~stated:[]
+      survivors
+  in
+  (match fact 3 with
+   | Full_fact _ -> ()
+   | other ->
+      report "three survivors at 3" "Full_fact" (show_local_fact other));
+  check_local_fact "three survivors at 2"
+    (Common_fact ("survivors", nat_guard "n")) (fact 2);
+  check_local_fact "two survivors at 1"
+    (Common_fact ("survivors", nat_guard "n"))
+    (local_fact { unbounded with ll_survivors = 1 } ~constructors:2
+       ~stated:[] [(at_f1, true); (at_fs, true)])
+
+(* The size and the clause bounds at their boundaries: the record is
+   measured from its parts as its formula measures, and one node or one
+   clause over falls back to the common conjuncts, and over those to
+   nothing.  No allowance is no fact. *)
+let () =
+  let full = mk_and (nat_guard "n") fin_fact in
+  let survivors = [(at_f1, true); (at_fs, true)] in
+  let fact limits = local_fact limits ~constructors:2 ~stated:[] survivors in
+  let n = size full in
+  let clauses =
+    match clause_estimate Positive full with
+    | Some (k, _) -> k
+    | None -> report "the estimate of the fact" "Some" "None"; 0
+  in
+  check_int "the clauses of fin at S n" 3 clauses;
+  check_local_fact "size at the bound" (Full_fact full)
+    (fact { unbounded with ll_size = n });
+  check_local_fact "size over the bound"
+    (Common_fact ("size", nat_guard "n"))
+    (fact { unbounded with ll_size = n - 1 });
+  check_local_fact "the common record over the size bound"
+    (No_fact "size; common size")
+    (fact { unbounded with ll_size = size (nat_guard "n") - 1 });
+  check_local_fact "clauses at the bound" (Full_fact full)
+    (fact { unbounded with ll_clauses = Some clauses });
+  check_local_fact "clauses over the bound"
+    (Common_fact ("clauses", nat_guard "n"))
+    (fact { unbounded with ll_clauses = Some (clauses - 1) });
+  check_local_fact "the common record over the clause bound"
+    (No_fact "clauses; common clauses")
+    (fact { unbounded with ll_clauses = Some 0 });
+  check_local_fact "no allowance"
+    (No_fact "clauses; common clauses")
+    (fact { unbounded with ll_clauses = None })
+
+(* The conjuncts common to one alternative are its conjuncts that mention
+   none of its witnesses; [shared_conjuncts] moves none out of one. *)
+let () =
+  check_bool "common conjuncts of one alternative" true
+    (common_conjuncts [at_fs] = [nat_guard "n"]);
+  check_bool "shared conjuncts of one alternative" true
+    (shared_conjuncts [at_fs] = []);
+  check_bool "common conjuncts of none" true (common_conjuncts [] = [])
+
 let () =
   if !failures > 0 then
     begin

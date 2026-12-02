@@ -56,6 +56,18 @@ val find_lift_link : string -> coqcontext -> coqterm -> lift_link option
    state. *)
 val without_registrations : (unit -> 'a) -> 'a
 
+(* [tentative_registrations make] is [make ()] with the lifts it registers
+   kept registered, and the function that unregisters them: the caller
+   keeps them where it keeps the translation, and calls the function where
+   it drops the translation's axioms.  Where [make] raises, they are
+   unregistered before the exception is passed on.  Within an enclosing
+   [tentative_registrations] or [without_registrations], the lifts kept are
+   the enclosing scope's too, which unregisters them where it drops its
+   own; unregistering a lift twice is unregistering it once.
+   [without_registrations make] is [tentative_registrations make] with the
+   function called at once. *)
+val tentative_registrations : (unit -> 'a) -> 'a * (unit -> unit)
+
 (* empties every registry; does not touch the counters *)
 val clear_lifts : unit -> unit
 

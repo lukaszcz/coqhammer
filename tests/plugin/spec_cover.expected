@@ -180,10 +180,10 @@ rule ![var_#15_$Anonymous_#32 : $Any]: (((=> @ (($HasType @ var_#15_$Anonymous_#
 leaf 3 [PCtor(Corelib.Init.Datatypes.cons; Corelib.Init.Datatypes.nat; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#68), PVar var_#15_$Anonymous_#32)] survivors=spec_cover.ln1 eliminated=1 solved=2 dependent=no size=39 clauses=1 stop=no demand emit=yes
 rule ![var_#1_$Anonymous_#68 : $Any]: (![var_#15_$Anonymous_#32 : $Any]: (((=> @ (($HasType @ var_#1_$Anonymous_#68) @ Corelib.Init.Datatypes.nat)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#32) @ (Corelib.Init.Datatypes.list @ Corelib.Init.Datatypes.nat))) @ ((=> @ (spec_cover.lnat @ (((Corelib.Init.Datatypes.cons @ Corelib.Init.Datatypes.nat) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#68)) @ var_#15_$Anonymous_#32))) @ (spec_cover.lnat @ var_#15_$Anonymous_#32))))))
 family size=71/260 clauses=3/16 work=179/16384 depth=2 charging=conservative
-Hammer error: Hammer_spec_limits: unknown limit bogus (one of depth, family_size_factor, family_clause_factor, cover_work, charge_skipped)
+Hammer error: Hammer_spec_limits: unknown limit bogus (one of depth, family_size_factor, family_clause_factor, cover_work, charge_skipped, hyp_survivors, hyp_work, hyp_size, hyp_clause_factor, hyp_clause_cap)
 Hammer error: Hammer_spec_limits: the limit depth takes no negative value, not -1
 Hammer error: Hammer_spec_limits: the limit charge_skipped is at most 1, not 2
-spec limits: depth=1 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=1 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=no:says nothing
@@ -191,8 +191,8 @@ rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#69)] survivors=spec_defs.evSS eliminated=1 solved=0 dependent=no size=31 clauses=3 stop=depth emit=no:recursion
 rule ![var_#1_$Anonymous_#69 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#69))) @ ?[var_var_#1_n_#70_#71 : $Any]: (((& @ (($HasType @ var_var_#1_n_#70_#71) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_var_#1_n_#70_#71)) @ (var_#1_$Anonymous_#69 = (Corelib.Init.Datatypes.S @ var_var_#1_n_#70_#71)))))))
 family size=38/148 clauses=4/12 work=57/16384 depth=1 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
-spec limits: depth=2 family_size_factor=4 family_clause_factor=2 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
+spec limits: depth=2 family_size_factor=4 family_clause_factor=2 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=no:says nothing
@@ -202,8 +202,8 @@ rule (~ @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O))
 leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#2))] survivors=spec_defs.evSS eliminated=1 solved=1 dependent=no size=23 clauses=2 stop=no demand emit=yes
 rule ![var_#1_$Anonymous_#2 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#2)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ (spec_defs.ev @ var_#1_$Anonymous_#2))))
 family size=37/148 clauses=4/6 work=101/16384 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
-spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
+spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PVar var_#1_$Anonymous_#15] root stop=size emit=no:root
@@ -212,7 +212,7 @@ spec_cover spec_cover.tri
 positions: data, data, data
 leaf 1 [PVar var_#1_$Anonymous_#72; PVar var_#7_$Anonymous_#73; PVar var_#15_$Anonymous_#74] root stop=size emit=no:root
 family size=0/125 clauses=0/756 work=263/16384 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=2 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=2 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_cover.tri
 positions: data, data, data
 leaf 1 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#11); PVar var_#7_$Anonymous_#70; PVar var_#15_$Anonymous_#75] survivors=spec_cover.tb,spec_cover.tc,spec_cover.td eliminated=1 solved=0 dependent=no size=89 clauses=21 stop=size emit=yes
@@ -249,8 +249,8 @@ rule ![var_#1_$Anonymous_#85 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k9 
 leaf 10 [PCtor(spec_cover.k10; ; PVar var_#1_$Anonymous_#86)] survivors=spec_cover.o10 eliminated=9 solved=1 dependent=no size=21 clauses=2 stop=no demand emit=yes
 rule ![var_#1_$Anonymous_#86 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k10 @ var_#1_$Anonymous_#86))) @ ((& @ (($HasType @ var_#1_$Anonymous_#86) @ Corelib.Init.Datatypes.nat)) @ (spec_defs.P @ var_#1_$Anonymous_#86))))
 family size=210/490 clauses=20/236196 work=1373/16384 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=60 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=60 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=no:says nothing
@@ -258,13 +258,13 @@ rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#69)] survivors=spec_defs.evSS eliminated=1 solved=0 dependent=no size=31 clauses=3 stop=work emit=no:recursion
 rule ![var_#1_$Anonymous_#69 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#69))) @ ?[var_var_#1_n_#70_#71 : $Any]: (((& @ (($HasType @ var_var_#1_n_#70_#71) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_var_#1_n_#70_#71)) @ (var_#1_$Anonymous_#69 = (Corelib.Init.Datatypes.S @ var_var_#1_n_#70_#71)))))))
 family size=38/148 clauses=4/12 work=58/60 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=5 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=5 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PVar var_#1_$Anonymous_#15] unvisited stop=work emit=no:root
 family size=0/148 clauses=0/12 work=0/5 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=0 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_defs.ev
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=no:says nothing
@@ -274,15 +274,15 @@ rule (~ @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O))
 leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#2))] survivors=spec_defs.evSS eliminated=1 solved=1 dependent=no size=23 clauses=2 stop=no demand emit=yes
 rule ![var_#1_$Anonymous_#2 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#2)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ (spec_defs.ev @ var_#1_$Anonymous_#2))))
 family size=30/148 clauses=3/12 work=101/16384 depth=2 charging=emitted
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_cover.ond
 positions: data
 leaf 1 [PCtor(spec_defs.dp; Corelib.Init.Datatypes.nat, ($_lam_#87 @ var_#15_a_#88); PVar var_#15_a_#88, PVar var_#18_$Anonymous_#9)] survivors=spec_cover.od eliminated=0 solved=0 dependent=no size=63 clauses=2 stop=no demand emit=no:side axiom
 rule ![var_#15_a_#88 : $Any]: (![var_#18_$Anonymous_#9 : $Any]: (((=> @ (spec_cover.ond @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9))) @ ?[var_var_#1_n_#89_#90 : $Any]: (((& @ (($HasType @ var_var_#1_n_#89_#90) @ Corelib.Init.Datatypes.nat)) @ (((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9) = ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#91 @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9))) @ Corelib.Init.Datatypes.O) @ var_var_#1_n_#89_#90)))))))
 family size=63/124 clauses=2/8 work=59/16384 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256
 spec_cover spec_cover.ond
 positions: data
 leaf 1 [PVar var_#1_$Anonymous_#18] root stop=size emit=no:root
 family size=0/31 clauses=0/8 work=59/16384 depth=2 charging=conservative
-spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1 hyp_survivors=2 hyp_work=4096 hyp_size=4096 hyp_clause_factor=4 hyp_clause_cap=256

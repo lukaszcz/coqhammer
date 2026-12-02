@@ -161,6 +161,20 @@ val read_constructor :
     head-reduced under the same fuel -- the declared type is evaluated by
     [Coq_typing.destruct_type_app] instead, and the reading is its result. *)
 
+val read_occurrence :
+  siblings:fixpoint_siblings -> coqcontext -> index_formals ->
+  coqterm list -> coqterm list
+(** [read_occurrence ~siblings ctx index_formals indices] reads the indices
+    [indices] of an occurrence of a family in [ctx], whose index telescope at
+    the occurrence's parameters is [index_formals] ([index_formals_of]), as
+    [read_constructor] reads the result indices of a constructor: with
+    [Hammer IndexTerms] set, every index at a position of [term_index_mask]
+    is exposed as an index of a constructor is, and the others are read as
+    written; with it unset, every index is read as written.  So a pattern of
+    a constructor and an index of an occurrence, read at the same position,
+    have their constructor heads exposed alike.  Where the mask cannot be
+    decided, every index is read as written, as for a constructor. *)
+
 val constructor_index_data :
   siblings:fixpoint_siblings -> coqterm list -> int -> string ->
   coqterm list * (string * coqterm) list

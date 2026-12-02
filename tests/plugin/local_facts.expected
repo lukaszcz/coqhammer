@@ -1,0 +1,225 @@
+lf-packet.p
+fof('$_hinv_h$spec_defs.packet', axiom, ?[Vvar__1___24Anonymous__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__1___24Anonymous__#1) & ?[Vvar__2___24Anonymous__#2]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__2___24Anonymous__#2) & (cspec__defs_2eP___24a1(ci) & (ch = cspec__defs_2epack___24a3(ci,Vvar__1___24Anonymous__#1,Vvar__2___24Anonymous__#2)))))).
+lf-vec0.p
+fof('$_hinv_v$spec_defs.vec', axiom, (cv = cspec__defs_2evnil___24a1(cA))).
+lf-vecS.p
+fof('$_hinv_v$spec_defs.vec', axiom, ?[Vvar__2___24Anonymous__#1]:(cA___24t(Vvar__2___24Anonymous__#1) & ?[Vvar__3___24Anonymous__#2]:(cspec__defs_2evec___24t(cA,cn,Vvar__3___24Anonymous__#2) & (cv = cspec__defs_2evcons___24a4(cA,cn,Vvar__2___24Anonymous__#1,Vvar__3___24Anonymous__#2))))).
+lf-ev2.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eO))).
+lf-dpair.p
+fof('$_hinv_p$spec_defs.dpair', axiom, ?[Vvar__2__a__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__2__a__#1) & ?[Vvar__3___24Anonymous__#2]:(cspec__defs_2efin___24t(Vvar__2__a__#1,Vvar__3___24Anonymous__#2) & (cp = cspec__defs_2edp___24a4(cCorelib_2eInit_2eDatatypes_2enat,cspec__defs_2efin,Vvar__2__a__#1,Vvar__3___24Anonymous__#2))))).
+lf-finS.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-fin0.p
+fof('$_hinv_x$spec_defs.fin', axiom, p(c_24False)).
+lf-appf.p
+fof('$_hinv_h$spec_defs.appf', axiom, ?[Vvar__0__n__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__0__n__#1) & ?[Vvar__1__m__#2]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__1__m__#2) & ?[Vvar__2___24Anonymous__#3]:(cspec__defs_2efin___24t(Vvar__0__n__#1,Vvar__2___24Anonymous__#3) & ?[Vvar__3___24Anonymous__#4]:(cspec__defs_2efin___24t(Vvar__1__m__#2,Vvar__3___24Anonymous__#4) & ((ck = cspec__defs_2ef___24a2(Vvar__0__n__#1,Vvar__1__m__#2)) & (ch = cspec__defs_2emkappf___24a4(Vvar__0__n__#1,Vvar__1__m__#2,Vvar__2___24Anonymous__#3,Vvar__3___24Anonymous__#4)))))))).
+lf-app3.p
+fof('$_hinv_h$local_facts.app3', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm)) & ?[Vvar__1___24Anonymous__#1]:(clocal__facts_2eapp3___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1) & (ch = clocal__facts_2ea3s___24a2(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1))))).
+lf-eq.p
+none
+lf-tri.p
+fof('$_hinv_h$local_facts.tri', axiom, cspec__defs_2eP___24a1(cn)).
+lf-two.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_h~q$spec_defs.fin', axiom, ((ch_27 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch_27 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-sixteen.p
+fof('$_hinv_x1$spec_defs.fin', axiom, ((cx1 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx1 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x10$spec_defs.fin', axiom, ((cx10 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx10 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x11$spec_defs.fin', axiom, ((cx11 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx11 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x12$spec_defs.fin', axiom, ((cx12 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx12 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x13$spec_defs.fin', axiom, ((cx13 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx13 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x14$spec_defs.fin', axiom, ((cx14 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx14 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x15$spec_defs.fin', axiom, ((cx15 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx15 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x16$spec_defs.fin', axiom, ((cx16 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx16 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x2$spec_defs.fin', axiom, ((cx2 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx2 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x3$spec_defs.fin', axiom, ((cx3 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx3 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x4$spec_defs.fin', axiom, ((cx4 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx4 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x5$spec_defs.fin', axiom, ((cx5 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx5 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x6$spec_defs.fin', axiom, ((cx6 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx6 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x7$spec_defs.fin', axiom, ((cx7 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx7 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x8$spec_defs.fin', axiom, ((cx8 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx8 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_x9$spec_defs.fin', axiom, ((cx9 = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cx9 = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-J.p
+fof('$_hinv_h$local_facts.J', axiom, cspec__defs_2eP___24a1(ck)).
+lf-J-computed.p
+fof('$_hinv_h$local_facts.J', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & (clocal__facts_2eTn___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO)) & cspec__defs_2eP___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck))))).
+lf-module.p
+fof('$_hinv_m$local_facts.LfMod.lfam', axiom, (cm = clocal__facts_2eLfMod_2elf1___24a1(cn))).
+lf-global.p
+fof('$_hinv_h$spec_defs.fin', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO)) & ((ch = cspec__defs_2eF1___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO))) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO),Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO),Vvar__1___24Anonymous__#1)))))).
+lf-noindex.p
+none
+lf-def-eq-fun.p
+none
+lf-type-index.p
+none
+lf-states-nothing.p
+none
+lf-scope-on.p
+none
+lf-lifted-on.p
+none
+lf-lifted0-on.p
+fof('$_hinv_h$local_facts.lifted', axiom, ?[Vvar__1___24Anonymous__#1]:(c_24__arrow___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2ebool,Vvar__1___24Anonymous__#1) & (ch = clocal__facts_2elz___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),Vvar__1___24Anonymous__#1)))).
+lf-wq-on.p
+none
+lf-section-diag.p
+none
+lf-section.p
+fof('$_hinv_hh$spec_defs.fin', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO))) & ((chh = cspec__defs_2eF1___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO)))) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO)),Vvar__1___24Anonymous__#1) & (chh = cspec__defs_2eFS___24a2(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eO)),Vvar__1___24Anonymous__#1)))))).
+lf-blacklisted.p
+none
+lf-blk-visible.p
+none
+lf-pred16.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-nodecl.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-pred256.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-guarded.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-guarded-packet.p
+fof('$_hinv_h$spec_defs.packet', axiom, ?[Vvar__1___24Anonymous__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__1___24Anonymous__#1) & ?[Vvar__2___24Anonymous__#2]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__2___24Anonymous__#2) & (cspec__defs_2eP___24a1(ci) & (ch = cspec__defs_2epack___24a3(ci,Vvar__1___24Anonymous__#1,Vvar__2___24Anonymous__#2)))))).
+lf-guarded-fin0.p
+fof('$_hinv_x$spec_defs.fin', axiom, p(c_24False)).
+lf-closure.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-closure-packet.p
+fof('$_hinv_h$spec_defs.packet', axiom, ?[Vvar__1___24Anonymous__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__1___24Anonymous__#1) & ?[Vvar__2___24Anonymous__#2]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__2___24Anonymous__#2) & (p(cspec__defs_2eP___24a1(ci)) & (ch = cspec__defs_2epack___24a3(ci,Vvar__1___24Anonymous__#1,Vvar__2___24Anonymous__#2)))))).
+lf-closure-ev2.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO) & p(cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eO)))).
+lf-work-decl-over.p
+none
+lf-work-decl-at.p
+none
+lf-work-over.p
+none
+lf-work-at.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-size-over.p
+none
+lf-size-at.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-cap-over.p
+none
+lf-cap-at.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-factor-over.p
+none
+lf-factor-at.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-survivors-at.p
+fof('$_hinv_h$local_facts.tri', axiom, (cspec__defs_2eP___24a1(cn) & ((ch = clocal__facts_2et1___24a1(cn)) | ((ch = clocal__facts_2et2___24a1(cn)) | (ch = clocal__facts_2et3___24a1(cn)))))).
+lf-on-finS.p
+fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+local_fact h spec_defs.packet full  size=35 clauses=4
+local_fact i - none no index
+local_fact v spec_defs.vec full  size=5 clauses=1
+local_fact A - none not a family
+local_fact v spec_defs.vec full  size=35 clauses=3
+local_fact n - none no index
+local_fact A - none not a family
+local_fact h spec_defs.ev full  size=11 clauses=2
+local_fact p spec_defs.dpair full  size=33 clauses=3
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact x spec_defs.fin full  size=1 clauses=1
+local_fact h spec_defs.appf full  size=65 clauses=6
+local_fact k - none no index
+local_fact h local_facts.app3 full  size=39 clauses=3
+local_fact m - none no index
+local_fact n - none no index
+local_fact h spec_defs.fin none no simplification; no common conjunct
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h local_facts.tri common survivors size=3 clauses=1
+local_fact n - none no index
+local_fact h' spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact x16 spec_defs.fin full  size=27 clauses=2
+local_fact x15 spec_defs.fin full  size=27 clauses=2
+local_fact x14 spec_defs.fin full  size=27 clauses=2
+local_fact x13 spec_defs.fin full  size=27 clauses=2
+local_fact x12 spec_defs.fin full  size=27 clauses=2
+local_fact x11 spec_defs.fin full  size=27 clauses=2
+local_fact x10 spec_defs.fin full  size=27 clauses=2
+local_fact x9 spec_defs.fin full  size=27 clauses=2
+local_fact x8 spec_defs.fin full  size=27 clauses=2
+local_fact x7 spec_defs.fin full  size=27 clauses=2
+local_fact x6 spec_defs.fin full  size=27 clauses=2
+local_fact x5 spec_defs.fin full  size=27 clauses=2
+local_fact x4 spec_defs.fin full  size=27 clauses=2
+local_fact x3 spec_defs.fin full  size=27 clauses=2
+local_fact x2 spec_defs.fin full  size=27 clauses=2
+local_fact x1 spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h local_facts.J full  size=3 clauses=1
+local_fact y - none not a family
+local_fact k - none no index
+local_fact h local_facts.J full  size=29 clauses=3
+local_fact k - none no index
+local_fact m local_facts.LfMod.lfam full  size=5 clauses=1
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=43 clauses=3
+local_fact l - none no index
+local_fact n - none no index
+local_fact A - none not a family
+local_fact e - none not a family
+local_fact d - none not a local assumption
+local_fact g - none not a family
+local_fact n - none no index
+local_fact h - none type index
+local_fact q - none states nothing
+local_fact h local_facts.lifted none no simplification; no common conjunct
+local_fact k - none no index
+local_fact h local_facts.lifted full  size=29 clauses=2
+local_fact h local_facts.wq none no simplification; no common conjunct
+local_fact k - none no index
+local_fact hh spec_defs.fin full  size=51 clauses=3
+local_fact h - none no inversion
+local_fact h local_facts.blk_mark none says nothing
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact e - none not a family
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.packet full  size=35 clauses=4
+local_fact i - none no index
+local_fact x spec_defs.fin full  size=1 clauses=1
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.packet full  size=35 clauses=4
+local_fact i - none no index
+local_fact h spec_defs.ev full  size=11 clauses=2
+local_fact h spec_defs.fin none work
+local_fact n - none no index
+local_fact h spec_defs.fin none work
+local_fact n - none no index
+local_fact h spec_defs.fin none work
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin none size; no common conjunct
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin none clauses; no common conjunct
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin none clauses; no common conjunct
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact h local_facts.tri full  size=27 clauses=2
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index

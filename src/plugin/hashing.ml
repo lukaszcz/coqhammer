@@ -371,8 +371,8 @@ let get_registry kind =
     Hashtbl.add registries kind reg;
     reg
 
-(* The removals of the lifts registered within [without_registrations], the
-   latest first; [None] outside it. *)
+(* The removals of the lifts registered within [tentative_registrations],
+   the latest first; [None] outside it. *)
 let registered_within : (unit -> unit) list ref option ref = ref None
 
 let unregister reg entry =
@@ -391,15 +391,26 @@ let unregister reg entry =
     end
     entry.le_consts
 
-let without_registrations make =
+let tentative_registrations make =
   let removals = ref [] in
   let enclosing = !registered_within in
   registered_within := Some removals;
-  Fun.protect
-    ~finally:(fun () ->
-      registered_within := enclosing;
-      List.iter (fun remove -> remove ()) !removals)
-    make
+  let retract () = List.iter (fun remove -> remove ()) !removals in
+  match make () with
+  | result ->
+     registered_within := enclosing;
+     Option.iter (fun outer -> outer := !removals @ !outer) enclosing;
+     (result, retract)
+  | exception e ->
+     let backtrace = Printexc.get_raw_backtrace () in
+     registered_within := enclosing;
+     retract ();
+     Printexc.raise_with_backtrace e backtrace
+
+let without_registrations make =
+  let (result, retract) = tentative_registrations make in
+  retract ();
+  result
 
 let register_lift kind name cctx ctm =
   let reg = get_registry kind in

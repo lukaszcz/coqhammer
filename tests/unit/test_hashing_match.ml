@@ -257,6 +257,53 @@ let () =
   check_bool "clear_lifts drops the entries" true
     (Hashing.find_lift_link "type" [] list_instance = None)
 
+(* Lifts registered tentatively stay registered until their retraction is
+   called, which unregisters them; within an enclosing scope that drops its
+   registrations they go with it, and a retraction that follows is
+   harmless.  Where the tentative translation raises they are unregistered
+   at once. *)
+let registered () =
+  Hashing.find_lift_link "type" [] list_instance <> None
+
+let () =
+  Hashing.clear_lifts ();
+  let ((), retract) =
+    Hashing.tentative_registrations (fun () ->
+      Hashing.register_lift "type" "$_type_7" list_schema_ctx list_schema)
+  in
+  check_bool "kept until retracted" true (registered ());
+  retract ();
+  check_bool "retracted" false (registered ());
+  retract ();
+  check_bool "retracted twice" false (registered ())
+
+let () =
+  Hashing.clear_lifts ();
+  let retract =
+    Hashing.without_registrations (fun () ->
+      let ((), retract) =
+        Hashing.tentative_registrations (fun () ->
+          Hashing.register_lift "type" "$_type_8" list_schema_ctx list_schema)
+      in
+      check_bool "kept within the enclosing scope" true (registered ());
+      retract)
+  in
+  check_bool "dropped with the enclosing scope" false (registered ());
+  retract ();
+  check_bool "retracted after the enclosing scope" false (registered ())
+
+let () =
+  Hashing.clear_lifts ();
+  (try
+     ignore
+       (Hashing.tentative_registrations (fun () ->
+          Hashing.register_lift "type" "$_type_9" list_schema_ctx list_schema;
+          failwith "raised"))
+   with Failure _ -> ());
+  check_bool "unregistered where the translation raises" false (registered ());
+  Hashing.register_lift "type" "$_type_10" list_schema_ctx list_schema;
+  check_bool "registered outside any scope" true (registered ())
+
 (***************************************************************************************)
 (* The pre-filters *)
 

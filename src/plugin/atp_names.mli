@@ -42,6 +42,11 @@ val get_cases : string list -> string list
 type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 val get_hinvs : string list -> hinv list
 
+(* The name of the local fact [h]: [$_hinv_<owner>$<ind>], followed by
+   [$<e>] for each of the equalities, in the order given.  The one place the
+   translation names a local fact; [get_hinvs] reads the name back. *)
+val hinv_name : hinv -> string
+
 (* The inversion hints: the families of the $_inversion_ axioms, generic
    inverse or pattern rule ($_inversion_<ind>$<n>), and of the local facts.
    Both sources obey one rule: reserved and internal names are excluded, and

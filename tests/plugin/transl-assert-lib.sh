@@ -25,6 +25,14 @@ fail() {
   exit 1
 }
 
+# <text> with the characters . [ \ * ^ $ escaped, which a basic, an
+# extended and a Perl regular expression all read as operators, so that a
+# name of letters, digits, "_", "'", "~" and "." put into any of them
+# matches itself alone.
+literal_pattern() {
+  printf '%s\n' "$1" | sed 's/[.[\*^$]/\\&/g'
+}
+
 # Every output line beginning with the given literal prefix.
 lines_with_prefix() {
   awk -v prefix="$1" 'index($0, prefix) == 1' "$out"
@@ -454,6 +462,16 @@ require_text_count_exact() {
   fi
 }
 
+# The lines Hammer_spec_stats prints where the covers <n>... are computed
+# and no template of a local fact is started, joined by blanks.
+cover_stats() {
+  local n line=
+  for n in "$@"; do
+    line="$line${line:+ }covers=$n hyp_templates=0"
+  done
+  printf '%s\n' "$line"
+}
+
 # The helpers below read the parts of the output of a file that translates
 # families with the rules at the patterns of their covers, each saved as
 # $scratch/<part> (see make_scratch_dir).  Hammer_transl prints an axiom a
@@ -565,6 +583,44 @@ cover_of() {
     index($0, "spec_cover ") == 1 { inside = ($0 == head && !done) }
     inside && index($0, "family ") == 1 { inside = 0; done = 1 }
     inside' "$scratch/$1" | canonical_ids line
+}
+
+# The records of the problem <file>, each with its numbers renumbered by
+# order of first occurrence in the record, sorted, so that two problems
+# that differ only in the fresh identifiers of their records print the
+# same.  In a formula an identifier is written with "__" for "_" and "_"
+# and two hexadecimal digits for another character ("_24" for "$"); those
+# digits are read first and spelled with letters, so that no number is
+# taken for a part of one.  The name of a record is written as it is.
+canonical_problem() {
+  awk '
+    function spelled(hex,   i, res) {
+      res = ""
+      for (i = 1; i <= 2; i++)
+        res = res substr("ghijklmnopqrstuv",
+                         index("0123456789abcdef", substr(hex, i, 1)), 1)
+      return res
+    }
+    {
+      head = ""; body = $0
+      if (match($0, /^fof\(\047[^\047]*\047, [a-z]+, /)) {
+        head = substr($0, 1, RLENGTH); body = substr($0, RLENGTH + 1)
+      }
+      gsub(/__/, "~", body)
+      res = ""
+      while (match(body, /_[0-9a-f][0-9a-f]/)) {
+        res = res substr(body, 1, RSTART) spelled(substr(body, RSTART + 1, 2))
+        body = substr(body, RSTART + 3)
+      }
+      rest = head res body; res = ""; n = 0; split("", id)
+      while (match(rest, /[0-9]+/)) {
+        num = substr(rest, RSTART, RLENGTH)
+        if (!(num in id)) id[num] = "#" (++n)
+        res = res substr(rest, 1, RSTART - 1) id[num]
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+      print res rest
+    }' "$1" | LC_ALL=C sort
 }
 
 # The names of the records of the problem <file>, but the rules at

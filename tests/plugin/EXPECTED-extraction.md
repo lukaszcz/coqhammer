@@ -1497,3 +1497,124 @@ unset and set, the last with the guards omitted and stated.
 - The problem of the goal over `dg`, `Dtb` and `dnd` with the switch set
   has the records of the one with it unset, by name up to fresh numbers,
   and the rules besides, with the guards omitted and stated.
+
+## local_facts
+
+### Enforced now
+
+`Hammer LocalFacts`, off by default, adds after the axiom of a hypothesis
+`h : I p u` of the goal's context its local fact `$_hinv_<h>$<I>`, a
+closed formula with no antecedent, in the bundle of `h`. The hypothesis is
+a local assumption, not a local definition; its type is a saturated
+occurrence of a family whose generic inverse is stated at `p`: a regular
+data family or a Prop-sorted family with an inversion, not `eq` and not a
+connective; and an index of the family at a type comes with one at a data
+position. A family with no index has one constructor. The fact is read
+from the template of the inverse of `I` at `p`, its branches matched at
+the indices `u` with no local equality: a branch that clashes is
+eliminated. Where at most two constructors survive and the match
+simplifies the generic inverse at `u` (a constructor clashes, the family
+has one constructor, a field is solved or a residual equation is
+discharged), the fact is the disjunction of the survivors, each with its
+unsolved fields as existential witnesses, their guards conjuncts, and for a
+data family the equation of `h` with the constructor's spine; with no
+survivor it is `$false`. Otherwise the fact is the conjunction of the
+conjuncts that every survivor states and that mention no field, or there
+is none. A guard at a solution that is the typing axiom of a hypothesis is
+not stated again. The fact is within the bounds of `Hammer_spec_limits`:
+`hyp_survivors` (2), `hyp_work` (4096 term nodes read), `hyp_size` (4096
+nodes), and `hyp_clause_factor` (4) times the clause estimate of the
+generic inverse at `u`, at most `hyp_clause_cap` (256); over a bound the
+conjunction of the common conjuncts is stated, or nothing. A family whose
+constructors are not all among the declarations has no fact. The template
+is built on trial: kept with the fact and dropped where there is none,
+with the lifts it registers. With the switch off no template is started
+and every problem is the one the translation writes without it.
+
+`local_facts.v` prints the switch before anything is translated and, with
+16 predictions, dumps the problems of goals after `intros`, with the switch
+unset, set, and unset and set again, writing the decision log. The
+fixtures, each named in a comment for what it pins, are hypotheses of
+`packet`, `vec` at `0` and at `S n`, `ev` at `2`, the dependent pair
+`dpair nat fin`, `fin` at `S n` and at `0`, `appf` at `k`, whose index
+`f n m` is stuck, `app3` at `S n + m`, `fin` at `k` next to `k = S m`,
+`tri`, whose three constructors at `S n` share `P n`, two and sixteen
+hypotheses of `fin (S n)` named `h`, `h'` and `x1`..`x16`, `J` at
+`k y` and at `S k` and `1`, whose field of type `Tn n` is solved, `lfam`
+of the module `LfMod`, `lifted` at `nat -> nat`, whose template lifts
+the arrow types of its fields, and `wq` at `bool` and `true`, whose
+template lifts `fun x => (x + m, true)`, of which the conjecture's
+`fun x => (x + 3, true)` is an instance, and `fin 2` next to the globals
+`gfin`, an assumption, and `gfin_opaque`, an opaque constant, both of
+`fin 2`; the controls are assumptions of `nat` and `list A`, a local
+definition, an equation, a function, `isT bool`, whose only index is a
+type, `two_p`, a Prop-sorted family with no parameter and no index, the goal
+with no hypothesis introduced, the section variable `hh : fin 3`, which
+`Hammer_dump_transl` translates after `hammer_transl` registered it and a
+goal dumps then, and `blk_mark 1` with a constructor blacklisted and with
+both visible. It dumps `fin (S n)` and `tri` at each bound and past it,
+and `fin (S n)` with the work under and at the work of its declarations.
+`check-local-facts.sh` asserts:
+
+- The facts, up to fresh identifiers, and the decision log, which names
+  the record of each hypothesis and its reason, are `local_facts.expected`.
+- The switch is off by default. `Hammer_spec_stats` counts no template
+  with the switch unset, one for each hypothesis of a family, and none for
+  a global, an assumption of no family, a local definition, an equation, a
+  function, `isT bool`, `two_p` and `hh` in the diagnostic.
+- Only a registered hypothesis has a fact: `gfin` and `gfin_opaque` are in
+  the problem where `h : fin 2` has its fact, and have no fact and no line
+  in the decision log; `hh` has its typing and no fact in the problem of
+  `Hammer_dump_transl`, and no line in the decision log there, and has its
+  fact in the problem of the goal.
+- Every fact is closed. `$_hinv_h'$spec_defs.fin`, written
+  `$_hinv_h~q$spec_defs.fin`, `$_hinv_x1$spec_defs.fin` and
+  `$_hinv_m$local_facts.LfMod.lfam` are among the names, and each of the
+  two and the sixteen hypotheses of `fin (S n)` has a fact of its own,
+  whose equation is of that hypothesis alone.
+- The fact of `x : fin 0` is `$false`, with the guards omitted and stated.
+  `blk_mark 1` with its constructor `BlkHiddenOne` blacklisted has no fact.
+- The fact of `h : fin (S n)` is the same at 16 and 256 predictions, with
+  `fin` among the predictions and without, with the guards omitted, stated
+  and closed, and with the switch set again; the fact of `packet` is the
+  same with the guards stated, and under `Hammer ClosureGuards`, where a
+  proposition is the atom `p` of its term in the whole problem, it states
+  `p(P(i))` for `P i`.
+- The whole problem with the switch set is the one with it unset, up to
+  fresh identifiers, where there is no fact: for `fin k` next to
+  `k = S m`, for `lifted (nat -> nat) k`, whose dropped template lifted
+  `nat -> nat`, for `wq bool true k`, whose dropped lift no lift of the
+  conjecture is linked to, for the controls and the goal with no hypothesis, and with
+  the switch at its default. Where there is a fact the problem adds the
+  fact alone, for `fin (S n)`, `packet` and `tri`, and for
+  `lifted (nat -> nat) 0` the typings of the three arrow types of its
+  template besides, that of `bool -> nat -> nat`, the type of the field of
+  the eliminated `ls`, among them.
+- At the bounds, set by `Hammer_spec_limits`: `fin (S n)` starts no
+  template with `hyp_work` 20, under the 21 nodes of its declarations, and
+  starts one and has no fact with 21, where the matches stop it; it has
+  its fact with `hyp_work` 62 and none with 61, with `hyp_size` 27 and none
+  with 26, with `hyp_clause_cap` 2 and none with 1, and with
+  `hyp_clause_factor` 1 and none with 0; with `hyp_survivors` 3 the fact
+  of `tri` is the disjunction of its three constructors, `P n` hoisted.
+- The size and the clause estimate of the fact of `h : fin (S n)` are
+  printed: 27 nodes and 2 clauses.
+
+`local_facts_clauses.v` dumps the goal over `h : fin (S n)` with the switch
+set, and `check-local-facts.sh clauses` requires E's clausifier
+(`eprover --cnf --no-preprocessing`) to make 2 clauses of its fact.
+
+The local facts have canaries of both kinds in `local_fact_canaries.v`.
+With the switch set, one goal over a hypothesis of each of `packet`,
+`vec` at `0` and at `S n`, `fin` at `S n`, `ev` at `2` and `dpair nat fin`,
+at 96 predictions, so that the premises hold the declaration of every
+family and of `nat`, and the goal of `x : fin 0`, are dumped with the
+guards omitted, stated and closed. For each problem `check-consistency.sh`
+removes the conjecture and every local fact `$_hinv_<h>$<family>`, checks
+that the facts and the lines kept add up to the lines of the problem, and
+requires one fact for each family and two for `vec`; it then poses each
+fact as the conjecture of the problem without them: Vampire must prove it
+within the limit of the other canaries, or else E. The problem of the
+families as dumped, with its facts and the conjecture replaced by
+`$false`, is a refutation question that no prover may refute, and E or
+Vampire must refute each problem of `fin 0`.
