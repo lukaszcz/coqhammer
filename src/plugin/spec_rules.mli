@@ -191,6 +191,9 @@ type template = {
    formulas share a binder name. *)
 val refresh_template : template -> template
 
+(* The name of a variable of the outer part. *)
+val formal_name : formal -> string
+
 (* [branch_at_targets tm ~targets br] is the branch [br] of the template
    [tm] with the targets in the place of the informative index formals of
    [tm], one target per formal, in order.  The terms of the targets, by
@@ -204,7 +207,9 @@ val refresh_template : template -> template
    [br_computed].  A caller that matches [br] at targets of its own
    ([match_indices]) and assembles the alternative ([alternative]) takes
    the branch through this function first, so that no formal is free in
-   the formula ([template]).
+   the formula ([template]).  The parameter formals of [tm] are kept: a
+   caller that puts the template at parameters of other names, as at a node
+   of a cover, takes it through [template_at_targets].
 
    Inputs.  There is one target per informative index formal, and no field
    of [br] occurs free in a target, as [match_indices] requires.  Both are
@@ -218,6 +223,33 @@ val refresh_template : template -> template
    no piece of a branch ([template]), and the caller names its own subject
    to [alternative]. *)
 val branch_at_targets : template -> targets:pat list -> branch -> branch
+
+(* [template_at_targets tm ~params ~variables ~targets] is the template
+   [tm] at a node of its own: at the parameters [params], one name per
+   parameter formal of [tm], in order, and at the targets, one per
+   informative index formal, over the variables [variables], whatever names
+   [tm] binds.  The names of [params] and the terms of the targets are
+   substituted for the parameter formals and the informative index formals
+   all at once, by the substitution of [branch_at_targets]: in the guards
+   and the premises of the parameter formals, which take the names of
+   [params], in the premises of the proof formals, in the atom and in every
+   branch.  The informative index formals are replaced by [variables],
+   given with what the caller states of them, and the proof formals follow
+   them; the subject is kept.  So the antecedent and the atom of a rule at
+   the node are read off the result as the generic inverse reads them off
+   [tm], and a rule assembled from it binds every variable it mentions where
+   the guards of [variables] mention only the names of [params] and of
+   [variables], and the targets only those of [variables], as the node's
+   own do.
+
+   Inputs.  There is one name per parameter formal and one target per
+   informative index formal; no field of a branch occurs in a target; and
+   no field is named as one of [params] or of [variables], which the
+   substitution would otherwise confuse with it.  Each is checked, and a
+   violation raises [Hammer_errors.HammerError]. *)
+val template_at_targets :
+  template -> params:string list -> variables:formal list ->
+  targets:pat list -> template
 
 (* The pattern in the form of the diagnostics: [PVar x], [PCtor(d; q1, ...;
    f1, ...)] with the fields printed in turn, and [PStuck(t)], the terms as
@@ -464,6 +496,13 @@ type polarity = Positive | Negative
    A count at the cap stands for every count from the cap up. *)
 val clause_estimate_cap : int
 
+(* The sum and the product of two counts from zero to the cap, saturating at
+   the cap: a sum or a product whose value exceeds the cap is the cap, and a
+   product is checked against the cap before it is computed, so neither
+   overflows.  A product with zero is zero. *)
+val saturating_add : int -> int -> int
+val saturating_mul : int -> int -> int
+
 (* [clause_estimate polarity fm] estimates the clauses and the literal
    occurrences of the clausal normal form of [fm] asserted ([Positive]) or
    denied ([Negative]), as the pair [(clauses, literals)], by distributing
@@ -519,3 +558,184 @@ val clause_estimate_cap : int
    The recursion is as deep as the connectives and quantifiers of [fm] are
    nested: one frame per level, as the TPTP writer takes to print it. *)
 val clause_estimate : polarity -> coqterm -> (int * int) option
+
+(* The cover of a family: the patterns at which the generic inverse is
+   specialized, the leaves of a tree of index tuples grown from the tuple of
+   the informative index formals, the root, by splitting a variable of a
+   tuple into one child per constructor of its type.  The walk below is
+   independent of the translation, which it reaches through an oracle: what
+   a node is, its targets, how much work its visit is, its visit, which of
+   its variables may be split, how much work a split is, and its children
+   at a variable. *)
+
+(* Why a node is a leaf: no survivor demands a split of a variable that may
+   be split ([No_demand]); every such variable is at the depth limit
+   ([Depth]); the candidates of the children do not fit the size allowance
+   ([Size]) or the clause allowance, or the estimate of a candidate or of
+   the generic inverse is unknown ([Clauses]); the work of the walk ran out
+   at the node or before it ([Work]). *)
+type stop = No_demand | Depth | Size | Clauses | Work
+
+(* "no demand", "depth", "size", "clauses" and "work". *)
+val string_of_stop : stop -> string
+
+(* The bounds of a walk: a variable is split only when fewer than
+   [lm_depth] constructor layers stand above it along its index path, the
+   variables of the root at layer zero and the fields of a split one layer
+   below the variable split; the charge of the family is within [lm_size]
+   in size and [lm_clauses] in clauses, [None] where the clause allowance
+   is unknown, which admits no split; and the work of the walk is within
+   [lm_work]. *)
+type limits = {
+  lm_depth : int;
+  lm_size : int;
+  lm_clauses : int option;
+  lm_work : int;
+}
+
+(* The visit of a node: the variables that a surviving branch demands a
+   split of, its residual [k = d(...)] holding the bare variable [k] of the
+   targets against a constructor; the size and the clause estimate of the
+   node's candidate rule ([size], [clause_estimate]); and the candidate,
+   the oracle's own. *)
+type 'c visit = {
+  vs_demands : string list;
+  vs_size : int;
+  vs_clauses : int option;
+  vs_candidate : 'c;
+}
+
+(* The translation's side of a walk over nodes ['n] with candidates ['c].
+   [co_targets n] are the target patterns of [n], one per informative index
+   position; its variables are those of [pat_variables] below.
+   [co_work n] is the work of visiting [n], counted without building
+   anything ([visit_work]); [co_visit n] builds its candidate.
+   [co_splittable n k] is whether [k] is at a stable data position of a type
+   that can be split, and [co_split n k] the children of [n] at [k], one per
+   constructor of [k]'s type in declaration order, their targets those of
+   [n] with [k] replaced by the constructor over fresh variables; a child
+   carries what its construction added to the translation, so that the
+   caller takes it from the children of the admitted splits only
+   ([walk_cover]).  [co_split_work n k] is the work of building those
+   children, counted without building anything: the term nodes of the
+   declarations of the constructors of [k]'s type, of its parameters and of
+   the types of the variables of [n] that the split rewrites, which the
+   translation of the children visits (the translation's
+   [cover_split_work] says which). *)
+type ('n, 'c) cover_oracle = {
+  co_targets : 'n -> pat list;
+  co_work : 'n -> int;
+  co_visit : 'n -> 'c visit;
+  co_splittable : 'n -> string -> bool;
+  co_split_work : 'n -> string -> int;
+  co_split : 'n -> string -> 'n list;
+}
+
+(* A leaf of a cover: its ordinal, from one in breadth-first order; its
+   target patterns; whether it was visited; its visit, with its candidate,
+   and [None] for the root, which has no candidate, and for a leaf that the
+   work stopped before its visit, which has none either; and why it was not
+   split. *)
+type 'c leaf = {
+  lf_ordinal : int;
+  lf_targets : pat list;
+  lf_visited : bool;
+  lf_visit : 'c visit option;
+  lf_stop : stop;
+}
+
+(* A cover: its leaves in ordinal order, the limits it was walked under,
+   the charge of the family in size and in clauses, and the work spent. *)
+type 'c cover = {
+  cv_leaves : 'c leaf list;
+  cv_limits : limits;
+  cv_size : int;
+  cv_clauses : int;
+  cv_work : int;
+}
+
+(* [visit_work tm ~targets] is the work of matching every branch of [tm] at
+   [targets] and assembling its alternative, in visited term nodes: the
+   nodes of the atom of [tm], and for each branch the nodes of the targets
+   and those of its pieces, the guards, the payloads, the index patterns and
+   the spine.  A pattern counts its nodes as the term it stands for, a
+   variable one and a constructor one besides its parameters and fields;
+   the terms are counted by [size].  It walks the pieces and allocates
+   nothing.  The work of building a node, its constructor terms and the
+   guards of its variables, is not part of it: that is the work of the split
+   that makes the node ([co_split_work]), charged before the split. *)
+val visit_work : template -> targets:pat list -> int
+
+(* The variables of [targets] that are patterns themselves, not inside a
+   translated term, in the order of a left-to-right, pre-order walk, each
+   once: the variables of a node, in the order in which a split is chosen
+   among them. *)
+val pat_variables : pat list -> string list
+
+(* [walk_cover limits ~charged oracle root] is the cover grown from the node
+   [root], walked breadth-first, and the nodes of the cover: the root and
+   the children of every admitted split, in the order in which they were
+   visited.  Each node is visited once, after its work is charged: the root
+   first, and the children of a split each in turn.  A node taken from the
+   queue is split at the leftmost of its variables ([pat_variables]) that a
+   survivor of its visit demands, that [co_splittable] admits and that is
+   above the depth limit.  The work of the split ([co_split_work]) is
+   charged before its children are built ([co_split]).  The split is
+   atomic: its children are all visited, and it is admitted where none has
+   an unknown clause estimate and the charge of the family, that of the
+   node split taken out and those of the children put in, is within both
+   allowances; a count is within an allowance when it is at most the
+   allowance and below the cap of [clause_estimate], since a count at the
+   cap stands for any count from it up.  An admitted split puts the
+   children at the end of the queue; otherwise the node is a leaf, and so
+   is a node with nothing to split ([stop]).  The charge of a node is the
+   size and the clause estimate of its candidate where [charged] holds of
+   it, and nothing otherwise; the root has no candidate and no charge.
+
+   Where the work of a split or of a visit does not fit in what is left of
+   [lm_work], the walk stops: the node being split and every node in the
+   queue are leaves, with the reason [Work], in queue order, and the
+   children of that split, built or not, are dropped.  A node in the queue
+   was visited when the split that made it was considered, so it keeps that
+   visit, and its reason is [Work] whether or not a survivor of it demands
+   a split: the walk did not come to it.  The one node that the work can
+   stop before its visit is the root, which is then the only leaf, not
+   visited and with no candidate.  So every leaf but the root has the visit
+   that its parent's split made, and no leaf is partial.  The ordinals are
+   given as the nodes become leaves, in breadth-first order.  Without
+   [lm_clauses] no split is made, and a node that would be split is a leaf
+   with the reason [Clauses].
+
+   What the caller takes from the nodes, such as what their construction
+   added to the translation, it takes from the nodes returned: the children
+   of a split that was refused, or that the work stopped, are no part of
+   the cover, while the children of an admitted split are, also those that
+   the work later stops as leaves. *)
+val walk_cover :
+  limits -> charged:('c -> bool) -> ('n, 'c) cover_oracle -> 'n ->
+  'c cover * 'n list
+
+(* The candidate rule of a leaf, as the translation keeps it: the leaf's
+   variables, with what the rule's antecedent states of them; the
+   constructors that survive at its targets, in constructor order; the
+   number of constructors eliminated, and of fields solved beyond those
+   that the simplified generic inverse solves; whether a survivor's match
+   decomposed a constructor by dependent injectivity ([used]); and the
+   rule, a closed formula. *)
+type candidate = {
+  cd_variables : formal list;
+  cd_survivors : string list;
+  cd_eliminated : int;
+  cd_solved : int;
+  cd_dependent : bool;
+  cd_rule : coqterm;
+}
+
+(* [refresh_cover cv] is [cv] with fresh names for every variable name in
+   it, bound or free: a name [var_<stem>_<n>] gets [refresh_varname
+   <stem>], and any other name [x] gets [refresh_varname x], the same at
+   each of its occurrences in the cover, in the targets, the demands, the
+   variables with their guards and the rules alike.  The renaming is
+   injective, so the cover is the same up to the names, and a variable of
+   a leaf keeps its name as a binder of the leaf's rule. *)
+val refresh_cover : candidate cover -> candidate cover

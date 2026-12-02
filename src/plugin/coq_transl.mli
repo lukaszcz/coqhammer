@@ -169,6 +169,75 @@ val generic_inverse : string -> Spec_rules.template -> coqterm option
 val optional_scope :
   coqcontext -> string -> coqterm list -> (unit, string) result
 
+(* What an informative index position is, by its type at the declaration's
+   formal parameters: a stable data position, a saturated application of a
+   data inductive outside [Prop] and [SProp], whose informativeness is then
+   the same at every instance of the parameters; a type index, a sort; or
+   not stable, a parameter variable or any other term.  Of the variables of
+   a cover, only one at a stable data position of a non-indexed inductive
+   whose constructors are all among the declarations is split. *)
+type index_position = Data_position | Type_index | Not_stable
+
+(* The cover of a family: the positions of its informative index positions,
+   in order, and its leaves. *)
+type family_cover = {
+  fc_positions : index_position list;
+  fc_cover : Spec_rules.candidate Spec_rules.cover;
+}
+
+(* [declaration_cover indname] is the cover of the family [indname] of the
+   declarations, at its own parameters, and the axioms of its translation,
+   or [Error] with the reason it has none: "not an inductive" where
+   [indname] is no inductive of the declarations, such as a constant or an
+   inductive that the search blacklist hides, which every caller sees, the
+   diagnostic [Hammer_spec_cover] included; those of [optional_scope] at the
+   formal parameters; "no index" for a family with no index; and "no stable
+   index" for one whose informative index positions are none of them a
+   stable data position or a type index.  A family with only type indices
+   has the root alone as its cover.
+
+   The cover is grown from the root, the tuple of the informative index
+   formals of the template of the declaration ([declaration_template]), by
+   [Spec_rules.walk_cover] under the limits of [Coq_transl_opts]
+   ([Coq_transl_opts.spec_limits]): a node is a context of the formal
+   parameters and of its variables with the tuple of its target patterns,
+   every branch of the template is matched at them, and a variable at a
+   stable data position is split into one child per constructor of its
+   type, with fresh variables for the constructor's fields at the
+   parameters of that type.  The allowances are the factors times the size
+   and the clause estimate of the generic inverse ([generic_inverse]).  The
+   candidate of a leaf is the rule of the alternatives of the survivors,
+   assembled from the template at the leaf, at the node's parameters, its
+   variables and its targets ([Spec_rules.template_at_targets]), under the
+   antecedent of the generic inverse with the leaf's variables in the place
+   of the informative index formals and their guards stated as the inverse
+   states those of the formals, so that it binds every variable it
+   mentions.  Only the constructor terms and the guards of the variables of
+   the children are translated, and every candidate is charged.  The
+   axioms, the structural dependencies and the ownership of lifts of the
+   cover are those of the template and of the children of its admitted
+   splits: a child of a split that was refused, or that the work stopped,
+   adds none.
+
+   The cover is computed only when this function is called, which no
+   translation of a problem does, and once for the population of the
+   declarations: it is kept with the caches of the declarations, the
+   first use is the cover as built and a later one is the cover under
+   [Spec_rules.refresh_cover].  It keeps the limits and the settings it was
+   computed under: a limit or a switch set between two uses takes effect
+   for the family once the caches of the declarations are cleared.  Every
+   use adds the axioms of the translation and delivers its structural
+   dependencies and the ownership of its lifts to what is being translated,
+   as [declaration_template] does.  The walk follows the order of the
+   constructors and of the positions only, so the cover is a function of
+   the declarations and of the settings, up to the fresh names, whatever
+   was translated before. *)
+val declaration_cover : string -> (family_cover, string) result axioms_monad
+
+(* The number of covers computed since it was last taken, by
+   [declaration_cover]; taking it sets it to zero. *)
+val take_cover_count : unit -> int
+
 (* The owners of every axiom of the problem [write_problem] writes for the
    same names, the conjecture included: the declarations (the conjecture,
    the dependencies and their structural declarations) whose translated

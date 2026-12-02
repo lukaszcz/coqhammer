@@ -1363,6 +1363,580 @@ let () =
   check_estimate "long chain" Positive (Some (n, n)) chain;
   check_int "size of a long chain" (3 * n + 3 * (n - 1)) (size chain)
 
+(******************************************************************************)
+(* A template at targets *)
+
+(* The informative formals are replaced by the variables given, the proof
+   formal follows them with its premise at the targets, and the atom and
+   the branch are at the targets. *)
+let () =
+  let tm =
+    { (formal_template formal_branch) with
+      tm_formals =
+        [Informative ("i", None);
+         Proof ("h", mk_long_app (c "Q") [Var "i"; Var "j"]);
+         Informative ("j", None)] }
+  in
+  let k = succ (PVar "k") in
+  let targets = [PVar "z"; k] in
+  let variables = [Informative ("z", None); Informative ("k", Some (c "G"))] in
+  let at = template_at_targets tm ~params:[] ~variables ~targets in
+  check_bool "template at targets: formals" true
+    (at.tm_formals
+     = variables
+       @ [Proof ("h", mk_long_app (c "Q") [Var "z"; term_of_pat k])]);
+  check_term "template at targets: atom"
+    (has_type "X" (mk_long_app (c "fam") [Var "z"; term_of_pat k]))
+    at.tm_atom;
+  let br = branch_at_targets tm ~targets formal_branch in
+  check_bool "template at targets: branch" true
+    (List.map (fun br -> (br.br_indices, br.br_spine)) at.tm_branches
+     = [(br.br_indices, br.br_spine)]);
+  check_rejected "template at targets: too few targets" (fun () ->
+    template_at_targets tm ~params:[] ~variables ~targets:[PVar "z"])
+
+(* A template of [Lst (A : Type) : list A -> Prop] with the constructors
+   [lnil : Lst A nil] and [lcons : forall a l, Lst A l -> Lst A (cons a (cons
+   a l))]: the parameter [A] stands in the parameters of the constructors of
+   the index patterns, in the guards of the fields and in the payload. *)
+let lst_template = {
+  tm_params = [Informative ("A", Some (has_type "A" (c "Type")))];
+  tm_formals = [Informative ("l", None)];
+  tm_subject = None;
+  tm_atom = mk_long_app (c "Lst") [Var "A"; Var "l"];
+  tm_branches =
+    [{ (branch [] [nil (Var "A")]) with br_ctor = "lnil" };
+     { br_ctor = "lcons";
+       br_telescope =
+         [Field ("a", has_type "a" (Var "A"));
+          Field ("t", has_type "t" (App (c "list", Var "A")));
+          Payload (mk_long_app (c "Lst") [Var "A"; Var "t"])];
+       br_indices =
+         [cons (Var "A") (PVar "a") (cons (Var "A") (PVar "a") (PVar "t"))];
+       br_spine = None;
+       br_recursive =
+         [{ re_family = "Lst"; re_subject = None; re_same_params = true;
+            re_indices = Some [PVar "t"] }];
+       br_computed = [] }] }
+
+(* The rule of a template put at a node, under the antecedent of the
+   generic inverse without Hammer ClosureGuards: the parameters and the
+   variables bound, over the guards that they have. *)
+let node_rule at survivors =
+  let variables = at.tm_params @ at.tm_formals in
+  rule
+    ~outer:(fun body ->
+      mk_long_forall
+        (List.filter_map
+           (function Informative (x, _) -> Some (x, type_any) | Proof _ -> None)
+           variables)
+        (List.fold_right mk_impl
+           (List.filter_map
+              (function Informative (_, g) -> g | Proof (_, p) -> Some p)
+              variables)
+           body))
+    ~atom:at.tm_atom ~hoist:true
+    (List.map
+       (fun (br, solved, residual) ->
+          alternative ~subject:at.tm_subject br solved residual)
+       survivors)
+
+(* The survivors of the branches of [at] at its targets. *)
+let survivors at targets =
+  List.filter_map
+    (fun br ->
+       match run targets br with
+       | (Match (solved, residual), _) -> Some (br, solved, residual)
+       | (Clash, _) -> None)
+    at.tm_branches
+
+let closed label t =
+  check_names (label ^ ": closed") [] (get_free_varnames t)
+
+(* At a node whose parameter is [B], not the template's [A]: [nil B] meets
+   [lnil] with no residual and clashes with [lcons]; [cons B x (cons B y
+   u)] meets [lcons] with [a := x] and [t := u] and the residual [y = x];
+   the guards of the fields and the parameters of the patterns are at [B],
+   and both rules are closed.  A template refreshed first, whose parameter
+   then has a name of its own, is put at [B] as well. *)
+let () =
+  let params = ["B"] in
+  let at_nil =
+    template_at_targets lst_template ~params ~variables:[]
+      ~targets:[nil (Var "B")]
+  in
+  check_bool "template at a node: parameter renamed" true
+    (at_nil.tm_params = [Informative ("B", Some (has_type "B" (c "Type")))]);
+  check_term "template at a node: atom"
+    (mk_long_app (c "Lst") [Var "B"; term_of_pat (nil (Var "B"))])
+    at_nil.tm_atom;
+  (match survivors at_nil [nil (Var "B")] with
+   | [(br, [], [])] -> check_names "nil: survivor" ["lnil"] [br.br_ctor]
+   | s -> report "nil: survivors" "lnil with no residual"
+            (string_of_int (List.length s) ^ " survivors"));
+  closed "nil" (node_rule at_nil (survivors at_nil [nil (Var "B")]));
+  let target =
+    cons (Var "B") (PVar "x") (cons (Var "B") (PVar "y") (PVar "u"))
+  in
+  let variables =
+    [Informative ("x", Some (has_type "x" (Var "B")));
+     Informative ("y", Some (has_type "y" (Var "B")));
+     Informative ("u", Some (has_type "u" (App (c "list", Var "B"))))]
+  in
+  List.iter
+    (fun (label, tm) ->
+       let at = template_at_targets tm ~params ~variables ~targets:[target] in
+       match survivors at [target] with
+       | [(br, solved, residual)] ->
+          check_names (label ^ ": survivor") ["lcons"] [br.br_ctor];
+          (match br.br_telescope with
+           | Field (a, g) :: _ ->
+              check_term (label ^ ": guard at the parameter")
+                (has_type a (Var "B")) g
+           | _ -> report (label ^ ": field") "a field" "none");
+          check_int (label ^ ": solved") 2 (List.length solved);
+          check_names (label ^ ": residual") ["PVar y = PVar x"]
+            (List.map
+               (fun (t, p) -> string_of_pat t ^ " = " ^ string_of_pat p)
+               residual);
+          closed label (node_rule at [(br, solved, residual)])
+       | s -> report (label ^ ": survivors") "lcons"
+                (string_of_int (List.length s) ^ " survivors"))
+    [("cons", lst_template); ("refreshed", refresh_template lst_template)]
+
+(* The parameters given are counted, and a field named as a parameter or
+   as a variable of the node is rejected. *)
+let () =
+  check_rejected "template at a node: no parameter" (fun () ->
+    template_at_targets lst_template ~params:[] ~variables:[]
+      ~targets:[nil (Var "B")]);
+  check_rejected "template at a node: a field as a parameter" (fun () ->
+    template_at_targets lst_template ~params:["a"] ~variables:[]
+      ~targets:[nil (Var "a")]);
+  check_rejected "template at a node: a field as a variable" (fun () ->
+    template_at_targets lst_template ~params:["B"]
+      ~variables:[Informative ("t", None)] ~targets:[PVar "t"])
+
+(******************************************************************************)
+(* The cover walk *)
+
+(* The work of a visit: the atom [$HasType(X, fam i j)], nine nodes, and
+   for the one branch the targets, [z] and [S(k)], three nodes, and its
+   pieces: the guards, nine and eleven nodes, the payload, nine, the index
+   patterns, seven and one, and the spine, nine. *)
+let () =
+  check_int "visit work" (9 + 3 + 9 + 11 + 9 + 7 + 1 + 9)
+    (visit_work (formal_template formal_branch)
+       ~targets:[PVar "z"; succ (PVar "k")])
+
+let () =
+  check_int "saturating product with zero" 0 (saturating_mul 5 0);
+  check_int "saturating product" clause_estimate_cap
+    (saturating_mul clause_estimate_cap 2);
+  check_int "saturating sum" clause_estimate_cap
+    (saturating_add clause_estimate_cap 1);
+  check_names "pattern variables in pre-order, each once" ["a"; "b"; "c"]
+    (pat_variables
+       [PCtor ("P", [Var "x"], [PVar "a"; succ (PVar "b")]); PVar "a";
+        PStuck (Var "d"); PVar "c"])
+
+(* A mock family over tuples of naturals: a node is its tuple of targets, a
+   variable splits into [O] and [S] of a variable named after it with a
+   prime, and the visit is [visit] of the targets, the candidate the
+   targets printed.  [splittable] says which variables may be split, and
+   [work] is the work of a node.  The number of visits is counted. *)
+let rec show_target p =
+  match p with
+  | PVar x -> x
+  | PCtor ("O", [], []) -> "O"
+  | PCtor ("S", [], [q]) -> "S" ^ show_target q
+  | _ -> string_of_pat p
+
+let show_targets ps = String.concat "," (List.map show_target ps)
+
+let mock_visit ?(size = 1) ?(clauses = Some 1) demands targets =
+  { vs_demands = demands; vs_size = size; vs_clauses = clauses;
+    vs_candidate = show_targets targets }
+
+let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
+      ?(work_limit = 1000) ?(splittable = fun _ -> true)
+      ?(work = fun _ -> 1) ?(split_work = 0) ?(charged = fun _ -> true)
+      ?(splits = ref 0) ?(nodes = ref []) ~visit root =
+  let visits = ref 0 in
+  let oracle = {
+    co_targets = Fun.id;
+    co_work = work;
+    co_visit = (fun n -> incr visits; visit n);
+    co_splittable = (fun _ x -> splittable x);
+    co_split_work = (fun _ _ -> split_work);
+    co_split =
+      (fun n k ->
+         incr splits;
+         List.map (fun p -> List.map (subst_pat k p) n)
+           [zero; succ (PVar (k ^ "'"))]) }
+  in
+  let limits =
+    { lm_depth = depth; lm_size = size; lm_clauses = clauses;
+      lm_work = work_limit }
+  in
+  let (cover, cover_nodes) = walk_cover limits ~charged oracle root in
+  nodes := List.map show_targets cover_nodes;
+  (cover, !visits)
+
+(* Each leaf as "<ordinal> <targets> <stop>", its candidate checked to be
+   its targets, and none at the root alone. *)
+let show_leaves label cover =
+  List.map
+    (fun lf ->
+       if (lf.lf_visit <> None) && not lf.lf_visited then
+         report (label ^ ": a candidate of a leaf not visited") "none"
+           "a candidate";
+       begin match lf.lf_visit with
+       | Some v when v.vs_candidate <> show_targets lf.lf_targets ->
+          report (label ^ ": candidate of a leaf") (show_targets lf.lf_targets)
+            v.vs_candidate
+       | Some _ -> ()
+       | None ->
+          if List.length cover.cv_leaves > 1 then
+            report (label ^ ": a leaf with no candidate") "a candidate" "none"
+       end;
+       Printf.sprintf "%d %s %s" lf.lf_ordinal (show_targets lf.lf_targets)
+         (string_of_stop lf.lf_stop))
+    cover.cv_leaves
+
+let check_cover label expected cover =
+  check_names label expected (show_leaves label cover)
+
+(* [ev]: [ev0] at [O], [evSS] at [S(S(n))]; a variable or the [S] of one
+   meets [S(S(n))] at a residual of a variable against [S(n)] or [S(S(n))],
+   a demand. *)
+let ev_visit ?(size = 1) targets =
+  match targets with
+  | [PVar k] | [PCtor ("S", [], [PVar k])] ->
+     mock_visit ~size [k] targets
+  | _ -> mock_visit ~size [] targets
+
+let () =
+  let (cover, _) = mock_walk ~visit:(fun t -> ev_visit t) [PVar "n"] in
+  check_cover "ev"
+    ["1 O no demand"; "2 SO no demand"; "3 SSn'' no demand"] cover;
+  check_int "ev: charge" 3 cover.cv_size;
+  check_int "ev: work" 5 cover.cv_work
+
+(* Ordinals in breadth-first order: of [(a, b)] split at [a], the child at
+   [O] is split again at [b], and the child at [S(a')] is a leaf; it comes
+   first, before the children of its sibling. *)
+let () =
+  let visit targets =
+    match targets with
+    | [PVar a; _] -> mock_visit [a] targets
+    | [PCtor ("O", _, _); PVar b] -> mock_visit [b] targets
+    | _ -> mock_visit [] targets
+  in
+  let (cover, _) = mock_walk ~visit [PVar "a"; PVar "b"] in
+  check_cover "breadth-first ordinals"
+    ["1 Sa',b no demand"; "2 O,O no demand"; "3 O,Sb' no demand"] cover
+
+(* The leftmost demanded variable of the targets is split, whatever the
+   order of the demands, and a demanded variable that may not be split is
+   passed over, a residual of its candidate. *)
+let () =
+  let visit targets =
+    match targets with
+    | [PVar a; PVar b] -> mock_visit [b; a] targets
+    | _ -> mock_visit [] targets
+  in
+  let (cover, _) = mock_walk ~visit [PVar "a"; PVar "b"] in
+  check_cover "leftmost demanded variable"
+    ["1 O,b no demand"; "2 Sa',b no demand"] cover;
+  let (cover, _) =
+    mock_walk ~splittable:(fun x -> x <> "a") ~visit [PVar "a"; PVar "b"]
+  in
+  check_cover "leftmost splittable demanded variable"
+    ["1 a,O no demand"; "2 a,Sb' no demand"] cover;
+  let (cover, _) =
+    mock_walk ~splittable:(fun _ -> false) ~visit [PVar "a"; PVar "b"]
+  in
+  check_cover "no splittable demanded variable" ["1 a,b no demand"] cover
+
+(* Depth: at one layer the second split of [ev] is refused, and at none the
+   root stays alone; a variable at the limit is not split, though it is
+   demanded and may be split. *)
+let () =
+  let (cover, _) = mock_walk ~depth:1 ~visit:(fun t -> ev_visit t) [PVar "n"] in
+  check_cover "depth 1" ["1 O no demand"; "2 Sn' depth"] cover;
+  let (cover, _) = mock_walk ~depth:0 ~visit:(fun t -> ev_visit t) [PVar "n"] in
+  check_cover "depth 0" ["1 n depth"] cover;
+  check_int "depth 0: no charge" 0 cover.cv_size
+
+(* A split is atomic: where the children together exceed the size
+   allowance, the node stays a leaf and none of them is in the cover, the
+   root included. *)
+let () =
+  let visit targets =
+    ev_visit ~size:(if targets = [zero] then 5 else 1) targets
+  in
+  let (cover, _) = mock_walk ~size:5 ~visit [PVar "n"] in
+  check_cover "atomic split" ["1 n size"] cover;
+  check_int "atomic split: no charge" 0 cover.cv_size;
+  let (cover, _) = mock_walk ~size:6 ~visit [PVar "n"] in
+  check_cover "split within the allowance"
+    ["1 O no demand"; "2 Sn' size"] cover;
+  check_int "split within the allowance: charge" 6 cover.cv_size
+
+(* The charge of the node split is taken out: within 10, the children of
+   [S(n')] fit where [O], [S(O)] and [S(S(n''))] do, 4 + 3 + 3, and not
+   with [S(n')] charged beside them, 4 + 6 + 3 + 3; at [S(S(n''))] of size
+   4 they do not fit, 4 + 3 + 4. *)
+let () =
+  let visit last targets =
+    let size =
+      match targets with
+      | [PCtor ("O", _, _)] -> 4
+      | [PCtor ("S", _, [PVar _])] -> 6
+      | [PCtor ("S", _, [PCtor ("S", _, _)])] -> last
+      | _ -> 3
+    in
+    ev_visit ~size targets
+  in
+  let (cover, _) = mock_walk ~size:10 ~visit:(visit 3) [PVar "n"] in
+  check_cover "charge replaced"
+    ["1 O no demand"; "2 SO no demand"; "3 SSn'' no demand"] cover;
+  check_int "charge replaced: size" 10 cover.cv_size;
+  check_int "charge replaced: clauses" 3 cover.cv_clauses;
+  let (cover, _) = mock_walk ~size:10 ~visit:(visit 4) [PVar "n"] in
+  check_cover "charge over the allowance" ["1 O no demand"; "2 Sn' size"]
+    cover;
+  check_int "charge over the allowance: size" 10 cover.cv_size
+
+(* Clauses: the clause allowance refuses a split as the size allowance
+   does; a child with an unknown estimate makes the split inadmissible,
+   whatever the allowances; with no clause allowance no split is made. *)
+let () =
+  let visit targets = ev_visit targets in
+  let (cover, _) = mock_walk ~clauses:(Some 2) ~visit [PVar "n"] in
+  check_cover "clause allowance" ["1 O no demand"; "2 Sn' clauses"] cover;
+  check_int "clause allowance: clauses" 2 cover.cv_clauses;
+  let visit targets =
+    if targets = [succ zero] then mock_visit ~clauses:None [] targets
+    else ev_visit targets
+  in
+  let (cover, _) = mock_walk ~visit [PVar "n"] in
+  check_cover "unknown estimate of a child"
+    ["1 O no demand"; "2 Sn' clauses"] cover;
+  let (cover, visits) =
+    mock_walk ~clauses:None ~visit:(fun t -> ev_visit t) [PVar "n"]
+  in
+  check_cover "no clause allowance" ["1 n clauses"] cover;
+  check_int "no clause allowance: visits" 1 visits;
+  let (cover, _) =
+    mock_walk ~size:clause_estimate_cap
+      ~visit:(fun t -> ev_visit ~size:clause_estimate_cap t) [PVar "n"]
+  in
+  check_cover "a charge at the cap fits no allowance" ["1 n size"] cover
+
+(* The charging mode: conservatively the candidate with no survivor, at
+   [S(O)], is charged, and with a predicate that skips it, not. *)
+let () =
+  let visit targets = ev_visit ~size:2 targets in
+  let (cover, _) = mock_walk ~visit [PVar "n"] in
+  check_int "conservative charge" 6 cover.cv_size;
+  let (cover, _) =
+    mock_walk ~charged:(fun candidate -> candidate <> "SO") ~visit
+      [PVar "n"]
+  in
+  check_int "charge without a skipped candidate" 4 cover.cv_size;
+  check_cover "charge without a skipped candidate: cover"
+    ["1 O no demand"; "2 SO no demand"; "3 SSn'' no demand"] cover
+
+(* Work: each node costs 10.  Within 35 the root and its two children are
+   visited, and the first child of [S(n')] is not: [S(n')] and the queue
+   behind it are leaves with the reason "work", in queue order, each with
+   the candidate its parent's split made, and the node over the limit is
+   never visited.  Within 9 the root itself is not visited. *)
+let () =
+  let work _ = 10 in
+  let visit targets = ev_visit targets in
+  let (cover, visits) = mock_walk ~work ~work_limit:35 ~visit [PVar "n"] in
+  check_cover "work cutoff" ["1 O no demand"; "2 Sn' work"] cover;
+  check_int "work cutoff: visits" 3 visits;
+  check_int "work cutoff: work" 30 cover.cv_work;
+  check_int "work cutoff: charge" 2 cover.cv_size;
+  let (cover, visits) = mock_walk ~work ~work_limit:9 ~visit [PVar "n"] in
+  check_cover "work cutoff at the root" ["1 n work"] cover;
+  check_int "work cutoff at the root: visits" 0 visits;
+  let visit targets =
+    match targets with
+    | [PVar a; _] -> mock_visit [a] targets
+    | [_; PVar b] -> mock_visit [b] targets
+    | _ -> mock_visit [] targets
+  in
+  let (cover, _) = mock_walk ~work ~work_limit:40 ~visit [PVar "a"; PVar "b"] in
+  check_cover "work cutoff with a queue"
+    ["1 O,b work"; "2 Sa',b work"] cover
+
+(* The work of a split is charged before its children are built: with
+   each node at 1 and each split at 5, the cover of [ev] costs the three
+   visits, the five nodes, and the two splits.  Within 5 the root is
+   visited and its split is not built; within 12 the second split is not:
+   the node split is a leaf with the reason "work", visited, and the
+   children of the first split, admitted, are the nodes of the cover. *)
+let () =
+  let visit targets = ev_visit targets in
+  let splits = ref 0 and nodes = ref [] in
+  let (cover, _) = mock_walk ~split_work:5 ~splits ~nodes ~visit [PVar "n"] in
+  check_int "split work: work" (5 + 2 * 5) cover.cv_work;
+  check_int "split work: splits" 2 !splits;
+  check_names "split work: nodes" ["n"; "O"; "Sn'"; "SO"; "SSn''"] !nodes;
+  let splits = ref 0 in
+  let (cover, _) =
+    mock_walk ~split_work:5 ~work_limit:5 ~splits ~nodes ~visit [PVar "n"]
+  in
+  check_cover "split work over the limit at the root" ["1 n work"] cover;
+  check_int "split work over the limit at the root: splits" 0 !splits;
+  check_int "split work over the limit at the root: work" 1 cover.cv_work;
+  check_bool "split work over the limit at the root: visited" true
+    (List.for_all (fun lf -> lf.lf_visited) cover.cv_leaves);
+  check_names "split work over the limit at the root: nodes" ["n"] !nodes;
+  let splits = ref 0 in
+  let (cover, _) =
+    mock_walk ~split_work:5 ~work_limit:12 ~splits ~nodes ~visit [PVar "n"]
+  in
+  check_cover "split work over the limit"
+    ["1 O no demand"; "2 Sn' work"] cover;
+  check_int "split work over the limit: splits" 1 !splits;
+  check_names "split work over the limit: nodes" ["n"; "O"; "Sn'"] !nodes
+
+(* The nodes of a cover are the root and the children of its admitted
+   splits: none of a split refused by the size allowance, and none of a
+   split whose visits the work cut off.  A root that the work stopped
+   before its visit is not visited. *)
+let () =
+  let visit targets =
+    ev_visit ~size:(if targets = [zero] then 5 else 1) targets
+  in
+  let nodes = ref [] in
+  let _ = mock_walk ~size:5 ~nodes ~visit [PVar "n"] in
+  check_names "refused split: nodes" ["n"] !nodes;
+  let visit targets = ev_visit targets in
+  let _ =
+    mock_walk ~work:(fun _ -> 10) ~work_limit:35 ~nodes ~visit [PVar "n"]
+  in
+  check_names "split cut off: nodes" ["n"; "O"; "Sn'"] !nodes;
+  let (cover, _) =
+    mock_walk ~work:(fun _ -> 10) ~work_limit:9 ~nodes ~visit [PVar "n"]
+  in
+  check_bool "root not visited" false
+    (List.exists (fun lf -> lf.lf_visited) cover.cv_leaves)
+
+(* A cover over a parameterized index type, [Lst] of [lst_template] at the
+   parameter [B]: a node is its targets and its variables, a split of [k]
+   puts [nil B] or [cons B k1 k2] in its place, and a visit matches the
+   template put at the node.  [cons B x l] demands a split of [l], whose
+   children [cons B x (nil B)] and [cons B x (cons B y t)] are leaves; every
+   candidate rule is closed. *)
+let () =
+  let guard x ty = Informative (x, Some (has_type x ty)) in
+  let list_b = App (c "list", Var "B") in
+  let visit (targets, variables) =
+    let at =
+      template_at_targets (refresh_template lst_template) ~params:["B"]
+        ~variables ~targets
+    in
+    let survivors = survivors at targets in
+    { vs_demands =
+        List.concat_map
+          (fun (_, _, residual) ->
+             List.filter_map
+               (function (PVar k, PCtor _) -> Some k | _ -> None)
+               residual)
+          survivors;
+      vs_size = 1; vs_clauses = Some 1;
+      vs_candidate = node_rule at survivors }
+  in
+  let split (targets, variables) k =
+    let (k1, k2) = (k ^ "1", k ^ "2") in
+    let others =
+      List.filter (function Informative (x, _) -> x <> k | _ -> true)
+        variables
+    in
+    [(List.map (subst_pat k (nil (Var "B"))) targets, others);
+     (List.map (subst_pat k (cons (Var "B") (PVar k1) (PVar k2))) targets,
+      others @ [guard k1 (Var "B"); guard k2 list_b])]
+  in
+  let oracle = {
+    co_targets = fst; co_work = (fun _ -> 1); co_visit = visit;
+    co_splittable = (fun _ _ -> true); co_split_work = (fun _ _ -> 1);
+    co_split = split }
+  in
+  let limits =
+    { lm_depth = 2; lm_size = 100; lm_clauses = Some 100; lm_work = 100 }
+  in
+  let (cover, _) =
+    walk_cover limits ~charged:(fun _ -> true) oracle
+      ([PVar "l"], [guard "l" list_b])
+  in
+  check_names "parameterized cover"
+    ["1 PCtor(nil; B; ) no demand";
+     "2 PCtor(cons; B; PVar l1, PCtor(nil; B; )) no demand";
+     "3 PCtor(cons; B; PVar l1, PCtor(cons; B; PVar l21, PVar l22)) \
+      no demand"]
+    (List.map
+       (fun lf ->
+          Printf.sprintf "%d %s %s" lf.lf_ordinal
+            (String.concat "; " (List.map string_of_pat lf.lf_targets))
+            (string_of_stop lf.lf_stop))
+       cover.cv_leaves);
+  List.iter
+    (fun lf ->
+       match lf.lf_visit with
+       | Some v ->
+          closed ("parameterized cover, leaf " ^ string_of_int lf.lf_ordinal)
+            v.vs_candidate
+       | None -> report "parameterized cover" "a candidate" "none")
+    cover.cv_leaves
+
+(* Refreshing a cover: every variable gets a fresh name with its stem, the
+   same in the targets, in the demands, in the variables with their guards
+   and as a binder of the rule. *)
+let () =
+  let rule = mk_forall "var_0_n_3" type_any (has_type "var_0_n_3" (c "nat")) in
+  let candidate =
+    { cd_variables = [Informative ("var_0_n_3", Some (has_type "var_0_n_3"
+                                                         (c "nat")))];
+      cd_survivors = ["S"]; cd_eliminated = 1; cd_solved = 0;
+      cd_dependent = false; cd_rule = rule }
+  in
+  let leaf ordinal targets visit =
+    { lf_ordinal = ordinal; lf_targets = targets; lf_visited = true;
+      lf_visit = visit; lf_stop = No_demand }
+  in
+  let cover =
+    { cv_leaves =
+        [leaf 1 [zero] None;
+         leaf 2 [succ (PVar "var_0_n_3")]
+           (Some { vs_demands = ["var_0_n_3"]; vs_size = 1;
+                   vs_clauses = Some 1; vs_candidate = candidate })];
+      cv_limits = { lm_depth = 2; lm_size = 1; lm_clauses = None;
+                    lm_work = 1 };
+      cv_size = 1; cv_clauses = 1; cv_work = 1 }
+  in
+  match (refresh_cover cover).cv_leaves with
+  | [_; { lf_targets = [PCtor ("S", [], [PVar y])];
+          lf_visit =
+            Some { vs_demands = [y']; vs_candidate = refreshed; _ }; _ }] ->
+     check_bool "refreshed: stem kept" true
+       (y <> "var_0_n_3"
+        && String.starts_with ~prefix:"var_0_n_" y && y = y');
+     check_bool "refreshed: variables" true
+       (refreshed.cd_variables
+        = [Informative (y, Some (has_type y (c "nat")))]);
+     check_bool "refreshed: rule binder renamed with the variable" true
+       (match refreshed.cd_rule with
+        | Quant ("!", (z, _, body)) -> z = y && body = has_type z (c "nat")
+        | _ -> false)
+  | _ -> report "refreshed cover" "two leaves" "another shape"
+
 let () =
   if !failures > 0 then
     begin

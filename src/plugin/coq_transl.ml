@@ -93,6 +93,26 @@ let declaration_templates :
         Hashtbl.t =
   Hashtbl.create 64
 
+type index_position = Data_position | Type_index | Not_stable
+
+type family_cover = {
+  fc_positions : index_position list;
+  fc_cover : Spec_rules.candidate Spec_rules.cover;
+}
+
+(* The covers of the families of the declarations ([declaration_cover]), by
+   the name of the inductive, kept as the templates are: the cover, the
+   axioms of its translation, compacted, and the inductives whose
+   structural theory that translation collected. *)
+let declaration_covers :
+      (string, family_cover * (fol_axioms -> fol_axioms) * string list)
+        Hashtbl.t =
+  Hashtbl.create 64
+
+(* The number of covers computed since it was last read
+   ([take_cover_count]). *)
+let covers_computed = ref 0
+
 (* The raw definitions that [reinit] adds to [Defhash], by name, for
    [fixpoint_siblings].  A raw term is the kernel term with its primitive
    projections expanded, its universes dropped and Prop and SProp merged, as
@@ -110,16 +130,17 @@ let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
 
 (* Everything remembered about the declarations rather than about the terms
    being translated: the erasure verdicts, the siblings of fixpoint blocks,
-   [Coq_typing]'s constructorhood bits, the constructor telescopes and the
-   templates of the inverses above.  None of the five records which [Defhash]
-   entries it was read from -- an erasure verdict is keyed by occurrence, the
+   [Coq_typing]'s constructorhood bits, the constructor telescopes, and the
+   templates of the inverses and the covers of the families above.  None of
+   the six records which [Defhash] entries it was read from -- an erasure
+   verdict is keyed by occurrence, the
    siblings of a definition are a function of its raw definition and of its
    candidates' (an absent candidate is rejected), a constructorhood bit is a
    function of both the name's entry and its inductive's, a telescope is a
-   function of the name's entry, and a template is read from the entries of
-   the inductive, its constructors and every declaration their types
-   mention -- so none of them can be invalidated selectively, and all five
-   are dropped whole wherever the [Defhash] population changes: [reinit],
+   function of the name's entry, and a template or a cover is read from the
+   entries of the inductive, its constructors and every declaration their
+   types mention -- so none of them can be invalidated selectively, and all
+   six are dropped whole wherever the [Defhash] population changes: [reinit],
    [remove_def] and [cleanup].  They are cheap to rebuild and each is rebuilt
    lazily, on the first query that misses.
 
@@ -133,6 +154,7 @@ let clear_declaration_caches () =
   Coq_typing.clear_constructor_hash ();
   Hashtbl.clear constructor_formals_hash;
   Hashtbl.clear declaration_templates;
+  Hashtbl.clear declaration_covers;
   Hashtbl.clear fixpoint_siblings_memo
 
 (***************************************************************************************)
@@ -1037,6 +1059,11 @@ let solving_index_vars ctx ty =
     List.concat_map
       (fun pos -> get_free_varnames (List.nth indices pos)) positions)
 
+(* Whether Hammer InversionGuardOmission is in force: it omits guards only
+   with dependent types. *)
+let inversion_omits_guards () =
+  !opt_inversion_guard_omission && opt_dependent_types
+
 (* Whether an inversion axiom in [ctx] over the variables [vars], the
    subject last, states the guard of the informative variable [name] of
    [vars]: the subject's always, and without Hammer InversionGuardOmission
@@ -1046,7 +1073,7 @@ let solving_index_vars ctx ty =
    argument, so the axiom without that guard would derive it of every
    object.  A variable of propositional type is always a premise. *)
 let inversion_keeps_guard ctx vars =
-  if !opt_inversion_guard_omission && opt_dependent_types then
+  if inversion_omits_guards () then
     let kept =
       match List.rev vars with
       | (subject, subject_ty) :: _ ->
@@ -4260,23 +4287,32 @@ let declaration_instance params_num args =
   let param_formals = Hhlib.take params_num args in
   (param_formals, mk_vars param_formals, Hhlib.drop params_num args)
 
-(* [declaration_template indname], with the template built by [make ()]
-   where [declaration_templates] has none. *)
-let cached_template indname make =
-  match Hashtbl.find_opt declaration_templates indname with
-  | Some (template, axioms, dependencies) ->
+(* The value of [name] in [table], one of the caches of the declarations,
+   with the value built by [make ()] where [table] has none: the first use
+   is the value as built, and a later one the cached value under [refresh].
+   Every use adds the axioms of the translation and delivers its structural
+   dependencies and the ownership of its lifts to what is being translated,
+   as a cached lift does. *)
+let cached table refresh name make =
+  match Hashtbl.find_opt table name with
+  | Some (value, axioms, dependencies) ->
      deliver_dependencies dependencies;
-     record_bundle_owners (template, axioms);
-     (Option.map Spec_rules.refresh_template template, axioms)
+     record_bundle_owners (value, axioms);
+     (refresh value, axioms)
   | None ->
      let (built, dependencies) =
        collecting_dependencies (fun () -> compact_axioms (make ()))
      in
      let dependencies = Hhlib.sort_uniq String.compare dependencies in
-     Hashtbl.replace declaration_templates indname
-       (fst built, snd built, dependencies);
+     Hashtbl.replace table name (fst built, snd built, dependencies);
      deliver_dependencies dependencies;
      built
+
+(* [declaration_template indname], with the template built by [make ()]
+   where [declaration_templates] has none. *)
+let cached_template indname make =
+  cached declaration_templates (Option.map Spec_rules.refresh_template)
+    indname make
 
 let declaration_template indname =
   cached_template indname (fun () ->
@@ -4450,6 +4486,399 @@ let generic_inverse indname tm =
        when inversion_switched_on indname ~prop:(not stages.ts_data) ->
      Some (inverse_formula stages tm)
   | _ -> None
+
+(******************************************************************************)
+(* The cover of a family *)
+
+(* The declaration of the inductive that [ty] is an application of
+   ([Coq_erasure.get_inductive]) and the arguments of [ty]; [None] where [ty]
+   is no application of an inductive of the declarations. *)
+let inductive_application ty =
+  match flatten_app ty with
+  | (Const c, args) ->
+     Option.map (fun decl -> (decl, args)) (Coq_erasure.get_inductive c)
+  | _ -> None
+
+(* The position of an index whose type, at the declaration's formal
+   parameters, is [ty]: a stable data position where [ty] is a saturated
+   application of a data inductive, one outside [Prop] and [SProp], whose
+   informativeness is then the same at every instance of the parameters; a
+   type index where [ty] is a sort; and not stable otherwise, a parameter
+   variable or any other term. *)
+let index_position ty =
+  if Coq_erasure.is_sort ty then
+    Type_index
+  else
+    match inductive_application ty with
+    | Some ((_, _, arity, sort), args)
+         when not (Coq_erasure.is_prop_inductive sort arity) &&
+                List.length args = Coq_erasure.telescope_length arity ->
+       Data_position
+    | _ -> Not_stable
+
+(* A node of the cover of a family: the names of the declaration's formal
+   parameters; the context of those parameters and of the node's variables,
+   proofs included, the innermost first; its informative variables in the
+   order of the context, each with what the candidate's antecedent states
+   of it; its target patterns, one per informative index position; and,
+   for a child of a split, what its construction added to the translation:
+   its axioms, and the structural dependencies and the ownership of lifts,
+   held back ([speculate_translation]). *)
+type cover_node = {
+  nd_params : string list;
+  nd_ctx : coqcontext;
+  nd_variables : Spec_rules.formal list;
+  nd_targets : Spec_rules.pat list;
+  nd_built : ((fol_axioms -> fol_axioms) * speculation) option;
+}
+
+(* The constructors of the type [I qs] of the variable [k] of [node], with
+   the number of parameters of [I] and [qs], where [k] may be split: it is
+   at a stable data position ([index_position]) of a non-indexed inductive
+   whose constructors are all among the declarations; [None] where it may
+   not. *)
+let cover_split_type node k =
+  match List.assoc_opt k node.nd_ctx with
+  | Some ty when index_position ty = Data_position ->
+     begin match inductive_application ty with
+     | Some ((constrs, params_num, _, _), qs)
+          when List.length qs = params_num &&
+                 List.for_all Defhash.mem constrs ->
+        Some (constrs, params_num, qs)
+     | _ -> None
+     end
+  | _ -> None
+
+(* [cover_split_type node k] where [k] may be split. *)
+let split_type node k =
+  match cover_split_type node k with
+  | Some split -> split
+  | None -> internal_error ("a split of " ^ k ^ " at no type to split")
+
+(* The work of the split of [node] at [k], in term nodes ([term_size]) of
+   the declarations and of the node, counted with nothing translated or
+   built: for each constructor [c] of the type [I qs] of [k], the nodes of
+   the declared type of [c] (its parameters, fields and conclusion, which
+   the reading of [c] instantiates at [qs] and whose field types the guards
+   of the fields translate), the nodes of [qs] (which the constructor term
+   [c qs fields] holds and [pat_of] translates), and the nodes of the types
+   of the variables of [node] after [k] that mention [k] (in which that
+   term replaces [k], and whose guards are translated again). *)
+let cover_split_work node k =
+  let (constrs, _, qs) = split_type node k in
+  let rec rewritten work ctx =
+    match ctx with
+    | (x, _) :: _ when x = k -> work
+    | (_, ty) :: ctx' ->
+       rewritten (if var_occurs k ty then work + term_size ty else work) ctx'
+    | [] -> internal_error ("no variable " ^ k ^ " in the context of a node")
+  in
+  let per_constructor =
+    List.fold_left (fun work q -> work + term_size q) (rewritten 0 node.nd_ctx)
+      qs
+  in
+  List.fold_left
+    (fun work c ->
+       work + term_size (coqdef_type (Defhash.find c)) + per_constructor)
+    0 constrs
+
+(* The children of [node] at its variable [k], which [cover_split_type]
+   admits, one per constructor [c] of the type [I qs] of [k], in
+   declaration order.  The fields of [c] at the parameters [qs], read with
+   fresh names ([Coq_erasure.constructor_index_data]), take the place of [k]
+   in the context, and [c qs fields] that of [k] in the types of the
+   variables after it.  The constructor term is translated once, by
+   [pat_of] with the informative fields as [vars], and the child's targets
+   are the node's with that pattern substituted for [k] ([Spec_rules.
+   subst_pat]): a target is the pattern of an index term over the node's
+   variables, and the pattern of that term with [k] replaced is the pattern
+   of the term with the pattern of the replacement substituted, since a
+   pattern records the parameters, fields and proofs of each constructor
+   from its typed term and the translation of a term over variables
+   commutes with substituting a translated term for a variable.  So the
+   only translation of a child is that of its constructor term and of the
+   guards of its variables: a field's guard where the candidates state the
+   guards of the node's variables ([guards]), and the guard of a later
+   variable whose type mentions [k] and that has one, at its type with [k]
+   replaced.  The context is walked once, from the outermost entry in, and
+   the node's variables alongside it, in the same order.  Each child is
+   built on trial ([speculate_translation]) and carries its axioms and its
+   speculation, which the cover commits only for a child of an admitted
+   split ([make_cover]). *)
+let cover_children ~guards node k =
+  let open Spec_rules in
+  let (constrs, params_num, qs) = split_type node k in
+  let child cname =
+    let (_, fields) =
+      Coq_erasure.constructor_index_data ~siblings:index_siblings qs
+        params_num cname
+    in
+    let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
+    let guard ctx x ty =
+      if guards then make_guard ctx ty (Var x) >>= fun g -> return (Some g)
+      else return None
+    in
+    (* the child's context so far, the innermost first, the node's
+       variables not met yet, the child's variables and its informative
+       fields, the latest first, after the fields [fields] *)
+    let rec add_fields (ctx, variables, formals, informative) fields =
+      match fields with
+      | [] -> return (ctx, variables, formals, informative)
+      | (y, ty) :: fields' ->
+         let ctx' = (y, ty) :: ctx in
+         if Coq_typing.check_prop ctx ty then
+           add_fields (ctx', variables, formals, informative) fields'
+         else
+           guard ctx' y ty >>= fun g ->
+           add_fields
+             (ctx', variables, Informative (y, g) :: formals, y :: informative)
+             fields'
+    in
+    (* the same after the node's context [entries], the outermost first *)
+    let rec walk ((ctx, variables, formals, informative) as acc) entries =
+      match entries with
+      | [] -> return acc
+      | (x, ty) :: entries' ->
+         let (formal, variables') =
+           match variables with
+           | (Informative (y, _) as formal) :: rest when y = x ->
+              (Some formal, rest)
+           | _ -> (None, variables)
+         in
+         if x = k then
+           add_fields (ctx, variables', formals, informative) fields
+           >>= fun acc -> walk acc entries'
+         else
+           let rewritten = var_occurs k ty in
+           let ty = if rewritten then dsubst [(k, lazy ctor)] ty else ty in
+           let ctx = (x, ty) :: ctx in
+           begin match formal with
+           | Some (Informative (_, Some _)) when rewritten ->
+              guard ctx x ty >>= fun g -> return [Informative (x, g)]
+           | Some formal -> return [formal]
+           | None -> return []
+           end >>= fun formal ->
+           walk (ctx, variables', formal @ formals, informative) entries'
+    in
+    walk ([], node.nd_variables, [], []) (List.rev node.nd_ctx)
+    >>= fun (ctx, unmet, formals, informative) ->
+    if unmet <> [] then
+      internal_error "a variable of a node out of the order of its context";
+    pat_of ctx ~vars:(List.rev informative) ctor >>= fun p ->
+    return
+      { nd_params = node.nd_params; nd_ctx = ctx;
+        nd_variables = List.rev formals;
+        nd_targets = List.map (subst_pat k p) node.nd_targets;
+        nd_built = None }
+  in
+  List.map
+    (fun cname ->
+       let ((child, axioms), speculation) =
+         speculate_translation (fun () -> child cname)
+       in
+       { child with nd_built = Some (axioms, speculation) })
+    constrs
+
+(* The visit of [node] of the cover of the family of the template [tm],
+   whose branches solve [root_solved] fields each at the root
+   ([root_match]).  The template is refreshed for the visit
+   ([Spec_rules.refresh_template]), so that the fields and the subject of
+   no two candidates share a name, and put at the node: at its parameters,
+   its variables and its targets ([Spec_rules.template_at_targets]).  Every
+   branch is matched at the node's targets, with no local equality: a
+   branch that clashes is eliminated, and each survivor contributes its
+   alternative.  The candidate is the rule of the alternatives under the
+   antecedent of the template at the node ([inverse_antecedent]), the
+   negated atom where nothing survives.  It states the conjuncts that all
+   its alternatives share once, hoisted out of them, which is how a rule at
+   a pattern is emitted, while the generic inverse is assembled with no
+   hoisting, so that it states what the inverse it replaces stated.  A
+   survivor demands a split of [k] where it leaves the residual
+   [k = d(...)] of a variable [k] of the targets and a constructor. *)
+let cover_visit tm root_solved node =
+  let open Spec_rules in
+  let at =
+    template_at_targets (refresh_template tm) ~params:node.nd_params
+      ~variables:node.nd_variables ~targets:node.nd_targets
+  in
+  let survivors =
+    List.filter_map
+      (fun (br, solved_at_root) ->
+         match
+           match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
+             ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[]
+             ~targets:node.nd_targets br
+         with
+         | (Match (solved, residual), used) ->
+            Some (br, solved, residual, solved_at_root, used)
+         | (Clash, _) -> None)
+      (List.combine at.tm_branches root_solved)
+  in
+  let demands =
+    List.concat_map
+      (fun (_, _, residual, _, _) ->
+         List.filter_map
+           (function (PVar k, PCtor _) -> Some k | _ -> None)
+           residual)
+      survivors
+  in
+  let rule =
+    rule ~outer:(inverse_antecedent at) ~atom:at.tm_atom ~hoist:true
+      (List.map
+         (fun (br, solved, residual, _, _) ->
+            alternative ~subject:at.tm_subject br solved residual)
+         survivors)
+  in
+  { vs_demands = Hhlib.sort_uniq String.compare demands;
+    vs_size = size rule;
+    vs_clauses = Option.map fst (clause_estimate Positive rule);
+    vs_candidate =
+      { cd_variables = node.nd_variables;
+        cd_survivors = List.map (fun (br, _, _, _, _) -> br.br_ctor) survivors;
+        cd_eliminated =
+          List.length tm.tm_branches - List.length survivors;
+        cd_solved =
+          List.fold_left
+            (fun n (_, solved, _, solved_at_root, _) ->
+               n + List.length solved - solved_at_root)
+            0 survivors;
+        cd_dependent =
+          List.exists
+            (fun (_, _, _, _, used) -> used.dependent_injectivity)
+            survivors;
+        cd_rule = rule } }
+
+(* The cover of the family [indname], whose arity telescope is [args],
+   parameters first, and whose informative index positions are
+   [positions]: the template of the declaration ([declaration_template]) at
+   the root, the informative index formals, walked ([Spec_rules.walk_cover])
+   under the limits of [Coq_transl_opts]: the allowances are the factors
+   times the size and the clause estimate of the generic inverse
+   ([generic_inverse], measured with its identifiers given back), no clause
+   allowance where that estimate is unknown.  The context of the root is
+   [args] renamed to the formals of the template.  Every candidate is
+   charged: the conditions under which a rule is emitted are not part of
+   the cover, so at either setting of [opt_spec_charge_skipped] the charge
+   is the conservative one.  A split translates the constructor terms and
+   the guards of its children ([cover_children]); the guards of the
+   variables are stated as the generic inverse states those of its formals,
+   none where Hammer InversionGuardOmission omits them, and the visits
+   translate nothing.
+
+   What the cover adds to the translation is what the template adds and
+   what the children of its admitted splits added, the nodes that the walk
+   returns: their axioms, and the structural dependencies and the ownership
+   of lifts that their speculations held back, committed here.  A child of
+   a refused split, or of a split that the work stopped, adds nothing: its
+   speculation is dropped.  The lifts that such a child minted stay in the
+   caches of the translation, with their axioms and dependencies, and a
+   later translation that meets one of them delivers them again, as it
+   does for any cached lift. *)
+let make_cover indname args positions =
+  let open Spec_rules in
+  declaration_template indname >>= function
+  | None -> internal_error ("no template of " ^ indname)
+  | Some tm ->
+     let inverse =
+       match
+         with_unique_ids_returned (fun () ->
+           Option.map
+             (fun inverse ->
+                (size inverse, clause_estimate Positive inverse))
+             (generic_inverse indname tm))
+       with
+       | Some measures -> measures
+       | None -> internal_error ("no generic inverse of " ^ indname)
+     in
+     let limits =
+       { lm_depth = !opt_spec_depth;
+         lm_size = saturating_mul !opt_spec_family_size_factor (fst inverse);
+         lm_clauses =
+           Option.map
+             (fun (clauses, _) ->
+                saturating_mul !opt_spec_family_clause_factor clauses)
+             (snd inverse);
+         lm_work = !opt_spec_cover_work }
+     in
+     let names = List.map formal_name (tm.tm_params @ tm.tm_formals) in
+     let renaming =
+       dsubst (List.map2 (fun (a, _) x -> (a, lazy (Var x))) args names)
+     in
+     let variables =
+       List.filter
+         (function Informative _ -> true | Proof _ -> false)
+         tm.tm_formals
+     in
+     let root =
+       { nd_params = List.map formal_name tm.tm_params;
+         nd_ctx =
+           List.rev (List.map2 (fun (_, ty) x -> (x, renaming ty)) args names);
+         nd_variables = variables;
+         nd_targets = List.map (fun f -> PVar (formal_name f)) variables;
+         nd_built = None }
+     in
+     let root_solved =
+       List.map
+         (fun br -> List.length (fst (root_match ~simplify:true tm br)))
+         tm.tm_branches
+     in
+     let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
+     let (cover, nodes) =
+       walk_cover limits ~charged:(fun _ -> true)
+         { co_targets = (fun node -> node.nd_targets);
+           co_work = (fun node -> visit_work tm ~targets:node.nd_targets);
+           co_visit = cover_visit tm root_solved;
+           co_splittable = (fun node k -> cover_split_type node k <> None);
+           co_split_work = cover_split_work;
+           co_split = cover_children ~guards }
+         root
+     in
+     incr covers_computed;
+     let added =
+       List.fold_left
+         (fun added node ->
+            match node.nd_built with
+            | Some (axioms, speculation) ->
+               commit_speculation speculation;
+               (fun axs -> axioms (added axs))
+            | None -> added)
+         Fun.id nodes
+     in
+     ({ fc_positions = positions; fc_cover = cover }, added)
+
+let declaration_cover indname =
+  match Coq_erasure.get_inductive indname with
+  | None -> return (Error "not an inductive")
+  | Some (_, params_num, arity, _) ->
+     let args = Coq_typing.get_type_args arity in
+     let param_formals = Hhlib.take params_num args in
+     let index_formals = Hhlib.drop params_num args in
+     let ctx = List.rev param_formals in
+     match optional_scope ctx indname (mk_vars param_formals) with
+     | Error reason -> return (Error reason)
+     | Ok () ->
+        let positions =
+          List.filter_map
+            (fun ((_, ty), informative) ->
+               if informative then Some (index_position ty) else None)
+            (List.combine index_formals
+               (Coq_erasure.informative_index_mask ctx index_formals))
+        in
+        if index_formals = [] then
+          return (Error "no index")
+        else if List.for_all (( = ) Not_stable) positions then
+          return (Error "no stable index")
+        else
+          cached declaration_covers
+            (fun fc ->
+               { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
+            indname (fun () -> make_cover indname args positions)
+          >>= fun fc -> return (Ok fc)
+
+let take_cover_count () =
+  let count = !covers_computed in
+  covers_computed := 0;
+  count
 
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration

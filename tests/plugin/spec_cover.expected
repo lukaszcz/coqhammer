@@ -1,0 +1,315 @@
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.O; ; ))] survivors=- eliminated=2 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule (~ @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))
+leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#2))] survivors=spec_defs.evSS eliminated=1 solved=1 dependent=no size=27 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#2 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#2)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_#1_$Anonymous_#2)) @ $True))))
+family size=41/148 clauses=5/12 work=101/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_defs.fin
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=- eliminated=2 solved=0 dependent=no size=11 clauses=1 stop=no demand
+rule ![var_X#3_#4 : $Any]: ((~ @ (($HasType @ var_X#3_#4) @ (spec_defs.fin @ Corelib.Init.Datatypes.O))))
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#5)] survivors=spec_defs.F1,spec_defs.FS eliminated=0 solved=2 dependent=no size=51 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#5 : $Any]: (![var_X#3_#6 : $Any]: (((=> @ (($HasType @ var_X#3_#6) @ (spec_defs.fin @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#5)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#5) @ Corelib.Init.Datatypes.nat)) @ ((| @ (var_X#3_#6 = (spec_defs.F1 @ var_#1_$Anonymous_#5))) @ ?[var_var_#7_$Anonymous_#8_#9 : $Any]: (((& @ (($HasType @ var_var_#7_$Anonymous_#8_#9) @ (spec_defs.fin @ var_#1_$Anonymous_#5))) @ (var_X#3_#6 = ((spec_defs.FS @ var_#1_$Anonymous_#5) @ var_var_#7_$Anonymous_#8_#9)))))))))
+family size=62/308 clauses=4/48 work=120/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_defs.vec
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.vnil eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand
+rule ![var_#1_A_#10 : $Any]: (![var_X#11_#12 : $Any]: (((=> @ (($HasType @ var_X#11_#12) @ ((spec_defs.vec @ var_#1_A_#10) @ Corelib.Init.Datatypes.O))) @ (var_X#11_#12 = (spec_defs.vnil @ var_#1_A_#10)))))
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#13)] survivors=spec_defs.vcons eliminated=1 solved=1 dependent=no size=63 clauses=4 stop=no demand
+rule ![var_#1_A_#10 : $Any]: (![var_#1_$Anonymous_#13 : $Any]: (![var_X#11_#14 : $Any]: (((=> @ (($HasType @ var_X#11_#14) @ ((spec_defs.vec @ var_#1_A_#10) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#13)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#13) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_#15_$Anonymous_#16_#17 : $Any]: (((& @ (($HasType @ var_var_#15_$Anonymous_#16_#17) @ var_#1_A_#10)) @ ?[var_var_#18_$Anonymous_#19_#20 : $Any]: (((& @ (($HasType @ var_var_#18_$Anonymous_#19_#20) @ ((spec_defs.vec @ var_#1_A_#10) @ var_#1_$Anonymous_#13))) @ (var_X#11_#14 = ((((spec_defs.vcons @ var_#1_A_#10) @ var_#1_$Anonymous_#13) @ var_var_#15_$Anonymous_#16_#17) @ var_var_#18_$Anonymous_#19_#20)))))))))))
+family size=84/340 clauses=5/40 work=141/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.tyterm
+positions: type index, data
+leaf 1 [PVar var_#1_$Anonymous_#21; PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_cover.tt0 eliminated=1 solved=0 dependent=no size=13 clauses=1 stop=no demand
+rule ![var_#1_$Anonymous_#21 : $Any]: (((=> @ ((spec_cover.tyterm @ var_#1_$Anonymous_#21) @ Corelib.Init.Datatypes.O)) @ (var_#1_$Anonymous_#21 = Corelib.Init.Datatypes.nat)))
+leaf 2 [PVar var_#1_$Anonymous_#21; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#22)] survivors=spec_cover.tt1 eliminated=1 solved=1 dependent=no size=25 clauses=2 stop=no demand
+rule ![var_#1_$Anonymous_#21 : $Any]: (![var_#1_$Anonymous_#22 : $Any]: (((=> @ ((spec_cover.tyterm @ var_#1_$Anonymous_#21) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#22))) @ ((& @ (($HasType @ var_#1_$Anonymous_#22) @ Corelib.Init.Datatypes.nat)) @ (var_#1_$Anonymous_#21 = Corelib.Init.Datatypes.bool)))))
+family size=38/180 clauses=3/24 work=63/16384 depth=2 charging=conservative
+axioms: 1
+spec_cover spec_cover.tyonly
+positions: type index
+leaf 1 [PVar var_#1_$Anonymous_#23] root stop=no demand
+family size=0/68 clauses=0/4 work=7/16384 depth=2 charging=conservative
+axioms: 1
+spec_cover spec_cover.mixed
+positions: not stable, data
+leaf 1 [PVar var_#7_$Anonymous_#24; PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_cover.mx eliminated=0 solved=0 dependent=no size=23 clauses=2 stop=no demand
+rule ![var_#1_A_#25 : $Any]: (![var_#7_$Anonymous_#24 : $Any]: (((=> @ (((spec_cover.mixed @ var_#1_A_#25) @ var_#7_$Anonymous_#24) @ Corelib.Init.Datatypes.O)) @ ((& @ (($HasType @ var_#7_$Anonymous_#24) @ var_#1_A_#25)) @ $True))))
+leaf 2 [PVar var_#7_$Anonymous_#24; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#26)] survivors=- eliminated=1 solved=0 dependent=no size=17 clauses=1 stop=no demand
+rule ![var_#1_A_#25 : $Any]: (![var_#7_$Anonymous_#24 : $Any]: (![var_#1_$Anonymous_#26 : $Any]: ((~ @ (((spec_cover.mixed @ var_#1_A_#25) @ var_#7_$Anonymous_#24) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#26))))))
+family size=40/108 clauses=3/8 work=53/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.onf
+positions: data
+leaf 1 [PVar var_#7_$Anonymous_#27] root stop=no demand
+family size=0/68 clauses=0/4 work=8/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.oncol
+positions: data
+leaf 1 [PCtor(spec_cover.hred; ; )] survivors=spec_cover.onred eliminated=0 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_cover.oncol @ spec_cover.hred)) @ $True)
+leaf 2 [PCtor(spec_cover.hblue; ; PVar var_#1_$Anonymous_#28)] survivors=- eliminated=1 solved=0 dependent=no size=9 clauses=1 stop=no demand
+rule ![var_#1_$Anonymous_#28 : $Any]: ((~ @ (spec_cover.oncol @ (spec_cover.hblue @ var_#1_$Anonymous_#28))))
+family size=16/44 clauses=2/4 work=20/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.ok10
+positions: data
+leaf 1 [PCtor(spec_cover.k1; ; PVar var_#1_$Anonymous_#29)] survivors=spec_cover.o1 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#29 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k1 @ var_#1_$Anonymous_#29))) @ ((& @ (($HasType @ var_#1_$Anonymous_#29) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#29)) @ $True))))
+leaf 2 [PCtor(spec_cover.k2; ; PVar var_#1_$Anonymous_#30)] survivors=spec_cover.o2 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#30 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k2 @ var_#1_$Anonymous_#30))) @ ((& @ (($HasType @ var_#1_$Anonymous_#30) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#30)) @ $True))))
+leaf 3 [PCtor(spec_cover.k3; ; PVar var_#1_$Anonymous_#31)] survivors=spec_cover.o3 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#31 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k3 @ var_#1_$Anonymous_#31))) @ ((& @ (($HasType @ var_#1_$Anonymous_#31) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#31)) @ $True))))
+leaf 4 [PCtor(spec_cover.k4; ; PVar var_#1_$Anonymous_#32)] survivors=spec_cover.o4 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#32 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k4 @ var_#1_$Anonymous_#32))) @ ((& @ (($HasType @ var_#1_$Anonymous_#32) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#32)) @ $True))))
+leaf 5 [PCtor(spec_cover.k5; ; PVar var_#1_$Anonymous_#33)] survivors=spec_cover.o5 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#33 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k5 @ var_#1_$Anonymous_#33))) @ ((& @ (($HasType @ var_#1_$Anonymous_#33) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#33)) @ $True))))
+leaf 6 [PCtor(spec_cover.k6; ; PVar var_#1_$Anonymous_#34)] survivors=spec_cover.o6 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#34 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k6 @ var_#1_$Anonymous_#34))) @ ((& @ (($HasType @ var_#1_$Anonymous_#34) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#34)) @ $True))))
+leaf 7 [PCtor(spec_cover.k7; ; PVar var_#1_$Anonymous_#35)] survivors=spec_cover.o7 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#35 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k7 @ var_#1_$Anonymous_#35))) @ ((& @ (($HasType @ var_#1_$Anonymous_#35) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#35)) @ $True))))
+leaf 8 [PCtor(spec_cover.k8; ; PVar var_#1_$Anonymous_#36)] survivors=spec_cover.o8 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#36 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k8 @ var_#1_$Anonymous_#36))) @ ((& @ (($HasType @ var_#1_$Anonymous_#36) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#36)) @ $True))))
+leaf 9 [PCtor(spec_cover.k9; ; PVar var_#1_$Anonymous_#37)] survivors=spec_cover.o9 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#37 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k9 @ var_#1_$Anonymous_#37))) @ ((& @ (($HasType @ var_#1_$Anonymous_#37) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#37)) @ $True))))
+leaf 10 [PCtor(spec_cover.k10; ; PVar var_#1_$Anonymous_#38)] survivors=spec_cover.o10 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#38 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k10 @ var_#1_$Anonymous_#38))) @ ((& @ (($HasType @ var_#1_$Anonymous_#38) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#38)) @ $True))))
+family size=250/980 clauses=30/236196 work=1373/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.tri
+positions: data, data, data
+leaf 1 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#39); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#40); PVar var_#15_$Anonymous_#41] survivors=spec_cover.tc,spec_cover.td eliminated=2 solved=0 dependent=no size=77 clauses=7 stop=size
+rule ![var_#1_$Anonymous_#39 : $Any]: (![var_#1_$Anonymous_#40 : $Any]: (![var_#15_$Anonymous_#41 : $Any]: (((=> @ (((spec_cover.tri @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#40)) @ var_#15_$Anonymous_#41)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#40)) @ Corelib.Init.Datatypes.nat)) @ ((| @ (var_#15_$Anonymous_#41 = Corelib.Init.Datatypes.O)) @ ((& @ (($HasType @ var_#15_$Anonymous_#41) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39))) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#40))) @ ((& @ (spec_defs.P @ var_#15_$Anonymous_#41)) @ $True)))))))))))
+leaf 2 [PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_cover.ta,spec_cover.tb,spec_cover.tc,spec_cover.td eliminated=0 solved=0 dependent=no size=49 clauses=5 stop=no demand
+rule ((=> @ (((spec_cover.tri @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.O)) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((| @ $True) @ ((| @ $True) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ $True))))))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#42)] survivors=spec_cover.ta,spec_cover.tb,spec_cover.td eliminated=1 solved=0 dependent=no size=61 clauses=6 stop=no demand
+rule ![var_#1_$Anonymous_#42 : $Any]: (((=> @ (((spec_cover.tri @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.O) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#42))) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#42)) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((| @ $True) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#42))) @ $True)))))))))
+leaf 4 [PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#43); PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_cover.ta,spec_cover.tc,spec_cover.td eliminated=1 solved=0 dependent=no size=61 clauses=6 stop=no demand
+rule ![var_#1_$Anonymous_#43 : $Any]: (((=> @ (((spec_cover.tri @ Corelib.Init.Datatypes.O) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43)) @ Corelib.Init.Datatypes.O)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43)) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((| @ $True) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43))) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ $True)))))))))
+leaf 5 [PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#43); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#44)] survivors=spec_cover.ta,spec_cover.td eliminated=2 solved=0 dependent=no size=73 clauses=7 stop=no demand
+rule ![var_#1_$Anonymous_#43 : $Any]: (![var_#1_$Anonymous_#44 : $Any]: (((=> @ (((spec_cover.tri @ Corelib.Init.Datatypes.O) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43)) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#44))) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43)) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#44)) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#43))) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#44))) @ $True))))))))))
+leaf 6 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#39); PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_cover.tb,spec_cover.tc,spec_cover.td eliminated=1 solved=0 dependent=no size=61 clauses=6 stop=no demand
+rule ![var_#1_$Anonymous_#39 : $Any]: (((=> @ (((spec_cover.tri @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.O)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((| @ $True) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39))) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ $True)))))))))
+leaf 7 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#39); PCtor(Corelib.Init.Datatypes.O; ; ); PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#45)] survivors=spec_cover.tb,spec_cover.td eliminated=2 solved=0 dependent=no size=73 clauses=7 stop=no demand
+rule ![var_#1_$Anonymous_#39 : $Any]: (![var_#1_$Anonymous_#45 : $Any]: (((=> @ (((spec_cover.tri @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ Corelib.Init.Datatypes.O) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#45))) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39)) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#45)) @ Corelib.Init.Datatypes.nat)) @ ((| @ $True) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#39))) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#45))) @ $True))))))))))
+family size=455/500 clauses=44/756 work=1371/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover Corelib.Init.Datatypes.bool
+not eligible: enum
+spec_cover spec_cover.possub
+not eligible: subset
+spec_cover spec_cover.emptyt
+not eligible: empty
+spec_cover Corelib.Init.Datatypes.nat
+not eligible: no index
+spec_cover spec_cover.onpar
+not eligible: no stable index
+spec_cover spec_defs.f
+not eligible: not an inductive
+spec_cover spec_cover.hidden_ind
+not eligible: not an inductive
+spec_cover spec_cover.oncol
+positions: data
+leaf 1 [PVar var_#1_$Anonymous_#15] root stop=no demand
+family size=0/44 clauses=0/4 work=5/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.lst
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#18; )] survivors=spec_cover.lnil eliminated=1 solved=0 dependent=no size=13 clauses=1 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (((=> @ ((spec_cover.lst @ var_#1_A_#18) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#18))) @ $True))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#46, PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#18; ))] survivors=- eliminated=2 solved=0 dependent=no size=19 clauses=1 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (![var_#7_$Anonymous_#46 : $Any]: ((~ @ ((spec_cover.lst @ var_#1_A_#18) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#46) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#18))))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#46, PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#47, PVar var_#15_$Anonymous_#48))] survivors=spec_cover.lcons eliminated=1 solved=2 dependent=no size=57 clauses=4 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (![var_#7_$Anonymous_#46 : $Any]: (![var_#7_$Anonymous_#47 : $Any]: (![var_#15_$Anonymous_#48 : $Any]: (((=> @ ((spec_cover.lst @ var_#1_A_#18) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#46) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#47) @ var_#15_$Anonymous_#48)))) @ ((& @ (($HasType @ var_#7_$Anonymous_#46) @ var_#1_A_#18)) @ ((& @ (($HasType @ var_#15_$Anonymous_#48) @ (Corelib.Init.Datatypes.list @ var_#1_A_#18))) @ ((& @ ((spec_cover.lst @ var_#1_A_#18) @ var_#15_$Anonymous_#48)) @ (var_#7_$Anonymous_#47 = var_#7_$Anonymous_#46)))))))))
+family size=89/260 clauses=6/16 work=229/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.nodupl
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#49; )] survivors=spec_cover.nd0 eliminated=1 solved=0 dependent=no size=13 clauses=1 stop=no demand
+rule ![var_#1_A_#49 : $Any]: (((=> @ ((spec_cover.nodupl @ var_#1_A_#49) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#49))) @ $True))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#49; PVar var_#7_$Anonymous_#50, PVar var_#15_$Anonymous_#51)] survivors=spec_cover.nd1 eliminated=1 solved=2 dependent=no size=47 clauses=4 stop=no demand
+rule ![var_#1_A_#49 : $Any]: (![var_#7_$Anonymous_#50 : $Any]: (![var_#15_$Anonymous_#51 : $Any]: (((=> @ ((spec_cover.nodupl @ var_#1_A_#49) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#49) @ var_#7_$Anonymous_#50) @ var_#15_$Anonymous_#51))) @ ((& @ (($HasType @ var_#7_$Anonymous_#50) @ var_#1_A_#49)) @ ((& @ (($HasType @ var_#15_$Anonymous_#51) @ (Corelib.Init.Datatypes.list @ var_#1_A_#49))) @ ((& @ ((spec_cover.nodupl @ var_#1_A_#49) @ var_#15_$Anonymous_#51)) @ $True)))))))
+family size=60/236 clauses=5/16 work=116/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.llst
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; (Corelib.Init.Datatypes.list @ var_#1_A_#52); )] survivors=spec_cover.ll0 eliminated=1 solved=0 dependent=no size=15 clauses=1 stop=no demand
+rule ![var_#1_A_#52 : $Any]: (((=> @ ((spec_cover.llst @ var_#1_A_#52) @ (Corelib.Init.Datatypes.nil @ (Corelib.Init.Datatypes.list @ var_#1_A_#52)))) @ $True))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; (Corelib.Init.Datatypes.list @ var_#1_A_#52); PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#52; ), PVar var_#15_$Anonymous_#53)] survivors=- eliminated=2 solved=0 dependent=no size=21 clauses=1 stop=no demand
+rule ![var_#1_A_#52 : $Any]: (![var_#15_$Anonymous_#53 : $Any]: ((~ @ ((spec_cover.llst @ var_#1_A_#52) @ (((Corelib.Init.Datatypes.cons @ (Corelib.Init.Datatypes.list @ var_#1_A_#52)) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#52)) @ var_#15_$Anonymous_#53)))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; (Corelib.Init.Datatypes.list @ var_#1_A_#52); PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#52; PVar var_#7_$Anonymous_#54, PVar var_#15_$Anonymous_#55), PVar var_#15_$Anonymous_#53)] survivors=spec_cover.ll1 eliminated=1 solved=2 dependent=no size=63 clauses=4 stop=depth
+rule ![var_#1_A_#52 : $Any]: (![var_#7_$Anonymous_#54 : $Any]: (![var_#15_$Anonymous_#55 : $Any]: (![var_#15_$Anonymous_#53 : $Any]: (((=> @ ((spec_cover.llst @ var_#1_A_#52) @ (((Corelib.Init.Datatypes.cons @ (Corelib.Init.Datatypes.list @ var_#1_A_#52)) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#52) @ var_#7_$Anonymous_#54) @ var_#15_$Anonymous_#55)) @ var_#15_$Anonymous_#53))) @ ((& @ (($HasType @ var_#7_$Anonymous_#54) @ var_#1_A_#52)) @ ((& @ (($HasType @ var_#15_$Anonymous_#53) @ (Corelib.Init.Datatypes.list @ (Corelib.Init.Datatypes.list @ var_#1_A_#52)))) @ ((& @ ((spec_cover.llst @ var_#1_A_#52) @ var_#15_$Anonymous_#53)) @ (var_#15_$Anonymous_#55 = (Corelib.Init.Datatypes.nil @ var_#1_A_#52))))))))))
+family size=99/292 clauses=6/16 work=284/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.lnat
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; Corelib.Init.Datatypes.nat; )] survivors=spec_cover.ln0 eliminated=1 solved=0 dependent=no size=9 clauses=1 stop=no demand
+rule ((=> @ (spec_cover.lnat @ (Corelib.Init.Datatypes.nil @ Corelib.Init.Datatypes.nat))) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; Corelib.Init.Datatypes.nat; PCtor(Corelib.Init.Datatypes.O; ; ), PVar var_#15_$Anonymous_#56)] survivors=- eliminated=2 solved=0 dependent=no size=13 clauses=1 stop=no demand
+rule ![var_#15_$Anonymous_#56 : $Any]: ((~ @ (spec_cover.lnat @ (((Corelib.Init.Datatypes.cons @ Corelib.Init.Datatypes.nat) @ Corelib.Init.Datatypes.O) @ var_#15_$Anonymous_#56))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; Corelib.Init.Datatypes.nat; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#57), PVar var_#15_$Anonymous_#56)] survivors=spec_cover.ln1 eliminated=1 solved=2 dependent=no size=43 clauses=4 stop=no demand
+rule ![var_#1_$Anonymous_#57 : $Any]: (![var_#15_$Anonymous_#56 : $Any]: (((=> @ (spec_cover.lnat @ (((Corelib.Init.Datatypes.cons @ Corelib.Init.Datatypes.nat) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#57)) @ var_#15_$Anonymous_#56))) @ ((& @ (($HasType @ var_#1_$Anonymous_#57) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#56) @ (Corelib.Init.Datatypes.list @ Corelib.Init.Datatypes.nat))) @ ((& @ (spec_cover.lnat @ var_#15_$Anonymous_#56)) @ $True))))))
+family size=65/220 clauses=6/16 work=179/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.lst
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#18; )] survivors=spec_cover.lnil eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (((=> @ (($HasType @ var_#1_A_#18) @ Type)) @ ((=> @ ((spec_cover.lst @ var_#1_A_#18) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#18))) @ $True)))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#10, PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#18; ))] survivors=- eliminated=2 solved=0 dependent=no size=35 clauses=1 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (![var_#7_$Anonymous_#10 : $Any]: (((=> @ (($HasType @ var_#1_A_#18) @ Type)) @ ((=> @ (($HasType @ var_#7_$Anonymous_#10) @ var_#1_A_#18)) @ (~ @ ((spec_cover.lst @ var_#1_A_#18) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#10) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#18))))))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#10, PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#18; PVar var_#7_$Anonymous_#58, PVar var_#15_$Anonymous_#59))] survivors=spec_cover.lcons eliminated=1 solved=2 dependent=no size=91 clauses=4 stop=no demand
+rule ![var_#1_A_#18 : $Any]: (![var_#7_$Anonymous_#10 : $Any]: (![var_#7_$Anonymous_#58 : $Any]: (![var_#15_$Anonymous_#59 : $Any]: (((=> @ (($HasType @ var_#1_A_#18) @ Type)) @ ((=> @ (($HasType @ var_#7_$Anonymous_#10) @ var_#1_A_#18)) @ ((=> @ (($HasType @ var_#7_$Anonymous_#58) @ var_#1_A_#18)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#59) @ (Corelib.Init.Datatypes.list @ var_#1_A_#18))) @ ((=> @ ((spec_cover.lst @ var_#1_A_#18) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#10) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#18) @ var_#7_$Anonymous_#58) @ var_#15_$Anonymous_#59)))) @ ((& @ (($HasType @ var_#7_$Anonymous_#10) @ var_#1_A_#18)) @ ((& @ (($HasType @ var_#15_$Anonymous_#59) @ (Corelib.Init.Datatypes.list @ var_#1_A_#18))) @ ((& @ ((spec_cover.lst @ var_#1_A_#18) @ var_#15_$Anonymous_#59)) @ (var_#7_$Anonymous_#58 = var_#7_$Anonymous_#10)))))))))))))
+family size=147/332 clauses=6/16 work=229/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.nodupl
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#60; )] survivors=spec_cover.nd0 eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand
+rule ![var_#1_A_#60 : $Any]: (((=> @ (($HasType @ var_#1_A_#60) @ Type)) @ ((=> @ ((spec_cover.nodupl @ var_#1_A_#60) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#60))) @ $True)))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#60; PVar var_#7_$Anonymous_#61, PVar var_#15_$Anonymous_#62)] survivors=spec_cover.nd1 eliminated=1 solved=2 dependent=no size=73 clauses=4 stop=no demand
+rule ![var_#1_A_#60 : $Any]: (![var_#7_$Anonymous_#61 : $Any]: (![var_#15_$Anonymous_#62 : $Any]: (((=> @ (($HasType @ var_#1_A_#60) @ Type)) @ ((=> @ (($HasType @ var_#7_$Anonymous_#61) @ var_#1_A_#60)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#62) @ (Corelib.Init.Datatypes.list @ var_#1_A_#60))) @ ((=> @ ((spec_cover.nodupl @ var_#1_A_#60) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#60) @ var_#7_$Anonymous_#61) @ var_#15_$Anonymous_#62))) @ ((& @ (($HasType @ var_#7_$Anonymous_#61) @ var_#1_A_#60)) @ ((& @ (($HasType @ var_#15_$Anonymous_#62) @ (Corelib.Init.Datatypes.list @ var_#1_A_#60))) @ ((& @ ((spec_cover.nodupl @ var_#1_A_#60) @ var_#15_$Anonymous_#62)) @ $True))))))))))
+family size=94/308 clauses=5/16 work=116/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.llst
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; (Corelib.Init.Datatypes.list @ var_#1_A_#63); )] survivors=spec_cover.ll0 eliminated=1 solved=0 dependent=no size=23 clauses=1 stop=no demand
+rule ![var_#1_A_#63 : $Any]: (((=> @ (($HasType @ var_#1_A_#63) @ Type)) @ ((=> @ ((spec_cover.llst @ var_#1_A_#63) @ (Corelib.Init.Datatypes.nil @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)))) @ $True)))
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; (Corelib.Init.Datatypes.list @ var_#1_A_#63); PCtor(Corelib.Init.Datatypes.nil; var_#1_A_#63; ), PVar var_#15_$Anonymous_#64)] survivors=- eliminated=2 solved=0 dependent=no size=41 clauses=1 stop=no demand
+rule ![var_#1_A_#63 : $Any]: (![var_#15_$Anonymous_#64 : $Any]: (((=> @ (($HasType @ var_#1_A_#63) @ Type)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#64) @ (Corelib.Init.Datatypes.list @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)))) @ (~ @ ((spec_cover.llst @ var_#1_A_#63) @ (((Corelib.Init.Datatypes.cons @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)) @ (Corelib.Init.Datatypes.nil @ var_#1_A_#63)) @ var_#15_$Anonymous_#64)))))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; (Corelib.Init.Datatypes.list @ var_#1_A_#63); PCtor(Corelib.Init.Datatypes.cons; var_#1_A_#63; PVar var_#7_$Anonymous_#65, PVar var_#15_$Anonymous_#66), PVar var_#15_$Anonymous_#64)] survivors=spec_cover.ll1 eliminated=1 solved=2 dependent=no size=101 clauses=4 stop=depth
+rule ![var_#1_A_#63 : $Any]: (![var_#7_$Anonymous_#65 : $Any]: (![var_#15_$Anonymous_#66 : $Any]: (![var_#15_$Anonymous_#64 : $Any]: (((=> @ (($HasType @ var_#1_A_#63) @ Type)) @ ((=> @ (($HasType @ var_#7_$Anonymous_#65) @ var_#1_A_#63)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#66) @ (Corelib.Init.Datatypes.list @ var_#1_A_#63))) @ ((=> @ (($HasType @ var_#15_$Anonymous_#64) @ (Corelib.Init.Datatypes.list @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)))) @ ((=> @ ((spec_cover.llst @ var_#1_A_#63) @ (((Corelib.Init.Datatypes.cons @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)) @ (((Corelib.Init.Datatypes.cons @ var_#1_A_#63) @ var_#7_$Anonymous_#65) @ var_#15_$Anonymous_#66)) @ var_#15_$Anonymous_#64))) @ ((& @ (($HasType @ var_#7_$Anonymous_#65) @ var_#1_A_#63)) @ ((& @ (($HasType @ var_#15_$Anonymous_#64) @ (Corelib.Init.Datatypes.list @ (Corelib.Init.Datatypes.list @ var_#1_A_#63)))) @ ((& @ ((spec_cover.llst @ var_#1_A_#63) @ var_#15_$Anonymous_#64)) @ (var_#15_$Anonymous_#66 = (Corelib.Init.Datatypes.nil @ var_#1_A_#63))))))))))))))
+family size=165/372 clauses=6/16 work=284/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.lnat
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.nil; Corelib.Init.Datatypes.nat; )] survivors=spec_cover.ln0 eliminated=1 solved=0 dependent=no size=9 clauses=1 stop=no demand
+rule ((=> @ (spec_cover.lnat @ (Corelib.Init.Datatypes.nil @ Corelib.Init.Datatypes.nat))) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.cons; Corelib.Init.Datatypes.nat; PCtor(Corelib.Init.Datatypes.O; ; ), PVar var_#15_$Anonymous_#67)] survivors=- eliminated=2 solved=0 dependent=no size=23 clauses=1 stop=no demand
+rule ![var_#15_$Anonymous_#67 : $Any]: (((=> @ (($HasType @ var_#15_$Anonymous_#67) @ (Corelib.Init.Datatypes.list @ Corelib.Init.Datatypes.nat))) @ (~ @ (spec_cover.lnat @ (((Corelib.Init.Datatypes.cons @ Corelib.Init.Datatypes.nat) @ Corelib.Init.Datatypes.O) @ var_#15_$Anonymous_#67)))))
+leaf 3 [PCtor(Corelib.Init.Datatypes.cons; Corelib.Init.Datatypes.nat; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#68), PVar var_#15_$Anonymous_#67)] survivors=spec_cover.ln1 eliminated=1 solved=2 dependent=no size=61 clauses=4 stop=no demand
+rule ![var_#1_$Anonymous_#68 : $Any]: (![var_#15_$Anonymous_#67 : $Any]: (((=> @ (($HasType @ var_#1_$Anonymous_#68) @ Corelib.Init.Datatypes.nat)) @ ((=> @ (($HasType @ var_#15_$Anonymous_#67) @ (Corelib.Init.Datatypes.list @ Corelib.Init.Datatypes.nat))) @ ((=> @ (spec_cover.lnat @ (((Corelib.Init.Datatypes.cons @ Corelib.Init.Datatypes.nat) @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#68)) @ var_#15_$Anonymous_#67))) @ ((& @ (($HasType @ var_#1_$Anonymous_#68) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#67) @ (Corelib.Init.Datatypes.list @ Corelib.Init.Datatypes.nat))) @ ((& @ (spec_cover.lnat @ var_#15_$Anonymous_#67)) @ $True))))))))
+family size=93/260 clauses=6/16 work=179/16384 depth=2 charging=conservative
+axioms: 0
+Hammer error: Hammer_spec_limits: unknown limit bogus (one of depth, family_size_factor, family_clause_factor, cover_work, charge_skipped)
+Hammer error: Hammer_spec_limits: the limit depth takes no negative value, not -1
+Hammer error: Hammer_spec_limits: the limit charge_skipped is at most 1, not 2
+spec limits: depth=1 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#69)] survivors=spec_defs.evSS eliminated=1 solved=0 dependent=no size=31 clauses=3 stop=depth
+rule ![var_#1_$Anonymous_#69 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#69))) @ ?[var_var_#1_n_#70_#71 : $Any]: (((& @ (($HasType @ var_var_#1_n_#70_#71) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_var_#1_n_#70_#71)) @ (var_#1_$Anonymous_#69 = (Corelib.Init.Datatypes.S @ var_var_#1_n_#70_#71)))))))
+family size=38/148 clauses=4/12 work=57/16384 depth=1 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=2 cover_work=16384 charge_skipped=1
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.O; ; ))] survivors=- eliminated=2 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule (~ @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))
+leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#2))] survivors=spec_defs.evSS eliminated=1 solved=1 dependent=no size=27 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#2 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#2)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_#1_$Anonymous_#2)) @ $True))))
+family size=41/148 clauses=5/6 work=101/16384 depth=2 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PVar var_#1_$Anonymous_#15] root stop=size
+family size=0/37 clauses=0/12 work=57/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.tri
+positions: data, data, data
+leaf 1 [PVar var_#1_$Anonymous_#72; PVar var_#7_$Anonymous_#73; PVar var_#15_$Anonymous_#74] root stop=size
+family size=0/125 clauses=0/756 work=263/16384 depth=2 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=2 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_cover.tri
+positions: data, data, data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; ); PVar var_#7_$Anonymous_#70; PVar var_#15_$Anonymous_#75] survivors=spec_cover.ta,spec_cover.tb,spec_cover.tc,spec_cover.td eliminated=0 solved=0 dependent=no size=121 clauses=189 stop=size
+rule ![var_#7_$Anonymous_#70 : $Any]: (![var_#15_$Anonymous_#75 : $Any]: (((=> @ (((spec_cover.tri @ Corelib.Init.Datatypes.O) @ var_#7_$Anonymous_#70) @ var_#15_$Anonymous_#75)) @ ((| @ ((& @ (($HasType @ var_#7_$Anonymous_#70) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#75) @ Corelib.Init.Datatypes.nat)) @ $True))) @ ((| @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#75) @ Corelib.Init.Datatypes.nat)) @ (var_#7_$Anonymous_#70 = Corelib.Init.Datatypes.O)))) @ ((| @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#7_$Anonymous_#70) @ Corelib.Init.Datatypes.nat)) @ (var_#15_$Anonymous_#75 = Corelib.Init.Datatypes.O)))) @ ((& @ (($HasType @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#7_$Anonymous_#70) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#75) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ Corelib.Init.Datatypes.O)) @ ((& @ (spec_defs.P @ var_#7_$Anonymous_#70)) @ ((& @ (spec_defs.P @ var_#15_$Anonymous_#75)) @ $True))))))))))))
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#76); PVar var_#7_$Anonymous_#70; PVar var_#15_$Anonymous_#75] survivors=spec_cover.tb,spec_cover.tc,spec_cover.td eliminated=1 solved=0 dependent=no size=93 clauses=25 stop=size
+rule ![var_#1_$Anonymous_#76 : $Any]: (![var_#7_$Anonymous_#70 : $Any]: (![var_#15_$Anonymous_#75 : $Any]: (((=> @ (((spec_cover.tri @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#76)) @ var_#7_$Anonymous_#70) @ var_#15_$Anonymous_#75)) @ ((& @ (($HasType @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#76)) @ Corelib.Init.Datatypes.nat)) @ ((| @ ((& @ (($HasType @ var_#15_$Anonymous_#75) @ Corelib.Init.Datatypes.nat)) @ (var_#7_$Anonymous_#70 = Corelib.Init.Datatypes.O))) @ ((| @ ((& @ (($HasType @ var_#7_$Anonymous_#70) @ Corelib.Init.Datatypes.nat)) @ (var_#15_$Anonymous_#75 = Corelib.Init.Datatypes.O))) @ ((& @ (($HasType @ var_#7_$Anonymous_#70) @ Corelib.Init.Datatypes.nat)) @ ((& @ (($HasType @ var_#15_$Anonymous_#75) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#76))) @ ((& @ (spec_defs.P @ var_#7_$Anonymous_#70)) @ ((& @ (spec_defs.P @ var_#15_$Anonymous_#75)) @ $True))))))))))))
+family size=214/250 clauses=214/756 work=627/16384 depth=2 charging=conservative
+axioms: 0
+spec_cover spec_cover.ok10
+positions: data
+leaf 1 [PCtor(spec_cover.k1; ; PVar var_#1_$Anonymous_#77)] survivors=spec_cover.o1 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#77 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k1 @ var_#1_$Anonymous_#77))) @ ((& @ (($HasType @ var_#1_$Anonymous_#77) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#77)) @ $True))))
+leaf 2 [PCtor(spec_cover.k2; ; PVar var_#1_$Anonymous_#78)] survivors=spec_cover.o2 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#78 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k2 @ var_#1_$Anonymous_#78))) @ ((& @ (($HasType @ var_#1_$Anonymous_#78) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#78)) @ $True))))
+leaf 3 [PCtor(spec_cover.k3; ; PVar var_#1_$Anonymous_#79)] survivors=spec_cover.o3 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#79 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k3 @ var_#1_$Anonymous_#79))) @ ((& @ (($HasType @ var_#1_$Anonymous_#79) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#79)) @ $True))))
+leaf 4 [PCtor(spec_cover.k4; ; PVar var_#1_$Anonymous_#80)] survivors=spec_cover.o4 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#80 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k4 @ var_#1_$Anonymous_#80))) @ ((& @ (($HasType @ var_#1_$Anonymous_#80) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#80)) @ $True))))
+leaf 5 [PCtor(spec_cover.k5; ; PVar var_#1_$Anonymous_#81)] survivors=spec_cover.o5 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#81 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k5 @ var_#1_$Anonymous_#81))) @ ((& @ (($HasType @ var_#1_$Anonymous_#81) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#81)) @ $True))))
+leaf 6 [PCtor(spec_cover.k6; ; PVar var_#1_$Anonymous_#82)] survivors=spec_cover.o6 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#82 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k6 @ var_#1_$Anonymous_#82))) @ ((& @ (($HasType @ var_#1_$Anonymous_#82) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#82)) @ $True))))
+leaf 7 [PCtor(spec_cover.k7; ; PVar var_#1_$Anonymous_#83)] survivors=spec_cover.o7 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#83 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k7 @ var_#1_$Anonymous_#83))) @ ((& @ (($HasType @ var_#1_$Anonymous_#83) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#83)) @ $True))))
+leaf 8 [PCtor(spec_cover.k8; ; PVar var_#1_$Anonymous_#84)] survivors=spec_cover.o8 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#84 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k8 @ var_#1_$Anonymous_#84))) @ ((& @ (($HasType @ var_#1_$Anonymous_#84) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#84)) @ $True))))
+leaf 9 [PCtor(spec_cover.k9; ; PVar var_#1_$Anonymous_#85)] survivors=spec_cover.o9 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#85 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k9 @ var_#1_$Anonymous_#85))) @ ((& @ (($HasType @ var_#1_$Anonymous_#85) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#85)) @ $True))))
+leaf 10 [PCtor(spec_cover.k10; ; PVar var_#1_$Anonymous_#86)] survivors=spec_cover.o10 eliminated=9 solved=1 dependent=no size=25 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#86 : $Any]: (((=> @ (spec_cover.ok10 @ (spec_cover.k10 @ var_#1_$Anonymous_#86))) @ ((& @ (($HasType @ var_#1_$Anonymous_#86) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.P @ var_#1_$Anonymous_#86)) @ $True))))
+family size=250/490 clauses=30/236196 work=1373/16384 depth=2 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=60 charge_skipped=1
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#69)] survivors=spec_defs.evSS eliminated=1 solved=0 dependent=no size=31 clauses=3 stop=work
+rule ![var_#1_$Anonymous_#69 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#69))) @ ?[var_var_#1_n_#70_#71 : $Any]: (((& @ (($HasType @ var_var_#1_n_#70_#71) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_var_#1_n_#70_#71)) @ (var_#1_$Anonymous_#69 = (Corelib.Init.Datatypes.S @ var_var_#1_n_#70_#71)))))))
+family size=38/148 clauses=4/12 work=57/60 depth=2 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=5 charge_skipped=1
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PVar var_#1_$Anonymous_#15] unvisited stop=work
+family size=0/148 clauses=0/12 work=0/5 depth=2 charging=conservative
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=0
+spec_cover spec_defs.ev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.ev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule ((=> @ (spec_defs.ev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.O; ; ))] survivors=- eliminated=2 solved=0 dependent=no size=7 clauses=1 stop=no demand
+rule (~ @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))
+leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_#1_$Anonymous_#2))] survivors=spec_defs.evSS eliminated=1 solved=1 dependent=no size=27 clauses=3 stop=no demand
+rule ![var_#1_$Anonymous_#2 : $Any]: (((=> @ (spec_defs.ev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_#1_$Anonymous_#2)))) @ ((& @ (($HasType @ var_#1_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ((& @ (spec_defs.ev @ var_#1_$Anonymous_#2)) @ $True))))
+family size=41/148 clauses=5/12 work=101/16384 depth=2 charging=emitted
+axioms: 0
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_cover.ond
+positions: data
+leaf 1 [PCtor(spec_defs.dp; Corelib.Init.Datatypes.nat, ($_lam_#87 @ var_#15_a_#88); PVar var_#15_a_#88, PVar var_#18_$Anonymous_#9)] survivors=spec_cover.od eliminated=0 solved=0 dependent=no size=63 clauses=2 stop=no demand
+rule ![var_#15_a_#88 : $Any]: (![var_#18_$Anonymous_#9 : $Any]: (((=> @ (spec_cover.ond @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9))) @ ?[var_var_#1_n_#89_#90 : $Any]: (((& @ (($HasType @ var_var_#1_n_#89_#90) @ Corelib.Init.Datatypes.nat)) @ (((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9) = ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#4 @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#87 @ var_#15_a_#88)) @ var_#15_a_#88) @ var_#18_$Anonymous_#9))) @ Corelib.Init.Datatypes.O) @ var_var_#1_n_#89_#90)))))))
+family size=63/124 clauses=2/8 work=59/16384 depth=2 charging=conservative
+axioms: 2
+spec limits: depth=0 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_cover.ond
+positions: data
+leaf 1 [PVar var_#1_$Anonymous_#18] root stop=depth
+family size=0/124 clauses=0/8 work=16/16384 depth=0 charging=conservative
+axioms: 1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec limits: depth=2 family_size_factor=1 family_clause_factor=4 cover_work=16384 charge_skipped=1
+spec_cover spec_cover.ond
+positions: data
+leaf 1 [PVar var_#1_$Anonymous_#18] root stop=size
+family size=0/31 clauses=0/8 work=59/16384 depth=2 charging=conservative
+axioms: 1
+spec limits: depth=2 family_size_factor=4 family_clause_factor=4 cover_work=16384 charge_skipped=1

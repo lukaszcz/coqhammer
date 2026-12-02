@@ -181,6 +181,41 @@ let opt_guard_expansion_budget = 2048
    meaning (Coq_transl.prefix_formula). *)
 let opt_guard_clause_factor = 8
 
+(* The bounds of the cover of a family's index patterns
+   (Coq_transl.declaration_cover, Spec_rules.walk_cover).  They are no
+   Hammer option: the diagnostic command Hammer_spec_limits sets them, by
+   the names of [spec_limits], for every cover computed after it in the
+   process.  The caches of the declarations keep a family's cover as it was
+   computed, so a bound or a switch set between two uses of the cover takes
+   effect for that family once those caches are cleared: by Hammer_cleanup,
+   or by the translation of a goal, which clears them.  Hammer_cleanup
+   leaves the bounds as they are.  A variable is split only
+   above [opt_spec_depth] constructor layers along its index path.  The
+   candidate rules of a family's leaves are charged against
+   [opt_spec_family_size_factor] times the size of its generic inverse and
+   [opt_spec_family_clause_factor] times its clause estimate.  The walk
+   visits at most [opt_spec_cover_work] term nodes.
+   [opt_spec_charge_skipped] is the charging mode: at 1, the conservative
+   one, every candidate is charged, also one that no rule is emitted for;
+   0 names the mode in which only the candidates of emitted rules are,
+   which the conditions of emission decide.  The cover has no such
+   conditions, and charges every candidate at either setting. *)
+let opt_spec_depth = ref 2
+let opt_spec_family_size_factor = ref 4
+let opt_spec_family_clause_factor = ref 4
+let opt_spec_cover_work = ref 16384
+let opt_spec_charge_skipped = ref 1
+
+(* The bounds above by their names in Hammer_spec_limits, in the order it
+   prints them, each with its largest value. *)
+let spec_limits = [
+  ("depth", (opt_spec_depth, max_int));
+  ("family_size_factor", (opt_spec_family_size_factor, max_int));
+  ("family_clause_factor", (opt_spec_family_clause_factor, max_int));
+  ("cover_work", (opt_spec_cover_work, max_int));
+  ("charge_skipped", (opt_spec_charge_skipped, 1));
+]
+
 (***************************************************************************************)
 (* Debugging *)
 

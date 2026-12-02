@@ -111,9 +111,10 @@ let map_branch ~term ~var ~name br =
     br_computed =
       List.map (fun (y, ys) -> (name y, List.map name ys)) br.br_computed }
 
+let formal_name = function Informative (x, _) | Proof (x, _) -> x
+
 let refresh_template tm =
   let fields = List.concat_map field_names tm.tm_branches in
-  let formal_name = function Informative (x, _) | Proof (x, _) -> x in
   let names =
     List.map formal_name (tm.tm_params @ tm.tm_formals)
     @ (match tm.tm_subject with Some x -> [x] | None -> []) @ fields
@@ -139,25 +140,34 @@ let refresh_template tm =
         (map_branch ~term:subst ~var:(fun x -> PVar (rename x)) ~name:rename)
         tm.tm_branches }
 
-let branch_at_targets tm ~targets br =
+let internal_error what =
+  raise (Hammer_errors.HammerError ("internal translation error: " ^ what))
+
+(* The substitution that puts [tm] at the parameters [params], one name per
+   parameter formal, and at [targets], one per informative index formal, on
+   terms and on the variables of patterns, after both counts are checked;
+   [what] names the piece it is for in an error.  A parameter put at its own
+   name is no part of it. *)
+let instance_substitution tm ~params ~targets what =
+  let count things formals kind =
+    if List.compare_lengths things formals <> 0 then
+      internal_error
+        (string_of_int (List.length things) ^ " " ^ kind ^ " for the "
+         ^ string_of_int (List.length formals) ^ " formals of " ^ what)
+  in
+  let param_formals = List.map formal_name tm.tm_params in
   let formals =
     List.filter_map (function Informative (x, _) -> Some x | Proof _ -> None)
       tm.tm_formals
   in
-  let reject what =
-    raise (Hammer_errors.HammerError
-             ("internal translation error: " ^ what ^ " of " ^ br.br_ctor))
+  count params param_formals "parameters";
+  count targets formals "targets";
+  let solutions =
+    List.filter
+      (fun (x, p) -> p <> PVar x)
+      (List.combine param_formals (List.map (fun p -> PVar p) params)
+       @ List.combine formals targets)
   in
-  if List.compare_lengths targets formals <> 0 then
-    reject
-      (string_of_int (List.length targets) ^ " targets for the "
-       ^ string_of_int (List.length formals) ^ " index formals");
-  List.iter
-    (fun y ->
-       if List.exists (pat_mentions y) targets then
-         reject ("a target that mentions the field " ^ y))
-    (field_names br);
-  let solutions = List.combine formals targets in
   let terms = List.map (fun (x, p) -> (x, lazy (term_of_pat p))) solutions in
   let term t =
     if List.exists (fun (x, _) -> var_occurs x t) solutions then
@@ -168,7 +178,53 @@ let branch_at_targets tm ~targets br =
   let var x =
     match List.assoc_opt x solutions with Some p -> p | None -> PVar x
   in
+  (term, var)
+
+(* The branch [br] under the substitution [(term, var)] of
+   [instance_substitution], after the check that no field of [br] occurs in
+   [targets] or is one of the names [names]. *)
+let branch_at (term, var) ~names ~targets br =
+  List.iter
+    (fun y ->
+       if List.exists (pat_mentions y) targets then
+         internal_error
+           ("a target that mentions the field " ^ y ^ " of " ^ br.br_ctor);
+       if List.mem y names then
+         internal_error
+           ("the field " ^ y ^ " of " ^ br.br_ctor ^ " among the variables \
+             of the instance"))
+    (field_names br);
   map_branch ~term ~var ~name:Fun.id br
+
+let branch_at_targets tm ~targets br =
+  let params = List.map formal_name tm.tm_params in
+  branch_at
+    (instance_substitution tm ~params ~targets br.br_ctor)
+    ~names:[] ~targets br
+
+let template_at_targets tm ~params ~variables ~targets =
+  let (term, _) as substitution =
+    instance_substitution tm ~params ~targets "a template"
+  in
+  let formal name = function
+    | Informative (_, g) -> Informative (name, Option.map term g)
+    | Proof (_, prop) -> Proof (name, term prop)
+  in
+  { tm with
+    tm_params = List.map2 (fun f p -> formal p f) tm.tm_params params;
+    tm_formals =
+      variables
+      @ List.filter_map
+          (function
+            | Proof (x, _) as f -> Some (formal x f)
+            | Informative _ -> None)
+          tm.tm_formals;
+    tm_atom = term tm.tm_atom;
+    tm_branches =
+      List.map
+        (branch_at substitution
+           ~names:(params @ List.map formal_name variables) ~targets)
+        tm.tm_branches }
 
 let rec string_of_pat p =
   match p with
@@ -516,12 +572,14 @@ type polarity = Positive | Negative
 
 let clause_estimate_cap = max_int / 4
 
-(* Counts from one to the cap: a sum of two is below [max_int], and a
+(* Counts from zero to the cap: a sum of two is below [max_int], and a
    product is computed only once it is known not to exceed the cap. *)
 let saturating_add a b = min clause_estimate_cap (a + b)
 
 let saturating_mul a b =
-  if a > clause_estimate_cap / b then clause_estimate_cap else a * b
+  if b = 0 then 0
+  else if a > clause_estimate_cap / b then clause_estimate_cap
+  else a * b
 
 let conjoin (c, l) (d, m) = (saturating_add c d, saturating_add l m)
 
@@ -564,3 +622,305 @@ let clause_estimate polarity fm =
   | (asserted, denied) ->
      Some (match polarity with Positive -> asserted | Negative -> denied)
   | exception Not_estimable -> None
+
+type stop = No_demand | Depth | Size | Clauses | Work
+
+let string_of_stop stop =
+  match stop with
+  | No_demand -> "no demand"
+  | Depth -> "depth"
+  | Size -> "size"
+  | Clauses -> "clauses"
+  | Work -> "work"
+
+type limits = {
+  lm_depth : int;
+  lm_size : int;
+  lm_clauses : int option;
+  lm_work : int;
+}
+
+type 'c visit = {
+  vs_demands : string list;
+  vs_size : int;
+  vs_clauses : int option;
+  vs_candidate : 'c;
+}
+
+type ('n, 'c) cover_oracle = {
+  co_targets : 'n -> pat list;
+  co_work : 'n -> int;
+  co_visit : 'n -> 'c visit;
+  co_splittable : 'n -> string -> bool;
+  co_split_work : 'n -> string -> int;
+  co_split : 'n -> string -> 'n list;
+}
+
+type 'c leaf = {
+  lf_ordinal : int;
+  lf_targets : pat list;
+  lf_visited : bool;
+  lf_visit : 'c visit option;
+  lf_stop : stop;
+}
+
+type 'c cover = {
+  cv_leaves : 'c leaf list;
+  cv_limits : limits;
+  cv_size : int;
+  cv_clauses : int;
+  cv_work : int;
+}
+
+let sum f xs = List.fold_left (fun n x -> n + f x) 0 xs
+
+let rec pat_size p =
+  match p with
+  | PVar _ -> 1
+  | PCtor (_, qs, fs) -> 1 + sum term_size qs + sum pat_size fs
+  | PStuck t -> term_size t
+
+let visit_work tm ~targets =
+  let targets_size = sum pat_size targets in
+  let item_size = function
+    | Field (_, g) -> term_size g
+    | Payload p -> term_size p
+  in
+  term_size tm.tm_atom
+  + sum
+      (fun br ->
+         targets_size + sum item_size br.br_telescope
+         + sum pat_size br.br_indices
+         + match br.br_spine with Some t -> term_size t | None -> 0)
+      tm.tm_branches
+
+(* The variables of [targets] that are patterns themselves, not inside a
+   translated term, in the order of a left-to-right, pre-order walk, each
+   once. *)
+let pat_variables targets =
+  let rec walk acc p =
+    match p with
+    | PVar x -> if List.mem x acc then acc else x :: acc
+    | PCtor (_, _, fs) -> List.fold_left walk acc fs
+    | PStuck _ -> acc
+  in
+  List.rev (List.fold_left walk [] targets)
+
+(* A node of the walk: the oracle's node, the variables its survivors
+   demand a split of, its visit ([None] at the root, which has no
+   candidate) and the layer of each variable of its targets. *)
+type ('n, 'c) entry = {
+  en_node : 'n;
+  en_demands : string list;
+  en_visit : 'c visit option;
+  en_layers : (string * int) list;
+}
+
+let walk_cover limits ~charged oracle root =
+  let work = ref 0 in
+  (* [cost] charged, if it fits in what is left; nothing that it pays for
+     is built before *)
+  let afford cost =
+    cost <= limits.lm_work - !work && (work := !work + cost; true)
+  in
+  let leaves = ref [] in
+  let leaf ?(visited = true) entry stop =
+    leaves :=
+      { lf_ordinal = List.length !leaves + 1;
+        lf_targets = oracle.co_targets entry.en_node;
+        lf_visited = visited; lf_visit = entry.en_visit; lf_stop = stop }
+      :: !leaves
+  in
+  let charge_of visit =
+    match visit with
+    | Some v when charged v.vs_candidate ->
+       (v.vs_size,
+        match v.vs_clauses with Some c -> c | None -> clause_estimate_cap)
+    | Some _ | None -> (0, 0)
+  in
+  (* a count at the cap stands for any count from the cap up, so it is
+     within no allowance *)
+  let fits count allowance =
+    count < clause_estimate_cap && count <= allowance
+  in
+  let layer entry x =
+    match List.assoc_opt x entry.en_layers with Some l -> l | None -> 0
+  in
+  (* the leftmost variable of the targets of [entry] that a survivor demands
+     a split of, that the oracle can split and that is above the depth
+     limit; or why there is none *)
+  let choice entry =
+    let splittable =
+      List.filter
+        (fun x ->
+           List.mem x entry.en_demands &&
+             oracle.co_splittable entry.en_node x)
+        (pat_variables (oracle.co_targets entry.en_node))
+    in
+    match
+      List.find_opt (fun x -> layer entry x < limits.lm_depth) splittable
+    with
+    | Some x -> Ok x
+    | None -> Error (if splittable = [] then No_demand else Depth)
+  in
+  (* the children of [entry] at [k], built once the work of the split is
+     charged, and visited in turn, each after its work is charged; [None]
+     where the work of the split or of a visit does not fit *)
+  let visit_children entry k =
+    let rec visit acc children =
+      match children with
+      | [] -> Some (List.rev acc)
+      | child :: rest when afford (oracle.co_work child) ->
+         let v = oracle.co_visit child in
+         let layers =
+           List.map
+             (fun x ->
+                (x,
+                 match List.assoc_opt x entry.en_layers with
+                 | Some l -> l
+                 | None -> layer entry k + 1))
+             (pat_variables (oracle.co_targets child))
+         in
+         visit
+           ({ en_node = child; en_demands = v.vs_demands; en_visit = Some v;
+              en_layers = layers } :: acc)
+           rest
+      | _ :: _ -> None
+    in
+    if afford (oracle.co_split_work entry.en_node k) then
+      visit [] (oracle.co_split entry.en_node k)
+    else
+      None
+  in
+  (* the charge of the family and the nodes of the cover, the latest
+     first *)
+  let rec walk (size, clauses) nodes queue =
+    match queue with
+    | [] -> ((size, clauses), nodes)
+    | entry :: rest ->
+       let stay stop = leaf entry stop; walk (size, clauses) nodes rest in
+       match choice entry, limits.lm_clauses with
+       | Error stop, _ -> stay stop
+       | Ok _, None -> stay Clauses
+       | Ok k, Some clause_allowance ->
+          match visit_children entry k with
+          | None ->
+             List.iter (fun entry -> leaf entry Work) queue;
+             ((size, clauses), nodes)
+          | Some children ->
+             let (own_size, own_clauses) = charge_of entry.en_visit in
+             let (size', clauses') =
+               List.fold_left
+                 (fun (s, c) child ->
+                    let (s', c') = charge_of child.en_visit in
+                    (saturating_add s s', saturating_add c c'))
+                 (size - own_size, clauses - own_clauses) children
+             in
+             if List.exists
+                  (fun child ->
+                     match child.en_visit with
+                     | Some { vs_clauses = None; _ } -> true
+                     | Some _ | None -> false)
+                  children
+             then stay Clauses
+             else if not (fits size' limits.lm_size) then stay Size
+             else if not (fits clauses' clause_allowance) then stay Clauses
+             else
+               walk (size', clauses')
+                 (List.rev_append
+                    (List.map (fun child -> child.en_node) children) nodes)
+                 (rest @ children)
+  in
+  let root_entry demands =
+    { en_node = root; en_demands = demands; en_visit = None;
+      en_layers =
+        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root)) }
+  in
+  let ((size, clauses), nodes) =
+    if afford (oracle.co_work root) then
+      walk (0, 0) [root] [root_entry (oracle.co_visit root).vs_demands]
+    else
+      (leaf ~visited:false (root_entry []) Work; ((0, 0), [root]))
+  in
+  ({ cv_leaves = List.rev !leaves; cv_limits = limits; cv_size = size;
+     cv_clauses = clauses; cv_work = !work },
+   List.rev nodes)
+
+type candidate = {
+  cd_variables : formal list;
+  cd_survivors : string list;
+  cd_eliminated : int;
+  cd_solved : int;
+  cd_dependent : bool;
+  cd_rule : coqterm;
+}
+
+(* [x] without the prefix [var_] and the suffix [_<digits>] that
+   [refresh_varname] adds, where it has both *)
+let name_stem x =
+  let prefix = "var_" in
+  let n = String.length prefix in
+  if Hhlib.string_begins_with x prefix then
+    let base = String.sub x n (String.length x - n) in
+    match String.rindex_opt base '_' with
+    | Some i
+         when i > 0 && i < String.length base - 1 &&
+                String.for_all
+                  (fun c -> c >= '0' && c <= '9')
+                  (String.sub base (i + 1) (String.length base - i - 1)) ->
+       String.sub base 0 i
+    | _ -> base
+  else
+    x
+
+(* [tm] with every variable name, bound or free, replaced by [rename] of
+   it *)
+let rename_names rename =
+  map_coqterm (fun _ tm ->
+    match tm with
+    | Var x -> Var (rename x)
+    | Lam (x, ty, body) -> Lam (rename x, ty, body)
+    | Prod (x, ty, body) -> Prod (rename x, ty, body)
+    | Quant (op, (x, ty, body)) -> Quant (op, (rename x, ty, body))
+    | Let (value, (x, ty, body)) -> Let (value, (rename x, ty, body))
+    | Fix (cft, k, recargs, names, types, bodies) ->
+       Fix (cft, k, recargs, List.map rename names, types, bodies)
+    | _ -> tm)
+
+let refresh_cover cover =
+  let renaming = Hashtbl.create 16 in
+  let rename x =
+    match Hashtbl.find_opt renaming x with
+    | Some y -> y
+    | None ->
+       let y = refresh_varname (name_stem x) in
+       Hashtbl.add renaming x y;
+       y
+  in
+  let term = rename_names rename in
+  let formal = function
+    | Informative (x, g) -> Informative (rename x, Option.map term g)
+    | Proof (x, prop) -> Proof (rename x, term prop)
+  in
+  let candidate c =
+    { c with
+      cd_variables = List.map formal c.cd_variables;
+      cd_rule = term c.cd_rule }
+  in
+  { cover with
+    cv_leaves =
+      List.map
+        (fun lf ->
+           { lf with
+             lf_targets =
+               List.map
+                 (map_pat ~term ~var:(fun x -> PVar (rename x)))
+                 lf.lf_targets;
+             lf_visit =
+               Option.map
+                 (fun v ->
+                    { v with
+                      vs_demands = List.map rename v.vs_demands;
+                      vs_candidate = candidate v.vs_candidate })
+                 lf.lf_visit })
+        cover.cv_leaves }

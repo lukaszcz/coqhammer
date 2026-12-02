@@ -1486,17 +1486,23 @@ let hammer_print name =
   with Not_found ->
     Msg.error ("Not found: " ^ name)
 
+(* The name of the global [name0] in the translation, and the declarations
+   of the environment ([get_defs]).  [Not_found] when there is no such
+   global. *)
+let global_declarations env sigma name0 =
+  let glob = Utils.get_global name0 in
+  let (_, def) = hhdef_of_global env sigma glob in
+  (Hh_term.get_hhdef_name def, get_defs env sigma)
+
 (* The name of the global [name0] in the translation, with the translation
    state prepared to translate it afresh: its entry and the caches of the
    declarations dropped ([Coq_transl.remove_def]), and the declarations of
    the environment added again ([Coq_transl.reinit]), read under the current
    settings.  [Not_found] when there is no such global. *)
 let prepare_declaration env sigma name0 =
-  let glob = Utils.get_global name0 in
-  let (_, def) = hhdef_of_global env sigma glob in
-  let name = Hh_term.get_hhdef_name def in
+  let (name, defs) = global_declarations env sigma name0 in
   Coq_transl.remove_def name;
-  Coq_transl.reinit (get_defs env sigma);
+  Coq_transl.reinit defs;
   name
 
 (* Print the line [line n a] for each axiom [n] of the translation of the
@@ -1680,6 +1686,165 @@ let hammer_spec_template name0 =
       List.iter Msg.notice (spec_template_lines name)
     with Not_found ->
       Msg.error ("Not found: " ^ name0))
+
+(* The name of the global [name0] in the translation, with the declarations
+   of the environment in the translation state: where one of them is not
+   there yet, they are all added again ([Coq_transl.reinit]), which drops
+   the caches of the declarations; otherwise the state is left as it is, so
+   that a cover asked for again comes from the cache.  So a cached cover
+   outlives a change of the limits of [Hammer_spec_limits] or of a switch:
+   the change takes effect for a family whose cover is cached once the
+   caches of the declarations are cleared, by [Hammer_cleanup] or by the
+   translation of a goal, which clears them.  [Not_found] when there is no
+   such global. *)
+let prepare_declarations env sigma name0 =
+  let (name, defs) = global_declarations env sigma name0 in
+  if List.exists (fun d -> not (Defhash.mem (Hh_term.get_hhdef_name d))) defs
+  then
+    Coq_transl.reinit defs;
+  name
+
+(* The lines of the diagnostic [Hammer_spec_cover] for the inductive [name]
+   of the declarations ([Coq_transl.declaration_cover]): after the line
+   "spec_cover <name>", the line "not eligible: <reason>", or the line
+   "positions: <position>, ..." with what each informative index position
+   is, then one line per leaf in ordinal order,
+
+   leaf <n> [<target>; ...] <candidate> stop=<reason>
+
+   with the targets as [Spec_rules.string_of_pat] prints them and the
+   candidate "root" for the root, which has none, "unvisited" for a leaf
+   that the work stopped before its visit, which has none either, and
+   otherwise "survivors=<c>,... eliminated=<e> solved=<s>
+   dependent=<yes|no> size=<z> clauses=<c>", "-" for no survivor and
+   "unknown" for an unknown clause estimate, followed by the line
+   "rule <formula>" with the candidate's rule; then the line
+
+   family size=<s>/<a> clauses=<c>/<b> work=<w>/<l> depth=<d> charging=<m>
+
+   with the charge of the family against its allowances, "unknown" for an
+   unknown clause allowance, the work spent against its limit, the depth
+   limit and the charging mode, "conservative" or "emitted"; and last the
+   line "axioms: <n>", the number of axioms that the cover adds to the
+   translation, those of the template included.  The cover is computed as
+   part of the translation of [name], as [spec_template_lines] computes the
+   template. *)
+let spec_cover_lines name =
+  let open Spec_rules in
+  let (result, axioms) =
+    Coq_transl.as_translation name (fun () ->
+      Coq_transl.declaration_cover name)
+  in
+  let position = function
+    | Coq_transl.Data_position -> "data"
+    | Coq_transl.Type_index -> "type index"
+    | Coq_transl.Not_stable -> "not stable"
+  in
+  let candidate lf =
+    match lf.lf_visit with
+    | None -> if lf.lf_visited then "root" else "unvisited"
+    | Some v ->
+       let c = v.vs_candidate in
+       Printf.sprintf
+         "survivors=%s eliminated=%d solved=%d dependent=%s size=%d \
+          clauses=%s"
+         (if c.cd_survivors = [] then "-"
+          else String.concat "," c.cd_survivors)
+         c.cd_eliminated c.cd_solved
+         (if c.cd_dependent then "yes" else "no")
+         v.vs_size
+         (match v.vs_clauses with
+          | Some n -> string_of_int n
+          | None -> "unknown")
+  in
+  let leaf lf =
+    Printf.sprintf "leaf %d [%s] %s stop=%s" lf.lf_ordinal
+      (String.concat "; " (List.map string_of_pat lf.lf_targets))
+      (candidate lf) (string_of_stop lf.lf_stop)
+    :: match lf.lf_visit with
+       | Some v ->
+          ["rule " ^ Coqterms.string_of_coqterm v.vs_candidate.cd_rule]
+       | None -> []
+  in
+  ("spec_cover " ^ name)
+  :: match result with
+     | Error reason -> ["not eligible: " ^ reason]
+     | Ok fc ->
+        let cv = fc.Coq_transl.fc_cover in
+        let lm = cv.cv_limits in
+        ("positions: "
+         ^ String.concat ", " (List.map position fc.Coq_transl.fc_positions))
+        :: List.concat_map leaf cv.cv_leaves
+        @ [Printf.sprintf
+             "family size=%d/%d clauses=%d/%s work=%d/%d depth=%d \
+              charging=%s"
+             cv.cv_size lm.lm_size cv.cv_clauses
+             (match lm.lm_clauses with
+              | Some n -> string_of_int n
+              | None -> "unknown")
+             cv.cv_work lm.lm_work lm.lm_depth
+             (if !Coq_transl_opts.opt_spec_charge_skipped = 1 then
+                "conservative"
+              else "emitted");
+           "axioms: " ^ string_of_int (List.length (axioms []))]
+
+(* Print the cover of the family [name0] (see [spec_cover_lines]), with the
+   declarations prepared by [prepare_declarations], which keeps a cover
+   that is cached under the limits and the switches it was computed under.
+   A name that is no inductive of the declarations is not eligible; an
+   error is printed as [Hammer_errors.try_cmd] prints it. *)
+let hammer_spec_cover name0 =
+  let env, sigma = let e = Global.env () in e, Evd.from_env e in
+  try_cmd (fun () ->
+    try
+      let name = prepare_declarations env sigma name0 in
+      List.iter Msg.notice (spec_cover_lines name)
+    with Not_found ->
+      Msg.error ("Not found: " ^ name0))
+
+(* Set the bound [name] of the cover to [value]
+   ([Coq_transl_opts.spec_limits]), and print every bound as "spec limits:
+   <name>=<value> ...".  The bound holds for every cover computed after it
+   is set, in the process: a cover cached before, which the caches of the
+   declarations keep until they are cleared, keeps the bounds it was
+   computed under, so the setting takes effect for its family once they
+   are cleared, by [Hammer_cleanup] or by the translation of a goal.
+   [Hammer_cleanup] leaves the bounds as they are.  An unknown name and a
+   value out of the bound's range are errors, printed as
+   [Hammer_errors.try_cmd] prints them, which leave the bounds as they
+   are. *)
+let hammer_spec_limits name value =
+  let limits = Coq_transl_opts.spec_limits in
+  try_cmd (fun () ->
+    match List.assoc_opt name limits with
+    | None ->
+       raise (HammerError
+                ("Hammer_spec_limits: unknown limit " ^ name ^ " (one of "
+                 ^ String.concat ", " (List.map fst limits) ^ ")"))
+    | Some (bound, largest) ->
+       if value < 0 then
+         raise (HammerError
+                  (Printf.sprintf
+                     "Hammer_spec_limits: the limit %s takes no negative \
+                      value, not %d" name value));
+       if value > largest then
+         raise (HammerError
+                  (Printf.sprintf
+                     "Hammer_spec_limits: the limit %s is at most %d, not %d"
+                     name largest value));
+       bound := value;
+       Msg.notice
+         ("spec limits: "
+          ^ String.concat " "
+              (List.map
+                 (fun (name, (bound, _)) ->
+                    name ^ "=" ^ string_of_int !bound)
+                 limits)))
+
+(* Print "covers=<n>", the number of covers computed since the last call
+   ([Coq_transl.take_cover_count]), and set it to zero. *)
+let hammer_spec_stats () =
+  Msg.notice ("covers=" ^ string_of_int (Coq_transl.take_cover_count ()))
 
 (* Report how many speculative schema-application candidates were rejected
    after having produced dependency or ownership effects, and how many such
