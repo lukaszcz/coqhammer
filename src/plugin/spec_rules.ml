@@ -443,6 +443,7 @@ type link =
 type alternative = {
   alt_links : link list;
   alt_equations : coqterm list;
+  alt_recursive : recursive_entry list;
 }
 
 let is_identity t =
@@ -475,6 +476,11 @@ let alternative ~subject br solved residual =
     else
       t
   in
+  let at_solution =
+    map_pat ~term:substitute
+      ~var:(fun x ->
+        match List.assoc_opt x solved with Some p -> p | None -> PVar x)
+  in
   let conjunct t =
     let t' = substitute t in
     if is_identity t' && not (is_identity t) then [] else [Conjunct t']
@@ -501,18 +507,37 @@ let alternative ~subject br solved residual =
        raise (Hammer_errors.HammerError
                 ("internal translation error: no subject of " ^ br.br_ctor))
   in
-  { alt_links = links; alt_equations = residuals @ subject }
+  { alt_links = links; alt_equations = residuals @ subject;
+    alt_recursive =
+      List.map
+        (fun re ->
+           { re with
+             re_indices = Option.map (List.map at_solution) re.re_indices })
+        br.br_recursive }
 
-let formula_of_alternative alt =
+(* The conjunction of the links of [alt] and then its equations, the
+   conjuncts for which [keep] holds, each witness binding what follows it;
+   [None] where nothing is left, a witness over nothing stating nothing. *)
+let kept_formula ~keep alt =
   List.fold_right
     (fun link body ->
-       match link with
-       | Witness y -> mk_exists y type_any body
-       | Conjunct c -> mk_and c body)
+       match link, body with
+       | Witness _, None -> None
+       | Witness y, Some f -> Some (mk_exists y type_any f)
+       | Conjunct c, _ when not (keep c) -> body
+       | Conjunct c, None -> Some c
+       | Conjunct c, Some f -> Some (mk_and c f))
     alt.alt_links
-    (match alt.alt_equations with
-     | [] -> Const "$True"
-     | equations -> join_right mk_and equations)
+    (match List.filter keep alt.alt_equations with
+     | [] -> None
+     | equations -> Some (join_right mk_and equations))
+
+let formula_of_alternative alt =
+  let alt =
+    if alt.alt_equations = [] then { alt with alt_equations = [Const "$True"] }
+    else alt
+  in
+  Option.get (kept_formula ~keep:(fun _ -> true) alt)
 
 let conjuncts alt =
   List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
@@ -538,26 +563,53 @@ let shared_conjuncts alternatives =
        [] (conjuncts first)
   | _ -> []
 
-let rule ~outer ~atom ~hoist alternatives =
-  let hoisted = if hoist then shared_conjuncts alternatives else [] in
-  let remaining alt =
-    { alt_links =
-        List.filter
-          (function Conjunct c -> not (List.mem c hoisted) | Witness _ -> true)
-          alt.alt_links;
-      alt_equations =
-        List.filter (fun c -> not (List.mem c hoisted)) alt.alt_equations }
-  in
+type consequent =
+  | Negation
+  | Implication of coqterm
+  | Nothing
+
+let inverse_consequent alternatives =
   match alternatives with
-  | [] -> outer (mk_not atom)
+  | [] -> Negation
   | _ ->
-     outer
-       (mk_impl atom
+     Implication
+       (join_right mk_or (List.map formula_of_alternative alternatives))
+
+let pattern_consequent ~premises alternatives =
+  match alternatives with
+  | [] -> Negation
+  | _ ->
+     let unstated c = not (List.mem c premises) in
+     let hoisted = List.filter unstated (shared_conjuncts alternatives) in
+     let keep c = unstated c && not (List.mem c hoisted) in
+     let formulas = List.map (kept_formula ~keep) alternatives in
+     match hoisted, List.mem None formulas with
+     | [], true -> Nothing
+     | _, true -> Implication (join_right mk_and hoisted)
+     | _, false ->
+        Implication
           (List.fold_right mk_and hoisted
-             (join_right mk_or
-                (List.map
-                   (fun alt -> formula_of_alternative (remaining alt))
-                   alternatives))))
+             (join_right mk_or (List.filter_map Fun.id formulas)))
+
+let rule ~outer ~atom consequent =
+  outer
+    (match consequent with
+     | Negation -> mk_not atom
+     | Implication c -> mk_impl atom c
+     | Nothing -> mk_impl atom (Const "$True"))
+
+let occurrences ~block alt =
+  let mentioning =
+    List.filter_map
+      (fun c -> List.find_opt (fun f -> term_mentions_const [f] c) block)
+      (conjuncts alt)
+  in
+  alt.alt_recursive
+  @ List.map
+      (fun f ->
+         { re_family = f; re_subject = None; re_same_params = false;
+           re_indices = None })
+      (Hhlib.drop (List.length alt.alt_recursive) mentioning)
 
 let weaker_guards br solved =
   List.filter_map
@@ -731,9 +783,9 @@ let walk_cover limits ~charged oracle root =
         lf_visited = visited; lf_visit = entry.en_visit; lf_stop = stop }
       :: !leaves
   in
-  let charge_of visit =
-    match visit with
-    | Some v when charged v.vs_candidate ->
+  let charge_of entry =
+    match entry.en_visit with
+    | Some v when charged (oracle.co_targets entry.en_node) v.vs_candidate ->
        (v.vs_size,
         match v.vs_clauses with Some c -> c | None -> clause_estimate_cap)
     | Some _ | None -> (0, 0)
@@ -792,13 +844,12 @@ let walk_cover limits ~charged oracle root =
     else
       None
   in
-  (* the charge of the family and the nodes of the cover, the latest
-     first *)
-  let rec walk (size, clauses) nodes queue =
+  (* the charge of the family *)
+  let rec walk (size, clauses) queue =
     match queue with
-    | [] -> ((size, clauses), nodes)
+    | [] -> (size, clauses)
     | entry :: rest ->
-       let stay stop = leaf entry stop; walk (size, clauses) nodes rest in
+       let stay stop = leaf entry stop; walk (size, clauses) rest in
        match choice entry, limits.lm_clauses with
        | Error stop, _ -> stay stop
        | Ok _, None -> stay Clauses
@@ -806,13 +857,13 @@ let walk_cover limits ~charged oracle root =
           match visit_children entry k with
           | None ->
              List.iter (fun entry -> leaf entry Work) queue;
-             ((size, clauses), nodes)
+             (size, clauses)
           | Some children ->
-             let (own_size, own_clauses) = charge_of entry.en_visit in
+             let (own_size, own_clauses) = charge_of entry in
              let (size', clauses') =
                List.fold_left
                  (fun (s, c) child ->
-                    let (s', c') = charge_of child.en_visit in
+                    let (s', c') = charge_of child in
                     (saturating_add s s', saturating_add c c'))
                  (size - own_size, clauses - own_clauses) children
              in
@@ -825,26 +876,21 @@ let walk_cover limits ~charged oracle root =
              then stay Clauses
              else if not (fits size' limits.lm_size) then stay Size
              else if not (fits clauses' clause_allowance) then stay Clauses
-             else
-               walk (size', clauses')
-                 (List.rev_append
-                    (List.map (fun child -> child.en_node) children) nodes)
-                 (rest @ children)
+             else walk (size', clauses') (rest @ children)
   in
   let root_entry demands =
     { en_node = root; en_demands = demands; en_visit = None;
       en_layers =
         List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root)) }
   in
-  let ((size, clauses), nodes) =
+  let (size, clauses) =
     if afford (oracle.co_work root) then
-      walk (0, 0) [root] [root_entry (oracle.co_visit root).vs_demands]
+      walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
     else
-      (leaf ~visited:false (root_entry []) Work; ((0, 0), [root]))
+      (leaf ~visited:false (root_entry []) Work; (0, 0))
   in
-  ({ cv_leaves = List.rev !leaves; cv_limits = limits; cv_size = size;
-     cv_clauses = clauses; cv_work = !work },
-   List.rev nodes)
+  { cv_leaves = List.rev !leaves; cv_limits = limits; cv_size = size;
+    cv_clauses = clauses; cv_work = !work }
 
 type candidate = {
   cd_variables : formal list;
@@ -852,8 +898,77 @@ type candidate = {
   cd_eliminated : int;
   cd_solved : int;
   cd_dependent : bool;
+  cd_recursive : recursive_entry list;
+  cd_states_nothing : bool;
+  cd_side : bool;
   cd_rule : coqterm;
 }
+
+type side = Antecedent | Consequent
+
+(* The size of the tuple [ps] at the side [side] and the occurrences of its
+   variables, one per occurrence; [None] for a consequent with a term that
+   is not first-order or a constructor of a type [finite_ctor] rejects,
+   which counts one, with no occurrence, in an antecedent *)
+let tuple_measure side ~finite_ctor ps =
+  let opaque () =
+    match side with Antecedent -> Some (1, []) | Consequent -> None
+  in
+  let both f a b =
+    Option.bind (f a) (fun (n, xs) ->
+      Option.map (fun (n', xs') -> (n + n', xs @ xs')) (f b))
+  in
+  let rec term t =
+    match t with
+    | Var x -> Some (1, [x])
+    | Const _ -> Some (1, [])
+    | App (a, b) ->
+       Option.map (fun (n, xs) -> (n + 1, xs)) (both term a b)
+    | _ -> opaque ()
+  in
+  let rec pattern p =
+    match p with
+    | PVar x -> Some (1, [x])
+    | PCtor (d, qs, fs) when finite_ctor d ->
+       List.fold_left
+         (fun acc arg ->
+            Option.bind acc (fun (n, xs) ->
+              Option.map (fun (n', xs') -> (n + 1 + n', xs' @ xs)) arg))
+         (Some (1, []))
+         (List.map term qs @ List.map pattern fs)
+    | PCtor _ | PStuck _ -> opaque ()
+  in
+  List.fold_left
+    (fun acc p ->
+       Option.bind acc (fun (n, xs) ->
+         Option.map (fun (n', xs') -> (n + n', xs' @ xs)) (pattern p)))
+    (Some (0, [])) ps
+
+let descends ~finite_ctor antecedent consequent =
+  match
+    tuple_measure Antecedent ~finite_ctor antecedent,
+    tuple_measure Consequent ~finite_ctor consequent
+  with
+  | Some (a, xs), Some (c, ys) ->
+     let count x zs = List.length (List.filter (( = ) x) zs) in
+     c < a && List.for_all (fun y -> count y ys <= count y xs) ys
+  | _ -> false
+
+let emission ~finite ~ctor_inductive ~targets c =
+  let descent re =
+    match re.re_indices with
+    | Some indices ->
+       re.re_same_params && finite re.re_family &&
+         descends ~finite_ctor:(fun d -> finite (ctor_inductive d)) targets
+           indices
+    | None -> false
+  in
+  if c.cd_side then Error "side axiom"
+  else if c.cd_eliminated = 0 && c.cd_solved = 0 then
+    Error "no simplification"
+  else if c.cd_states_nothing then Error "says nothing"
+  else if not (List.for_all descent c.cd_recursive) then Error "recursion"
+  else Ok ()
 
 (* [x] without the prefix [var_] and the suffix [_<digits>] that
    [refresh_varname] adds, where it has both *)
@@ -902,9 +1017,17 @@ let refresh_cover cover =
     | Informative (x, g) -> Informative (rename x, Option.map term g)
     | Proof (x, prop) -> Proof (rename x, term prop)
   in
+  let pattern = map_pat ~term ~var:(fun x -> PVar (rename x)) in
   let candidate c =
     { c with
       cd_variables = List.map formal c.cd_variables;
+      cd_recursive =
+        List.map
+          (fun re ->
+             { re with
+               re_subject = Option.map rename re.re_subject;
+               re_indices = Option.map (List.map pattern) re.re_indices })
+          c.cd_recursive;
       cd_rule = term c.cd_rule }
   in
   { cover with
@@ -912,10 +1035,7 @@ let refresh_cover cover =
       List.map
         (fun lf ->
            { lf with
-             lf_targets =
-               List.map
-                 (map_pat ~term ~var:(fun x -> PVar (rename x)))
-                 lf.lf_targets;
+             lf_targets = List.map pattern lf.lf_targets;
              lf_visit =
                Option.map
                  (fun v ->

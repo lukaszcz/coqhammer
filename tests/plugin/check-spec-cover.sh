@@ -4,7 +4,8 @@
 # file prints, and the cover of a family within a part at the line
 # "spec_cover <family>" the command prints: the positions, then a line per
 # leaf, each but the root and an unvisited leaf followed by its rule, then
-# the totals of the family and last the number of its axioms.
+# the totals of the family.  A leaf line ends with the field "emit=yes" or
+# "emit=no:<reason>".
 set -euo pipefail
 
 all=$1
@@ -19,35 +20,6 @@ dt=Corelib.Init.Datatypes
 zero="PCtor\\($dt\\.O; ; \\)"
 v='var_[0-9]+_\$Anonymous_[0-9]+'
 succ_re="PCtor\\($dt\\.S; ; PVar ($v)\\)"
-
-# Stdin with the numbers in its variable names renumbered by order of first
-# occurrence: those of a name that begins with "var_" or with "X" and a
-# digit, the names of the binders the cover makes fresh at each use, and
-# those of a lift, "$_lam_" and a number, which counts the lifts minted.
-canonical_names() {
-  awk '
-    function renumber(tok,   res, num) {
-      res = ""
-      while (match(tok, /[0-9]+/)) {
-        num = substr(tok, RSTART, RLENGTH)
-        if (!(num in id)) id[num] = "#" (++n)
-        res = res substr(tok, 1, RSTART - 1) id[num]
-        tok = substr(tok, RSTART + RLENGTH)
-      }
-      return res tok
-    }
-    {
-      rest = $0; res = ""
-      while (match(rest, /[A-Za-z0-9_$.\047]+/)) {
-        tok = substr(rest, RSTART, RLENGTH)
-        res = res substr(rest, 1, RSTART - 1)
-        rest = substr(rest, RSTART + RLENGTH)
-        if (tok ~ /^(var_|X[0-9]|[$]_lam_)/) tok = renumber(tok)
-        res = res tok
-      }
-      print res rest
-    }'
-}
 
 # The part <part> of the output, in $scratch/<file>.
 save_part() {
@@ -65,7 +37,7 @@ save_part "on demand" demand
 save_part determinism determinism
 
 # The lines of a cover after its first; any other line ends it.
-cover_line='^(positions|leaf|rule|family|axioms|not eligible)[: ]'
+cover_line='^(positions|leaf|rule|family|not eligible)[: ]'
 
 # Point $out at the <n>th cover of <family> in the part in $scratch/<file>
 # (the first when <n> is omitted).
@@ -80,9 +52,17 @@ cover() {
   out=$scratch/cover
 }
 
-# The leaf lines of $out, the rules left out.
+# The leaf lines of $out, the rules left out, without their emission.
 leaves() {
-  lines_with_prefix "leaf "
+  lines_with_prefix "leaf " | sed 's/ emit=.*$//'
+}
+
+# The emissions of the leaves of $out are the given ones, in order.
+require_emits() {
+  local actual
+  actual=$(lines_with_prefix "leaf " | sed -n 's/.* emit=//p' | paste -sd'|')
+  [ "$actual" = "$(IFS='|'; printf '%s' "$*")" ] ||
+    fail "$current (emissions $actual, expected $*)"
 }
 
 # The leaf lines of $out are the given lines, in order, the targets of
@@ -116,55 +96,15 @@ field() {
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-# The rules of stdin, the lines "rule <formula>", that mention a variable
-# outside the scope of its quantifier: a name that begins with "var_" or
-# with "X" and a digit, the names the cover binds, read up to a blank, a
-# parenthesis, a bracket, a comma or a colon.  The scope of
-# "![x : T]: (" or "?[x : T]: (" is up to the parenthesis that closes the
-# one after the colon.
-open_rules() {
-  awk '
-    index($0, "rule ") == 1 {
-      rest = substr($0, 6); depth = 0; n = 0; free = 0; split("", pending)
-      while (rest != "") {
-        if (match(rest, /^[!?]\[[^ :\]]+ : /)) {
-          pending[depth] = substr(rest, 3, RLENGTH - 5)
-        } else if (index(rest, "]: (") == 1 && (depth in pending)) {
-          bound[++n] = pending[depth]
-          delete pending[depth]
-          scope[n] = ++depth
-          RLENGTH = 4
-        } else if (index(rest, "(") == 1) {
-          depth++
-          RLENGTH = 1
-        } else if (index(rest, ")") == 1) {
-          depth--
-          while (n > 0 && scope[n] > depth) n--
-          RLENGTH = 1
-        } else if (match(rest, /^[^][ (),:]+/)) {
-          tok = substr(rest, 1, RLENGTH)
-          if (tok ~ /^(var_|X[0-9])/) {
-            known = 0
-            for (i = 1; i <= n; i++) if (bound[i] == tok) known = 1
-            if (!known) free = 1
-          }
-        } else {
-          RLENGTH = 1
-        }
-        rest = substr(rest, RLENGTH + 1)
-      }
-      if (free) print
-    }'
-}
-
 # Every rule printed is closed.
 open=$(open_rules < "$all")
 [ -z "$open" ] || fail "rules with a free variable: $open"
 
 # Every cover printed in every part: the charge on the totals line is the
-# sum over the leaves that are visited and are not the root, and is within
-# the allowances; the root, alone, and an unvisited leaf have no rule and
-# no charge; every other leaf has a rule.
+# sum over the leaves that are visited and are not the root, those whose
+# rules are emitted in the emitted charging mode, and is within the
+# allowances; the root, alone, and an unvisited leaf have no rule and no
+# charge; every other leaf has a rule.  The root's emission is "no:root".
 mkdir "$scratch/printed"
 awk -v dir="$scratch/printed" -v line="$cover_line" '
   index($0, "spec_cover ") == 1 { file = dir "/" (++k) }
@@ -179,6 +119,8 @@ for printed in "$scratch"/printed/*; do
   fi
   read_unique_line "totals of $current" "family "
   totals=$unique_line
+  emitted_only=no
+  [[ $totals != *" charging=emitted" ]] || emitted_only=yes
   size=0
   clauses=0
   roots=0
@@ -186,11 +128,12 @@ for printed in "$scratch"/printed/*; do
     if [[ $line == *"] root stop="* || $line == *"] unvisited stop="* ]]
     then
       roots=$((roots + 1))
-    else
+      [[ $line == *" emit=no:root" ]] || fail "$current (emits a root)"
+    elif [ "$emitted_only" = no ] || [[ $line == *" emit=yes" ]]; then
       size=$((size + $(field "$line" size)))
       clauses=$((clauses + $(field "$line" clauses)))
     fi
-  done < <(leaves)
+  done < <(lines_with_prefix "leaf ")
   if [ "$roots" -gt 0 ]; then
     [ "$(leaves | wc -l)" -eq 1 ] || fail "$current (a root among leaves)"
     forbid_line "rule of the root of $current" "rule "
@@ -226,7 +169,9 @@ d='spec_defs\.'
 c='spec_cover\.'
 
 # ev: a leaf at O, one at S(O) with no survivor, one at S(S(k)) with evSS,
-# its field n solved by k: the rule states ev(k) with no witness.
+# its field n solved by k: the rule states ev(k) with no witness, and no
+# $True after it.  The rule at O states nothing and is not emitted; the
+# other two are.
 cover families spec_defs.ev
 require_leaves \
   "leaf 1 $z survivors=spec_defs\\.ev0 eliminated=1 solved=0 .* $done_" \
@@ -234,13 +179,15 @@ require_leaves \
   "leaf 3 \\[${s1}$succ_re\\)\\] survivors=${d}evSS eliminated=1 solved=1 .*"
 [[ $(leaf 3) =~ PVar\ ($v) ]] && k=${BASH_REMATCH[1]}
 require_text "n := k in $current" "$(rule 3)" "(spec_defs.ev @ $k)"
-[[ $(rule 3) != *'?['* ]] || fail "$current (a witness at S(S(k)))"
+[[ $(rule 3) != *'?['* && $(rule 3) != *'$True'* ]] ||
+  fail "$current (a witness or \$True at S(S(k)))"
+require_emits "no:says nothing" yes yes
 [[ $(rule 2) == "rule (~ @ (spec_defs.ev @ ($dt.S @ $dt.O)))" ]] ||
   fail "$current (rule at S(O): $(rule 2))"
 # The leaf at O is charged: the totals are the three leaves'.
 [ "$(field "$(leaf 1)" size)" -eq 7 ] || fail "$current (charge at O)"
 require_exact_line "totals of $current" "family " \
-  "family size=41/148 clauses=5/12 work=101/16384 depth=2 charging=conservative"
+  "family size=37/148 clauses=4/12 work=101/16384 depth=2 charging=conservative"
 
 # fin: no survivor at O; at S(k) both, the predecessor field of each solved.
 cover families spec_defs.fin
@@ -301,13 +248,22 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 require_leaves "${expected_leaves[@]}"
 
-# Constructors that survive in many leaves: the split of S(a), S(b), c
-# would exceed the size allowance, and it stays a leaf.
+# Constructors that survive in many leaves: within the size allowance
+# every position is split, one leaf for each choice of O or S at each; at
+# 0, 0, 0 every constructor survives and the rule is not emitted, at
+# S(a), S(b), S(c) only td.  The size allowance refuses a split of tri
+# among the limits.
 cover families spec_cover.tri
-refused="\\[$succ_re; $succ_re; PVar $v\\] survivors=${c}tc,${c}td .*"
-require_line_matching "refused split in $current" "leaf 1 " \
-  "^leaf 1 $refused stop=size$"
-[ "$(leaves | wc -l)" -eq 7 ] || fail "$current ($(leaves | wc -l) leaves)"
+expected_leaves=()
+for i in 1 2 3 4 5 6 7 8; do
+  expected_leaves+=("leaf $i .* $done_")
+done
+require_leaves "${expected_leaves[@]}"
+require_line_matching "the leaf at 0, 0, 0 in $current" "leaf 1 " \
+  "^leaf 1 \\[$zero; $zero; $zero\\] survivors=${c}ta,${c}tb,${c}tc,${c}td "
+require_line_matching "the leaf at S, S, S in $current" "leaf 8 " \
+  "^leaf 8 \\[$succ_re; $succ_re; $succ_re\\] survivors=${c}td "
+require_emits "no:no simplification" yes yes yes yes yes yes yes
 
 # Not eligible, with the reason.
 out=$scratch/ineligible
@@ -384,25 +340,27 @@ mapfile -t errors < <(lines_with_prefix "Hammer error: ")
 cover limits spec_defs.ev 1
 require_leaves "leaf 1 $z .*" "leaf 2 \\[$succ_re\\] .* stop=depth"
 at_succ=$(field "$(leaf 2)" clauses)
-# The charge: at the clause allowance 6, ev is split twice, its charge 5:
+# The charge: at the clause allowance 6, ev is split twice, its charge 4:
 # the clauses of S(n), at depth 1, are taken out before those of S(O) and
 # S(S(k)) are put in; beside them, the charge would be over 6.
 cover limits spec_defs.ev 2
 require_leaves "leaf 1 .*" "leaf 2 .*" "leaf 3 .* stop=no demand"
 require_exact_line "totals of $current" "family " \
-  "family size=41/148 clauses=5/6 work=101/16384 depth=2 charging=conservative"
-[ $((5 + at_succ)) -gt 6 ] ||
+  "family size=37/148 clauses=4/6 work=101/16384 depth=2 charging=conservative"
+[ $((4 + at_succ)) -gt 6 ] ||
   fail "$current (fits with the charge of S(n) left in)"
 # The size allowance: at once the size of the inverse, the root of ev and
-# of tri stays alone; at twice, tri is split once, and the second split is
-# refused at each child; the ten leaves of the wide judgment fit.
+# of tri stays alone; at twice, tri is split at its first position, the
+# split of the child at S(a) is refused and the child at 0 is split to the
+# end; the ten leaves of the wide judgment fit.
 cover limits spec_defs.ev 3
 require_leaves "leaf 1 \\[PVar $v\\] root stop=size"
 cover limits spec_cover.tri 1
 require_leaves "leaf 1 \\[PVar $v; PVar $v; PVar $v\\] root stop=size"
 cover limits spec_cover.tri 2
-require_leaves "leaf 1 \\[$zero; PVar $v; PVar $v\\] .* stop=size" \
-  "leaf 2 \\[$succ_re; PVar $v; PVar $v\\] .* stop=size"
+require_leaves "leaf 1 \\[$succ_re; PVar $v; PVar $v\\] .* stop=size" \
+  "leaf 2 \\[$zero; $zero; $zero\\] .* $done_" "leaf 3 \\[$zero; .* $done_" \
+  "leaf 4 \\[$zero; .* $done_" "leaf 5 \\[$zero; .* $done_"
 cover limits spec_cover.ok10
 [ "$(leaves | grep -c 'stop=no demand$')" -eq 10 ] ||
   fail "$current (not every constructor in a leaf of its own)"
@@ -415,25 +373,21 @@ require_line_matching "work of $current" "family " " work=57/60 "
 cover limits spec_defs.ev 5
 require_leaves "leaf 1 \\[PVar $v\\] unvisited stop=work"
 require_line_matching "work of $current" "family " " work=0/5 "
-# The emitted mode charges every candidate of the cover too.
+# The emitted mode makes the same cover and charges only the rules that
+# are emitted, those at S(O) and S(S(k)), not the one at O.
 cover limits spec_defs.ev 6
+require_leaves "leaf 1 $z .* $done_" "leaf 2 .* $done_" "leaf 3 .* $done_"
+require_emits "no:says nothing" yes yes
 require_line_matching "mode of $current" "family " \
-  "^family size=41/148 clauses=5/12 .* charging=emitted$"
+  "^family size=30/148 clauses=3/12 .* charging=emitted$"
 
-# A refused split adds nothing: the cover of ond, whose split states the
-# lift of a function, adds the lift's axioms where the split is admitted;
-# where the size allowance refuses it, the axioms are those of the root
-# alone, at depth 0.
-axioms=()
-for nth in 1 2 3; do
-  cover refused spec_cover.ond "$nth"
-  read_unique_line "axioms of $current" "axioms: "
-  axioms+=("${unique_line#axioms: }")
-done
+# The children of the split of ond translate the lift of a function: the
+# leaf below the split is side, and its rule is not emitted; where the size
+# allowance refuses the split, the root stays alone.
+cover refused spec_cover.ond 1
+require_emits "no:side axiom"
+cover refused spec_cover.ond 2
 require_leaves "leaf 1 \\[PVar $v\\] root stop=size"
-[ "${axioms[2]}" -eq "${axioms[1]}" ] &&
-  [ "${axioms[2]}" -lt "${axioms[0]}" ] ||
-  fail "refused split (axioms ${axioms[*]})"
 
 # On demand: a dump of a goal over ev and vec computes no cover, the
 # diagnostic one, and asking again one from the cache.

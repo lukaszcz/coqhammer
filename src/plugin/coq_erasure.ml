@@ -2638,12 +2638,18 @@ let family_argument_mask ctx family args =
         with Not_classifiable -> None)
   | None -> None
 
+let mutual_block =
+  declared_facts "inductive"
+    (function Hh_term.Inductive_facts { if_block; _ } -> Some if_block
+            | Hh_term.Constructor_facts _ | Hh_term.No_facts -> None)
+
 let same_mutual_block indname family =
-  List.mem family
-    (declared_facts "inductive"
-       (function Hh_term.Inductive_facts block -> Some block
-               | Hh_term.Constructor_facts _ | Hh_term.No_facts -> None)
-       indname)
+  List.mem family (mutual_block indname)
+
+let finite_inductive indname =
+  match Defhash.kernel_facts indname with
+  | Some (Hh_term.Inductive_facts { if_finite; _ }) -> if_finite
+  | Some (Hh_term.Constructor_facts _ | Hh_term.No_facts) | None -> false
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer

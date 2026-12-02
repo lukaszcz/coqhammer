@@ -472,12 +472,23 @@ val family_argument_mask :
     arity ends in, as [relation A].  The fresh identifiers the reading
     consumes are given back. *)
 
-val same_mutual_block : string -> string -> bool
-(** [same_mutual_block indname family] is whether the inductive [family] is
-    of the mutual block of the inductive [indname], [indname] included, as
-    the kernel records it with the entry of [indname] in [Defhash]
+val mutual_block : string -> string list
+(** [mutual_block indname] are the inductives of the mutual block of the
+    inductive [indname], [indname] included, in the order of the block, as
+    the kernel records them with the entry of [indname] in [Defhash]
     ([Hh_term.Inductive_facts]).  An [indname] with no such record raises
     [Hammer_errors.HammerError]. *)
+
+val same_mutual_block : string -> string -> bool
+(** [same_mutual_block indname family] is whether the inductive [family] is
+    of the mutual block of the inductive [indname] ([mutual_block]).  An
+    [indname] with no record raises [Hammer_errors.HammerError]. *)
+
+val finite_inductive : string -> bool
+(** [finite_inductive indname] is whether the kernel records [indname], in
+    its entry in [Defhash], as an inductive of an inductive block, not a
+    coinductive one ([Hh_term.Inductive_facts]); [false] where [indname]
+    has no such record. *)
 
 val has_erasable_content :
   siblings:fixpoint_siblings -> coqcontext -> coqterm -> bool

@@ -950,7 +950,8 @@ let () =
          Witness "y"; Conjunct (nat_guard "y");
          Conjunct (App (c "P", Var "i"))];
       alt_equations =
-        [mk_eq (Var "X") (mk_long_app (c "pack") [Var "i"; Var "x"; Var "y"])] }
+        [mk_eq (Var "X") (mk_long_app (c "pack") [Var "i"; Var "x"; Var "y"])];
+      alt_recursive = [] }
     alt;
   check_term "packet solved: formula"
     (mk_and (nat_guard "i")
@@ -1003,14 +1004,16 @@ let () =
     { alt_links =
         [Witness "n"; Conjunct (c "$True"); Witness "m"; Conjunct (c "$True")];
       alt_equations =
-        [mk_eq (Var "j") (term_of_pat add); mk_eq (Var "i") (term_of_pat mul)] }
+        [mk_eq (Var "j") (term_of_pat add); mk_eq (Var "i") (term_of_pat mul)];
+      alt_recursive = [] }
     (alternative ~subject:None stepv [] [PVar "i", mul; PVar "j", add]);
   check_term "no equation" (mk_and (c "$True") (c "$True"))
     (formula_of_alternative
        (alternative ~subject:None (branch ["n"] [PVar "n"]) ["n", PVar "i"]
           []));
   check_term "nothing at all" (c "$True")
-    (formula_of_alternative { alt_links = []; alt_equations = [] })
+    (formula_of_alternative
+       { alt_links = []; alt_equations = []; alt_recursive = [] })
 
 (* A repeated index: one solution, and the equation of the two formals. *)
 let () =
@@ -1019,7 +1022,8 @@ let () =
   | (Match (solved, residual), _) ->
      check_alternative "repeated index"
        { alt_links = [Conjunct (c "$True")];
-         alt_equations = [mk_eq (Var "j") (Var "i")] }
+         alt_equations = [mk_eq (Var "j") (Var "i")];
+         alt_recursive = [] }
        (alternative ~subject:None rep solved residual)
   | (Clash, _) -> report "repeated index" "a match" "Clash"
 
@@ -1034,7 +1038,7 @@ let () =
        Payload (mk_eq (c "O") (c "O"))] } in
   check_alternative "identity dropped"
     { alt_links = [Conjunct (nat_guard "i"); Conjunct (mk_eq (c "O") (c "O"))];
-      alt_equations = [] }
+      alt_equations = []; alt_recursive = [] }
     (alternative ~subject:None br ["n", PVar "i"] [PVar "j", PVar "j"])
 
 (* [mkJ] at the formals [i] and [j]: [x] is solved by [j] and has no
@@ -1090,32 +1094,44 @@ let () =
   check_rejected "residual mentioning a solved field" (fun () ->
     alternative ~subject:None fields ["n", PVar "i"] [PVar "j", PVar "n"])
 
+(* The consequent of a rule at a pattern whose antecedent states
+   [premises], none by default, and whether it states nothing. *)
+let at_pattern ?(premises = []) alternatives =
+  pattern_consequent ~premises alternatives
+
+let states_nothing ?premises alternatives =
+  at_pattern ?premises alternatives = Nothing
+
 (* The rule disjoins its alternatives under the antecedent, in order; with
    none it negates the atom under the antecedent. *)
 let () =
   let outer f = mk_forall "i" type_any (mk_impl (c "K") f) in
   let atom = App (c "I", Var "i") in
   let a1 = { alt_links = [Witness "n"; Conjunct (nat_guard "n")];
-             alt_equations = [mk_eq (Var "i") (Var "n")] } in
-  let a2 = { alt_links = []; alt_equations = [mk_eq (Var "i") (c "O")] } in
+             alt_equations = [mk_eq (Var "i") (Var "n")];
+             alt_recursive = [] } in
+  let a2 = { alt_links = []; alt_equations = [mk_eq (Var "i") (c "O")];
+             alt_recursive = [] } in
   check_term "rule"
     (outer (mk_impl atom
               (mk_or (formula_of_alternative a1) (formula_of_alternative a2))))
-    (rule ~outer ~atom ~hoist:true [a1; a2]);
+    (rule ~outer ~atom (at_pattern [a1; a2]));
   check_term "rule with no survivor" (outer (mk_not atom))
-    (rule ~outer ~atom ~hoist:true [])
+    (rule ~outer ~atom (at_pattern []))
 
 (* A conjunct of every alternative moves before their disjunction only if it
-   mentions no witness; with one alternative, or without [hoist], nothing
-   moves. *)
+   mentions no witness; with one alternative, or in the form of the generic
+   inverse, nothing moves.  At a pattern an alternative states no [$True]
+   after its links. *)
 let () =
   let atom = App (c "I", Var "i") in
   let shared_witness = nat_guard "n" in
   let a1 = { alt_links =
                [Conjunct (nat_guard "i"); Witness "n"; Conjunct shared_witness];
-             alt_equations = [mk_eq (Var "j") (Var "n")] } in
+             alt_equations = [mk_eq (Var "j") (Var "n")];
+             alt_recursive = [] } in
   let a2 = { alt_links = [Witness "n"; Conjunct shared_witness];
-             alt_equations = [nat_guard "i"] } in
+             alt_equations = [nat_guard "i"]; alt_recursive = [] } in
   check_names "shared conjuncts" [string_of_coqterm (nat_guard "i")]
     (List.map string_of_coqterm (shared_conjuncts [a1; a2]));
   check_term "hoisted"
@@ -1124,31 +1140,29 @@ let () =
           (mk_or
              (formula_of_alternative
                 { a1 with alt_links = List.tl a1.alt_links })
-             (formula_of_alternative { a2 with alt_equations = [] }))))
-    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2]);
+             (mk_exists "n" type_any shared_witness))))
+    (rule ~outer:Fun.id ~atom (at_pattern [a1; a2]));
   check_term "not hoisted"
     (mk_impl atom
        (mk_or (formula_of_alternative a1) (formula_of_alternative a2)))
-    (rule ~outer:Fun.id ~atom ~hoist:false [a1; a2]);
+    (rule ~outer:Fun.id ~atom (inverse_consequent [a1; a2]));
   check_names "one alternative shares nothing" []
     (List.map string_of_coqterm (shared_conjuncts [a1]))
 
 (* A shared conjunct that occurs twice in one alternative is removed from
-   it at every occurrence. *)
+   it at every occurrence.  The second alternative then states nothing, so
+   their disjunction holds and the rule states the shared conjunct alone. *)
 let () =
   let atom = App (c "I", Var "i") in
   let g = nat_guard "i" in
   let a1 = { alt_links = [Conjunct g; Witness "n"; Conjunct g];
-             alt_equations = [mk_eq (Var "j") (Var "n")] } in
-  let a2 = { alt_links = []; alt_equations = [g] } in
-  check_term "hoisted at every occurrence"
-    (mk_impl atom
-       (mk_and g
-          (mk_or
-             (formula_of_alternative
-                { a1 with alt_links = [Witness "n"] })
-             (formula_of_alternative { a2 with alt_equations = [] }))))
-    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2])
+             alt_equations = [mk_eq (Var "j") (Var "n")];
+             alt_recursive = [] } in
+  let a2 = { alt_links = []; alt_equations = [g]; alt_recursive = [] } in
+  check_term "hoisted at every occurrence" (mk_impl atom g)
+    (rule ~outer:Fun.id ~atom (at_pattern [a1; a2]));
+  check_bool "hoisted at every occurrence: states something" false
+    (states_nothing [a1; a2])
 
 (* A conjunct of every alternative that mentions a witness of one of them
    only, the last, is not hoisted. *)
@@ -1156,14 +1170,58 @@ let () =
   let atom = App (c "I", Var "i") in
   let g = nat_guard "n" in
   let a1 = { alt_links = [Conjunct g];
-             alt_equations = [mk_eq (Var "j") (Var "n")] } in
-  let a2 = { alt_links = [Witness "n"; Conjunct g]; alt_equations = [] } in
+             alt_equations = [mk_eq (Var "j") (Var "n")];
+             alt_recursive = [] } in
+  let a2 = { alt_links = [Witness "n"; Conjunct g]; alt_equations = [];
+             alt_recursive = [] } in
   check_names "witness of one alternative" []
     (List.map string_of_coqterm (shared_conjuncts [a1; a2]));
   check_term "witness of one alternative: not hoisted"
     (mk_impl atom
-       (mk_or (formula_of_alternative a1) (formula_of_alternative a2)))
-    (rule ~outer:Fun.id ~atom ~hoist:true [a1; a2])
+       (mk_or (formula_of_alternative a1) (mk_exists "n" type_any g)))
+    (rule ~outer:Fun.id ~atom (at_pattern [a1; a2]))
+
+(* At a pattern, a conjunct that the antecedent states is not stated again,
+   in a link or an equation: [ev(S(S(k)))] with the guard [Nat(k)] in the
+   antecedent states [ev(k)] alone, and without the guard [Nat(k) &
+   ev(k)].  A witness with nothing left after it states nothing, and so
+   does an alternative with nothing left: the rule at [ev(O)] is [ev(O) =>
+   $True], which states nothing, and so does one whose only conjunct the
+   antecedent states.  The negated atom states something. *)
+let () =
+  let ev t = App (c "ev", t) in
+  let k = Var "k" in
+  let atom = ev (App (c "S", App (c "S", k))) in
+  let a = { alt_links = [Conjunct (nat_guard "k"); Conjunct (ev k)];
+            alt_equations = []; alt_recursive = [] } in
+  let outer body = mk_forall "k" type_any (mk_impl (nat_guard "k") body) in
+  check_term "premise not stated again"
+    (outer (mk_impl atom (ev k)))
+    (rule ~outer ~atom (at_pattern ~premises:[nat_guard "k"] [a]));
+  check_term "no premise"
+    (mk_impl atom (mk_and (nat_guard "k") (ev k)))
+    (rule ~outer:Fun.id ~atom (at_pattern [a]));
+  check_term "generic inverse keeps the premise and $True"
+    (mk_impl atom (mk_and (nat_guard "k") (mk_and (ev k) (c "$True"))))
+    (rule ~outer:Fun.id ~atom (inverse_consequent [a]));
+  let empty = { alt_links = []; alt_equations = []; alt_recursive = [] } in
+  let at_zero = ev (c "O") in
+  check_term "states nothing" (mk_impl at_zero (c "$True"))
+    (rule ~outer:Fun.id ~atom:at_zero (at_pattern [empty]));
+  check_bool "states nothing: at O" true (states_nothing [empty]);
+  let guard_only = { a with alt_links = [Conjunct (nat_guard "k")] } in
+  check_bool "states nothing: only a premise" true
+    (states_nothing ~premises:[nat_guard "k"] [guard_only]);
+  check_bool "states something: the guard without the premise" false
+    (states_nothing [guard_only]);
+  let witness_only = { empty with alt_links = [Witness "n"] } in
+  check_bool "states nothing: a witness alone" true
+    (states_nothing [witness_only; a]);
+  check_term "a witness alone: the disjunction left out"
+    (mk_impl atom (c "$True"))
+    (rule ~outer:Fun.id ~atom (at_pattern [witness_only; a]));
+  check_bool "states something: no alternative" false
+    (states_nothing [])
 
 (* The fields whose type is a function of a solved field. *)
 let () =
@@ -1435,11 +1493,12 @@ let node_rule at survivors =
               (function Informative (_, g) -> g | Proof (_, p) -> Some p)
               variables)
            body))
-    ~atom:at.tm_atom ~hoist:true
-    (List.map
-       (fun (br, solved, residual) ->
-          alternative ~subject:at.tm_subject br solved residual)
-       survivors)
+    ~atom:at.tm_atom
+    (at_pattern
+       (List.map
+          (fun (br, solved, residual) ->
+             alternative ~subject:at.tm_subject br solved residual)
+          survivors))
 
 (* The survivors of the branches of [at] at its targets. *)
 let survivors at targets =
@@ -1560,8 +1619,8 @@ let mock_visit ?(size = 1) ?(clauses = Some 1) demands targets =
 
 let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
       ?(work_limit = 1000) ?(splittable = fun _ -> true)
-      ?(work = fun _ -> 1) ?(split_work = 0) ?(charged = fun _ -> true)
-      ?(splits = ref 0) ?(nodes = ref []) ~visit root =
+      ?(work = fun _ -> 1) ?(split_work = 0) ?(charged = fun _ _ -> true)
+      ?(splits = ref 0) ~visit root =
   let visits = ref 0 in
   let oracle = {
     co_targets = Fun.id;
@@ -1579,8 +1638,7 @@ let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
     { lm_depth = depth; lm_size = size; lm_clauses = clauses;
       lm_work = work_limit }
   in
-  let (cover, cover_nodes) = walk_cover limits ~charged oracle root in
-  nodes := List.map show_targets cover_nodes;
+  let cover = walk_cover limits ~charged oracle root in
   (cover, !visits)
 
 (* Each leaf as "<ordinal> <targets> <stop>", its candidate checked to be
@@ -1742,7 +1800,7 @@ let () =
   let (cover, _) = mock_walk ~visit [PVar "n"] in
   check_int "conservative charge" 6 cover.cv_size;
   let (cover, _) =
-    mock_walk ~charged:(fun candidate -> candidate <> "SO") ~visit
+    mock_walk ~charged:(fun _ candidate -> candidate <> "SO") ~visit
       [PVar "n"]
   in
   check_int "charge without a skipped candidate" 4 cover.cv_size;
@@ -1779,52 +1837,46 @@ let () =
    each node at 1 and each split at 5, the cover of [ev] costs the three
    visits, the five nodes, and the two splits.  Within 5 the root is
    visited and its split is not built; within 12 the second split is not:
-   the node split is a leaf with the reason "work", visited, and the
-   children of the first split, admitted, are the nodes of the cover. *)
+   the node split is a leaf with the reason "work", visited. *)
 let () =
   let visit targets = ev_visit targets in
-  let splits = ref 0 and nodes = ref [] in
-  let (cover, _) = mock_walk ~split_work:5 ~splits ~nodes ~visit [PVar "n"] in
+  let splits = ref 0 in
+  let (cover, _) = mock_walk ~split_work:5 ~splits ~visit [PVar "n"] in
   check_int "split work: work" (5 + 2 * 5) cover.cv_work;
   check_int "split work: splits" 2 !splits;
-  check_names "split work: nodes" ["n"; "O"; "Sn'"; "SO"; "SSn''"] !nodes;
   let splits = ref 0 in
   let (cover, _) =
-    mock_walk ~split_work:5 ~work_limit:5 ~splits ~nodes ~visit [PVar "n"]
+    mock_walk ~split_work:5 ~work_limit:5 ~splits ~visit [PVar "n"]
   in
   check_cover "split work over the limit at the root" ["1 n work"] cover;
   check_int "split work over the limit at the root: splits" 0 !splits;
   check_int "split work over the limit at the root: work" 1 cover.cv_work;
   check_bool "split work over the limit at the root: visited" true
     (List.for_all (fun lf -> lf.lf_visited) cover.cv_leaves);
-  check_names "split work over the limit at the root: nodes" ["n"] !nodes;
   let splits = ref 0 in
   let (cover, _) =
-    mock_walk ~split_work:5 ~work_limit:12 ~splits ~nodes ~visit [PVar "n"]
+    mock_walk ~split_work:5 ~work_limit:12 ~splits ~visit [PVar "n"]
   in
   check_cover "split work over the limit"
     ["1 O no demand"; "2 Sn' work"] cover;
-  check_int "split work over the limit: splits" 1 !splits;
-  check_names "split work over the limit: nodes" ["n"; "O"; "Sn'"] !nodes
+  check_int "split work over the limit: splits" 1 !splits
 
-(* The nodes of a cover are the root and the children of its admitted
-   splits: none of a split refused by the size allowance, and none of a
-   split whose visits the work cut off.  A root that the work stopped
-   before its visit is not visited. *)
+(* A split refused by the size allowance leaves its node a leaf, and a
+   split whose visits the work cut off adds no leaf of its children.  A
+   root that the work stopped before its visit is not visited. *)
 let () =
   let visit targets =
     ev_visit ~size:(if targets = [zero] then 5 else 1) targets
   in
-  let nodes = ref [] in
-  let _ = mock_walk ~size:5 ~nodes ~visit [PVar "n"] in
-  check_names "refused split: nodes" ["n"] !nodes;
+  let (cover, _) = mock_walk ~size:5 ~visit [PVar "n"] in
+  check_cover "refused split" ["1 n size"] cover;
   let visit targets = ev_visit targets in
-  let _ =
-    mock_walk ~work:(fun _ -> 10) ~work_limit:35 ~nodes ~visit [PVar "n"]
-  in
-  check_names "split cut off: nodes" ["n"; "O"; "Sn'"] !nodes;
   let (cover, _) =
-    mock_walk ~work:(fun _ -> 10) ~work_limit:9 ~nodes ~visit [PVar "n"]
+    mock_walk ~work:(fun _ -> 10) ~work_limit:35 ~visit [PVar "n"]
+  in
+  check_cover "split cut off" ["1 O no demand"; "2 Sn' work"] cover;
+  let (cover, _) =
+    mock_walk ~work:(fun _ -> 10) ~work_limit:9 ~visit [PVar "n"]
   in
   check_bool "root not visited" false
     (List.exists (fun lf -> lf.lf_visited) cover.cv_leaves)
@@ -1872,8 +1924,8 @@ let () =
   let limits =
     { lm_depth = 2; lm_size = 100; lm_clauses = Some 100; lm_work = 100 }
   in
-  let (cover, _) =
-    walk_cover limits ~charged:(fun _ -> true) oracle
+  let cover =
+    walk_cover limits ~charged:(fun _ _ -> true) oracle
       ([PVar "l"], [guard "l" list_b])
   in
   check_names "parameterized cover"
@@ -1897,15 +1949,19 @@ let () =
     cover.cv_leaves
 
 (* Refreshing a cover: every variable gets a fresh name with its stem, the
-   same in the targets, in the demands, in the variables with their guards
-   and as a binder of the rule. *)
+   same in the targets, in the demands, in the variables with their guards,
+   in the recursive entries and as a binder of the rule. *)
 let () =
   let rule = mk_forall "var_0_n_3" type_any (has_type "var_0_n_3" (c "nat")) in
   let candidate =
     { cd_variables = [Informative ("var_0_n_3", Some (has_type "var_0_n_3"
                                                          (c "nat")))];
       cd_survivors = ["S"]; cd_eliminated = 1; cd_solved = 0;
-      cd_dependent = false; cd_rule = rule }
+      cd_dependent = false;
+      cd_recursive =
+        [{ re_family = "ev"; re_subject = Some "var_0_n_3";
+           re_same_params = true; re_indices = Some [PVar "var_0_n_3"] }];
+      cd_states_nothing = false; cd_side = false; cd_rule = rule }
   in
   let leaf ordinal targets visit =
     { lf_ordinal = ordinal; lf_targets = targets; lf_visited = true;
@@ -1931,11 +1987,156 @@ let () =
      check_bool "refreshed: variables" true
        (refreshed.cd_variables
         = [Informative (y, Some (has_type y (c "nat")))]);
+     check_bool "refreshed: recursive entries" true
+       (refreshed.cd_recursive
+        = [{ re_family = "ev"; re_subject = Some y; re_same_params = true;
+             re_indices = Some [PVar y] }]);
      check_bool "refreshed: rule binder renamed with the variable" true
        (match refreshed.cd_rule with
         | Quant ("!", (z, _, body)) -> z = y && body = has_type z (c "nat")
         | _ -> false)
   | _ -> report "refreshed cover" "two leaves" "another shape"
+
+(* Recursive occurrences and the emission of a rule at a pattern *)
+
+let entry ?(same = true) family indices =
+  { re_family = family; re_subject = None; re_same_params = same;
+    re_indices = indices }
+
+(* The recursive entries of an alternative are at its solutions, in the
+   patterns and in the terms of stuck patterns alike. *)
+let () =
+  let f t = App (c "f", t) in
+  let br = {
+    (branch ["n"] [succ (succ (PVar "n"))]) with
+    br_telescope =
+      [Field ("n", nat_guard "n"); Payload (App (c "ev", Var "n"))];
+    br_recursive =
+      [entry "ev" (Some [PVar "n"]);
+       entry "ev" (Some [PStuck (f (Var "n"))]);
+       entry ~same:false "ev" None] } in
+  check_bool "recursive entries at the solution" true
+    ((alternative ~subject:None br ["n", PVar "k"] []).alt_recursive
+     = [entry "ev" (Some [PVar "k"]);
+        entry "ev" (Some [PStuck (f (Var "k"))]);
+        entry ~same:false "ev" None])
+
+(* An occurrence of the block that has no entry, behind a definition, is
+   one that nothing is known of, alone and beside an entry, before or after
+   its conjunct; a conjunct per entry adds none, and so does a conjunct
+   with an entry that mentions two families of the block. *)
+let () =
+  let ev t = App (c "ev", t) in
+  let od t = App (c "od", t) in
+  let unknown = entry ~same:false "ev" None in
+  let hidden = Conjunct (App (c "id", ev (Var "k"))) in
+  let alone = { alt_links = [hidden]; alt_equations = [];
+                alt_recursive = [] } in
+  check_bool "hidden occurrence" true
+    (occurrences ~block:["od"; "ev"] alone = [unknown]);
+  let known = { alt_links = [Conjunct (ev (Var "k")); Conjunct (c "Q")];
+                alt_equations = [];
+                alt_recursive = [entry "ev" (Some [PVar "k"])] } in
+  check_bool "known occurrence" true
+    (occurrences ~block:["ev"] known = known.alt_recursive);
+  check_bool "no occurrence outside the block" true
+    (occurrences ~block:["od"] known = known.alt_recursive);
+  let after = { known with alt_links = known.alt_links @ [hidden] } in
+  check_bool "hidden occurrence after an entry" true
+    (occurrences ~block:["ev"] after = known.alt_recursive @ [unknown]);
+  let before = { known with alt_links = hidden :: known.alt_links } in
+  check_bool "hidden occurrence before an entry" true
+    (occurrences ~block:["ev"] before = known.alt_recursive @ [unknown]);
+  let in_equation =
+    { known with alt_equations = [mk_eq (Var "j") (od (Var "k"))] } in
+  check_bool "an equation that mentions the block" true
+    (occurrences ~block:["ev"; "od"] in_equation
+     = known.alt_recursive @ [entry ~same:false "od" None]);
+  let two = { alt_links = [Conjunct (ev (od (Var "k")))];
+              alt_equations = [];
+              alt_recursive = [entry "ev" (Some [PStuck (od (Var "k"))])] } in
+  check_bool "an entry that mentions two families" true
+    (occurrences ~block:["od"; "ev"] two = two.alt_recursive);
+  let two_hidden = { alone with alt_links = [Conjunct (od (ev (Var "k")))] } in
+  check_bool "a hidden occurrence that mentions two families" true
+    (occurrences ~block:["ev"; "od"] two_hidden = [unknown])
+
+(* The descent of index tuples.  [C] is a constructor of a coinductive
+   type, which [finite_ctor] rejects. *)
+let () =
+  let finite_ctor d = d <> "C" in
+  let descends a b = descends ~finite_ctor a b in
+  let v x = PVar x in
+  let f t = PStuck (App (c "f", t)) in
+  let check label expected a b = check_bool label expected (descends a b) in
+  check "ev" true [succ (succ (v "k"))] [v "k"];
+  check "equal tuples" false [succ (v "k")] [succ (v "k")];
+  check "fresh witness" false [succ (v "n")] [v "m"];
+  check "duplicated variable" false [succ (succ (succ (succ (v "k"))))]
+    [v "k"; v "k"];
+  (* the mutual pair of [Up] and [Side]: each rule passes at its own split
+     position, and their tuples grow *)
+  check "Up(S x, y) to Side(x, S(S y))" false [succ (v "x"); v "y"]
+    [v "x"; succ (succ (v "y"))];
+  check "Side(x, S y) to Up(S(S x), y)" false [v "x"; succ (v "y")]
+    [succ (succ (v "x")); v "y"];
+  check "fewer positions" true [succ (v "x"); succ (v "y")] [v "x"];
+  check "more positions" false [succ (succ (v "x"))] [v "x"; v "y"];
+  check "a stuck antecedent counts one" true [f (Var "k"); succ (v "k")]
+    [v "k"];
+  check "a variable inside a stuck antecedent only" false
+    [succ (succ (f (Var "k")))] [v "k"];
+  check "a stuck consequent" false [succ (succ (v "k"))] [f (Var "k")];
+  check "a coinductive constructor in the consequent" false
+    [succ (succ (v "k"))] [PCtor ("C", [], [v "k"])];
+  check "a coinductive constructor in the antecedent" false
+    [PCtor ("C", [], [v "x"; v "s"])] [v "s"];
+  check "the parameters of a constructor" true
+    [cons (Var "A") (v "x") (v "l")] [v "l"];
+  check "a variable of a parameter" true
+    [cons (Var "A") (v "x") (v "l")] [v "A"];
+  check "a variable of a parameter, twice" false
+    [cons (Var "A") (v "x") (v "l")] [v "A"; v "A"]
+
+(* The conditions of emission, in their order. *)
+let () =
+  let candidate = {
+    cd_variables = []; cd_survivors = ["evSS"]; cd_eliminated = 1;
+    cd_solved = 1; cd_dependent = false;
+    cd_recursive = [entry "ev" (Some [PVar "k"])];
+    cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
+  let targets = [succ (succ (PVar "k"))] in
+  let emission ?(finite = fun _ -> true) ?(targets = targets) cd =
+    match emission ~finite ~ctor_inductive ~targets cd with
+    | Ok () -> "yes"
+    | Error reason -> reason
+  in
+  let check label expected cd = check_names label [expected] [emission cd] in
+  check "ev(S(S(k)))" "yes" candidate;
+  check "no simplification" "no simplification"
+    { candidate with cd_eliminated = 0; cd_solved = 0 };
+  check "solved only" "yes" { candidate with cd_eliminated = 0 };
+  check "says nothing" "says nothing"
+    { candidate with cd_states_nothing = true };
+  check "an unknown occurrence" "recursion"
+    { candidate with cd_recursive = [entry ~same:false "ev" None] };
+  check "another instance of the parameters" "recursion"
+    { candidate with
+      cd_recursive = [entry ~same:false "ev" (Some [PVar "k"])] };
+  check "a fresh witness" "recursion"
+    { candidate with cd_recursive = [entry "ev" (Some [PVar "m"])] };
+  check_names "a coinductive family" ["recursion"]
+    [emission ~finite:(fun f -> f <> "ev") candidate];
+  check_names "no descent at the targets" ["recursion"]
+    [emission ~targets:[PVar "k"] candidate];
+  check "not recursive" "yes" { candidate with cd_recursive = [] };
+  check "dependent injectivity" "yes" { candidate with cd_dependent = true };
+  check "side axiom" "side axiom" { candidate with cd_side = true };
+  check "the first condition that fails" "says nothing"
+    { candidate with cd_states_nothing = true; cd_dependent = true;
+                     cd_recursive = [entry ~same:false "ev" None] };
+  check "side axiom first" "side axiom"
+    { candidate with cd_side = true; cd_eliminated = 0; cd_solved = 0 }
 
 let () =
   if !failures > 0 then

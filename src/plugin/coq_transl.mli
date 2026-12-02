@@ -212,27 +212,52 @@ type family_cover = {
    antecedent of the generic inverse with the leaf's variables in the place
    of the informative index formals and their guards stated as the inverse
    states those of the formals, so that it binds every variable it
-   mentions.  Only the constructor terms and the guards of the variables of
-   the children are translated, and every candidate is charged.  The
-   axioms, the structural dependencies and the ownership of lifts of the
-   cover are those of the template and of the children of its admitted
-   splits: a child of a split that was refused, or that the work stopped,
-   adds none.
+   mentions; its consequent is that of a rule at a pattern
+   ([Spec_rules.pattern_consequent]), with the premises of that antecedent.
+   Only the constructor terms and the guards of the variables of the
+   children are translated.  Every candidate is charged, or, with
+   [Coq_transl_opts.opt_spec_charge_skipped] at 0, each one whose rule is
+   emitted ([Spec_rules.emission]).
 
-   The cover is computed only when this function is called, which no
-   translation of a problem does, and once for the population of the
+   A cover delivers nothing beyond its template.  Every child of a split is
+   built on trial, and what its translation adds, axioms, structural
+   dependencies and effects such as the ownership of a lift, is dropped,
+   whether the split is admitted or not.  A child that added anything is
+   side, and so is every node below it ([Spec_rules.candidate]): the rule
+   of a side leaf may mention what was dropped, and is not emitted
+   ([Spec_rules.emission]).  The lifts that a child minted stay in the
+   caches of the translation, with their axioms and dependencies, and a
+   later translation that meets one of them delivers them, as it does for
+   any cached lift.
+
+   The cover is computed only when this function is called, which the
+   translation of a problem does for a [Prop]-sorted family that it states
+   the generic inverse of, under Hammer PredicatePatternRules alone
+   ([leaf_emission]), and once for the population of the
    declarations: it is kept with the caches of the declarations, the
    first use is the cover as built and a later one is the cover under
    [Spec_rules.refresh_cover].  It keeps the limits and the settings it was
    computed under: a limit or a switch set between two uses takes effect
    for the family once the caches of the declarations are cleared.  Every
-   use adds the axioms of the translation and delivers its structural
+   use adds the axioms of the template and delivers its structural
    dependencies and the ownership of its lifts to what is being translated,
    as [declaration_template] does.  The walk follows the order of the
    constructors and of the positions only, so the cover is a function of
    the declarations and of the settings, up to the fresh names, whatever
    was translated before. *)
 val declaration_cover : string -> (family_cover, string) result axioms_monad
+
+(* Whether the family [indname] states the rule of the leaf [lf] of its
+   cover, [Ok ()], or why not: "root" for the root, which has no
+   candidate; "data family" for a family that is not [Prop]-sorted; and
+   otherwise [Spec_rules.emission] of the leaf's candidate at its targets,
+   with the finiteness of the inductives and the inductives of the
+   constructors as the kernel records them.  Under Hammer
+   PredicatePatternRules the translation of the family adds, after its
+   generic inverse, the axiom [$_inversion_<indname>$<n>] of each leaf
+   whose rule is emitted, its candidate's rule, [n] the leaf's ordinal. *)
+val leaf_emission :
+  string -> Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
 
 (* The number of covers computed since it was last taken, by
    [declaration_cover]; taking it sets it to zero. *)

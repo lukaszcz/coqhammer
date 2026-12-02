@@ -98,6 +98,15 @@ let opt_index_terms = ref true
    InversionSimplification states every field as a witness and every index
    by its equation. *)
 let opt_inversion_simplification = ref true
+(* should a [Prop]-sorted inductive family state its inverse at the patterns
+   of the leaves of its cover?  Each leaf whose rule is emitted
+   (Spec_rules.emission) gives the axiom [$_inversion_<family>$<n>], [n]
+   the ordinal of the leaf, after the generic inverse in the family's
+   bundle: the inverse at the leaf's index patterns, as [ev(S(S(k))) =>
+   Nat(k) & ev(k)] at the leaf [S(S(k))] of [ev], or the negated atom
+   where no constructor survives, as [~ev(S(O))].  With Hammer
+   PredicatePatternRules unset no cover is computed. *)
+let opt_predicate_pattern_rules = ref false
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)
@@ -197,9 +206,8 @@ let opt_guard_clause_factor = 8
    visits at most [opt_spec_cover_work] term nodes.
    [opt_spec_charge_skipped] is the charging mode: at 1, the conservative
    one, every candidate is charged, also one that no rule is emitted for;
-   0 names the mode in which only the candidates of emitted rules are,
-   which the conditions of emission decide.  The cover has no such
-   conditions, and charges every candidate at either setting. *)
+   at 0 only the candidates whose rules the conditions of emission admit
+   (Spec_rules.emission). *)
 let opt_spec_depth = ref 2
 let opt_spec_family_size_factor = ref 4
 let opt_spec_family_clause_factor = ref 4

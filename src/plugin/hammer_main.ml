@@ -235,8 +235,11 @@ let kernel_facts env glob_ref =
   | Names.GlobRef.IndRef (mind, _) ->
      let mib = Environ.lookup_mind mind env in
      Hh_term.Inductive_facts
-       (List.init (Array.length mib.Declarations.mind_packets)
-          (fun k -> global_name (Names.GlobRef.IndRef (mind, k))))
+       { if_block =
+           List.init (Array.length mib.Declarations.mind_packets)
+             (fun k -> global_name (Names.GlobRef.IndRef (mind, k)));
+         if_finite =
+           mib.Declarations.mind_finite <> Declarations.CoFinite }
   | Names.GlobRef.ConstructRef (ind, j) ->
      let (_, mip) = Inductive.lookup_mind_specif env ind in
      Hh_term.Constructor_facts (ctor_has_dependent_field mip (j - 1))
@@ -1710,28 +1713,30 @@ let prepare_declarations env sigma name0 =
    "positions: <position>, ..." with what each informative index position
    is, then one line per leaf in ordinal order,
 
-   leaf <n> [<target>; ...] <candidate> stop=<reason>
+   leaf <n> [<target>; ...] <candidate> stop=<reason> emit=<emission>
 
    with the targets as [Spec_rules.string_of_pat] prints them and the
    candidate "root" for the root, which has none, "unvisited" for a leaf
    that the work stopped before its visit, which has none either, and
    otherwise "survivors=<c>,... eliminated=<e> solved=<s>
    dependent=<yes|no> size=<z> clauses=<c>", "-" for no survivor and
-   "unknown" for an unknown clause estimate, followed by the line
-   "rule <formula>" with the candidate's rule; then the line
+   "unknown" for an unknown clause estimate, and the emission "yes" where
+   Hammer PredicatePatternRules states the leaf's rule, or "no:<why>" with
+   the reason it does not ([Coq_transl.leaf_emission]), followed, for a
+   leaf with a candidate, by the line "rule <formula>" with the
+   candidate's rule, the formula that the axiom of an emitted rule states;
+   then the line
 
    family size=<s>/<a> clauses=<c>/<b> work=<w>/<l> depth=<d> charging=<m>
 
    with the charge of the family against its allowances, "unknown" for an
    unknown clause allowance, the work spent against its limit, the depth
-   limit and the charging mode, "conservative" or "emitted"; and last the
-   line "axioms: <n>", the number of axioms that the cover adds to the
-   translation, those of the template included.  The cover is computed as
-   part of the translation of [name], as [spec_template_lines] computes the
-   template. *)
+   limit and the charging mode, "conservative" or "emitted".  The cover is
+   computed as part of the translation of [name], as [spec_template_lines]
+   computes the template. *)
 let spec_cover_lines name =
   let open Spec_rules in
-  let (result, axioms) =
+  let (result, _) =
     Coq_transl.as_translation name (fun () ->
       Coq_transl.declaration_cover name)
   in
@@ -1758,9 +1763,12 @@ let spec_cover_lines name =
           | None -> "unknown")
   in
   let leaf lf =
-    Printf.sprintf "leaf %d [%s] %s stop=%s" lf.lf_ordinal
+    Printf.sprintf "leaf %d [%s] %s stop=%s emit=%s" lf.lf_ordinal
       (String.concat "; " (List.map string_of_pat lf.lf_targets))
       (candidate lf) (string_of_stop lf.lf_stop)
+      (match Coq_transl.leaf_emission name lf with
+       | Ok () -> "yes"
+       | Error reason -> "no:" ^ reason)
     :: match lf.lf_visit with
        | Some v ->
           ["rule " ^ Coqterms.string_of_coqterm v.vs_candidate.cd_rule]
@@ -1785,8 +1793,7 @@ let spec_cover_lines name =
              cv.cv_work lm.lm_work lm.lm_depth
              (if !Coq_transl_opts.opt_spec_charge_skipped = 1 then
                 "conservative"
-              else "emitted");
-           "axioms: " ^ string_of_int (List.length (axioms []))]
+              else "emitted")]
 
 (* Print the cover of the family [name0] (see [spec_cover_lines]), with the
    declarations prepared by [prepare_declarations], which keeps a cover

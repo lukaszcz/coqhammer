@@ -4474,11 +4474,12 @@ let inverse_states_nothing stages = not stages.ts_data && stages.ts_nullary
    branches of [tm] ([inverse_alternatives]). *)
 let inverse_formula stages tm =
   Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
-    ~hoist:false
-    (if inverse_states_nothing stages then
-       [{ Spec_rules.alt_links = []; alt_equations = [] }]
-     else
-       inverse_alternatives tm)
+    (Spec_rules.inverse_consequent
+       (if inverse_states_nothing stages then
+          [{ Spec_rules.alt_links = []; alt_equations = [];
+             alt_recursive = [] }]
+        else
+          inverse_alternatives tm))
 
 let generic_inverse indname tm =
   match template_stages [] indname declaration_instance with
@@ -4520,16 +4521,15 @@ let index_position ty =
    parameters; the context of those parameters and of the node's variables,
    proofs included, the innermost first; its informative variables in the
    order of the context, each with what the candidate's antecedent states
-   of it; its target patterns, one per informative index position; and,
-   for a child of a split, what its construction added to the translation:
-   its axioms, and the structural dependencies and the ownership of lifts,
-   held back ([speculate_translation]). *)
+   of it; its target patterns, one per informative index position; and
+   whether building it, or a node above it, added anything to the
+   translation ([cover_children]). *)
 type cover_node = {
   nd_params : string list;
   nd_ctx : coqcontext;
   nd_variables : Spec_rules.formal list;
   nd_targets : Spec_rules.pat list;
-  nd_built : ((fol_axioms -> fol_axioms) * speculation) option;
+  nd_side : bool;
 }
 
 (* The constructors of the type [I qs] of the variable [k] of [node], with
@@ -4602,9 +4602,10 @@ let cover_split_work node k =
    variable whose type mentions [k] and that has one, at its type with [k]
    replaced.  The context is walked once, from the outermost entry in, and
    the node's variables alongside it, in the same order.  Each child is
-   built on trial ([speculate_translation]) and carries its axioms and its
-   speculation, which the cover commits only for a child of an admitted
-   split ([make_cover]). *)
+   built on trial ([speculate_translation]) and what it adds is dropped
+   ([declaration_cover]): a child is side where it adds an axiom, a
+   structural dependency or an effect, and so is every child of a side
+   node, whose targets hold the node's. *)
 let cover_children ~guards node k =
   let open Spec_rules in
   let (constrs, params_num, qs) = split_type node k in
@@ -4669,18 +4670,23 @@ let cover_children ~guards node k =
       { nd_params = node.nd_params; nd_ctx = ctx;
         nd_variables = List.rev formals;
         nd_targets = List.map (subst_pat k p) node.nd_targets;
-        nd_built = None }
+        nd_side = node.nd_side }
   in
   List.map
     (fun cname ->
        let ((child, axioms), speculation) =
          speculate_translation (fun () -> child cname)
        in
-       { child with nd_built = Some (axioms, speculation) })
+       { child with
+         nd_side =
+           child.nd_side || axioms [] <> [] ||
+             speculation.spec_dependencies <> [] ||
+             speculation.spec_effects <> [] })
     constrs
 
-(* The visit of [node] of the cover of the family of the template [tm],
-   whose branches solve [root_solved] fields each at the root
+(* The visit of [node] of the cover of the family of the template [tm], of
+   the mutual block [block], whose branches solve [root_solved] fields each
+   at the root
    ([root_match]).  The template is refreshed for the visit
    ([Spec_rules.refresh_template]), so that the fields and the subject of
    no two candidates share a name, and put at the node: at its parameters,
@@ -4689,17 +4695,26 @@ let cover_children ~guards node k =
    branch that clashes is eliminated, and each survivor contributes its
    alternative.  The candidate is the rule of the alternatives under the
    antecedent of the template at the node ([inverse_antecedent]), the
-   negated atom where nothing survives.  It states the conjuncts that all
-   its alternatives share once, hoisted out of them, which is how a rule at
-   a pattern is emitted, while the generic inverse is assembled with no
-   hoisting, so that it states what the inverse it replaces stated.  A
-   survivor demands a split of [k] where it leaves the residual
-   [k = d(...)] of a variable [k] of the targets and a constructor. *)
-let cover_visit tm root_solved node =
+   negated atom where nothing survives, with the consequent of a rule at a
+   pattern ([Spec_rules.pattern_consequent]), whose premises are the guards
+   and the propositions that the antecedent states: it states nothing that
+   the antecedent states, and the conjuncts that all its alternatives share
+   once, hoisted out of them, while the generic inverse is assembled as it
+   is, so that it states what the inverse it replaces stated.  The
+   candidate is the axiom that the family states at the leaf, where the
+   rule is emitted ([add_pattern_rules]).  A survivor demands a split of
+   [k] where it leaves the residual [k = d(...)] of a variable [k] of the
+   targets and a constructor. *)
+let cover_visit ~block tm root_solved node =
   let open Spec_rules in
   let at =
     template_at_targets (refresh_template tm) ~params:node.nd_params
       ~variables:node.nd_variables ~targets:node.nd_targets
+  in
+  let premises =
+    List.filter_map
+      (function Informative (_, guard) -> guard | Proof (_, p) -> Some p)
+      (at.tm_params @ at.tm_formals)
   in
   let survivors =
     List.filter_map
@@ -4722,13 +4737,14 @@ let cover_visit tm root_solved node =
            residual)
       survivors
   in
-  let rule =
-    rule ~outer:(inverse_antecedent at) ~atom:at.tm_atom ~hoist:true
-      (List.map
-         (fun (br, solved, residual, _, _) ->
-            alternative ~subject:at.tm_subject br solved residual)
-         survivors)
+  let alternatives =
+    List.map
+      (fun (br, solved, residual, _, _) ->
+         alternative ~subject:at.tm_subject br solved residual)
+      survivors
   in
+  let consequent = pattern_consequent ~premises alternatives in
+  let rule = rule ~outer:(inverse_antecedent at) ~atom:at.tm_atom consequent in
   { vs_demands = Hhlib.sort_uniq String.compare demands;
     vs_size = size rule;
     vs_clauses = Option.map fst (clause_estimate Positive rule);
@@ -4746,7 +4762,23 @@ let cover_visit tm root_solved node =
           List.exists
             (fun (_, _, _, _, used) -> used.dependent_injectivity)
             survivors;
+        cd_recursive = List.concat_map (occurrences ~block) alternatives;
+        cd_states_nothing = (consequent = Nothing);
+        cd_side = node.nd_side;
         cd_rule = rule } }
+
+(* Whether the candidate [candidate] at the targets [targets] of the cover
+   of the family [indname] is emitted: where [indname] is [Prop]-sorted,
+   the conditions of [Spec_rules.emission], with the finiteness and the
+   constructors' inductives that the kernel records; a data family states
+   no rule at a pattern.  A family has a cover only where it states the
+   generic inverse ([optional_scope]). *)
+let pattern_rule_emission indname ~targets candidate =
+  match Coq_erasure.get_inductive indname with
+  | Some (_, _, arity, _) when Coq_typing.check_type_target_is_prop arity ->
+     Spec_rules.emission ~finite:Coq_erasure.finite_inductive
+       ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
+  | _ -> Error "data family"
 
 (* The cover of the family [indname], whose arity telescope is [args],
    parameters first, and whose informative index positions are
@@ -4756,24 +4788,15 @@ let cover_visit tm root_solved node =
    times the size and the clause estimate of the generic inverse
    ([generic_inverse], measured with its identifiers given back), no clause
    allowance where that estimate is unknown.  The context of the root is
-   [args] renamed to the formals of the template.  Every candidate is
-   charged: the conditions under which a rule is emitted are not part of
-   the cover, so at either setting of [opt_spec_charge_skipped] the charge
-   is the conservative one.  A split translates the constructor terms and
-   the guards of its children ([cover_children]); the guards of the
-   variables are stated as the generic inverse states those of its formals,
-   none where Hammer InversionGuardOmission omits them, and the visits
-   translate nothing.
-
-   What the cover adds to the translation is what the template adds and
-   what the children of its admitted splits added, the nodes that the walk
-   returns: their axioms, and the structural dependencies and the ownership
-   of lifts that their speculations held back, committed here.  A child of
-   a refused split, or of a split that the work stopped, adds nothing: its
-   speculation is dropped.  The lifts that such a child minted stay in the
-   caches of the translation, with their axioms and dependencies, and a
-   later translation that meets one of them delivers them again, as it
-   does for any cached lift. *)
+   [args] renamed to the formals of the template.  With
+   [opt_spec_charge_skipped] at 1 every candidate is charged, and at 0 the
+   candidates whose rules are emitted ([pattern_rule_emission]).  A split
+   translates the constructor terms and the guards of its children
+   ([cover_children]); the guards of the variables are stated as the
+   generic inverse states those of its formals, none where Hammer
+   InversionGuardOmission omits them, and the visits translate nothing.
+   What the cover adds to the translation is the template's
+   ([declaration_cover]). *)
 let make_cover indname args positions =
   let open Spec_rules in
   declaration_template indname >>= function
@@ -4815,7 +4838,7 @@ let make_cover indname args positions =
            List.rev (List.map2 (fun (_, ty) x -> (x, renaming ty)) args names);
          nd_variables = variables;
          nd_targets = List.map (fun f -> PVar (formal_name f)) variables;
-         nd_built = None }
+         nd_side = false }
      in
      let root_solved =
        List.map
@@ -4823,28 +4846,24 @@ let make_cover indname args positions =
          tm.tm_branches
      in
      let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
-     let (cover, nodes) =
-       walk_cover limits ~charged:(fun _ -> true)
+     let charged targets candidate =
+       !opt_spec_charge_skipped = 1 ||
+         pattern_rule_emission indname ~targets candidate = Ok ()
+     in
+     let cover =
+       walk_cover limits ~charged
          { co_targets = (fun node -> node.nd_targets);
            co_work = (fun node -> visit_work tm ~targets:node.nd_targets);
-           co_visit = cover_visit tm root_solved;
+           co_visit =
+             cover_visit ~block:(Coq_erasure.mutual_block indname) tm
+               root_solved;
            co_splittable = (fun node k -> cover_split_type node k <> None);
            co_split_work = cover_split_work;
            co_split = cover_children ~guards }
          root
      in
      incr covers_computed;
-     let added =
-       List.fold_left
-         (fun added node ->
-            match node.nd_built with
-            | Some (axioms, speculation) ->
-               commit_speculation speculation;
-               (fun axs -> axioms (added axs))
-            | None -> added)
-         Fun.id nodes
-     in
-     ({ fc_positions = positions; fc_cover = cover }, added)
+     return { fc_positions = positions; fc_cover = cover }
 
 let declaration_cover indname =
   match Coq_erasure.get_inductive indname with
@@ -4874,6 +4893,13 @@ let declaration_cover indname =
                { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
             indname (fun () -> make_cover indname args positions)
           >>= fun fc -> return (Ok fc)
+
+let leaf_emission indname lf =
+  match lf.Spec_rules.lf_visit with
+  | Some v ->
+     pattern_rule_emission indname ~targets:lf.Spec_rules.lf_targets
+       v.Spec_rules.vs_candidate
+  | None -> Error "root"
 
 let take_cover_count () =
   let count = !covers_computed in
@@ -4917,6 +4943,28 @@ let add_inversion_axioms indname =
      | Some tm -> axiom stages tm
      | None -> internal_error ("no template of " ^ indname)
 
+(* The rules at the patterns of the [Prop]-sorted family [indname]
+   (Hammer PredicatePatternRules): for each leaf of its cover
+   ([declaration_cover]) whose rule is emitted ([leaf_emission]), the axiom
+   [$_inversion_<indname>$<n>] of the leaf's candidate, [n] its ordinal.  A
+   family that has no cover has none. *)
+let add_pattern_rules indname =
+  declaration_cover indname >>= function
+  | Error _ -> return ()
+  | Ok fc ->
+     List.fold_left
+       (fun added lf ->
+          match leaf_emission indname lf, lf.Spec_rules.lf_visit with
+          | Ok (), Some v ->
+             added >>
+               add_axiom
+                 (mk_axiom
+                    (Printf.sprintf "$_inversion_%s$%d" indname
+                       lf.Spec_rules.lf_ordinal)
+                    v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
+          | _ -> added)
+       (return ()) fc.fc_cover.Spec_rules.cv_leaves
+
 let add_def_axioms ((name, value, ty, srt) as def) =
   debug 2 (fun () -> print_endline ("add_def_axioms: " ^ name));
   match value with
@@ -4934,7 +4982,9 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                     the exhaustiveness principle used after losing the old
                     packaged case split; this is covered by the split/disjunctive
                     case interderivability theorem. *)
-                 add_inversion_axioms name
+                 (add_inversion_axioms name >>= fun () ->
+                  if !opt_predicate_pattern_rules then add_pattern_rules name
+                  else return ())
                else
                  return ()
              end >>

@@ -9,9 +9,10 @@ type hhterm_thunk = {
 
 (* What the kernel records of a declaration besides its type and value. *)
 type kernel_facts =
-  | Inductive_facts of string list
+  | Inductive_facts of { if_block : string list; if_finite : bool }
   (* an inductive: the inductives of its mutual block, itself included, in
-     the order of the block *)
+     the order of the block, and whether the block is inductive, not
+     coinductive *)
   | Constructor_facts of bool
   (* a constructor: whether it has a field whose type depends on an earlier
      field; its inductive is in its name term ([constructor_inductive]) *)

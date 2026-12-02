@@ -93,7 +93,14 @@ let () =
    generic inverse name one inversion hint. *)
 let () =
   check_strings "pattern rule inversions" [ "Foo.vec" ]
-    (Atp_names.get_inversions [ "$_inversion_Foo.vec"; "$_inversion_Foo.vec$3" ])
+    (Atp_names.get_inversions
+       [ "$_inversion_Foo.vec"; "$_inversion_Foo.vec$3" ]);
+  (* the name the translation gives the rule of the leaf S(S(k)) of the
+     family ev of tests/plugin/spec_defs.v, which carries a dot of its own *)
+  check_strings "pattern rule of a library family" [ "spec_defs.ev" ]
+    (Atp_names.get_inversions [ "$_inversion_spec_defs.ev$3" ]);
+  check_strings "pattern rule premises" [ "spec_defs.ev" ]
+    (Atp_names.get_inversion_premises [ "$_inversion_spec_defs.ev$3" ])
 
 let show_hinv h =
   String.concat "$" (h.Atp_names.hinv_owner :: h.hinv_ind :: h.hinv_eqs)

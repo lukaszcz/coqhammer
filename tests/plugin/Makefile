@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -25,7 +25,9 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # provenance.vo dumps a problem and checks its provenance sidecar;
 # spec_template.vo prints the templates of inverses and translates
 # declarations; spec_cover.vo prints the covers of families and dumps a
-# problem; spec_defs.vo only declares.  fake_provers.vo runs hammer live,
+# problem; pattern_rules_pred.vo translates families with the rules at
+# their patterns, prints covers and dumps problems; spec_defs.vo only
+# declares.  fake_provers.vo runs hammer live,
 # but with the fakes of fakebin/ in place of the provers, serving fixed outputs
 # from cores/.
 # hook_modes.vo runs the evaluation hook, whose reconstruction mode replays
@@ -43,7 +45,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo inverse_shapes_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo inverse_shapes_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -300,6 +302,15 @@ spec_cover.vo: spec_cover.v spec_defs.vo spec_cover.expected check-spec-cover.sh
 	bash ./check-spec-cover.sh spec_cover.out "$$tmp" || { \
 	  cat spec_cover.out; rm -f spec_cover.vo spec_cover.out; exit 1; }; \
 	rm -f spec_cover.out
+
+pattern_rules_pred.vo: pattern_rules_pred.v spec_defs.vo pattern_rules_pred.expected check-pattern-rules-pred.sh transl-assert-lib.sh
+	@set -e; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) pattern_rules_pred.v > pattern_rules_pred.out 2>&1 && \
+	bash ./check-pattern-rules-pred.sh pattern_rules_pred.out "$$tmp" || { \
+	  cat pattern_rules_pred.out; rm -f pattern_rules_pred.vo pattern_rules_pred.out; exit 1; }; \
+	rm -f pattern_rules_pred.out
 
 SPEC_CORES := $(wildcard cores/*.out)
 

@@ -1,7 +1,9 @@
 (* The fourteen probe goals of spec_defs.v (g01-g11 and p01-p03) through live
    hammer, with the ATPs and SAutoLimit 0, so that every goal goes to the
-   provers and is reconstructed from their core, and g05 once more with
-   Vampire alone, at the end.  Each is stated after [intros] with explicit
+   provers and is reconstructed from their core, then p01-p03 once more
+   under Hammer PredicatePatternRules, with the rules of ev at its patterns
+   beside its generic inverse, and g05 once more with Vampire alone, at the
+   end.  Each is stated after [intros] with explicit
    names; spec_replay.v replays fixed cores of some of them without a
    prover.
 
@@ -130,6 +132,31 @@ Proof.
   intros n h.
   hammer.
 Qed.
+
+(* p01-p03 with the rules of ev at its patterns: ~ev(S(O)) and
+   ev(S(S(k))) -> ev(k), each closed by the core of the ATPs and
+   reconstructed as without them. *)
+Set Hammer PredicatePatternRules.
+
+Lemma p01_rules : forall n, ev (S (S n)) -> ev n.
+Proof.
+  intros n h.
+  hammer.
+Qed.
+
+Lemma p02_rules : ev 1 -> False.
+Proof.
+  intros h.
+  hammer.
+Qed.
+
+Lemma p03_rules : forall n, ev (S (S (S (S n)))) -> ev n.
+Proof.
+  intros n h.
+  hammer.
+Qed.
+
+Unset Hammer PredicatePatternRules.
 
 (* g05 with Vampire alone.  The run on the slice of 64 premises answers
    Theorem first.  On the problem of 1024 premises Vampire's refutation does

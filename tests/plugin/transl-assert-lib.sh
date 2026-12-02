@@ -266,6 +266,76 @@ canonical_ids() {
     }'
 }
 
+# Stdin with the numbers in its variable names renumbered by order of first
+# occurrence: those of a name that begins with "var_" or with "X" and a
+# digit, the names of the binders the cover makes fresh at each use, and
+# those of a lift, "$_lam_" and a number, which counts the lifts minted.
+canonical_names() {
+  awk '
+    function renumber(tok,   res, num) {
+      res = ""
+      while (match(tok, /[0-9]+/)) {
+        num = substr(tok, RSTART, RLENGTH)
+        if (!(num in id)) id[num] = "#" (++n)
+        res = res substr(tok, 1, RSTART - 1) id[num]
+        tok = substr(tok, RSTART + RLENGTH)
+      }
+      return res tok
+    }
+    {
+      rest = $0; res = ""
+      while (match(rest, /[A-Za-z0-9_$.\047]+/)) {
+        tok = substr(rest, RSTART, RLENGTH)
+        res = res substr(rest, 1, RSTART - 1)
+        rest = substr(rest, RSTART + RLENGTH)
+        if (tok ~ /^(var_|X[0-9]|[$]_lam_)/) tok = renumber(tok)
+        res = res tok
+      }
+      print res rest
+    }'
+}
+
+# The rules of stdin, the lines "rule <formula>", that mention a variable
+# outside the scope of its quantifier: a name that begins with "var_" or
+# with "X" and a digit, the names the cover binds, read up to a blank, a
+# parenthesis, a bracket, a comma or a colon.  The scope of
+# "![x : T]: (" or "?[x : T]: (" is up to the parenthesis that closes the
+# one after the colon.
+open_rules() {
+  awk '
+    index($0, "rule ") == 1 {
+      rest = substr($0, 6); depth = 0; n = 0; free = 0; split("", pending)
+      while (rest != "") {
+        if (match(rest, /^[!?]\[[^ :\]]+ : /)) {
+          pending[depth] = substr(rest, 3, RLENGTH - 5)
+        } else if (index(rest, "]: (") == 1 && (depth in pending)) {
+          bound[++n] = pending[depth]
+          delete pending[depth]
+          scope[n] = ++depth
+          RLENGTH = 4
+        } else if (index(rest, "(") == 1) {
+          depth++
+          RLENGTH = 1
+        } else if (index(rest, ")") == 1) {
+          depth--
+          while (n > 0 && scope[n] > depth) n--
+          RLENGTH = 1
+        } else if (match(rest, /^[^][ (),:]+/)) {
+          tok = substr(rest, 1, RLENGTH)
+          if (tok ~ /^(var_|X[0-9])/) {
+            known = 0
+            for (i = 1; i <= n; i++) if (bound[i] == tok) known = 1
+            if (!known) free = 1
+          }
+        } else {
+          RLENGTH = 1
+        }
+        rest = substr(rest, RLENGTH + 1)
+      }
+      if (free) print
+    }'
+}
+
 # The lines of <file> up to fresh identifiers.  A bundle is printed in the
 # order of the names of its axioms, which hold fresh identifiers, so the
 # lines are first put in the order of their text without digits.

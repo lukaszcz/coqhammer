@@ -524,6 +524,16 @@ let _ =
   in
   declare_bool_option gdopt
 
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"PredicatePatternRules"];
+      optread=(fun () -> !Coq_transl_opts.opt_predicate_pattern_rules);
+      optwrite=(fun b -> Coq_transl_opts.opt_predicate_pattern_rules := b)}
+  in
+  declare_bool_option gdopt
+
 let filter_program = ref true
 
 let _ =

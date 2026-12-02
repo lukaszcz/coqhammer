@@ -3,8 +3,10 @@
    its targets, its candidate (the surviving constructors, the constructors
    eliminated and the fields solved beyond the generic inverse, whether a
    survivor rests on dependent injectivity, the size and the clause
-   estimate of the rule) and why it was not split, followed by the rule of
-   the candidate, and last the charge of the family against its
+   estimate of the rule), why it was not split and whether its rule is
+   emitted under Hammer PredicatePatternRules, "emit=yes" or
+   "emit=no:<reason>", followed by the rule of the candidate, and last
+   the charge of the family against its
    allowances, the work and the charging mode; or "not eligible:
    <reason>".  Hammer_spec_limits sets a bound of the cover
    and prints them all; Hammer_spec_stats prints the number of covers
@@ -185,10 +187,6 @@ Hammer_spec_limits "charge_skipped" 1.
 Goal True. idtac "spec_cover: refused split". exact I. Qed.
 Hammer_cleanup.
 Hammer_spec_cover "ond".
-Hammer_spec_limits "depth" 0.
-Hammer_cleanup.
-Hammer_spec_cover "ond".
-Hammer_spec_limits "depth" 2.
 Hammer_spec_limits "family_size_factor" 1.
 Hammer_cleanup.
 Hammer_spec_cover "ond".

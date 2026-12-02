@@ -322,8 +322,10 @@ remains.
 ### Enforced now
 
 Passing end-to-end `hammer` goals in `spec_reconstr.v`, the fourteen probe
-goals of `spec_defs.v` and `g05` once more with Vampire alone, each with the
-reconstruction batch and tactic recorded on the development machine:
+goals of `spec_defs.v`, `p01`-`p03` once more under
+`Hammer PredicatePatternRules` and `g05` once more with Vampire alone, each
+with the reconstruction batch and tactic recorded on the development
+machine:
 
 Clearing (the hypothesis the inversion acts on is kept as the owner of its
 typing axiom although the core names no dependency on it):
@@ -371,6 +373,14 @@ Predicates (inversion of `ev`):
 - `p03`: `forall n, ev (S (S (S (S n)))) -> ev n` -- batch 1,
   `hauto inv: ev, nat` or `hauto lq: on inv: ev, nat`
 
+Predicates with the rules of `ev` at its patterns, `~ev(S(O))` and
+`ev(S(S(k))) -> Nat(k) & ev(k)`, beside its generic inverse
+(`Hammer PredicatePatternRules`, set for these three alone):
+
+- `p01_rules`, `p02_rules`, `p03_rules`: the goals of `p01`-`p03` -- batch 1,
+  `hauto inv: ev`. The inversions the core names are reported as
+  `spec_defs.ev`, the rules' suffixes stripped.
+
 Each goal is stated after `intros` with explicit names and run with
 `Set Hammer SAutoLimit 0`, so it goes to the ATPs and is reconstructed from the
 returned core. The file's own lemmas are on the search blacklist, so no probe
@@ -387,7 +397,7 @@ unset E finds no proof within 20 s.
 
 ### Documented deviations
 
-No probe goal is wrapped in `Fail`: all fifteen lemmas close.
+No probe goal is wrapped in `Fail`: all eighteen lemmas close.
 
 ## guard_omission
 
@@ -1210,3 +1220,65 @@ identifiers, which the bridges shift, and the part `pinned` byte for byte.
 
 A prover that is not on `PATH` is skipped, and the test fails when neither
 is.
+
+## pattern_rules_pred
+
+### Enforced now
+
+`Hammer PredicatePatternRules`, off by default, adds to the bundle of a
+Prop-sorted family, after its generic inverse, the rule of each leaf of the
+family's cover that is emitted, as `$_inversion_<family>$<n>`, `n` the
+ordinal of the leaf. A leaf's rule is emitted when it simplifies (a
+constructor eliminated or a field solved), states something, descends at
+every recursive occurrence (the indices of the occurrence are strictly
+smaller in total size than those of the atom, with no variable occurring more
+often) and was built without adding to the translation. A rule may rest on
+the injectivity of a constructor at a dependent field, which the injectivity
+axioms of the constructor state too. With the switch off no cover is
+computed and every problem is the one the translation writes without it.
+
+`pattern_rules_pred.v` prints the switch before anything is translated, then
+the bundles of `ev` and of its families `lastp`, at a type and a predicate
+parameter with indices at the type and at lists of it, the mutual block
+`Up`/`Side`, whose rules at successors grow the indices, `fw`, whose rule at
+a successor states a fresh witness, `stepv` and `stk`, at indices that are
+not constructor terms, `ond`, whose leaf states a lift, `pd`, at an index
+whose constructor `ds` has a dependent field, `noidx`, with no index, and
+the data family `vec`: set, as the first translation of the process; unset;
+set again; with `Hammer InversionGuardOmission` unset; and with
+`Hammer ClosureGuards` set. It prints the covers of the families whose leaves
+have no rule, the cover of `pd`, the covers
+and the rules of `Side` and `Up` at a size allowance of once the inverse in
+both charging modes, counts the covers that dumps compute, and dumps a goal
+over `ev` and the closure of `ev`. `check-pattern-rules-pred.sh` asserts:
+
+- The rules, the covers and the reasons are `pattern_rules_pred.expected`
+  up to fresh identifiers.
+- The switch is off by default. Every rule is closed, and each family with
+  rules has exactly one generic inverse, printed before them.
+- `ev` has `~ev(S(O))` and `ev(S(S(k))) -> Nat(k) & ev(k)` by default and
+  `Nat(k) -> ev(S(S(k))) -> ev(k)` with the guards stated, and no rule at
+  `O`. No rule of `lastp` states a guard before its atom by default; with
+  the guards stated each states those of its parameters first.
+- `Up` and `Side` have their rules at `O` alone, `Side`'s in its empty
+  fiber; `fw`, `stk`, `ond`, `noidx` and `vec` have none, and `stepv` only
+  its rule at `O`, since `S n + m` reduces to a successor. The skipped
+  leaves give their reasons: `no simplification`, `recursion`,
+  `says nothing` and `side axiom`.
+- `pd` has its rules at `ds O v`, `v = vn`, and at `ds (S k) v`, both of
+  whose leaves show `dependent=yes`.
+- With the switch set the bundle of every family translated, `ond`'s
+  included, is the one with it unset, rules left out, up to fresh
+  identifiers: no lift axiom is added. Set, unset and set again in one
+  process gives the first translation of the process.
+- The cover of `ev` is the same in both charging modes. At the size
+  allowance of once the inverse `Side` is not split in the conservative
+  mode, and is split, its rule at `O` emitted, when only the emitted rules
+  are charged.
+- A dump with the switch off computes no cover; with it on the closures of
+  `vec` and of `noidx`, which has no index, compute none, and that of `ev`
+  one.
+- The rules of `ev` are the same, up to the names of bound variables, in
+  the problems of a goal over `ev` with and without an unrelated hypothesis
+  at 16 and at 256 predictions, which hold the declaration of `nat`, and in
+  the closure of `ev`, which does not.

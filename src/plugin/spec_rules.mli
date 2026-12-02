@@ -388,7 +388,9 @@ val match_indices :
 (* An alternative of a rule: the disjunct a constructor contributes, kept in
    pieces.  [alt_links] are the witnesses and the conjuncts of its fields and
    payloads, in telescope order; a witness binds the links after it and the
-   equations.  [alt_equations] are its equations, stated after the links. *)
+   equations.  [alt_equations] are its equations, stated after the links.
+   [alt_recursive] are the recursive entries of its branch at the match:
+   what the conjuncts that they stand for state of the mutual block. *)
 type link =
   | Witness of string
   | Conjunct of coqterm
@@ -396,6 +398,7 @@ type link =
 type alternative = {
   alt_links : link list;
   alt_equations : coqterm list;
+  alt_recursive : recursive_entry list;
 }
 
 (* [alternative ~subject br solved residual] is the alternative of the branch
@@ -412,7 +415,10 @@ type alternative = {
    in [residual], and then, with a subject, the equation of the subject with
    the spine.  A conjunct that the substitution turns into an equation of
    two equal terms is dropped, and so is a residual of two equal terms.  The
-   same witnesses serve all conjuncts.  The residuals are taken as given,
+   same witnesses serve all conjuncts.  The recursive entries are those of
+   [br] with the solutions substituted in their index patterns, as
+   [subst_pat] substitutes, all at once, and in the terms of the patterns by
+   the substitution of the guards.  The residuals are taken as given,
    with no substitution.  As [match_indices] gives them, a solution holds no
    field and the residuals are at the solution: a solution that mentions a
    field of [br], which a witness would capture, and a residual that
@@ -449,18 +455,64 @@ val formula_of_alternative : alternative -> coqterm
    disjunction. *)
 val shared_conjuncts : alternative list -> coqterm list
 
-(* [rule ~outer ~atom ~hoist alternatives] is the rule whose antecedent is
-   [outer], applied to what follows its last premise, and the family atom
-   [atom]: [outer (atom => a1 | ... | an)], the alternatives disjoined to
-   the right.  With [hoist], the [shared_conjuncts] of the alternatives are
-   removed from each of them, every occurrence, and conjoined before their
-   disjunction: [outer (atom => c1 & ... & (a1 | ... | an))].  With no
-   alternative it is the negated atom under the antecedent, [outer (~
-   atom)]: the caller gives no alternative only when every constructor of
-   the family clashes with the targets. *)
+(* What a rule states after its family atom: [Negation], the negated atom,
+   where no alternative is left, which the caller gives only when every
+   constructor of the family clashes with the targets; [Implication c],
+   the atom implies [c]; and [Nothing], the atom implies [$True], a rule
+   that states nothing. *)
+type consequent =
+  | Negation
+  | Implication of coqterm
+  | Nothing
+
+(* The consequent of the generic inverse over [alternatives]: the
+   alternatives as [formula_of_alternative] states them, disjoined to the
+   right, [a1 | ... | an], or [Negation] with no alternative. *)
+val inverse_consequent : alternative list -> consequent
+
+(* [pattern_consequent ~premises alternatives] is the consequent of a rule
+   at a pattern over [alternatives], whose antecedent states [premises], or
+   [Negation] with no alternative.  The conjuncts of the alternatives,
+   links and equations, that are among [premises] are removed from them,
+   every occurrence, since the antecedent states them; then their
+   [shared_conjuncts] are removed from each, every occurrence, and
+   conjoined before their disjunction, [c1 & ... & (a1 | ... | an)].  An
+   alternative states its links and its equations without the [$True] of
+   [formula_of_alternative]: a witness over nothing left states nothing,
+   and so does an alternative with nothing left.  Where one alternative
+   states nothing, the disjunction holds and is left out: the consequent is
+   the shared conjuncts alone, or [Nothing] where there is none. *)
+val pattern_consequent :
+  premises:coqterm list -> alternative list -> consequent
+
+(* [rule ~outer ~atom consequent] is the rule whose antecedent is [outer],
+   applied to what follows its last premise, and the family atom [atom]:
+   [outer (~ atom)], [outer (atom => c)] or [outer (atom => $True)]. *)
 val rule :
-  outer:(coqterm -> coqterm) -> atom:coqterm -> hoist:bool ->
-  alternative list -> coqterm
+  outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
+
+(* [occurrences ~block alt] are the occurrences of the mutual block in the
+   alternative [alt], [block] the families of the block: its recursive
+   entries, and as many entries that nothing is known of ([re_indices =
+   None], [re_same_params = false]) as the conjuncts of [alt], links and
+   equations, that mention a family of [block] outnumber its entries.  An
+   entry that nothing is known of has the family that a conjunct mentions
+   first in the order of [block], a conjunct after the first [n] that
+   mention the block, [n] the number of entries: an entry stands for an
+   occurrence that nothing is known of whatever its family.
+
+   The count rests on an invariant of the alternatives that [alternative]
+   builds from a branch: each entry of [alt_recursive] is of exactly one
+   conjunct of [alt], the guard of its field or its payload, a different
+   one for each entry, and that conjunct is the atom of the entry's family,
+   or its typing atom, so it mentions the family; the substitution of the
+   solutions keeps it, since it is no equation.  So the conjuncts that
+   mention the block beyond the number of entries are occurrences that
+   nothing is known of, such as one behind a definition or under a binder
+   ([recursive_entry]), or a mention of the block in an equation.  An
+   occurrence inside a lifted symbol, whose conjunct does not mention the
+   family's constant and whose axioms do instead, is not seen. *)
+val occurrences : block:string list -> alternative -> recursive_entry list
 
 (* [weaker_guards br solved] are the fields of [br.br_computed] whose type
    mentions a field of [solved], in telescope order: the fields whose guard
@@ -613,10 +665,8 @@ type 'c visit = {
    [co_splittable n k] is whether [k] is at a stable data position of a type
    that can be split, and [co_split n k] the children of [n] at [k], one per
    constructor of [k]'s type in declaration order, their targets those of
-   [n] with [k] replaced by the constructor over fresh variables; a child
-   carries what its construction added to the translation, so that the
-   caller takes it from the children of the admitted splits only
-   ([walk_cover]).  [co_split_work n k] is the work of building those
+   [n] with [k] replaced by the constructor over fresh variables.
+   [co_split_work n k] is the work of building those
    children, counted without building anything: the term nodes of the
    declarations of the constructors of [k]'s type, of its parameters and of
    the types of the variables of [n] that the split rewrites, which the
@@ -673,9 +723,8 @@ val visit_work : template -> targets:pat list -> int
 val pat_variables : pat list -> string list
 
 (* [walk_cover limits ~charged oracle root] is the cover grown from the node
-   [root], walked breadth-first, and the nodes of the cover: the root and
-   the children of every admitted split, in the order in which they were
-   visited.  Each node is visited once, after its work is charged: the root
+   [root], walked breadth-first.  Each node is visited once, after its work
+   is charged: the root
    first, and the children of a split each in turn.  A node taken from the
    queue is split at the leftmost of its variables ([pat_variables]) that a
    survivor of its visit demands, that [co_splittable] admits and that is
@@ -689,8 +738,9 @@ val pat_variables : pat list -> string list
    cap stands for any count from it up.  An admitted split puts the
    children at the end of the queue; otherwise the node is a leaf, and so
    is a node with nothing to split ([stop]).  The charge of a node is the
-   size and the clause estimate of its candidate where [charged] holds of
-   it, and nothing otherwise; the root has no candidate and no charge.
+   size and the clause estimate of its candidate where [charged targets
+   candidate] holds of its targets and its candidate, and nothing
+   otherwise; the root has no candidate and no charge.
 
    Where the work of a split or of a visit does not fit in what is left of
    [lm_work], the walk stops: the node being split and every node in the
@@ -704,32 +754,83 @@ val pat_variables : pat list -> string list
    that its parent's split made, and no leaf is partial.  The ordinals are
    given as the nodes become leaves, in breadth-first order.  Without
    [lm_clauses] no split is made, and a node that would be split is a leaf
-   with the reason [Clauses].
-
-   What the caller takes from the nodes, such as what their construction
-   added to the translation, it takes from the nodes returned: the children
-   of a split that was refused, or that the work stopped, are no part of
-   the cover, while the children of an admitted split are, also those that
-   the work later stops as leaves. *)
+   with the reason [Clauses]. *)
 val walk_cover :
-  limits -> charged:('c -> bool) -> ('n, 'c) cover_oracle -> 'n ->
-  'c cover * 'n list
+  limits -> charged:(pat list -> 'c -> bool) -> ('n, 'c) cover_oracle ->
+  'n -> 'c cover
 
 (* The candidate rule of a leaf, as the translation keeps it: the leaf's
    variables, with what the rule's antecedent states of them; the
    constructors that survive at its targets, in constructor order; the
    number of constructors eliminated, and of fields solved beyond those
    that the simplified generic inverse solves; whether a survivor's match
-   decomposed a constructor by dependent injectivity ([used]); and the
-   rule, a closed formula. *)
+   decomposed a constructor by dependent injectivity ([used]), which the
+   rule then rests on; the occurrences of the mutual block in the
+   alternatives of the survivors, in order ([occurrences]); whether the
+   rule states nothing ([pattern_consequent] is [Nothing]); whether the
+   translation of the leaf's node, or of a node above it, added anything,
+   an axiom, a structural dependency or an effect such as the ownership of
+   a lift, all of which the caller drops, so that the rule may mention what
+   is not delivered; and the rule, a closed formula. *)
 type candidate = {
   cd_variables : formal list;
   cd_survivors : string list;
   cd_eliminated : int;
   cd_solved : int;
   cd_dependent : bool;
+  cd_recursive : recursive_entry list;
+  cd_states_nothing : bool;
+  cd_side : bool;
   cd_rule : coqterm;
 }
+
+(* [descends ~finite_ctor antecedent consequent] is whether the index tuple
+   [consequent] is smaller than the tuple [antecedent] at every instance:
+   for every substitution of terms for the variables of the two tuples, and
+   every term in the place of each part of [antecedent] that is weighed as
+   opaque below, the instance of [consequent] has fewer nodes than that of
+   [antecedent], each tuple counted as the sum of the [Coqterms.term_size]
+   of the terms of its patterns ([term_of_pat]).
+
+   The measure is the size of each tuple, its variables counted one, and
+   the occurrences of each variable, in patterns and in translated terms
+   alike.  A substitution adds to a tuple, per occurrence of a variable,
+   the size of its term less one, so a consequent smaller than the
+   antecedent, in which no variable occurs more often than there, stays
+   smaller at every instance.  A stuck term, a constructor of a type for
+   which [finite_ctor] does not hold, and a translated term other than a
+   variable, a constant or an application of such terms, are opaque: the
+   equations of a function can rewrite a stuck term, and an equation such
+   as [s = cons a s] is consistent for a coinductive type, so that fewer
+   nodes give no descent along a chain of rules.  In the antecedent an
+   opaque part counts one, the least a term counts, with no occurrence of
+   a variable; a consequent with an opaque part does not descend.  So a
+   variable of the consequent that occurs nowhere in the antecedent, as a
+   witness does, makes it fail, and so does a variable that occurs there
+   only inside an opaque part.  The tuples may be of different lengths, as
+   those of two families of a mutual block are: one measure orders the
+   tuples of every family of the block. *)
+val descends :
+  finite_ctor:(string -> bool) -> pat list -> pat list -> bool
+
+(* [emission ~finite ~ctor_inductive ~targets c] is whether the rule of the
+   candidate [c] at the targets [targets] is emitted, [Ok ()], or why not,
+   the first condition that fails, in this order:
+   - "side axiom": the translation of the leaf's node, or of a node above
+     it, added something, which is dropped ([cd_side]), so that the rule
+     cannot be stated without it;
+   - "no simplification": no constructor is eliminated and no field solved
+     beyond the generic inverse;
+   - "says nothing": the rule states nothing ([cd_states_nothing]);
+   - "recursion": an occurrence of the block ([cd_recursive]) is not known,
+     not at the same parameters, of a family for which [finite] does not
+     hold, or does not descend from the targets ([descends], a constructor
+     [d] finite where [finite (ctor_inductive d)] holds).
+   A rule may rest on dependent injectivity ([cd_dependent]), which the
+   injectivity axioms of the constructors state too. *)
+val emission :
+  finite:(string -> bool) -> ctor_inductive:(string -> string) ->
+  targets:pat list -> candidate -> (unit, string) result
 
 (* [refresh_cover cv] is [cv] with fresh names for every variable name in
    it, bound or free: a name [var_<stem>_<n>] gets [refresh_varname
@@ -737,5 +838,6 @@ type candidate = {
    each of its occurrences in the cover, in the targets, the demands, the
    variables with their guards and the rules alike.  The renaming is
    injective, so the cover is the same up to the names, and a variable of
-   a leaf keeps its name as a binder of the leaf's rule. *)
+   a leaf keeps its name as a binder of the leaf's rule, and in the index
+   patterns and the fields of its recursive entries. *)
 val refresh_cover : candidate cover -> candidate cover
