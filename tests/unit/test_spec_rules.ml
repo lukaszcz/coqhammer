@@ -1310,7 +1310,15 @@ let () =
   check_estimate "equivalence as an antecedent" Positive (Some (2, 6))
     (mk_impl (mk_equiv a b) c3);
   check_estimate "equivalence of equivalences denied" Negative
-    (Some (8, 32)) (mk_equiv (mk_equiv a b) (mk_equiv c3 d))
+    (Some (8, 32)) (mk_equiv (mk_equiv a b) (mk_equiv c3 d));
+  (* sides whose estimates differ in the two polarities, p & q and
+     r | s | t: denied, (p | r | s | t) & (q | r | s | t) &
+     (~p | ~q | ~r) & (~p | ~q | ~s) & (~p | ~q | ~t); asserted,
+     (~p | ~q | r | s | t) & (~r | p) & (~r | q) & ... & (~t | q) *)
+  let uneven = mk_equiv (mk_and a b) (mk_or c3 (mk_or d e)) in
+  check_estimate "equivalence of uneven sides denied" Negative
+    (Some (5, 17)) uneven;
+  check_estimate "equivalence of uneven sides" Positive (Some (7, 17)) uneven
 
 (* Quantifiers are dropped, in both polarities. *)
 let () =
@@ -1687,6 +1695,9 @@ let () =
     (saturating_mul clause_estimate_cap 2);
   check_int "saturating sum" clause_estimate_cap
     (saturating_add clause_estimate_cap 1);
+  (* the cap is odd: twice its half is one below it, and not over it *)
+  check_int "saturating product one below the cap" (clause_estimate_cap - 1)
+    (saturating_mul (clause_estimate_cap / 2) 2);
   check_names "pattern variables in pre-order, each once" ["a"; "b"; "c"]
     (pat_variables
        [PCtor ("P", [Var "x"], [PVar "a"; succ (PVar "b")]); PVar "a";
@@ -1897,7 +1908,14 @@ let () =
     mock_walk ~size:clause_estimate_cap
       ~visit:(fun t -> ev_visit ~size:clause_estimate_cap t) [PVar "n"]
   in
-  check_cover "a charge at the cap fits no allowance" ["1 n size"] cover
+  check_cover "a charge at the cap fits no allowance" ["1 n size"] cover;
+  (* the split of [S(n')] is over both allowances, and refused for its
+     size *)
+  let (cover, _) =
+    mock_walk ~size:2 ~clauses:(Some 2) ~visit:(fun t -> ev_visit t)
+      [PVar "n"]
+  in
+  check_cover "over both allowances" ["1 O no demand"; "2 Sn' size"] cover
 
 (* The charging mode: conservatively the candidate with no survivor, at
    [S(O)], is charged, and with a predicate that skips it, not. *)
@@ -1937,7 +1955,16 @@ let () =
   in
   let (cover, _) = mock_walk ~work ~work_limit:40 ~visit [PVar "a"; PVar "b"] in
   check_cover "work cutoff with a queue"
-    ["1 O,b work"; "2 Sa',b work"] cover
+    ["1 O,b work"; "2 Sa',b work"] cover;
+  (* within 30 the visit of the second child takes the last of the work,
+     and the split of [S(n')] finds none left *)
+  let (cover, visits) =
+    mock_walk ~work ~work_limit:30 ~visit:(fun t -> ev_visit t) [PVar "n"]
+  in
+  check_cover "work exactly at the limit" ["1 O no demand"; "2 Sn' work"]
+    cover;
+  check_int "work exactly at the limit: visits" 3 visits;
+  check_int "work exactly at the limit: work" 30 cover.cv_work
 
 (* The work of a child is charged before it is built: with each node at 1
    and each child at 5, the cover of [ev] costs the five visits and the
@@ -2231,7 +2258,16 @@ let () =
   check "a variable of a parameter" true
     [cons (Var "A") (v "x") (v "l")] [v "A"];
   check "a variable of a parameter, twice" false
-    [cons (Var "A") (v "x") (v "l")] [v "A"; v "A"]
+    [cons (Var "A") (v "x") (v "l")] [v "A"; v "A"];
+  (* a tuple of another family of the block: the stuck index counts one,
+     so that the antecedent is two and the consequent one *)
+  check "a stuck antecedent beside a variable" true [f (Var "m"); v "k"]
+    [v "k"];
+  (* an application in a parameter counts its node: the antecedent is 9,
+     list A 3 of it, and the consequent 8 *)
+  check "an application in a parameter" true
+    [cons (App (c "list", Var "A")) (v "x") (v "l")]
+    [v "x"; succ (succ (succ (v "l")))]
 
 (* The conditions of emission, in their order. *)
 let () =

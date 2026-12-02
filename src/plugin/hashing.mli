@@ -49,6 +49,13 @@ val register_lift : string -> string -> coqcontext -> coqterm -> unit
    the partner is the more general term.  At most one link is returned. *)
 val find_lift_link : string -> coqcontext -> coqterm -> lift_link option
 
+(* [without_registrations make] is [make ()] with the lifts it registers
+   unregistered when it returns or raises: those of a translation whose
+   axioms are dropped, which no later lift may be linked to, since the link
+   equation would name a symbol whose definition the problem does not
+   state. *)
+val without_registrations : (unit -> 'a) -> 'a
+
 (* empties every registry; does not touch the counters *)
 val clear_lifts : unit -> unit
 

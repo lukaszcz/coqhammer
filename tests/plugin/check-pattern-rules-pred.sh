@@ -105,6 +105,7 @@ require_rule_names guarded "$c.pg" 3
 require_rule_names guarded "$c.Itb" 1 3
 require_rule_names guarded "$c.pq" 3
 require_rule_names guarded "$c.Ptl"
+require_rule_names guarded "$c.Gv" 1 2
 current=closure
 require_rule_names closure "$c.pg" 2 3
 require_rule_names closure "$c.Itb" 1 2 3
@@ -132,6 +133,15 @@ proof="((\$HasType @ $p) @ $positive)"
 [[ $rule == "![$n : \$Any]: (((=> @ $nat) @ ![$p : \$Any]: (((=> @ $proof)"* &&
    $rule == *"@ $positive))))))" ]] ||
   fail "closure (the rule of pg at tg1 n O: $rule)"
+
+# The guard of the second index of Gv in its rule at S(k), with the guards
+# stated, just before the atom: the type of w with the split of n
+# substituted, wrapn (S k).
+k='var_0_$Anonymous_#1'
+rule=$(formula guarded "\$_inversion_$c.Gv\$1" | canonical_ids line)
+guard="@ ($c.wrapn @ ($dt.S @ $k)))) @ ((=> @ (($c.Gv @ ($dt.S @ $k)) @ "
+[[ $rule == *"$guard"* ]] ||
+  fail "guarded (the guard of w in the rule of Gv at S(k): $rule)"
 
 # ev in both guard settings: ~ev(S(O)); ev(S(S(k))) -> Nat(k) & ev(k) with
 # the guards omitted, and Nat(k) -> ev(S(S(k))) -> ev(k) with them stated.
@@ -227,6 +237,8 @@ cover_of skipped "$c.stk" | grep -q '^leaf 1 .* root stop=no demand ' ||
   fail "$current (stk split)"
 cover_of skipped "$c.ond" | grep -q '^leaf 1 .* emit=no:side axiom$' ||
   fail "$current (the leaf of ond)"
+cover_of skipped "$c.cev" | grep -q '^leaf 3 .* emit=no:recursion$' ||
+  fail "$current (the leaf of the coinductive cev at S(S(n)))"
 
 # Both leaves of pd rest on dependent injectivity, and their rules are
 # emitted.

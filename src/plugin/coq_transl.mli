@@ -257,7 +257,10 @@ type family_cover = {
    [Hammer_spec_cover] or the translation of a problem asks for the cover.
    The lifts that a child minted stay in the caches of the translation,
    with their axioms and dependencies, and a later translation that meets
-   one of them delivers them, as it does for any cached lift.
+   the term of one of them delivers them, as it does for any cached lift.
+   They are not kept among the lifts that a later lift may be linked to
+   ([Hashing.without_registrations]): a link equation delivers nothing, and
+   would name a symbol that the problem does not define.
 
    The cover is computed only when this function is called, which the
    translation of a problem does for a family that it states the generic

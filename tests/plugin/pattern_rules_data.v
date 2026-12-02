@@ -79,8 +79,10 @@ Inductive dnd : dpair nat (fun _ => nat) -> Type :=
    proof where the parameter is a proposition.  W instantiates its type
    index with nat and with a proposition, at which the translation renders
    wrap with and without that field: the mask of wrap A y is not the same
-   at every instance of the index A, so W is not split.  Wf and Wi do the
-   same through a field of type nat -> A and id A, Wp through a field of
+   at every instance of the index A, so W is not split.  Wf, Wi and Wd do
+   the same through a field of type nat -> A, id A and id64 A, which
+   unfolds in more steps than the head reduction takes and is read as a
+   term that mentions A, Wp through a field of
    type forall n, P n, with P varying, and Wm through a field whose type
    is a match on its index b.  The field of wrapl, of type list A, and
    that of wraps, a type, are data at every instance, and Wl and Ws are
@@ -105,6 +107,15 @@ Inductive Wi : forall A : Type, boxi A -> Type :=
 | wi1 : forall n : nat, Wi nat (wrapi nat n)
 | wi2 : forall (P : Prop) (p : P), Wi P (wrapi P p)
 | wi3 : forall A, Wi A (noboxi A).
+Definition id4 (A : Type) : Type := id (id (id (id A))).
+Definition id16 (A : Type) : Type := id4 (id4 (id4 (id4 A))).
+Definition id64 (A : Type) : Type := id16 (id16 (id16 (id16 A))).
+Inductive boxd (A : Type) : Type :=
+  wrapd : id64 A -> boxd A | noboxd : boxd A.
+Inductive Wd : forall A : Type, boxd A -> Type :=
+| wd1 : forall n : nat, Wd nat (wrapd nat n)
+| wd2 : forall (P : Prop) (p : P), Wd P (wrapd P p)
+| wd3 : forall A, Wd A (noboxd A).
 Inductive boxp (P : nat -> Type) : Type :=
   wrapp : (forall n, P n) -> boxp P | noboxp : boxp P.
 Inductive Wp : forall P : nat -> Type, boxp P -> Type :=
@@ -181,6 +192,7 @@ Hammer_transl "indexed".
 Hammer_transl "ev".
 Hammer_transl "dg".
 Hammer_transl "Dtb".
+Hammer_transl "Wd".
 
 Unset Hammer DataPatternRules.
 Hammer_cleanup.
@@ -211,6 +223,7 @@ Hammer_transl "indexed".
 Hammer_transl "ev".
 Hammer_transl "dg".
 Hammer_transl "Dtb".
+Hammer_transl "Wd".
 
 Set Hammer DataPatternRules.
 Hammer_cleanup.
@@ -241,6 +254,7 @@ Hammer_transl "indexed".
 Hammer_transl "ev".
 Hammer_transl "dg".
 Hammer_transl "Dtb".
+Hammer_transl "Wd".
 
 Unset Hammer InversionGuardOmission.
 Hammer_cleanup.
@@ -261,7 +275,7 @@ Hammer_transl "Dtb".
 Unset Hammer ClosureGuards.
 
 (* Why the leaves of tree, fan, fan_all, grow, dnd and D have no rule, and
-   why W, Wf, Wi, Wp, Wm, tyd, pos, col and indexed have none. *)
+   why W, Wf, Wi, Wd, Wp, Wm, tyd, pos, col and indexed have none. *)
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: skipped". exact I. Qed.
 Hammer_spec_cover "tree".
@@ -273,6 +287,7 @@ Hammer_spec_cover "D".
 Hammer_spec_cover "W".
 Hammer_spec_cover "Wf".
 Hammer_spec_cover "Wi".
+Hammer_spec_cover "Wd".
 Hammer_spec_cover "Wp".
 Hammer_spec_cover "Wm".
 Hammer_spec_cover "tyd".

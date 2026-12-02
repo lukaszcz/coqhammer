@@ -271,6 +271,7 @@ current="not eligible"
 for verdict in "$dt.bool:enum" "spec_cover.possub:subset" \
                "spec_cover.emptyt:empty" "$dt.nat:no index" \
                "spec_cover.onpar:no stable index" \
+               "spec_cover.onj:no stable index" \
                "spec_defs.f:not an inductive" \
                "spec_cover.hidden_ind:not an inductive"; do
   grep -A1 -Fx "spec_cover ${verdict%%:*}" "$out" |

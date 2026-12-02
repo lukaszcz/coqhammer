@@ -1,8 +1,8 @@
 #!/bin/sh
-# Compiles the canary sources consistency_canaries.v, applied_typing_defs.v
-# and applied_typing_canaries.v in this directory, with their problems dumped
-# to a temporary directory, checks that each problem holds the formulas its
-# canary is about, and runs the ATPs on the problems.
+# Compiles the canary sources consistency_canaries.v, pattern_rule_canaries.v,
+# applied_typing_defs.v and applied_typing_canaries.v in this directory, with
+# their problems dumped to a temporary directory, checks that each problem
+# holds the formulas its canary is about, and runs the ATPs on the problems.
 #
 # Usage: check-consistency.sh [shapes].  With "shapes", only the applied
 # typing canaries, whose dumps need no prover, are compiled, and only the
@@ -773,6 +773,96 @@ require_problem_typing_pairs() {
   done
 }
 
+# The name of the conjecture of <problem>.
+conjecture_name() {
+  sed -n "s/^fof('\([^']*\)', conjecture, .*/\1/p" "$1"
+}
+
+# Whether one of the provers <provers> proved the problem whose outputs are
+# <stem>.<prover>.out.
+proved_by() {
+  proved_stem=$1
+  shift
+  for proved_prover in "$@"; do
+    if grep -Eq 'SZS status Theorem' "$proved_stem.$proved_prover.out" \
+         2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Derives each pattern rule $_inversion_<family>$<n> of the canaries of
+# pattern_rule_canaries.v in <problem> from that problem with its conjecture
+# and every pattern rule removed: Vampire is asked first, and E where
+# Vampire fails.  Fails if the rules of the families do not number as the
+# <family>:<count>... list says, or if neither prover derives one of them;
+# the rules of the families of the space-separated list <unposed> are
+# counted and not posed.  The variables are named apart from those of
+# start_job and reap_jobs, which it calls.
+derive_pattern_rules() {
+  rules_problem=$1
+  rules_unposed=$2
+  shift 2
+  rules_stem=$tmpdir/$(basename "$rules_problem" .p)
+
+  require_one_conjecture "$rules_problem"
+  awk -v rules="$rules_stem.rules" -v base="$rules_stem.base" '
+    $0 ~ "^fof[(]\047[$]_inversion_[^\047]*[$][0-9]+\047, axiom, " {
+      print > rules
+      next
+    }
+    $0 !~ /^fof[(].*,[[:space:]]*conjecture,/ { print > base }' \
+    "$rules_problem"
+  [ -f "$rules_stem.rules" ] || fail "$rules_problem holds no pattern rule"
+  [ $(($(wc -l <"$rules_stem.rules") + $(wc -l <"$rules_stem.base") + 1)) \
+    -eq "$(wc -l <"$rules_problem")" ] ||
+    fail "$rules_problem: the rules and the rest do not make up the problem"
+  rules_found=$(awk -F "'" '{
+      family = $2
+      sub(/^[$]_inversion_pattern_rule_canaries[.]/, "", family)
+      sub(/[$][0-9]+$/, "", family)
+      count[family]++
+    }
+    END { for (f in count) print f ":" count[f] }' "$rules_stem.rules" |
+    sort)
+  rules_expected=$(printf '%s\n' "$@" | sort)
+  [ "$rules_found" = "$rules_expected" ] ||
+    fail "$rules_problem: the rules number $(echo $rules_found)," \
+      "not $(echo $rules_expected)"
+
+  rules_posed=
+  rule_index=0
+  while IFS= read -r rule; do
+    rule_index=$((rule_index + 1))
+    family=${rule#"fof('\$_inversion_pattern_rule_canaries."}
+    family=${family%%'$'*}
+    case " $rules_unposed " in
+      *" $family "*) continue ;;
+    esac
+    { cat "$rules_stem.base"; printf '%s\n' "$rule" |
+        sed 's/, axiom, /, conjecture, /'; } >"$rules_stem-$rule_index.p"
+    rules_posed="$rules_posed $rule_index"
+  done <"$rules_stem.rules"
+  for rules_prover in Vampire E; do
+    have_prover "$rules_prover" || continue
+    for rule_index in $rules_posed; do
+      proved_by "$rules_stem-$rule_index" Vampire E ||
+        start_job positive "$rules_prover" "$rules_stem-$rule_index.p" \
+          "$TIMEOUT" "$(conjecture_name "$rules_stem-$rule_index.p")" \
+          "$rules_stem-$rule_index.$rules_prover.out"
+    done
+    if [ "$job_count" -gt 0 ]; then
+      reap_jobs
+    fi
+  done
+  for rule_index in $rules_posed; do
+    proved_by "$rules_stem-$rule_index" Vampire E ||
+      fail "neither Vampire nor E derives" \
+        "$(conjecture_name "$rules_stem-$rule_index.p") from $rules_problem"
+  done
+}
+
 # Compiles the canary sources <fixture>.v... in this directory, in order, with
 # their problems dumped into the private temporary directory (kept out of the
 # source tree via COQHAMMER_DUMP_DIR).
@@ -869,7 +959,7 @@ if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
   fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
 fi
 
-compile_canaries consistency_canaries
+compile_canaries consistency_canaries pattern_rule_canaries
 
 require_bridge_canary "$tmpdir/applied-typing-list-bool.p" "$bridge_bool_atom"
 require_problem_line "$tmpdir/applied-typing-list-bool.p" "$bool_typing" "the typing of bool"
@@ -938,6 +1028,23 @@ write_inverse_conjecture "$tmpdir/consistency-inverse-singleton.p" \
 assert_provable "$tmpdir/inverse-canary-single.p" "$TIMEOUT" \
   "the inverse of canary_single alone" "E Vampire"
 
+# The pattern rules of the families of pattern_rule_canaries.v, each derived
+# from its problem with the guards omitted, stated and closed.  Stated, the
+# proof of n > 0 is a premise, and pg has no rule at tg1 n p O, where its
+# rule says nothing.  Closed, the rules of pg and dg are counted and not
+# posed: they state the proof field of tg1 by its typing, a HasType atom,
+# from which the problem does not derive the proposition n > 0 that the
+# typing of tg1 asks for; check-pattern-rules-pred.sh and
+# check-pattern-rules-data.sh pin their shape.
+pattern_rule_counts="G:4 Gd:4 R2:8 dg:3 ev:2 evn:1 fin:2 lb:2 lv2:3 odd:2
+  pp:1 vec:2"
+derive_pattern_rules "$tmpdir/pattern-rules-default.p" "" \
+  $pattern_rule_counts pg:2
+derive_pattern_rules "$tmpdir/pattern-rules-guarded.p" "" \
+  $pattern_rule_counts pg:1
+derive_pattern_rules "$tmpdir/pattern-rules-closure.p" "pg dg" \
+  $pattern_rule_counts pg:2
+
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv3.p" "$TIMEOUT"
@@ -976,6 +1083,10 @@ assert_unprovable "$tmpdir/consistency-wrap-prop-variable.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-bool-index.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-singleton.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-inverse-bridge.p" "$TIMEOUT"
+# The problems of the pattern rules, with the rules, derived above.
+for setting in default guarded closure; do
+  assert_unprovable "$tmpdir/pattern-rules-$setting.p" "$TIMEOUT"
+done
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs

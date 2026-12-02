@@ -104,6 +104,10 @@ spec_cover pattern_rules_data.Wi
 positions: type index, data
 leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
 family size=0/404 clauses=0/192 work=63/16384 depth=2 charging=conservative
+spec_cover pattern_rules_data.Wd
+positions: type index, data
+leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
+family size=0/404 clauses=0/192 work=61/16384 depth=2 charging=conservative
 spec_cover pattern_rules_data.Wp
 positions: not stable, data
 leaf 1 [PVar var_0_P_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root

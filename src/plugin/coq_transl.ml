@@ -4588,19 +4588,21 @@ let split_represented node qs params_num c =
 
 (* The constructors of the type [I qs] of the variable [k] of [node], with
    the number of parameters of [I] and [qs], where [k] is at a stable data
-   position ([index_position]) of a non-indexed inductive whose
-   constructors are all among the declarations; [None] where it is not.
-   Only the declarations are read: whether the constructor term of each
-   constructor is represented ([split_represented]: not at [box A], whose
-   constructor is [wrap : A -> box A], with [A] a variable of the node) is
-   asked by its child ([cover_split]). *)
+   position ([index_position]) of a non-indexed inductive; [None] where it
+   is not.  The constructors are all among the declarations: [k] is split
+   where a target holds a [PCtor] of [I] at it ([cover_visit]), which
+   [read_pat] reads only then, and the declarations only grow until the
+   caches that hold the patterns are cleared.  Only the declarations are
+   read: whether the constructor term of each constructor is represented
+   ([split_represented]: not at [box A], whose constructor is
+   [wrap : A -> box A], with [A] a variable of the node) is asked by its
+   child ([cover_split]). *)
 let split_type node k =
   match List.assoc_opt k node.nd_ctx with
   | Some ty when index_position ty = Data_position ->
      begin match inductive_application ty with
      | Some ((constrs, params_num, _, _), qs)
-          when List.length qs = params_num &&
-                 List.for_all Defhash.mem constrs ->
+          when List.length qs = params_num ->
         Some (constrs, params_num, qs)
      | _ -> None
      end
@@ -4646,7 +4648,8 @@ let split_type node k =
    same order.
 
    The child is built on trial ([speculate_translation]) and what its
-   translation adds is dropped ([declaration_cover]).  It is side where it
+   translation adds is dropped ([declaration_cover]), the lifts it
+   registers included ([Hashing.without_registrations]).  It is side where it
    added an axiom that is not among the axioms of the template of the
    family, [delivered] says which are, and so is every node below a side
    one, whose targets hold its node's. *)
@@ -4756,7 +4759,9 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
         nd_targets = List.map (subst_pat k p) node.nd_targets;
         nd_side = node.nd_side }
   in
-  let ((child, axioms), _) = speculate_translation build in
+  let ((child, axioms), _) =
+    speculate_translation (fun () -> Hashing.without_registrations build)
+  in
   { child with
     nd_side =
       child.nd_side ||

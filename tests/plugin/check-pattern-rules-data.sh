@@ -52,7 +52,7 @@ done
 # its guard is no typing atom of; grow at O alone, its typing atom at
 # S(S(k)) in its leaf at S(k); tyt at both leaves of its number; D at O
 # and at S(S(k)), where no constructor survives; and none for tyd, indexed
-# by a type alone, for W, Wi, Wp and Wm, which are not split, for dnd,
+# by a type alone, for W, Wi, Wd, Wp and Wm, which are not split, for dnd,
 # whose leaf states a lift of its own, for the subset pos and the
 # enumerations col and indexed, and for the Prop-sorted pm and ev, whose
 # switch is unset; dg at its three leaves, the one at tg1 n O stating
@@ -66,7 +66,7 @@ for part in fresh on; do
                "$c.fan:$c.fan\$1" "$c.fan_all:$c.fan_all\$1" \
                "$c.grow:$c.grow\$1" "$c.tyt:$c.tyt\$1 $c.tyt\$2" \
                "$c.D:$c.D\$1 $c.D\$3" "$c.tyd:" "$c.W:" "$c.Wi:" \
-               "$c.Wp:" "$c.Wm:" "$c.dnd:" "$c.pos:" "$c.col:" \
+               "$c.Wd:" "$c.Wp:" "$c.Wm:" "$c.dnd:" "$c.pos:" "$c.col:" \
                "$c.indexed:" "$c.pm:" "spec_defs.ev:" \
                "$c.dg:$c.dg\$1 $c.dg\$2 $c.dg\$3" \
                "$c.Dtb:$c.Dtb\$1 $c.Dtb\$2 $c.Dtb\$3"; do
@@ -102,6 +102,16 @@ rule=$(formula guarded "\$_inversion_$c.dg\$2" | canonical_ids line)
 [[ $rule == *"(((=> @ ((\$HasType @ $n) @ $dt.nat)) @ ((=> @ $positive) @ \
 ((=> @ ((\$HasType @ var_"*") @ ($c.dg @ "* ]] ||
   fail "guarded (the rule of dg at tg1 n O: $rule)"
+# With the guards closed the proof p is bound after n, its guard
+# HasType(p, n > 0) a premise of the rules at tg1 n O and tg1 n (S k).
+p='var_1_$Anonymous_#2'
+closed="![$n : \$Any]: (((=> @ ((\$HasType @ $n) @ $dt.nat)) @ \
+![$p : \$Any]: (((=> @ ((\$HasType @ $p) @ $positive)) @ "
+for nth in 2 3; do
+  rule=$(formula closure "\$_inversion_$c.dg\$$nth" | canonical_ids line)
+  [[ $rule == "$closed"* ]] ||
+    fail "closure (the rule $nth of dg: $rule)"
+done
 
 # The rule of <name> in the part <part>, its variables renumbered.
 canonical_rule() {
@@ -196,7 +206,7 @@ done
 # and fan_all at S(k) are in a field's type that their guard is no typing
 # atom of, and that of grow, a typing atom, does not descend; the leaf of
 # dnd adds a lift; D at S(O) eliminates nothing and solves nothing; W, Wf,
-# Wi, Wp and Wm, a field of whose constructor may be a proof at an
+# Wi, Wd, Wp and Wm, a field of whose constructor may be a proof at an
 # instance of their index, are not split there, and tyd, indexed by a type
 # alone, is not split; pos is a subset, and col and indexed enumerations.
 current=skipped
@@ -210,7 +220,8 @@ for check in "$c.tree:2:recursion" "$c.fan:2:recursion" \
     fail "$current (leaf ${reason%%:*} of $family not skipped for \
 ${reason#*:})"
 done
-for family in "$c.W" "$c.Wf" "$c.Wi" "$c.Wp" "$c.Wm" "$c.tyd"; do
+for family in "$c.W" "$c.Wf" "$c.Wi" "$c.Wd" "$c.Wp" "$c.Wm" \
+              "$c.tyd"; do
   [ "$(cover_of skipped "$family" | grep -c '^leaf ')" -eq 1 ] &&
     cover_of skipped "$family" | grep -q '^leaf 1 .* root stop=no demand ' ||
     fail "$current ($family split)"

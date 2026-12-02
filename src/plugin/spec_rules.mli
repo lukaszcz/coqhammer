@@ -610,7 +610,8 @@ val clause_estimate : polarity -> coqterm -> (int * int) option
    variable that a survivor demands is at the depth limit, and none below
    it may be split ([Depth]: whether that variable may be split is not
    asked); the candidates of the children do not fit the size allowance
-   ([Size]) or the clause allowance, or the estimate of a candidate or of
+   ([Size], whether or not they fit the clause allowance), or they fit it
+   and not the clause allowance, or the estimate of a candidate or of
    the generic inverse is unknown ([Clauses]); the work of the walk ran out
    at the node or before it ([Work]). *)
 type stop = No_demand | Depth | Size | Clauses | Work
@@ -734,7 +735,8 @@ val pat_variables : pat list -> string list
    node split taken out and those of the children put in, is within both
    allowances; a count is within an allowance when it is at most the
    allowance and below the cap of [clause_estimate], since a count at the
-   cap stands for any count from it up.  An admitted split puts the
+   cap stands for any count from it up.  A split over both allowances
+   leaves its node a leaf with the reason [Size].  An admitted split puts the
    children at the end of the queue; otherwise the node is a leaf, and so
    is a node with nothing to split ([stop]), and the children built are
    dropped.  The charge of a node is the size and the clause estimate of

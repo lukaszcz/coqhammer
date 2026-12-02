@@ -74,6 +74,13 @@ Inductive tri : nat -> nat -> nat -> Prop :=
 Inductive possub : Set := mkpos : forall n, n > 0 -> possub.
 Inductive emptyt : Set := .
 
+(* An index of an inductive whose arity is a definition, which the
+   reading of the arity does not unfold: J 0 applies J to more arguments
+   than its arity binds, and is not stable. *)
+Definition Arr := nat -> Set.
+Inductive J : Arr := j0 : J 0 | j1 : forall n, J (S n).
+Inductive onj : J 0 -> Prop := oj : onj j0.
+
 (* An inductive hidden from the search is not one of the declarations. *)
 Inductive hidden_ind : nat -> Prop := hid : hidden_ind 0.
 
@@ -123,6 +130,7 @@ Hammer_spec_cover "possub".
 Hammer_spec_cover "emptyt".
 Hammer_spec_cover "nat".
 Hammer_spec_cover "onpar".
+Hammer_spec_cover "onj".
 Hammer_spec_cover "f".
 Add Search Blacklist "hidden_ind".
 Hammer_cleanup.

@@ -371,11 +371,44 @@ let get_registry kind =
     Hashtbl.add registries kind reg;
     reg
 
+(* The removals of the lifts registered within [without_registrations], the
+   latest first; [None] outside it. *)
+let registered_within : (unit -> unit) list ref option ref = ref None
+
+let unregister reg entry =
+  let others = List.filter (fun e -> e != entry) in
+  if List.memq entry reg.lr_noconst then
+    begin
+      reg.lr_noconst <- others reg.lr_noconst;
+      reg.lr_noconst_len <- reg.lr_noconst_len - 1
+    end;
+  List.iter
+    begin fun c ->
+      let key = (top_tag entry.le_tm, c) in
+      match others (try Hashtbl.find reg.lr_index key with Not_found -> []) with
+      | [] -> Hashtbl.remove reg.lr_index key
+      | entries -> Hashtbl.replace reg.lr_index key entries
+    end
+    entry.le_consts
+
+let without_registrations make =
+  let removals = ref [] in
+  let enclosing = !registered_within in
+  registered_within := Some removals;
+  Fun.protect
+    ~finally:(fun () ->
+      registered_within := enclosing;
+      List.iter (fun remove -> remove ()) !removals)
+    make
+
 let register_lift kind name cctx ctm =
   let reg = get_registry kind in
   let consts = get_const_names ctm in
   let entry = { le_name = name; le_ctx = cctx; le_tm = ctm;
                 le_consts = consts; le_size = term_size ctm } in
+  Option.iter
+    (fun removals -> removals := (fun () -> unregister reg entry) :: !removals)
+    !registered_within;
   reg.lr_counters <-
     { reg.lr_counters with lc_registered = reg.lr_counters.lc_registered + 1 };
   match consts with

@@ -174,7 +174,40 @@ the `$applied` axiom of each constant concerned, before it asks the provers:
   `cons`. Vampire must prove it within 100 s; E is not asked, as it gives up
   on it without a result at that limit.
 
-`check-consistency.sh` compiles the three canary sources in the test
+The pattern rules of `Hammer PredicatePatternRules` and
+`Hammer DataPatternRules` have canaries of both kinds in
+`pattern_rule_canaries.v`. With both switches set, one goal over the families
+of the file, at 96 predictions, so that the premises hold the declaration of
+every family and of its index types, is dumped with the guards omitted
+(`pattern-rules-default.p`), stated (`pattern-rules-guarded.p`, `Hammer
+InversionGuardOmission` unset) and closed (`pattern-rules-closure.p`, `Hammer
+ClosureGuards` set). The families are `ev`; `vec` and `fin`; `pp`, whose
+parameter `h` is a proof; `G` and `Gd`, whose second index has a type of the
+first, `wrapn n`, into which a split of `n` is substituted; `pg` and `dg`,
+indexed by `tg`, whose constructor `tg1 : forall n, n > 0 -> nat -> tg` has a
+proof field; `lv2`, with a leaf at depth 2, `x :: y :: l`; `R2`, split at both
+of its indices; the mutual block `evn`/`odd`; and `lb`, indexed by
+`list bool`. For each problem the checker removes the conjecture and every
+pattern rule `$_inversion_<family>$<n>`, checks that the rules and the lines
+kept add up to the lines of the problem, and requires the rules of
+each family to number as listed: 4 for `G` and `Gd`, 8 for `R2`, 3 for `dg`
+and `lv2`, 2 for `ev`, `fin`, `lb`, `odd` and `vec`, 1 for `evn` and `pp`,
+and 2 for `pg`, 1 with the guards stated, where the proof of `n > 0` is a
+premise and the rule at `tg1 n p O` says nothing. It then poses each rule
+as the conjecture of the problem without them: Vampire must prove it within
+the limit of the other canaries, or else E. With the guards closed the rules
+of `pg` and `dg` are counted and not posed: they state the proof field of
+`tg1` by its typing, a `HasType` atom, from which the problem does not derive
+the proposition `n > 0` that the typing of `tg1` asks for, and
+`check-pattern-rules-pred.sh` and `check-pattern-rules-data.sh` pin their
+shape. Each problem as dumped, with its rules and the conjecture replaced by
+`$false`, is a refutation question that no prover may refute. On the
+development machine, over five runs, Vampire derives each of the 102 posed
+rules within 3.8 s, 92 of them within 0.5 s. With `CONSISTENCY_JOBS=4` the
+derivations take about 18 s and the three refutation questions about 51 s,
+and the canaries make `make test-extraction` about 50 s longer.
+
+`check-consistency.sh` compiles the four canary sources in the test
 directory and dumps their problems to a temporary directory. The problems of
 `applied_typing_canaries.v` need no prover, and the assertions on their text
 are also made with no prover, by `check-consistency.sh shapes`, the rule of
@@ -1278,11 +1311,14 @@ followed by a proof of it, and a field typed over an earlier proof field,
 `lb`, `ob`, `nb` and `lu`, at `list bool`, `option bool`, `nat * bool` and
 `list unit`, whose translation states a membership bridge, and `Ptl`, at a
 type whose constructor `tl1` has a field of type
-`dpair nat (fun _ => nat)`: set, as the first translation of the process;
+`dpair nat (fun _ => nat)`, and, with the guards stated, `Gv`, whose second
+index has the type `wrapn n` of the first: set, as the first translation of
+the process;
 unset; set again; with `Hammer InversionGuardOmission` unset; and with
 `Hammer ClosureGuards` set. It prints the cover of `Ptl` with the guards
 stated, the cover of `lb` computed first and after `ob`, `nb` and `lu`, the
-covers of the families whose leaves have no rule, the cover of `pd`, the
+covers of the families whose leaves have no rule, the coinductive `cev`
+among them, the cover of `pd`, the
 covers and the rules of `Side` and `Up` at a size allowance of once the
 inverse in both charging modes, counts the covers that dumps compute, dumps
 a goal over `ev` and the closure of `ev`, and dumps a goal over `pg`, `Itb`,
@@ -1301,7 +1337,9 @@ with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
   fiber; `fw`, `stk`, `ond`, `noidx` and `vec` have none, and `stepv` only
   its rule at `O`, since `S n + m` reduces to a successor. The skipped
   leaves give their reasons: `no simplification`, `recursion`,
-  `says nothing` and `side axiom`.
+  `says nothing` and `side axiom`. The leaf of the coinductive `cev` at
+  `S(S(n))` is skipped for `recursion`: no recursion of a coinductive
+  family descends.
 - `pd` has its rules at `ds O v`, `v = vn`, and at `ds (S k) v`, both of
   whose leaves show `dependent=yes`.
 - By default `pg` has its rules at `tg1 n O`, with `n > 0` a conjunct of
@@ -1311,6 +1349,9 @@ with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
   `n`, before its atom, and the leaves where `pg1`, `itb1` and `pq1`
   survive say nothing and have no rule. With `Hammer ClosureGuards` set the
   premise is the guard of the proof, and the rules are those of the default.
+- With the guards stated `Gv` has its rules at `S(k)` and at `(O, wn O x)`,
+  and the first states the guard of the second index `w` at
+  `wrapn (S k)`, the type of `w` with the split of `n` substituted.
 - `lb`, `ob`, `nb` and `lu` have rules by default: the membership bridges
   that their leaves' translations state are stated by the translation of
   the family too. `Ptl` has its rules at `tl1 d O` and `tl1 d (S k)` by
@@ -1365,7 +1406,8 @@ no varying variable. A field typed by a varying variable, applied or not,
 or by a stuck elimination that mentions one, may be a proof at an
 instance, and its constructor's term is stuck: a type index instantiated
 with a type and with a proposition, at which a constructor's field of that
-type, of type `nat -> A`, `id A` or `forall n, P n`, or of a type that
+type, of type `nat -> A`, `id A`, `id64 A`, which the head reduction does
+not finish, or `forall n, P n`, or of a type that
 matches on the index, is a datum and a proof, is not split there. With the
 switch off no cover of a data family is computed and every problem is the
 one the translation writes without it.
@@ -1380,8 +1422,9 @@ enumerations `col` and `indexed`, `dnd`, whose leaf states a lift, `W` and
 `H`, over `box A`, whose constructor `wrap` has a field of type `A`, `Wi`,
 `Wp`, `Wm`, `Wl` and `Ws`, over boxes whose field is of type `id A`,
 `forall n, P n`, a match on the box's parameter `b`, `list A` and `Type`,
-`D`, `ev`, and `dg` and `Dtb`, at indices whose constructors have a proof
-field and a Prop-sorted field followed by a proof of it: set, as the first
+`D`, `ev`, `dg` and `Dtb`, at indices whose constructors have a proof
+field and a Prop-sorted field followed by a proof of it, and `Wd`, over a
+box whose field is of type `id64 A`: set, as the first
 translation of the process; unset; set again; with
 `Hammer InversionGuardOmission` unset; and with `Hammer ClosureGuards` set. It prints the covers of the families whose
 leaves have no rule or that are not split, `Wf` among them, over a box
@@ -1414,8 +1457,8 @@ unset and set, the last with the guards omitted and stated.
   descend; `D` has its rules at `O` and at `S(S(k))`, both negations, its
   leaf at `S(O)` skipped for `no simplification`; `H`, split at its
   parameter, has its rules at `wrap A a` and `nobox A`, and `Wl` and `Ws`
-  theirs at both constructors of their boxes. `tyd`, `W`, `Wf`, `Wi`, `Wp`
-  and `Wm` are not split, `dnd`'s leaf is skipped for `side axiom`, `pos`,
+  theirs at both constructors of their boxes. `tyd`, `W`, `Wf`, `Wi`, `Wd`,
+  `Wp` and `Wm` are not split, `dnd`'s leaf is skipped for `side axiom`, `pos`,
   `col` and `indexed` have no cover, and the Prop-sorted `pm` and `ev` have
   no rule.
 - With the switch set the bundle of every family translated, `dnd`'s

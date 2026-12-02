@@ -102,6 +102,8 @@ spec_cover Corelib.Init.Datatypes.nat
 not eligible: no index
 spec_cover spec_cover.onpar
 not eligible: no stable index
+spec_cover spec_cover.onj
+not eligible: no stable index
 spec_cover spec_defs.f
 not eligible: not an inductive
 spec_cover spec_cover.hidden_ind

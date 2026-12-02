@@ -35,6 +35,8 @@ $_inversion_pattern_rules_pred.pg$3: ![var_0_n_#1 : $Any]: (![var_0_$Anonymous_#
 $_inversion_pattern_rules_pred.Itb$1: ![var_0_$Anonymous_#1 : $Any]: (((=> @ (($HasType @ var_0_$Anonymous_#1) @ Type)) @ ((=> @ (pattern_rules_pred.Itb @ (pattern_rules_pred.tyb1 @ var_0_$Anonymous_#1))) @ (var_0_$Anonymous_#1 = Corelib.Init.Datatypes.nat))))
 $_inversion_pattern_rules_pred.Itb$3: ![var_0_Q_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (((=> @ (($HasType @ var_0_Q_#1) @ Prop)) @ ((=> @ var_0_Q_#1) @ ((=> @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ((=> @ (pattern_rules_pred.Itb @ ((pattern_rules_pred.tyb2 @ var_0_Q_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ (pattern_rules_pred.Itb @ ((pattern_rules_pred.tyb2 @ var_0_Q_#1) @ var_0_$Anonymous_#2))))))))
 $_inversion_pattern_rules_pred.pq$3: ![var_0_n_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (((=> @ (($HasType @ var_0_n_#1) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((Corelib.Init.Peano.gt @ var_0_n_#1) @ Corelib.Init.Datatypes.O)) @ ((=> @ ($Proof = $Proof)) @ ((=> @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ (~ @ (pattern_rules_pred.pq @ ((pattern_rules_pred.tq1 @ var_0_n_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2))))))))))
+$_inversion_pattern_rules_pred.Gv$1: ![var_0_$Anonymous_#1 : $Any]: (![var_var_1_$Anonymous_562_608 : $Any]: (((=> @ (($HasType @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ ((=> @ (($HasType @ var_var_1_$Anonymous_562_608) @ (pattern_rules_pred.wrapn @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)))) @ ((=> @ ((pattern_rules_pred.Gv @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)) @ var_var_1_$Anonymous_562_608)) @ ((Corelib.Init.Peano.gt @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.O))))))
+$_inversion_pattern_rules_pred.Gv$2: ![var_1_$Anonymous_#1 : $Any]: (((=> @ (($HasType @ var_1_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ (~ @ ((pattern_rules_pred.Gv @ Corelib.Init.Datatypes.O) @ ((pattern_rules_pred.wn @ Corelib.Init.Datatypes.O) @ var_1_$Anonymous_#1)))))
 pattern_rules: inherited
 spec_cover pattern_rules_pred.Ptl
 positions: data
@@ -93,6 +95,15 @@ positions: data
 leaf 1 [PCtor(spec_defs.dp; Corelib.Init.Datatypes.nat, ($_lam_#1 @ var_2_a_#2); PVar var_2_a_#2, PVar var_3_$Anonymous_#3)] survivors=pattern_rules_pred.od eliminated=0 solved=0 dependent=no size=63 clauses=2 stop=no demand emit=no:side axiom
 rule ![var_2_a_#1 : $Any]: (![var_3_$Anonymous_#2 : $Any]: (((=> @ (pattern_rules_pred.ond @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2))) @ ?[var_var_0_n_183_282 : $Any]: (((& @ (($HasType @ var_var_0_n_183_282) @ Corelib.Init.Datatypes.nat)) @ (((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2) = ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#4 @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2))) @ Corelib.Init.Datatypes.O) @ var_var_0_n_183_282)))))))
 family size=63/124 clauses=2/8 work=59/16384 depth=2 charging=conservative
+spec_cover pattern_rules_pred.cev
+positions: data
+leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=pattern_rules_pred.cev0 eliminated=1 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=no:says nothing
+rule ((=> @ (pattern_rules_pred.cev @ Corelib.Init.Datatypes.O)) @ $True)
+leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.O; ; ))] survivors=- eliminated=2 solved=0 dependent=no size=7 clauses=1 stop=no demand emit=yes
+rule (~ @ (pattern_rules_pred.cev @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))
+leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1))] survivors=pattern_rules_pred.cevSS eliminated=1 solved=1 dependent=no size=23 clauses=2 stop=no demand emit=no:recursion
+rule ![var_0_$Anonymous_#1 : $Any]: (((=> @ (pattern_rules_pred.cev @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)))) @ ((& @ (($HasType @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ (pattern_rules_pred.cev @ var_0_$Anonymous_#1))))
+family size=37/148 clauses=4/12 work=101/16384 depth=2 charging=conservative
 pattern_rules: dependent
 spec_cover pattern_rules_pred.pd
 positions: data

@@ -122,6 +122,20 @@ Inductive Ptl : tl -> Prop :=
 | ptl1 : forall d, Ptl (tl1 d 0)
 | ptl2 : Ptl tl2.
 
+(* A second index whose type mentions the first: where the guards are
+   stated, the rule of Gv at S(k) holds the guard of w at wrapn (S k),
+   its type with the split of n substituted, and w is not split there. *)
+Inductive wrapn (n : nat) : Set := wn : nat -> wrapn n | wn2 : wrapn n.
+Inductive Gv : forall n : nat, wrapn n -> Prop :=
+| gv0 : Gv 0 (wn2 0)
+| gvS : forall n w, n > 0 -> Gv (S n) w.
+
+(* A coinductive family: its rule at S(S(n)) would state cev n, and its
+   recursion is not a descent; it is not emitted. *)
+CoInductive cev : nat -> Prop :=
+| cev0 : cev 0
+| cevSS : forall n, cev n -> cev (S (S n)).
+
 Test Hammer PredicatePatternRules.
 
 Set Hammer PredicatePatternRules.
@@ -201,6 +215,7 @@ Hammer_transl "pg".
 Hammer_transl "Itb".
 Hammer_transl "pq".
 Hammer_transl "Ptl".
+Hammer_transl "Gv".
 Goal True. idtac "pattern_rules: inherited". exact I. Qed.
 Hammer_spec_cover "Ptl".
 Set Hammer InversionGuardOmission.
@@ -214,7 +229,7 @@ Hammer_transl "Itb".
 Hammer_transl "pq".
 Unset Hammer ClosureGuards.
 
-(* Why the leaves of stepv, stk, fw, the mutual block and ond have no
+(* Why the leaves of stepv, stk, fw, the mutual block, ond and cev have no
    rule. *)
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: skipped". exact I. Qed.
@@ -224,6 +239,7 @@ Hammer_spec_cover "fw".
 Hammer_spec_cover "Up".
 Hammer_spec_cover "Side".
 Hammer_spec_cover "ond".
+Hammer_spec_cover "cev".
 
 (* The cover of lb computed first and after the families over other types
    with a membership bridge. *)
