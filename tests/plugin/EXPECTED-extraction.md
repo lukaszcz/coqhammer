@@ -1511,8 +1511,18 @@ data family or a Prop-sorted family with an inversion, not `eq` and not a
 connective; and an index of the family at a type comes with one at a data
 position. A family with no index has one constructor. The fact is read
 from the template of the inverse of `I` at `p`, its branches matched at
-the indices `u` with no local equality: a branch that clashes is
-eliminated. Where at most two constructors survive and the match
+the indices `u` with the unconditional equalities of the context as the
+local equalities: a branch that clashes is eliminated. They are the local
+assumptions `e : s = t` of Leibniz equality whose carrier, as written, is
+a saturated application of a data inductive; an equality under an
+implication or another connective or binder, at a function type, at a
+sort or at a proposition, and a local definition, are none. Their sides
+are read as written, a local definition on a side not unfolded, where an
+index is read through the value of a local definition. The names of the
+equalities that the match of any constructor consulted, a clashing one's
+included, follow the name of the fact, sorted and each once:
+`$_hinv_<h>$<I>$<e1>...$<en>`; the fact follows from the axioms of those
+equalities besides. Where at most two constructors survive and the match
 simplifies the generic inverse at `u` (a constructor clashes, the family
 has one constructor, a field is solved or a residual equation is
 discharged), the fact is the disjunction of the survivors, each with its
@@ -1522,14 +1532,23 @@ survivor it is `$false`. Otherwise the fact is the conjunction of the
 conjuncts that every survivor states and that mention no field, or there
 is none. A guard at a solution that is the typing axiom of a hypothesis is
 not stated again. The fact is within the bounds of `Hammer_spec_limits`:
-`hyp_survivors` (2), `hyp_work` (4096 term nodes read), `hyp_size` (4096
+`hyp_survivors` (2), `hyp_work` (4096 term nodes read, among them the
+sides of every equality of the context, once, with the declarations, and
+in the match of each constructor the targets at their unfolding by the
+equalities, so that an equality no target reaches costs its reading
+alone), `hyp_size` (4096
 nodes), and `hyp_clause_factor` (4) times the clause estimate of the
 generic inverse at `u`, at most `hyp_clause_cap` (256); over a bound the
 conjunction of the common conjuncts is stated, or nothing. A family whose
 constructors are not all among the declarations has no fact. The template
 is built on trial: kept with the fact and dropped where there is none,
-with the lifts it registers. With the switch off no template is started
-and every problem is the one the translation writes without it.
+with the lifts it registers. A problem states the fact of a proof
+hypothesis only where no proof hypothesis earlier in the context has the
+same fact up to bound names, whatever their types; the fact of a data
+hypothesis is always stated. Only the fact axiom is left out, and the
+provenance sidecar agrees with the problem. With the switch off no
+template is started and every problem is the one the translation writes
+without it.
 
 `local_facts.v` prints the switch before anything is translated and, with
 16 predictions, dumps the problems of goals after `intros`, with the switch
@@ -1554,6 +1573,20 @@ with no hypothesis introduced, the section variable `hh : fin 3`, which
 goal dumps then, and `blk_mark 1` with a constructor blacklisted and with
 both visible. It dumps `fin (S n)` and `tri` at each bound and past it,
 and `fin (S n)` with the work under and at the work of its declarations.
+With the switch set again it dumps the equalities: `fin k` next to
+`k = S m` after it and as `S m = k`, next to `A -> k = S m`, next to
+`k = 0`, next to two equalities for `k`, next to the cycle `k = S j`,
+`j = S k`, next to `k = n + m` and next to `k = S (n + m)`; `clp k 0`
+next to `k = S j`, through which alone `clp1` clashes, and alone; the
+identification of parameters, `t : Tp a`, `e : t = mkTp (0 + a) true` and
+`h : Qp a t`, with `e2 : 0 + a = a` and without; `ev 2` before `ev k` next
+to `k = 2`, two hypotheses of `ev 2` in both orders of their names, two
+of `fin (S n)` and two of `tri (S n)`; `fin k` next to `k = S m` at
+`hyp_work` 63 and 64, at 64 next to equalities at a function and at a
+proposition, and next to `0 = 0` at 65 and 66; `B12 g1 k`, a family of
+twelve constructors, next to three equalities that no target reaches, at
+295 and 296; and `F8 k1` next to `k_i = o8 k_(i+1) ... k_(i+1)` for
+`i = 1 ... 21`, whose unfolding is exponential.
 `check-local-facts.sh` asserts:
 
 - The facts, up to fresh identifiers, and the decision log, which names
@@ -1562,6 +1595,22 @@ and `fin (S n)` with the work under and at the work of its declarations.
   with the switch unset, one for each hypothesis of a family, and none for
   a global, an assumption of no family, a local definition, an equation, a
   function, `isT bool`, `two_p` and `hh` in the diagnostic.
+- `fin k` next to `k = S m`, before or after it, in either orientation, has
+  the fact of `fin (S m)`, `$_hinv_h$spec_defs.fin$e`; next to
+  `A -> k = S m`, to `k = n + m` and to the cycle it has none, and next to
+  `k = 0` it has `$false`, from a contradictory context. The first of two
+  equalities for `k` is in the name, the second not. `clp k 0` next to
+  `k = S j` has the fact of `clp0` alone, named after `e`, which only the
+  clashing trial of `clp1` consulted. With `0 + a = a` the field `b` of
+  `qp` is solved to `true`, `$_hinv_h$local_facts.Qp$e$e2`; without it the
+  equation of the two constructors is left, `b` a witness,
+  `$_hinv_h$local_facts.Qp$e`, and `0 + a` is the term `add(O, a)`.
+- The problem of `ev 2` before `ev k` next to `k = 2` states the fact of
+  the first alone; that of two hypotheses of `ev 2` the fact of the
+  outermost, in both orders of their names; that of two hypotheses of
+  `fin (S n)` both, and that of two of `tri (S n)` both, the same formula
+  `P n`. The provenance sidecar of each names exactly the
+  formulas of the problem and binds the problem's bytes.
 - Only a registered hypothesis has a fact: `gfin` and `gfin_opaque` are in
   the problem where `h : fin 2` has its fact, and have no fact and no line
   in the decision log; `hh` has its typing and no fact in the problem of
@@ -1581,12 +1630,13 @@ and `fin (S n)` with the work under and at the work of its declarations.
   proposition is the atom `p` of its term in the whole problem, it states
   `p(P(i))` for `P i`.
 - The whole problem with the switch set is the one with it unset, up to
-  fresh identifiers, where there is no fact: for `fin k` next to
-  `k = S m`, for `lifted (nat -> nat) k`, whose dropped template lifted
+  fresh identifiers, where there is no fact: for `lifted (nat -> nat) k`,
+  whose dropped template lifted
   `nat -> nat`, for `wq bool true k`, whose dropped lift no lift of the
   conjecture is linked to, for the controls and the goal with no hypothesis, and with
   the switch at its default. Where there is a fact the problem adds the
-  fact alone, for `fin (S n)`, `packet` and `tri`, and for
+  fact alone, for `fin (S n)`, `packet`, `tri` and `fin k` next to
+  `k = S m`, and for
   `lifted (nat -> nat) 0` the typings of the three arrow types of its
   template besides, that of `bool -> nat -> nat`, the type of the field of
   the eliminated `ls`, among them.
@@ -1597,6 +1647,19 @@ and `fin (S n)` with the work under and at the work of its declarations.
   with 26, with `hyp_clause_cap` 2 and none with 1, and with
   `hyp_clause_factor` 1 and none with 0; with `hyp_survivors` 3 the fact
   of `tri` is the disjunction of its three constructors, `P n` hoisted.
+  `fin k` next to `k = S m` has its fact with `hyp_work` 64 and none with
+  63: the declarations, 23 nodes with the sides of `e`, the matches, 40,
+  the target `k` counted at its unfolding `S m`, and the typing of `m`, 1.
+  Next to equalities at a function and at a proposition, which are not
+  collected, it has its fact at 64; next to `0 = 0`, collected and
+  reaching no target, it has none at 65 and has it at 66, its reading
+  alone charged. `B12 g1 k` next to three equalities `x_i = S y_i` has
+  the fact `P k` at 296 and none at 295: their sides are read once, and
+  the twelve matches do not count them. `F8 k1` has no fact, for the
+  work: the unfolding of `k1` saturates the count at once.
+- The file ends with every limit at its default; so do
+  `pattern_rules_pred.v`, `pattern_rules_data.v` and `spec_cover.v`, whose
+  checkers assert it the same way.
 - The size and the clause estimate of the fact of `h : fin (S n)` are
   printed: 27 nodes and 2 clauses.
 
@@ -1605,16 +1668,23 @@ set, and `check-local-facts.sh clauses` requires E's clausifier
 (`eprover --cnf --no-preprocessing`) to make 2 clauses of its fact.
 
 The local facts have canaries of both kinds in `local_fact_canaries.v`.
-With the switch set, one goal over a hypothesis of each of `packet`,
-`vec` at `0` and at `S n`, `fin` at `S n`, `ev` at `2` and `dpair nat fin`,
-at 96 predictions, so that the premises hold the declaration of every
-family and of `nat`, and the goal of `x : fin 0`, are dumped with the
-guards omitted, stated and closed. For each problem `check-consistency.sh`
-removes the conjecture and every local fact `$_hinv_<h>$<family>`, checks
-that the facts and the lines kept add up to the lines of the problem, and
-requires one fact for each family and two for `vec`; it then poses each
-fact as the conjecture of the problem without them: Vampire must prove it
-within the limit of the other canaries, or else E. The problem of the
-families as dumped, with its facts and the conjecture replaced by
-`$false`, is a refutation question that no prover may refute, and E or
-Vampire must refute each problem of `fin 0`.
+With the switch set, one goal over a hypothesis of each of `packet`, `vec`
+at `0` and at `S n`, `fin` at `S n`, `ev` at `2` and `dpair nat fin`, at
+96 predictions, so that the premises hold the declaration of every family
+and of `nat`, and the goal of `x : fin 0`, are dumped with the guards
+omitted, stated and closed, and so is a goal over `fin k` next to
+`e : k = S m`, `q : Qp a t` next to `et : t = mkTp (0 + a) true` and
+`e2 : 0 + a = a`, `q2 : Qp a2 t2` next to `et2 : t2 = mkTp (0 + a2) false`
+and the hypotheses `t` and `t2` of `Tp`. For each problem
+`check-consistency.sh` removes the conjecture and every local fact
+`$_hinv_<h>$<family>`, checks that the facts and the lines kept add up to
+the lines of the problem, and requires one fact for each family and two
+for `vec`, and in the problem of the equalities one for `fin`,
+`$_hinv_f$...fin$e`, two for `Qp`, `$_hinv_q$...Qp$e2$et` and
+`$_hinv_q2$...Qp$et2`, and two for `Tp`; it then poses each fact as the
+conjecture of the problem without them: Vampire must prove it within the
+limit of the other canaries, or else E, with the axioms of the equalities
+among the rest of the problem. Each problem of the families as dumped,
+with its facts and the conjecture replaced by `$false`, is a refutation
+question that no prover may refute, and E or Vampire must refute each
+problem of `fin 0`.

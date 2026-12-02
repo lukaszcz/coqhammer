@@ -114,8 +114,16 @@ let declaration_covers :
 let covers_computed = ref 0
 
 (* The registered hypotheses, whose translations may state local facts
-   ([register_hypotheses]). *)
-let local_hypotheses : (string, unit) Hashtbl.t = Hashtbl.create 16
+   ([register_hypotheses]), each with its position in the order of
+   registration, the order of the context. *)
+let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
+
+(* The unconditional equalities among the registered hypotheses
+   ([context_equalities]), collected on the first demand: a value derived
+   from the registered hypotheses, which every function that changes them
+   ([register_hypotheses], [reinit], [cleanup]) resets to [None]. *)
+let local_equalities : (string * coqterm * coqterm) list option ref =
+  ref None
 
 (* The number of templates of local facts started since it was last read
    ([take_hyp_template_count]). *)
@@ -193,6 +201,7 @@ let reinit (lst : hhdef list) =
   in
   log 1 "Reinitializing...";
   Hashtbl.clear local_hypotheses;
+  local_equalities := None;
   (* The declaration caches are keyed on names and occurrences, not on the
      [Defhash] entries they were read through, so they are valid for one
      population of [Defhash] only.  [reinit] is where that population is
@@ -4433,16 +4442,18 @@ let inverse_antecedent tm body =
          (variables @ [(tm.tm_subject, None)]))
       (List.fold_right mk_impl (List.filter_map snd variables) body)
 
-(* The match of the branch [br] at the targets [targets], with no local
-   equality ([Spec_rules.match_indices]): the solutions, the residuals and
-   what the match used, and [None] where the branch clashes. *)
-let match_at ~targets br =
+(* The match of the branch [br] at the targets [targets] with the local
+   equalities [local_eqs] ([Spec_rules.match_indices]): the solutions and
+   the residuals, [None] where the branch clashes, and what the trial used,
+   whether it clashes or not. *)
+let match_at ~local_eqs ~targets br =
   match
     Spec_rules.match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
-      ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs:[] ~targets br
+      ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs ~targets br
   with
-  | (Spec_rules.Match (solved, residual), used) -> Some (solved, residual, used)
-  | (Spec_rules.Clash, _) -> None
+  | (Spec_rules.Match (solved, residual), used) ->
+     (Some (solved, residual), used)
+  | (Spec_rules.Clash, used) -> (None, used)
 
 (* The match of the index patterns of the branch [br] of the template [tm]
    at its informative index formals, the targets, as the solutions and the
@@ -4479,9 +4490,10 @@ let root_match ~simplify tm br =
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
   else if simplify then
-    match match_at ~targets br with
-    | Some (solved, residual, _) -> (solved, residual)
-    | None -> internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
+    match match_at ~local_eqs:no_local_equalities ~targets br with
+    | (Some (solved, residual), _) -> (solved, residual)
+    | (None, _) ->
+       internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
   else
     ([], List.combine targets br.br_indices)
 
@@ -4871,10 +4883,14 @@ let cover_visit tm root_solved node =
   let survivors =
     List.filter_map
       (fun (br, solved_at_root) ->
+         let (matched, used) =
+           match_at ~local_eqs:no_local_equalities ~targets:node.nd_targets
+             br
+         in
          Option.map
-           (fun (solved, residual, used) ->
+           (fun (solved, residual) ->
               (br, solved, residual, solved_at_root, used))
-           (match_at ~targets:node.nd_targets br))
+           matched)
       (List.combine at.tm_branches root_solved)
   in
   let demands =
@@ -5013,7 +5029,10 @@ let make_cover indname args positions =
      let cover =
        walk_cover limits ~charged
          { co_targets = (fun node -> node.nd_targets);
-           co_work = (fun node -> visit_work tm ~targets:node.nd_targets);
+           co_work =
+             (fun node ->
+                visit_work tm ~local_eqs:no_local_equalities
+                  ~targets:node.nd_targets);
            co_visit = cover_visit tm root_solved;
            co_split = cover_split ~guards ~delivered }
          root
@@ -5148,7 +5167,19 @@ let add_inverse_and_pattern_rules indname ~prop =
 (* The local facts of the hypotheses *)
 
 let register_hypotheses names =
-  List.iter (fun name -> Hashtbl.replace local_hypotheses name ()) names
+  local_equalities := None;
+  List.iter
+    (fun name ->
+       if not (Hashtbl.mem local_hypotheses name) then
+         Hashtbl.add local_hypotheses name (Hashtbl.length local_hypotheses))
+    names
+
+(* The registered hypotheses in the order of their registration. *)
+let registered_hypotheses () =
+  List.map snd
+    (List.sort compare
+       (Hashtbl.fold (fun name position acc -> (position, name) :: acc)
+          local_hypotheses []))
 
 let take_hyp_template_count () =
   let count = !hyp_templates_started in
@@ -5164,6 +5195,46 @@ let local_assumption name =
     match Hashtbl.find_opt raw_defs name with
     | Some (_, opaque, _, _, _, _) -> opaque
     | None -> false
+
+(* The equality that the hypothesis [name] states, as [(name, s, t)], where
+   it is a local assumption ([local_assumption]) whose type is [@eq A s t]
+   at a data position ([index_position]): [A] is a saturated application of
+   a data inductive, outside [Prop] and [SProp], as written, nothing
+   unfolded.  [s] and [t] are the sides of the equation that the
+   translation reads the type as, those of the axiom of [name].  The raw
+   type is read first, so that no declaration is converted for a
+   hypothesis of another type, and the carrier is classified with the
+   fresh identifiers given back. *)
+let local_equality name =
+  if not (local_assumption name) then None
+  else
+    match Hashtbl.find_opt raw_defs name with
+    | None -> None
+    | Some (_, _, _, ty, _, _) ->
+       match
+         with_unique_ids_returned (fun () ->
+           Option.map index_position
+             (Coq_convert.equality_carrier (peek_hhterm ty)))
+       with
+       | Some Data_position ->
+          begin match coqdef_type (Defhash.find name) with
+          | Equal (s, t) -> Some (name, s, t)
+          | _ -> None
+          end
+       | Some (Type_index | Not_stable) | None -> None
+
+(* The unconditional equalities of the goal's context: those of the
+   registered hypotheses ([local_equality]), in the order of their
+   registration, collected once for the hypotheses registered. *)
+let context_equalities () =
+  match !local_equalities with
+  | Some equalities -> equalities
+  | None ->
+     let equalities =
+       List.filter_map local_equality (registered_hypotheses ())
+     in
+     local_equalities := Some equalities;
+     equalities
 
 (* The family of the type [ty] of the hypothesis [name] where its
    translation states a local fact ([add_local_fact]): its name, its
@@ -5260,31 +5331,41 @@ let stated_typings ~charge solved =
 
 (* What the hypothesis [name] of a family [indname], data with [data],
    states of itself at the parameters [params] and the indices [indices] of
-   its type ([Spec_rules.local_fact]), and the axioms of its translation.
+   its type ([Spec_rules.local_fact]), with the names of the local
+   equalities that its trials consulted, and the axioms of its translation.
    The template is that of the inverse of [indname] at [params]
    ([inverse_template]), whose index formals stand for [indices]; the
    indices are read as the result indices of a constructor are
    ([Coq_erasure.read_occurrence]), and the targets are the patterns of the
-   informative ones ([pat_of], with no pattern variable).  Each branch is
-   put at the targets ([Spec_rules.branch_at_targets]) and matched there
-   with no local equality ([match_at]): a branch that clashes is
-   eliminated, and a survivor gives its alternative
+   informative ones ([pat_of], with no pattern variable).  The sides of the
+   equalities [equalities] are read by [pat_of] in the same way, as
+   written, with no exposure: their translations are those of the axioms of
+   the equalities, and prepared once for the matches of every branch
+   ([Spec_rules.prepare_local_equalities]).  Each branch is put at the
+   targets ([Spec_rules.branch_at_targets]) and matched there with those
+   equalities as the local equalities ([match_at]): a branch that clashes
+   is eliminated, and a survivor gives its alternative
    ([Spec_rules.alternative]), with [name] in the place of the subject of a
    data family in the equation of its spine, and whether its match
-   simplifies the generic branch ([Spec_rules.simplifies]).  A
-   [Prop]-sorted hypothesis is no subject, and its alternatives have no
-   such equation.  The typings that the problem states are those of the
-   hypotheses among the solutions ([stated_typings]).  The bounds are those
-   of [Coq_transl_opts]; the clause allowance is relative to the clause
+   simplifies the generic branch ([Spec_rules.simplifies]).  The
+   equalities consulted are those of every trial, the clashing ones
+   included ([Spec_rules.consulted_equalities]).  A [Prop]-sorted
+   hypothesis is no subject, and its alternatives have no such equation.
+   The typings that the problem states are those of the hypotheses among
+   the solutions ([stated_typings]).  The bounds are those of
+   [Coq_transl_opts]; the clause allowance is relative to the clause
    estimate of the generic inverse at [params] ([inverse_rule]), whose
    index formals, universally quantified, count the clauses of its
    instance at [indices], and there is none where that estimate is
-   unknown.  The work of the matches ([Spec_rules.visit_work]) and of the
-   typings is charged with [charge] before they are made, and where it is
-   refused there is no fact. *)
-let local_fact_build name ~charge ~data indname arity params_num params
-      indices =
+   unknown.  The work of the matches ([Spec_rules.visit_work], which counts
+   the targets at their unfolding by the equalities) and of the typings is
+   charged with [charge] before they are made, and where it is refused
+   there is no fact; the work of reading and preparing the equalities is
+   the caller's ([add_local_fact]). *)
+let local_fact_build name ~charge ~data ~equalities indname arity params_num
+      params indices =
   let open Spec_rules in
+  let read = pat_of [] ~varying:[] ~vars:[] in
   inverse_template [] indname params >>= function
   | None -> internal_error ("no template of " ^ indname)
   | Some tm ->
@@ -5292,19 +5373,25 @@ let local_fact_build name ~charge ~data indname arity params_num params
        Coq_erasure.index_formals_of (Coq_typing.get_type_args arity) params
          params_num
      in
-     let read =
+     let indices =
        Coq_erasure.read_occurrence ~siblings:index_siblings [] index_formals
          indices
      in
-     if List.compare_lengths read tm.tm_formals <> 0 then
+     if List.compare_lengths indices tm.tm_formals <> 0 then
        internal_error ("the indices of " ^ name ^ " for its template");
-     mapM (pat_of [] ~varying:[] ~vars:[])
+     mapM read
        (List.filter_map
           (function (Informative _, index) -> Some index | (Proof _, _) -> None)
-          (List.combine tm.tm_formals read))
+          (List.combine tm.tm_formals indices))
      >>= fun targets ->
-     if not (charge (visit_work tm ~targets)) then
-       return (No_fact "work")
+     mapM
+       (fun (e, s, t) ->
+          read s >>= fun l -> read t >>= fun r -> return (e, l, r))
+       equalities
+     >>= fun local_eqs ->
+     let local_eqs = prepare_local_equalities local_eqs in
+     if not (charge (visit_work tm ~local_eqs ~targets)) then
+       return (No_fact "work", [])
      else
        let subject = if data then tm.tm_subject else None in
        let at_name =
@@ -5312,24 +5399,33 @@ let local_fact_build name ~charge ~data indname arity params_num params
          | Some x -> simple_subst x (Const name)
          | None -> Fun.id
        in
-       let survivors =
-         List.filter_map
+       let trials =
+         List.map
            (fun br ->
               let br = branch_at_targets tm ~targets br in
+              (br, match_at ~local_eqs ~targets br))
+           tm.tm_branches
+       in
+       let consulted =
+         consulted_equalities (List.map (fun (_, (_, used)) -> used) trials)
+       in
+       let survivors =
+         List.filter_map
+           (fun (br, (matched, _)) ->
               Option.map
-                (fun (solved, residual, _) ->
+                (fun (solved, residual) ->
                    let alt = alternative ~subject br solved residual in
                    ({ alt with
                       alt_equations = List.map at_name alt.alt_equations },
                     simplifies ~targets br solved residual, solved))
-                (match_at ~targets br))
-           tm.tm_branches
+                matched)
+           trials
        in
        match
          stated_typings ~charge
            (List.concat_map (fun (_, _, solved) -> solved) survivors)
        with
-       | None -> return (No_fact "work")
+       | None -> return (No_fact "work", [])
        | Some stated ->
           let limits =
             { ll_survivors = !opt_spec_hyp_survivors;
@@ -5346,28 +5442,36 @@ let local_fact_build name ~charge ~data indname arity params_num params
             (local_fact limits ~constructors:(List.length tm.tm_branches)
                ~stated
                (List.map (fun (alt, simplified, _) -> (alt, simplified))
-                  survivors))
+                  survivors),
+             consulted)
 
 (* The local fact of the hypothesis [name] of the type [ty]: where the type
    is admitted ([local_fact_family]), the record of [local_fact_build],
-   [Spec_rules.local_fact], as the axiom [$_hinv_<name>$<indname>]
-   ([Atp_names.hinv_name]), a closed formula with no antecedent.  The work
-   of reading the declarations, the nodes of the declared type of every
-   constructor and of the parameters and the indices of [ty], is charged
-   before anything is built, and over [opt_spec_hyp_work] no template is
-   started.  A template that is started is counted
-   ([take_hyp_template_count]) and built on trial
+   [Spec_rules.local_fact], at the unconditional equalities of the context
+   ([context_equalities]), collected at the first hypothesis admitted, out
+   of any trial, since collecting them converts declarations and
+   translates nothing, as the axiom [$_hinv_<name>$<indname>$<e1>...$<en>]
+   ([Atp_names.hinv_name]), [e1 ... en] the equalities that its trials
+   consulted, sorted, a closed formula with no antecedent.  The work of
+   reading the declarations, the nodes of the declared type of every
+   constructor, of the parameters and the indices of [ty] and of the two
+   sides of every equality of the context, for reading and preparing them,
+   is charged before anything is built ([register_hypotheses]), and over
+   [opt_spec_hyp_work] no template is started.  A template that is started
+   is counted ([take_hyp_template_count]) and built on trial
    ([speculate_translation]), with the lifts it registers kept tentatively
-   ([Hashing.tentative_registrations]).  It is committed together with the
-   fact: what it delivers is delivered, its lifts stay registered, and its
-   axioms, those of every branch, join the bundle with the fact.  Where
-   there is no fact it is discarded, its lifts unregistered, and it adds no
-   axiom; what it added to the caches of the translation stays
-   ([register_hypotheses]).  The conjecture is not read.  With the decision
-   log on ([Coq_erasure.log_decision]) each registered hypothesis that
-   Hammer LocalFacts reads has a line "local_fact", its name, its family,
-   the record ("full", "common" or "none") and the reason, and for a fact
-   its size and its clause estimate ("size=<n>", "clauses=<k>"). *)
+   ([Hashing.tentative_registrations]), and so is the reading of the
+   equalities, which each hypothesis makes in its own trial.  It is
+   committed together with the fact: what it delivers is delivered, its
+   lifts stay registered, and its axioms, those of every branch, join the
+   bundle with the fact.  Where there is no fact it is discarded, its
+   lifts unregistered, and it adds no axiom; what it added to the caches
+   of the translation stays ([register_hypotheses]).  The conjecture is
+   not read.  With the decision log on ([Coq_erasure.log_decision]) each
+   registered hypothesis that Hammer LocalFacts reads has a line
+   "local_fact", its name, its family, the record ("full", "common" or
+   "none") and the reason, and for a fact its size and its clause estimate
+   ("size=<n>", "clauses=<k>"). *)
 let add_local_fact name ty =
   match local_fact_family name ty with
   | Error why ->
@@ -5393,6 +5497,7 @@ let add_local_fact name ty =
        | Some (_, params, indices) -> (params, indices)
        | None -> internal_error ("the type of " ^ name ^ " read again")
      in
+     let equalities = context_equalities () in
      let work = ref 0 in
      let charge nodes =
        work := !work + nodes;
@@ -5403,29 +5508,30 @@ let add_local_fact name ty =
          (List.fold_left
             (fun nodes c -> nodes + term_size (coqdef_type (Defhash.find c)))
             0 constrs)
-         (params @ indices)
+         (params @ indices
+          @ List.concat_map (fun (_, s, t) -> [s; t]) equalities)
      in
      if not (charge declarations) then begin
        decided "none" "work";
        return ()
      end else begin
        incr hyp_templates_started;
-       let (((record, axioms), retract), speculation) =
+       let ((((record, consulted), axioms), retract), speculation) =
          speculate_translation (fun () ->
            Hashing.tentative_registrations (fun () ->
-             local_fact_build name ~charge ~data indname arity params_num
-               params indices))
+             local_fact_build name ~charge ~data ~equalities indname arity
+               params_num params indices))
        in
        let emit fm =
          if get_free_varnames fm <> [] then
            internal_error ("a free variable in the local fact of " ^ name);
          commit_speculation speculation;
-         (record, axioms) >>= fun _ ->
+         ((record, consulted), axioms) >>= fun _ ->
          add_axiom
            (mk_axiom
               (Atp_names.hinv_name
                  { Atp_names.hinv_owner = name; hinv_ind = indname;
-                   hinv_eqs = [] })
+                   hinv_eqs = consulted })
               fm)
        in
        match record with
@@ -5559,12 +5665,58 @@ let named_siblings lst =
   else
     []
 
+(* The local fact of the registered proof hypothesis [owner], one whose
+   type is a proposition, in its bundle [bundle], with the position of
+   [owner] in the order of registration: the axiom named after [owner]
+   ([Atp_names.hinv_name]). *)
+let proof_fact (owner, bundle) =
+  match owner with
+  | Some name when Hashtbl.mem local_hypotheses name ->
+     Option.bind
+       (List.find_opt
+          (fun (axiom, _) ->
+             match Atp_names.get_hinvs [axiom] with
+             | [h] -> h.Atp_names.hinv_owner = name
+             | _ -> false)
+          bundle)
+       (fun fact ->
+          if coqdef_sort (Defhash.find name) = SortProp then
+            Some (Hashtbl.find local_hypotheses name, fact)
+          else None)
+  | _ -> None
+
+(* The bundles [bundles] without the local facts of the proof hypotheses
+   that repeat the fact of a proof hypothesis earlier in the order of
+   registration, up to the names of the bound variables
+   ([Hashing.canonical]).  Only the fact axiom is left out: the bundle in
+   [Axhash] and the other axioms of the bundle are as they were. *)
+let without_repeated_facts bundles =
+  match List.filter_map proof_fact bundles with
+  | [] | [_] -> bundles
+  | facts ->
+     let (_, repeated) =
+       List.fold_left
+         (fun (seen, repeated) (_, (axiom, fm)) ->
+            let (_, canonical, _) = Hashing.canonical [] fm in
+            if List.mem canonical seen then (seen, axiom :: repeated)
+            else (canonical :: seen, repeated))
+         ([], []) (List.sort (fun (p, _) (q, _) -> compare p q) facts)
+     in
+     List.map
+       (fun (owner, bundle) ->
+          (owner,
+           List.filter (fun (axiom, _) -> not (List.mem axiom repeated))
+             bundle))
+       bundles
+
 (* The bundles a problem of the declarations [lst] composes, each with the
    declaration that owns it: the fixed background axioms, which no
    declaration owns, then the bundles of [lst], of the siblings of their
    fixpoint blocks and of the structural (case-dependency) declarations of
    both.  Every sibling of a block is added, whether a body calls it or not,
-   so this is one level, and a problem without such a block is unchanged. *)
+   so this is one level, and a problem without such a block is unchanged.
+   With Hammer LocalFacts set, a local fact that repeats that of an earlier
+   proof hypothesis is left out ([without_repeated_facts]). *)
 let problem_bundles lst =
   let siblings = named_siblings lst in
   retranslate siblings;
@@ -5572,9 +5724,12 @@ let problem_bundles lst =
     List.concat (List.map Case_dependencies.find (lst @ siblings))
   in
   retranslate structural;
-  (None, coq_axioms) ::
+  let bundles =
     List.map (fun name -> (Some name, Axhash.find name))
       (Hhlib.sort_uniq String.compare (lst @ siblings @ structural))
+  in
+  (None, coq_axioms)
+  :: (if !opt_local_facts then without_repeated_facts bundles else bundles)
 
 let get_axioms lst = compose_axioms (List.map snd (problem_bundles lst))
 
@@ -5626,6 +5781,7 @@ let cleanup () =
   Defhash.clear ();
   Hashtbl.clear raw_defs;
   Hashtbl.clear local_hypotheses;
+  local_equalities := None;
   clear_declaration_caches ();
   Axhash.clear ();
   Case_dependencies.clear ();

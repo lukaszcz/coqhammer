@@ -234,6 +234,129 @@ let rec string_of_pat p =
      ^ "; " ^ String.concat ", " (List.map string_of_pat fs) ^ ")"
   | PStuck t -> "PStuck(" ^ string_of_coqterm t ^ ")"
 
+let clause_estimate_cap = max_int / 4
+
+(* Counts from zero to the cap: a sum of two is below [max_int], and a
+   product is computed only once it is known not to exceed the cap. *)
+let saturating_add a b = min clause_estimate_cap (a + b)
+
+let saturating_mul a b =
+  if b = 0 then 0
+  else if a > clause_estimate_cap / b then clause_estimate_cap
+  else a * b
+
+let sum f xs = List.fold_left (fun n x -> n + f x) 0 xs
+
+(* The nodes of the pattern [p], those of a stuck term [t] counted by
+   [stuck t], the rest as the term it stands for, saturating. *)
+let rec pattern_size ~stuck p =
+  match p with
+  | PVar _ -> 1
+  | PCtor (_, qs, fs) ->
+     List.fold_left (fun n f -> saturating_add n (pattern_size ~stuck f))
+       (saturating_add 1 (sum term_size qs)) fs
+  | PStuck t -> stuck t
+
+let pat_size = pattern_size ~stuck:term_size
+
+type local_equality = { le_name : string; le_sides : pat * pat }
+
+type local_equalities = {
+  (* the replacement of each stuck term that has one, by its term, with
+     the equality that gives it *)
+  eqs_replacements : (coqterm, local_equality * pat) Hashtbl.t;
+  (* the first equality whose sides are the two terms, by the pair, in
+     both orientations *)
+  eqs_identifications : (coqterm * coqterm, local_equality) Hashtbl.t;
+  (* the unfolded size of each stuck term that has a replacement *)
+  eqs_unfolded : (coqterm, int) Hashtbl.t;
+}
+
+let no_local_equalities = {
+  eqs_replacements = Hashtbl.create 1;
+  eqs_identifications = Hashtbl.create 1;
+  eqs_unfolded = Hashtbl.create 1;
+}
+
+(* The stuck terms of [p] that are patterns themselves, not inside a
+   translated term, prepended to [acc]. *)
+let rec stuck_terms acc p =
+  match p with
+  | PStuck s -> s :: acc
+  | PCtor (_, _, fs) -> List.fold_left stuck_terms acc fs
+  | PVar _ -> acc
+
+let prepare_local_equalities eqs =
+  let add_first table key value =
+    if not (Hashtbl.mem table key) then Hashtbl.add table key value
+  in
+  let count = 2 * List.length eqs + 1 in
+  (* each side of an equality whose other side is a constructor, by its
+     term, with the first such equality and that constructor *)
+  let ctor_sides = Hashtbl.create count in
+  let identifications = Hashtbl.create count in
+  List.iter
+    begin fun (le_name, l, r) ->
+      let eq = { le_name; le_sides = (l, r) } in
+      let lt = term_of_pat l and rt = term_of_pat r in
+      (match r with PCtor _ -> add_first ctor_sides lt (eq, r) | _ -> ());
+      (match l with PCtor _ -> add_first ctor_sides rt (eq, l) | _ -> ());
+      add_first identifications (lt, rt) eq;
+      add_first identifications (rt, lt) eq
+    end
+    eqs;
+  let successors t =
+    match Hashtbl.find_opt ctor_sides t with
+    | Some (_, u) -> stuck_terms [] u
+    | None -> []
+  in
+  (* whether replacing [t] can lead back to [t]: a search that visits each
+     stuck term reachable from [t] once *)
+  let cyclic t =
+    let seen = Hashtbl.create 16 in
+    let rec search pending =
+      match pending with
+      | [] -> false
+      | s :: pending' when Hashtbl.mem seen s -> search pending'
+      | s :: pending' ->
+         s = t
+         || begin
+              Hashtbl.add seen s ();
+              search (List.rev_append (successors s) pending')
+            end
+    in
+    search (successors t)
+  in
+  let replacements = Hashtbl.create (Hashtbl.length ctor_sides) in
+  Hashtbl.iter
+    (fun t side -> if not (cyclic t) then Hashtbl.add replacements t side)
+    ctor_sides;
+  (* no replacement leads back to the term it replaces, so the unfolding
+     ends; each stuck term is unfolded once *)
+  let unfolded = Hashtbl.create (Hashtbl.length replacements) in
+  let rec unfold t =
+    match Hashtbl.find_opt replacements t with
+    | None -> term_size t
+    | Some (_, u) ->
+       match Hashtbl.find_opt unfolded t with
+       | Some n -> n
+       | None ->
+          let n = pattern_size ~stuck:unfold u in
+          Hashtbl.add unfolded t n;
+          n
+  in
+  Hashtbl.iter (fun t _ -> ignore (unfold t)) replacements;
+  { eqs_replacements = replacements;
+    eqs_identifications = identifications;
+    eqs_unfolded = unfolded }
+
+let unfolded_size eqs p =
+  pattern_size p
+    ~stuck:(fun t ->
+      match Hashtbl.find_opt eqs.eqs_unfolded t with
+      | Some n -> n
+      | None -> term_size t)
+
 type outcome =
   | Clash
   | Match of (string * pat) list * (pat * pat) list
@@ -258,54 +381,13 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
               ^ string_of_int (List.length br.br_indices) ^ " indices of "
               ^ br.br_ctor));
   List.iter (check_fresh "a target") targets;
-  List.iter
-    begin fun (e, l, r) ->
-      check_fresh ("the local equality " ^ e) l;
-      check_fresh ("the local equality " ^ e) r
-    end
-    local_eqs;
-  let eqs =
-    List.map (fun (e, l, r) -> (e, l, term_of_pat l, r, term_of_pat r))
-      local_eqs
-  in
-  (* each side of a local equality whose other side is a constructor, by its
-     term, with the equality's name and that constructor, in the order of
-     [local_eqs] *)
-  let ctor_sides =
-    List.concat_map
-      begin fun (e, l, lt, r, rt) ->
-        (match r with PCtor _ -> [(lt, (e, r))] | _ -> [])
-        @ (match l with PCtor _ -> [(rt, (e, l))] | _ -> [])
-      end
-      eqs
-  in
-  (* the stuck terms in the constructor that the first equality of
-     [ctor_sides] for the stuck term [t] gives it *)
-  let successors t =
-    let rec stuck acc p =
-      match p with
-      | PStuck s -> s :: acc
-      | PCtor (_, _, fs) -> List.fold_left stuck acc fs
-      | PVar _ -> acc
-    in
-    match List.assoc_opt t ctor_sides with
-    | Some (_, u) -> stuck [] u
-    | None -> []
-  in
-  (* whether replacing [t] can lead back to [t] *)
-  let cyclic t =
-    let rec search seen pending =
-      match pending with
-      | [] -> false
-      | s :: pending' when List.mem s seen -> search seen pending'
-      | s :: pending' -> s = t || search (s :: seen) (successors s @ pending')
-    in
-    search [] (successors t)
-  in
-  (* the replacements of stuck terms by constructors: those of [ctor_sides]
-     that cannot lead back to the term they replace *)
-  let replacements =
-    List.filter (fun (t, _) -> not (cyclic t)) ctor_sides
+  (* the name of the local equality [eq], consulted, after the check that
+     no field occurs in its sides *)
+  let checked eq =
+    let (l, r) = eq.le_sides in
+    check_fresh ("the local equality " ^ eq.le_name) l;
+    check_fresh ("the local equality " ^ eq.le_name) r;
+    eq.le_name
   in
   let consulted = ref [] in
   let dependent = ref false in
@@ -313,13 +395,10 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
   let consult e =
     if not (List.mem e !consulted) then consulted := e :: !consulted
   in
-  (* the name of a local equality whose two sides are [a] and [b] *)
+  (* the name of the first local equality whose two sides are [a] and [b] *)
   let equality_between a b =
-    List.find_map
-      begin fun (e, _, l, _, r) ->
-        if (l = a && r = b) || (l = b && r = a) then Some e else None
-      end
-      eqs
+    Option.map checked
+      (Hashtbl.find_opt local_eqs.eqs_identifications (a, b))
   in
   (* the local equalities that identify the target's parameters with the
      pattern's, pair by pair, if every pair is equal or identified *)
@@ -379,9 +458,11 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
      so structural equality is their identity, and [Hashtbl.hash] reads a
      bounded prefix of a pair, which only makes pairs that differ deeper
      share a bucket.  A step walks its pair for the identity test, once per
-     pair compared in its bucket, once per field to search for it and once
-     per local equality to look up a replacement; a solution walks the pairs
-     and residuals it is substituted in. *)
+     pair compared in its bucket, and once per field to search for it; a
+     replacement and an identification of parameters look up a term or a
+     pair of terms in a table of the prepared equalities, whatever their
+     number, and walk the sides of the equality they find once per field; a
+     solution walks the pairs and residuals it is substituted in. *)
   let compared = Hashtbl.create 64 in
   let rec walk solved residual pairs =
     match pairs with
@@ -420,9 +501,9 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
               | _ -> keep ()
               end
          | PStuck tm, PCtor _ ->
-            begin match List.assoc_opt tm replacements with
-            | Some (e, u) ->
-               consult e;
+            begin match Hashtbl.find_opt local_eqs.eqs_replacements tm with
+            | Some (eq, u) ->
+               consult (checked eq);
                walk solved residual ((u, p) :: rest)
             | None -> keep ()
             end
@@ -435,6 +516,9 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
   in
   ((if !clash then Clash else Match (solved, residual)),
    { local_eqs = List.rev !consulted; dependent_injectivity = !dependent })
+
+let consulted_equalities used =
+  Hhlib.sort_uniq String.compare (List.concat_map (fun u -> u.local_eqs) used)
 
 type link =
   | Witness of string
@@ -646,17 +730,6 @@ let size = term_size
 
 type polarity = Positive | Negative
 
-let clause_estimate_cap = max_int / 4
-
-(* Counts from zero to the cap: a sum of two is below [max_int], and a
-   product is computed only once it is known not to exceed the cap. *)
-let saturating_add a b = min clause_estimate_cap (a + b)
-
-let saturating_mul a b =
-  if b = 0 then 0
-  else if a > clause_estimate_cap / b then clause_estimate_cap
-  else a * b
-
 let conjoin (c, l) (d, m) = (saturating_add c d, saturating_add l m)
 
 let disjoin (c, l) (d, m) =
@@ -851,27 +924,22 @@ type 'c cover = {
   cv_work : int;
 }
 
-let sum f xs = List.fold_left (fun n x -> n + f x) 0 xs
-
-let rec pat_size p =
-  match p with
-  | PVar _ -> 1
-  | PCtor (_, qs, fs) -> 1 + sum term_size qs + sum pat_size fs
-  | PStuck t -> term_size t
-
-let visit_work tm ~targets =
-  let targets_size = sum pat_size targets in
+let visit_work tm ~local_eqs ~targets =
+  let targets_size =
+    List.fold_left
+      (fun n p -> saturating_add n (unfolded_size local_eqs p)) 0 targets
+  in
   let item_size = function
     | Field (_, g) -> term_size g
     | Payload p -> term_size p
   in
-  term_size tm.tm_atom
-  + sum
-      (fun br ->
-         targets_size + sum item_size br.br_telescope
-         + sum pat_size br.br_indices
-         + match br.br_spine with Some t -> term_size t | None -> 0)
-      tm.tm_branches
+  List.fold_left
+    (fun n br ->
+       saturating_add n
+         (saturating_add targets_size
+            (sum item_size br.br_telescope + sum pat_size br.br_indices
+             + match br.br_spine with Some t -> term_size t | None -> 0)))
+    (term_size tm.tm_atom) tm.tm_branches
 
 (* The variables of [targets] that are patterns themselves, not inside a
    translated term, in the order of a left-to-right, pre-order walk, each

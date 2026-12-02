@@ -60,7 +60,12 @@ fixtures=(packet vec0 vecS ev2 dpair finS fin0 appf app3 eq tri two sixteen
           section blacklisted blk-visible pred16 nodecl pred256 guarded
           guarded-packet guarded-fin0 closure closure-packet closure-ev2
           work-decl-over work-decl-at work-over work-at size-over size-at
-          cap-over cap-at factor-over factor-at survivors-at on-finS)
+          cap-over cap-at factor-over factor-at survivors-at on-finS
+          eq-after eq-sym eq-impl eq-clash eq-clash-none eq-fin0 eq-two
+          eq-cycle eq-plus eq-hyps eq-params eq-params-residual dedup-eq
+          dedup-ab dedup-ba dedup-data dedup-data-common eq-work-over
+          eq-work-at eq-work-uncollected eq-work-unused eq-work-unused-at
+          eq-work-many-over eq-work-many-at eq-work-unfolding)
 for problem in "${fixtures[@]}"; do
   echo "lf-$problem.p"
   facts "$problem"
@@ -86,12 +91,14 @@ require_exact_line "the default of the switch" "Hammer LocalFacts" \
 # blacklisted, whose inventory is incomplete, and one for each invariance
 # dump; none with the work of fin (S n) under the work of its declarations,
 # and one with the work at it, where the matches stop the template; one
-# for each other dump at the bounds; and none with the switch unset again.
-counts=$(for part in default facts controls limits off; do
+# for each other dump at the bounds; none with the switch unset again; then
+# the one of the dump with the switch set again, and one for each
+# hypothesis of a family among the fixtures of the equalities.
+counts=$(for part in default facts controls limits off equalities; do
            select_section "$all" "$marker" "$part"
            lines_with_prefix "covers="
          done | sed 's/^covers=0 hyp_templates=//' | tr '\n' ' ')
-[ "$counts" = "0 0 0 33 0 0 4 10 0 1 9 0 " ] ||
+[ "$counts" = "0 0 0 33 0 0 4 10 0 1 9 0 1 24 " ] ||
   fail "stats (templates started: $counts)"
 
 # Each fact is closed: every variable it names is bound by one of its
@@ -192,13 +199,14 @@ grep -Fq "conjecture, p(cspec__defs_2eP___24a1(ci)))." \
   fail "$current (P i is no atom p in the closed problem)"
 
 # The whole problem with the switch set is the one with it unset, up to
-# fresh identifiers, where there is no fact: the template of fin at k
-# without the equation e : k = S m, of lifted (nat -> nat) k with its lifts
+# fresh identifiers, where there is no fact: the template of lifted
+# (nat -> nat) k with its lifts
 # of nat -> nat, of wq bool true k with its lift of a function that a lift
 # of the conjecture is an instance of, and none for the hypotheses of no
 # family; and the default is the switch unset.  Where there is a fact the
-# problem adds the fact alone, and for lifted (nat -> nat) 0 the typings of
-# the arrow types of its template at nat -> nat.
+# problem adds the fact alone, for fin at k with e : k = S m too, and for
+# lifted (nat -> nat) 0 the typings of the arrow types of its template at
+# nat -> nat.
 current="whole problems"
 added() {
   diff <(canonical_problem "$dump/lf-$1.p") \
@@ -209,7 +217,7 @@ added() {
     echo "(and states less)" || true
 }
 for pair in default-finS:off-finS default-eq:off-eq \
-            default-lifted:off-lifted off-eq:eq off-lifted:lifted-on \
+            default-lifted:off-lifted off-lifted:lifted-on \
             off-noindex:noindex off-def-eq-fun:def-eq-fun \
             scope-off:scope-on off-wq:wq-on; do
   [ -z "$(added "${pair%:*}" "${pair#*:}")" ] ||
@@ -221,6 +229,7 @@ grep -q "^fof('\$_link_" "$dump/lf-off-wq.p" ||
   fail "$current (no link in lf-off-wq.p: the comparison checks nothing)"
 for pair in "off-finS:finS:\$_hinv_h\$$fin " \
             "off-finS:on-finS:\$_hinv_h\$$fin " \
+            "off-eq:eq:\$_hinv_h\$$fin\$e " \
             "off-packet:packet:\$_hinv_h\$spec_defs.packet " \
             "off-tri:tri:\$_hinv_h\$local_facts.tri " \
             "off-lifted0:lifted0-on:\$_arrow_#1 \$_arrow_#1 \$_arrow_#1 \
@@ -242,10 +251,58 @@ arrows_with_ls_field() {
   [ "$(arrows_with_ls_field lifted0-on)" -eq 1 ] ||
   fail "$current (lf-lifted0-on.p adds no typing of the field of ls)"
 
+# The equalities that a fact consulted are in its name, sorted: e alone
+# where e is consulted only in the trial of the constructor that clashes,
+# e and e2 where both identify the parameters of mkTp, and the first of
+# two equalities for one constant.  The side 0 + a of e is as written, the
+# term add(O, a), in the fact that keeps the equation of the constructors.
+current=equalities
+for want in "eq-clash:\$_hinv_h\$local_facts.clp\$e" \
+            "eq-params:\$_hinv_h\$local_facts.Qp\$e\$e2" \
+            "eq-params-residual:\$_hinv_h\$local_facts.Qp\$e" \
+            "eq-two:\$_hinv_h\$$fin\$e1"; do
+  [ "$(grep -cF "fof('${want#*:}', " "$dump/lf-${want%%:*}.p")" -eq 1 ] ||
+    fail "$current (no fact ${want#*:} in lf-${want%%:*}.p)"
+done
+add_O_a="cCorelib_2eInit_2eNat_2eadd___24a2(cCorelib_2eInit_2eDatatypes_2eO,ca)"
+grep -F "fof('\$_hinv_h\$local_facts.Qp\$e', " \
+  "$dump/lf-eq-params-residual.p" | grep -Fq "mkTp___24a2($add_O_a," ||
+  fail "$current (0 + a is not add(O, a) in the fact of h : Qp a t)"
+
+# The repeated facts of proof hypotheses: one fact in each problem of two
+# hypotheses of ev 2, or of ev 2 and of ev k with k = 2, that of the
+# outermost hypothesis whatever the order of the names; both facts of the
+# two hypotheses of fin (S n), and both of the two of tri (S n), the same
+# formula P n.  The provenance sidecar of each problem
+# names the formulas of the problem, and no other, and is bound to its
+# bytes.
+current=repeated
+for want in "dedup-eq:h1" "dedup-ab:ha" "dedup-ba:hb"; do
+  file=$dump/lf-${want%:*}.p
+  [ "$(grep -c "^fof('\$_hinv_" "$file")" -eq 1 ] &&
+    grep -Fq "fof('\$_hinv_${want#*:}\$spec_defs.ev', " "$file" ||
+    fail "$current (lf-${want%:*}.p states not the fact of ${want#*:} alone)"
+done
+for problem in dedup-data dedup-data-common; do
+  [ "$(grep -c "^fof('[$]_hinv_h[ab][$]" "$dump/lf-$problem.p")" -eq 2 ] ||
+    fail "$current (lf-$problem.p states not the two facts of ha and hb)"
+done
+for problem in dedup-eq dedup-ab dedup-ba dedup-data dedup-data-common; do
+  file=$dump/lf-$problem.p
+  diff <(sed -n "s/^[a-z]*('\([^']*\)', .*/\1/p" "$file" | sort) \
+       <(tail -n +2 "$file.prov" | cut -f 1 | sort) >&2 &&
+    [ "$(head -n 1 "$file.prov")" = \
+        "# sha256 $(sha256sum "$file" | cut -d ' ' -f 1)" ] ||
+    fail "$current (lf-$problem.p and its provenance sidecar disagree)"
+done
+
 # The size and the clause estimate of the fact of h : fin (S n).
 read -r size clauses < <(
   grep -P "^local_fact\th\t$(literal_pattern "$fin")\tfull\t" "$log" |
     head -n 1 | sed -E 's/.*size=([0-9]+)\tclauses=([0-9]+)$/\1 \2/')
 echo "local facts: h : fin (S n) is of size $size, estimated $clauses clauses"
+
+# The file sets every limit it changes back to its default.
+require_spec_limits_restored "$all"
 
 echo "local facts assertions passed"

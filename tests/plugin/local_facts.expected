@@ -17,7 +17,7 @@ fof('$_hinv_h$spec_defs.appf', axiom, ?[Vvar__0__n__#1]:(cCorelib_2eInit_2eDatat
 lf-app3.p
 fof('$_hinv_h$local_facts.app3', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm)) & ?[Vvar__1___24Anonymous__#1]:(clocal__facts_2eapp3___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1) & (ch = clocal__facts_2ea3s___24a2(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1))))).
 lf-eq.p
-none
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
 lf-tri.p
 fof('$_hinv_h$local_facts.tri', axiom, cspec__defs_2eP___24a1(cn)).
 lf-two.p
@@ -114,6 +114,60 @@ lf-survivors-at.p
 fof('$_hinv_h$local_facts.tri', axiom, (cspec__defs_2eP___24a1(cn) & ((ch = clocal__facts_2et1___24a1(cn)) | ((ch = clocal__facts_2et2___24a1(cn)) | (ch = clocal__facts_2et3___24a1(cn)))))).
 lf-on-finS.p
 fof('$_hinv_h$spec_defs.fin', axiom, ((ch = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-eq-after.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-sym.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-impl.p
+none
+lf-eq-clash.p
+fof('$_hinv_h$local_facts.clp$e', axiom, cspec__defs_2eP___24a1(ck)).
+lf-eq-clash-none.p
+fof('$_hinv_h$local_facts.clp', axiom, (cspec__defs_2eP___24a1(ck) | (ck = cCorelib_2eInit_2eDatatypes_2eO))).
+lf-eq-fin0.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, p(c_24False)).
+lf-eq-two.p
+fof('$_hinv_h$spec_defs.fin$e1', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-cycle.p
+none
+lf-eq-plus.p
+none
+lf-eq-hyps.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm)) & ((ch = cspec__defs_2eF1___24a1(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm))) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cCorelib_2eInit_2eNat_2eadd___24a2(cn,cm),Vvar__1___24Anonymous__#1)))))).
+lf-eq-params.p
+fof('$_hinv_h$local_facts.Qp$e$e2', axiom, (((cCorelib_2eInit_2eDatatypes_2etrue = cCorelib_2eInit_2eDatatypes_2etrue) & p(c_24True)) | ((cCorelib_2eInit_2eDatatypes_2etrue = cCorelib_2eInit_2eDatatypes_2efalse) & p(c_24True)))).
+fof('$_hinv_t$local_facts.Tp', axiom, ?[Vvar__1___24Anonymous__#1]:((((Vvar__1___24Anonymous__#1 = cCorelib_2eInit_2eDatatypes_2etrue) & p(c_24True)) | ((Vvar__1___24Anonymous__#1 = cCorelib_2eInit_2eDatatypes_2efalse) & p(c_24True))) & (ct = clocal__facts_2emkTp___24a2(ca,Vvar__1___24Anonymous__#1)))).
+lf-eq-params-residual.p
+fof('$_hinv_h$local_facts.Qp$e', axiom, ?[Vvar__1__b__#1]:((((Vvar__1__b__#1 = cCorelib_2eInit_2eDatatypes_2etrue) & p(c_24True)) | ((Vvar__1__b__#1 = cCorelib_2eInit_2eDatatypes_2efalse) & p(c_24True))) & (clocal__facts_2emkTp___24a2(cCorelib_2eInit_2eNat_2eadd___24a2(cCorelib_2eInit_2eDatatypes_2eO,ca),cCorelib_2eInit_2eDatatypes_2etrue) = clocal__facts_2emkTp___24a2(ca,Vvar__1__b__#1)))).
+fof('$_hinv_t$local_facts.Tp', axiom, ?[Vvar__1___24Anonymous__#1]:((((Vvar__1___24Anonymous__#1 = cCorelib_2eInit_2eDatatypes_2etrue) & p(c_24True)) | ((Vvar__1___24Anonymous__#1 = cCorelib_2eInit_2eDatatypes_2efalse) & p(c_24True))) & (ct = clocal__facts_2emkTp___24a2(ca,Vvar__1___24Anonymous__#1)))).
+lf-dedup-eq.p
+fof('$_hinv_h1$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eO))).
+lf-dedup-ab.p
+fof('$_hinv_ha$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eO))).
+lf-dedup-ba.p
+fof('$_hinv_hb$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eO) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eO))).
+lf-dedup-data.p
+fof('$_hinv_ha$spec_defs.fin', axiom, ((cha = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (cha = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+fof('$_hinv_hb$spec_defs.fin', axiom, ((chb = cspec__defs_2eF1___24a1(cn)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cn,Vvar__1___24Anonymous__#1) & (chb = cspec__defs_2eFS___24a2(cn,Vvar__1___24Anonymous__#1))))).
+lf-dedup-data-common.p
+fof('$_hinv_ha$local_facts.tri', axiom, cspec__defs_2eP___24a1(cn)).
+fof('$_hinv_hb$local_facts.tri', axiom, cspec__defs_2eP___24a1(cn)).
+lf-eq-work-over.p
+none
+lf-eq-work-at.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-work-uncollected.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-work-unused.p
+none
+lf-eq-work-unused-at.p
+fof('$_hinv_h$spec_defs.fin$e', axiom, ((ch = cspec__defs_2eF1___24a1(cm)) | ?[Vvar__1___24Anonymous__#1]:(cspec__defs_2efin___24t(cm,Vvar__1___24Anonymous__#1) & (ch = cspec__defs_2eFS___24a2(cm,Vvar__1___24Anonymous__#1))))).
+lf-eq-work-many-over.p
+none
+lf-eq-work-many-at.p
+fof('$_hinv_hb$local_facts.B12', axiom, cspec__defs_2eP___24a1(ck)).
+lf-eq-work-unfolding.p
+none
 local_fact h spec_defs.packet full  size=35 clauses=4
 local_fact i - none no index
 local_fact v spec_defs.vec full  size=5 clauses=1
@@ -131,7 +185,7 @@ local_fact k - none no index
 local_fact h local_facts.app3 full  size=39 clauses=3
 local_fact m - none no index
 local_fact n - none no index
-local_fact h spec_defs.fin none no simplification; no common conjunct
+local_fact h spec_defs.fin full  size=27 clauses=2
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
@@ -223,3 +277,161 @@ local_fact h local_facts.tri full  size=27 clauses=2
 local_fact n - none no index
 local_fact h spec_defs.fin full  size=27 clauses=2
 local_fact n - none no index
+local_fact e - none not a family
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin none no simplification; no common conjunct
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact A - none not a family
+local_fact e - none not a family
+local_fact h local_facts.clp full  size=3 clauses=1
+local_fact j - none no index
+local_fact k - none no index
+local_fact h local_facts.clp full  size=9 clauses=1
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=1 clauses=1
+local_fact e - none not a family
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact e2 - none not a family
+local_fact e1 - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin none no simplification; no common conjunct
+local_fact e2 - none not a family
+local_fact e1 - none not a family
+local_fact j - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin none no simplification; no common conjunct
+local_fact e - none not a family
+local_fact m - none no index
+local_fact n - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=51 clauses=3
+local_fact e - none not a family
+local_fact m - none no index
+local_fact n - none no index
+local_fact k - none no index
+local_fact h local_facts.Qp full  size=17 clauses=4
+local_fact e2 - none not a family
+local_fact e - none not a family
+local_fact t local_facts.Tp full  size=29 clauses=5
+local_fact a - none no index
+local_fact h local_facts.Qp full  size=37 clauses=5
+local_fact e - none not a family
+local_fact t local_facts.Tp full  size=29 clauses=5
+local_fact a - none no index
+local_fact h2 spec_defs.ev full  size=11 clauses=2
+local_fact e - none not a family
+local_fact k - none no index
+local_fact h1 spec_defs.ev full  size=11 clauses=2
+local_fact hb spec_defs.ev full  size=11 clauses=2
+local_fact ha spec_defs.ev full  size=11 clauses=2
+local_fact ha spec_defs.ev full  size=11 clauses=2
+local_fact hb spec_defs.ev full  size=11 clauses=2
+local_fact hb spec_defs.fin full  size=27 clauses=2
+local_fact ha spec_defs.fin full  size=27 clauses=2
+local_fact n - none no index
+local_fact hb local_facts.tri common survivors size=3 clauses=1
+local_fact ha local_facts.tri common survivors size=3 clauses=1
+local_fact n - none no index
+local_fact h spec_defs.fin none work
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact ep - none not a family
+local_fact B - none not a family
+local_fact A - none not a family
+local_fact eg - none not a family
+local_fact g - none not a family
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin none work
+local_fact ez - none not a family
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact ez - none not a family
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact hb local_facts.B12 none work
+local_fact k - none no index
+local_fact q3 - none not a family
+local_fact q2 - none not a family
+local_fact q1 - none not a family
+local_fact y3 - none no index
+local_fact x3 - none no index
+local_fact y2 - none no index
+local_fact x2 - none no index
+local_fact y1 - none no index
+local_fact x1 - none no index
+local_fact hb local_facts.B12 full  size=3 clauses=1
+local_fact k - none no index
+local_fact q3 - none not a family
+local_fact q2 - none not a family
+local_fact q1 - none not a family
+local_fact y3 - none no index
+local_fact x3 - none no index
+local_fact y2 - none no index
+local_fact x2 - none no index
+local_fact y1 - none no index
+local_fact x1 - none no index
+local_fact h local_facts.F8 none work
+local_fact e21 - none not a family
+local_fact e20 - none not a family
+local_fact e19 - none not a family
+local_fact e18 - none not a family
+local_fact e17 - none not a family
+local_fact e16 - none not a family
+local_fact e15 - none not a family
+local_fact e14 - none not a family
+local_fact e13 - none not a family
+local_fact e12 - none not a family
+local_fact e11 - none not a family
+local_fact e10 - none not a family
+local_fact e9 - none not a family
+local_fact e8 - none not a family
+local_fact e7 - none not a family
+local_fact e6 - none not a family
+local_fact e5 - none not a family
+local_fact e4 - none not a family
+local_fact e3 - none not a family
+local_fact e2 - none not a family
+local_fact e1 - none not a family
+local_fact k22 - none no index
+local_fact k21 - none no index
+local_fact k20 - none no index
+local_fact k19 - none no index
+local_fact k18 - none no index
+local_fact k17 - none no index
+local_fact k16 - none no index
+local_fact k15 - none no index
+local_fact k14 - none no index
+local_fact k13 - none no index
+local_fact k12 - none no index
+local_fact k11 - none no index
+local_fact k10 - none no index
+local_fact k9 - none no index
+local_fact k8 - none no index
+local_fact k7 - none no index
+local_fact k6 - none no index
+local_fact k5 - none no index
+local_fact k4 - none no index
+local_fact k3 - none no index
+local_fact k2 - none no index
+local_fact k1 - none no index

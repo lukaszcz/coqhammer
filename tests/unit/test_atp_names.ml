@@ -152,6 +152,44 @@ let () =
         { Atp_names.hinv_owner = "h"; hinv_ind = "spec_defs.fin";
           hinv_eqs = [ "e" ] } ]
 
+(* The names of local facts with equalities: no two of the owners, families
+   and equalities below, whose names hold primes and digits and are
+   prefixes of one another, print the same name, and each name reads back
+   as what it was printed from.  A Rocq identifier and a qualified name
+   hold no '$', the separator of the segments, so the segments of a name
+   are those it is printed from. *)
+let () =
+  let owners = [ "h"; "h'"; "h0"; "e"; "e0"; "e'0" ] in
+  let families = [ "fin"; "M.fin"; "M.fin'" ] in
+  let equalities =
+    [ []; [ "e" ]; [ "e0" ]; [ "e'" ]; [ "e"; "e0" ]; [ "e"; "e'" ];
+      [ "e0"; "e1"; "e10" ]; [ "h" ] ]
+  in
+  let facts =
+    List.concat_map
+      (fun owner ->
+         List.concat_map
+           (fun ind ->
+              List.map
+                (fun eqs ->
+                   { Atp_names.hinv_owner = owner; hinv_ind = ind;
+                     hinv_eqs = eqs })
+                equalities)
+           families)
+      owners
+  in
+  let names = List.map Atp_names.hinv_name facts in
+  check_string "names of local facts with equalities are distinct"
+    (string_of_int (List.length facts))
+    (string_of_int (List.length (List.sort_uniq compare names)));
+  List.iter2
+    (fun h name ->
+       match Atp_names.get_hinvs [ name ] with
+       | [ h' ] when h' = h -> ()
+       | l -> report "hinv_name with equalities read back" name
+                (String.concat "; " (List.map show_hinv l)))
+    facts names
+
 (* The owners of a core: bare premises, the subjects of typings and
    definitions, and the hypotheses and equalities of local facts.  The goal,
    internal names and inverses own nothing. *)

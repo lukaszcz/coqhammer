@@ -98,6 +98,14 @@ let rec fixpoint_block tm =
            fun j -> Comb(Comb(head, Id (string_of_int j)), block)))
        (dest_fix tm)
 
+(* Whether [to_coqterm] converts the inductive [name] to the equality [=]
+   of the translation, read as the equation of its last two arguments:
+   Leibniz equality outside a case predicate, where [opt_translate_eq] is
+   set ([equality_carrier] reads the same applications). *)
+let lowered_to_equation name =
+  not !preserving_case_predicate && opt_translate_eq
+  && name = Lazy.force logic_eq
+
 let rec to_coqterm tm =
   match tm with
   | Comb(Comb(Id "$Ind", Id name), _)
@@ -124,8 +132,7 @@ let rec to_coqterm tm =
       when not !preserving_case_predicate && name = Lazy.force logic_iff ->
     Const("<=>")
 
-  | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && opt_translate_eq && name = Lazy.force logic_eq ->
+  | Comb(Comb(Id "$Ind", Id name), _) when lowered_to_equation name ->
     Const("=")
 
   | Comb(Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _)),
@@ -251,6 +258,14 @@ and to_case_predicate tm =
      Lam(varname, with_case_predicate (fun () -> to_coqterm vartype),
          to_case_predicate body)
   | _ -> to_coqterm tm
+
+let equality_carrier ty =
+  match ty with
+  | Comb(Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _)),
+         Comb(Comb(Comb(Id "$ConstrArray", carrier), _), _))
+       when lowered_to_equation name ->
+     Some (to_coqterm carrier)
+  | _ -> None
 
 let to_coqdef (def : hhdef) =
   match def with

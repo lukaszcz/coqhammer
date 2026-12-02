@@ -326,12 +326,7 @@ done
 # file sets none after the last line printed, which shows the defaults.
 out=$all
 current=limits
-defaults="spec limits: depth=2 family_size_factor=4 family_clause_factor=4"
-defaults="$defaults cover_work=16384 charge_skipped=1 hyp_survivors=2"
-defaults="$defaults hyp_work=4096 hyp_size=4096 hyp_clause_factor=4"
-defaults="$defaults hyp_clause_cap=256"
-[ "$(lines_with_prefix "spec limits: " | tail -n 1)" = "$defaults" ] ||
-  fail "$current (the defaults are not restored)"
+require_spec_limits_restored "$all"
 source_v=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/spec_cover.v
 [[ $(grep -v '^[[:space:]]*$' "$source_v" | tail -n 1) == \
    "Hammer_spec_limits "* ]] ||

@@ -122,12 +122,17 @@ let opt_data_pattern_rules = ref false
 (* should a hypothesis of the goal's context state the inverse of its type at
    its actual indices?  A local assumption [h : I p u] of an inductive
    family [I] that states its generic inverse gets, after its own axiom and
-   in its own bundle, the closed fact [$_hinv_<h>$<I>]: the constructors of
-   [I] that survive at [u], each with its unsolved fields as witnesses and,
-   for a data family, the equation of [h] with its spine, as [h = F1(n) |
-   ?[y]: ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)], or
-   [$false] where none survives (Coq_transl.add_local_fact).  With Hammer
-   LocalFacts unset no hypothesis is read for it. *)
+   in its own bundle, the closed fact [$_hinv_<h>$<I>], followed by the
+   names of the equalities of the context it consulted: the constructors
+   of [I] that survive at [u], matched with the unconditional equalities
+   of the context, each with its unsolved fields as witnesses and, for a
+   data family, the equation of [h] with its spine, as [h = F1(n) | ?[y]:
+   ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)], or for
+   [h : fin k] next to [e : k = S n] as [$_hinv_h$fin$e], or [$false]
+   where none survives (Coq_transl.add_local_fact).  A problem states the
+   fact of a proof hypothesis only where no earlier proof hypothesis has
+   the same fact (Coq_transl.register_hypotheses).  With Hammer LocalFacts
+   unset no hypothesis is read for it. *)
 let opt_local_facts = ref false
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false

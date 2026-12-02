@@ -1087,12 +1087,24 @@ derive_pattern_rules "$tmpdir/pattern-rules-closure.p" "pg dg" \
 
 # The local facts of local_fact_canaries.v, keyed by family, each derived
 # from its problem with the guards omitted, stated and closed; the fact of
-# x : fin 0 is $false, and E or Vampire refutes each of its problems.
+# x : fin 0 is $false, and E or Vampire refutes each of its problems.  The
+# facts that consult equalities, named after them, are derived with the
+# axioms of the equalities among the rest of their problem.
+lfc_fact="fof('\$_hinv_"
 for setting in default guarded closure; do
   derive_axioms "$tmpdir/local-facts-$setting.p" '[$]_hinv_[^$]*[$][^$]*' \
     '^[$]_hinv_[^$]*[$]local_fact_canaries[.]' '' "" \
     dpair:1 ev:1 fin:1 packet:1 vec:2
   assert_refuted "$tmpdir/local-facts-fin0-$setting.p" "$TIMEOUT"
+  for fact in 'f$local_fact_canaries.fin$e' 'q$local_fact_canaries.Qp$e2$et' \
+              'q2$local_fact_canaries.Qp$et2' 't$local_fact_canaries.Tp' \
+              't2$local_fact_canaries.Tp'; do
+    require_problem_line "$tmpdir/local-facts-eq-$setting.p" \
+      "$lfc_fact$fact', axiom, " "the local fact $fact"
+  done
+  derive_axioms "$tmpdir/local-facts-eq-$setting.p" \
+    '[$]_hinv_[^$]*[$][^$]*([$][^$]*)*' \
+    '^[$]_hinv_[^$]*[$]local_fact_canaries[.]' '[$].*$' "" Qp:2 Tp:2 fin:1
 done
 
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
@@ -1138,6 +1150,7 @@ assert_unprovable "$tmpdir/consistency-inverse-bridge.p" "$TIMEOUT"
 for setting in default guarded closure; do
   assert_unprovable "$tmpdir/pattern-rules-$setting.p" "$TIMEOUT"
   assert_unprovable "$tmpdir/local-facts-$setting.p" "$TIMEOUT"
+  assert_unprovable "$tmpdir/local-facts-eq-$setting.p" "$TIMEOUT"
 done
 
 if [ "$job_count" -gt 0 ]; then

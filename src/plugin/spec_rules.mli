@@ -279,22 +279,62 @@ type outcome =
    depends on an earlier field, whose injectivity holds by [eq_rect_eq]. *)
 type used = { local_eqs : string list; dependent_injectivity : bool }
 
+(* Local equalities prepared for the matcher ([match_indices]).  A caller
+   prepares the equalities it has once and passes them to every match. *)
+type local_equalities
+
+(* [prepare_local_equalities eqs] prepares the unconditional equalities
+   [eqs], [(name, lhs, rhs)] in the order of the caller: the terms of their
+   sides, the replacement of each stuck term that has one, as the matcher
+   states it below, the equality of each pair of terms, and the unfolded
+   size of each stuck term that has a replacement, each looked up by term
+   in a hash table.  The replacement of a term is given by the first
+   equality between it and a constructor, whichever the side, and is
+   dropped where it can lead back to the term; the equality of two terms
+   is the first whose sides they are, in either orientation.  The cycles
+   are found by a search from each term that has a replacement, which
+   visits each stuck term once, so the whole is at most quadratic in the
+   total size of their sides.  The fields of a
+   branch are not known here; [match_indices] checks the sides of an
+   equality it consults. *)
+val prepare_local_equalities : (string * pat * pat) list -> local_equalities
+
+(* No local equality: the value of a caller that has none. *)
+val no_local_equalities : local_equalities
+
+(* [unfolded_size eqs p] is the number of nodes of the pattern [p] at its
+   unfolding by the replacements of [eqs]: a variable is one node, a
+   constructor one besides its parameters, counted by [size], and its
+   fields, a stuck term that has a replacement the unfolded size of its
+   replacement, and any other stuck term its [size].  The unfolding is
+   finite, since no replacement leads back to the term it replaces, and
+   the unfolded size of each stuck term is computed once, when [eqs] is
+   prepared; a shared unfolding, such as that of [k1] with [k1 = (k2,
+   k2)], [k2 = (k3, k3)], ..., grows exponentially, so the counts saturate
+   at [clause_estimate_cap].  With [no_local_equalities] it is the size of
+   [p] as written. *)
+val unfolded_size : local_equalities -> pat -> int
+
 (* [match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br]
    compares the targets with [br.br_indices], position by position from the
    left.
 
    Inputs.  There is one target per index.  The fields of [br] are the names
    of its [Field] items, and they are fresh: none occurs free in a target or
-   in a side of a local equality.  Both are checked on every call, and a
-   violation raises [Hammer_errors.HammerError].  A [PVar] on the pattern
-   side that is not a field is rigid, as the targets are, and a pattern may
-   mention a variable of a target, as the pieces of a template mention its
-   index formals ([template]).  The caller reads
-   the callbacks from the declarations: [ctor_inductive d] is the inductive
-   of the constructor [d], and must answer for every constructor name in the
-   targets, the patterns and the local equalities; [dependent_ctor d] says
-   whether [d] has a field whose type depends on an earlier field.
-   [local_eqs] lists unconditional equalities [(name, lhs, rhs)].
+   in a side of a local equality.  The targets are checked on every call,
+   and the two sides of a local equality each time the matcher consults it,
+   for a replacement or for an identification of parameters; a violation
+   raises [Hammer_errors.HammerError].  An equality that is not consulted
+   is not read.  A [PVar] on the pattern side that is not a field is rigid,
+   as the targets are, and a pattern may mention a variable of a target, as
+   the pieces of a template mention its index formals ([template]).  The
+   caller reads the callbacks from the declarations: [ctor_inductive d] is
+   the inductive of the constructor [d], and must answer for every
+   constructor name in the targets, the patterns and the local equalities;
+   [dependent_ctor d] says whether [d] has a field whose type depends on an
+   earlier field.
+   [local_eqs] are unconditional equalities [(name, lhs, rhs)], prepared
+   ([prepare_local_equalities]).
 
    Rules.  At a pair (target, pattern):
 
@@ -384,14 +424,22 @@ type used = { local_eqs : string list; dependent_injectivity : bool }
    polynomially many too.  A side of a pair is no larger than a target, a
    side of a local equality, or an index with each field replaced by the
    largest of these.  A step walks its pair for the identity test, once
-   more per pair compared that shares its hash, and once per field and per
-   local equality; a solution walks the pairs and residuals it is
-   substituted in.  So the whole is polynomial in the inputs. *)
+   more per pair compared that shares its hash, and once per field; a
+   replacement and an identification of parameters look a term or a pair
+   up in a table of [local_eqs] and walk the sides of the equality found
+   once per field, so no step depends on the number of local equalities.
+   A solution walks the pairs and residuals it is substituted in.  So the
+   whole is polynomial in the inputs. *)
 val match_indices :
   dependent_ctor:(string -> bool) ->
   ctor_inductive:(string -> string) ->
-  local_eqs:(string * pat * pat) list ->
+  local_eqs:local_equalities ->
   targets:pat list -> branch -> outcome * used
+
+(* The names of the local equalities that the trials [used] consulted, those
+   that clash included, sorted by [String.compare] and each once: the
+   equalities that a fact drawn from those trials rests on. *)
+val consulted_equalities : used list -> string list
 
 (* An alternative of a rule: the disjunct a constructor contributes, kept in
    pieces.  [alt_links] are the witnesses and the conjuncts of its fields and
@@ -604,9 +652,9 @@ val clause_estimate : polarity -> coqterm -> (int * int) option
    inverse of [I] at the actual parameters [p] and indices [u], stated of [h]
    as a closed formula with no antecedent.  The translation matches each
    branch of the template of [I] at [p] at the patterns of [u] with
-   [match_indices], with no local equality, and takes the alternative of
-   each survivor with the subject [h] ([alternative]); what is decided from
-   there is below.
+   [match_indices], with the unconditional equalities of the context as the
+   local equalities, and takes the alternative of each survivor with the
+   subject [h] ([alternative]); what is decided from there is below.
 
    [simplifies ~targets br solved residual] is whether the match [Match
    (solved, residual)] of the branch [br] at [targets] states the branch in
@@ -775,17 +823,23 @@ type 'c cover = {
   cv_work : int;
 }
 
-(* [visit_work tm ~targets] is the work of matching every branch of [tm] at
-   [targets] and assembling its alternative, in visited term nodes: the
-   nodes of the atom of [tm], and for each branch the nodes of the targets
-   and those of its pieces, the guards, the payloads, the index patterns and
-   the spine.  A pattern counts its nodes as the term it stands for, a
-   variable one and a constructor one besides its parameters and fields;
-   the terms are counted by [size].  It walks the pieces and allocates
-   nothing.  The work of building a node, its constructor terms and the
-   guards of its variables, is not part of it: that is the work of the
-   child ([child]), charged before it is built. *)
-val visit_work : template -> targets:pat list -> int
+(* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
+   of [tm] at [targets] with the local equalities [local_eqs]
+   ([match_indices]) and assembling its alternative, in visited term nodes:
+   the nodes of the atom of [tm], and for each branch the nodes of the
+   targets at their unfolding by the replacements of [local_eqs]
+   ([unfolded_size]), and those of its pieces, the guards, the payloads,
+   the index patterns and the spine.  An equality that no target reaches
+   adds nothing; reading and preparing the equalities is the caller's
+   work.  A pattern counts its nodes as the term it stands for, a variable
+   one and a constructor one besides its parameters and fields; the terms
+   are counted by [size].  The counts saturate at [clause_estimate_cap].
+   It walks the pieces and allocates nothing.  The work of building a
+   node, its constructor terms and the guards of its variables, is not part
+   of it: that is the work of the child ([child]), charged before it is
+   built. *)
+val visit_work :
+  template -> local_eqs:local_equalities -> targets:pat list -> int
 
 (* The variables of [targets] that are patterns themselves, not inside a
    translated term, in the order of a left-to-right, pre-order walk, each

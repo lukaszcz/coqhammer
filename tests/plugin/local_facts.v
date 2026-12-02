@@ -76,6 +76,41 @@ Inductive two_p : Prop :=
 | tp1 : two_p
 | tp2 : two_p.
 
+(* A family one of whose constructors clashes at k 0 through k = S j
+   alone: clp0 survives at any k without the equality, clp1 clashes. *)
+Inductive clp : nat -> nat -> Prop :=
+| clp0 : forall n, P n -> clp n 0
+| clp1 : clp 0 0.
+
+(* A family whose parameter is an index of a family at a parameter: at
+   Qp a t, with t equal to mkTp (0 + a) true, the constructor qp is
+   matched at mkTp a b, whose parameters are those of the equality's
+   side when 0 + a = a. *)
+Inductive Tp (n : nat) : Type := mkTp : bool -> Tp n.
+Inductive Qp (n : nat) : Tp n -> Prop := qp : forall b, Qp n (mkTp n b).
+
+(* A family of twelve constructors, one for each value of its first index,
+   and a family of trees whose leaves alone are in F8. *)
+Inductive E12 : Set :=
+| g0 | g1 | g2 | g3 | g4 | g5 | g6 | g7 | g8 | g9 | g10 | g11.
+Inductive B12 : E12 -> nat -> Prop :=
+| b0 : forall n, P n -> B12 g0 n
+| b1 : forall n, P n -> B12 g1 n
+| b2 : forall n, P n -> B12 g2 n
+| b3 : forall n, P n -> B12 g3 n
+| b4 : forall n, P n -> B12 g4 n
+| b5 : forall n, P n -> B12 g5 n
+| b6 : forall n, P n -> B12 g6 n
+| b7 : forall n, P n -> B12 g7 n
+| b8 : forall n, P n -> B12 g8 n
+| b9 : forall n, P n -> B12 g9 n
+| b10 : forall n, P n -> B12 g10 n
+| b11 : forall n, P n -> B12 g11 n.
+Inductive o8t : Set :=
+| l8 : o8t
+| o8 : o8t -> o8t -> o8t -> o8t -> o8t -> o8t -> o8t -> o8t -> o8t.
+Inductive F8 : o8t -> Prop := f8 : F8 l8.
+
 (* A family whose constructor BlkHiddenOne is blacklisted below: its
    inventory is incomplete, and h : blk_mark 1 has no fact, not $false. *)
 Inductive blk_mark : nat -> Prop :=
@@ -127,7 +162,7 @@ Proof. intros. hammer_dump "lf-appf.p". Abort.
 (* a computed index *)
 Goal forall n m (h : app3 (S n + m)), True.
 Proof. intros. hammer_dump "lf-app3.p". Abort.
-(* the equality e is not used: fin at k is not specialized *)
+(* the equality e specializes fin at k to fin at S m *)
 Goal forall k m (e : k = S m) (h : fin k), True.
 Proof. intros. hammer_dump "lf-eq.p". Abort.
 (* three survivors past the bound: their common payload *)
@@ -321,4 +356,140 @@ Set Hammer LocalFacts.
 Goal True. idtac "local_facts: on". Abort.
 Goal forall n (h : fin (S n)), h = F1 n \/ exists y, h = FS n y.
 Proof. intros. hammer_dump "lf-on-finS.p". Abort.
+Unset Hammer LocalFacts.
+
+(* The unconditional equalities of the context: each one whose carrier is
+   a data type, with the switch set again.  An equality before or after
+   the hypothesis, in either orientation, under an implication (not used),
+   consulted only in a trial that clashes, two at one constant, a cycle, a
+   side that is no constructor, equalities at a function and at a
+   proposition (not collected), and the identification of the parameters
+   of two constructors through a second equality. *)
+Set Hammer LocalFacts.
+Goal True. idtac "local_facts: equalities". Abort.
+Hammer_spec_stats.
+Goal forall k m (h : fin k) (e : k = S m), True.
+Proof. intros. hammer_dump "lf-eq-after.p". Abort.
+Goal forall k m (e : S m = k) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-sym.p". Abort.
+Goal forall (A : Prop) k m (e : A -> k = S m) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-impl.p". Abort.
+(* clp0 survives with no equality consulted, clp1 clashes through e: the
+   fact is that of clp0, named after e; without e, clp1 survives too *)
+Goal forall k j (h : clp k 0) (e : k = S j), P k.
+Proof. intros. hammer_dump "lf-eq-clash.p". Abort.
+Goal forall k (h : clp k 0), P k \/ k = 0.
+Proof. intros. hammer_dump "lf-eq-clash-none.p". Abort.
+(* fin at 0 through e: $false, from a context that is contradictory *)
+Goal forall k (e : k = 0) (h : fin k), False.
+Proof. intros. hammer_dump "lf-eq-fin0.p". Abort.
+(* the first of two equalities for k is consulted, the second not *)
+Goal forall k m (e1 : k = S m) (e2 : k = S (S m)) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-two.p". Abort.
+(* k = S j and j = S k: no replacement goes round the cycle *)
+Goal forall k j (e1 : k = S j) (e2 : j = S k) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-cycle.p". Abort.
+(* n + m is no constructor: k stays stuck *)
+Goal forall k n m (e : k = n + m) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-plus.p". Abort.
+(* sides that mention other hypotheses: k = S (n + m) *)
+Goal forall k n m (e : k = S (n + m)) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-hyps.p". Abort.
+(* the identification of parameters: b is solved to true through e and
+   e2, and with e alone the equation of the two constructors is left, b a
+   witness, 0 + a as written *)
+Goal forall a (t : Tp a) (e : t = mkTp (0 + a) true) (e2 : 0 + a = a)
+    (h : Qp a t), True.
+Proof. intros. hammer_dump "lf-eq-params.p". Abort.
+Goal forall a (t : Tp a) (e : t = mkTp (0 + a) true) (h : Qp a t), True.
+Proof. intros. hammer_dump "lf-eq-params-residual.p". Abort.
+(* Repeated facts of proof hypotheses: of ev 2 and of ev k with k = 2 the
+   same, the earlier kept; of two hypotheses of ev 2 the outermost kept,
+   in both orders of their names; of two data hypotheses both kept, of
+   fin (S n), which name them, and of tri (S n), the same P n. *)
+Goal forall (h1 : ev 2) k (e : k = 2) (h2 : ev k), True.
+Proof. intros. hammer_dump "lf-dedup-eq.p". Abort.
+Goal forall (ha hb : ev 2), True.
+Proof. intros. hammer_dump "lf-dedup-ab.p". Abort.
+Goal forall (hb ha : ev 2), True.
+Proof. intros. hammer_dump "lf-dedup-ba.p". Abort.
+Goal forall n (ha hb : fin (S n)), True.
+Proof. intros. hammer_dump "lf-dedup-data.p". Abort.
+Goal forall n (ha hb : tri (S n)), P n.
+Proof. intros. hammer_dump "lf-dedup-data-common.p". Abort.
+Hammer_spec_stats.
+(* The work of fin k with e : k = S m.  The declarations: the declared
+   types of F1 and FS, 7 and 11 nodes, the index k, 1, and the sides of e,
+   k and S m, 1 and 3, read once, so 23.  The matches
+   (Spec_rules.visit_work): the atom, 7, and for each of the two branches
+   the target k at its unfolding by e, S m, 2, the index pattern, 2, the
+   spine, 3 and 5, and the guards, 5 and 12, so 7 + 12 + 21 = 40.  The
+   typing of m, solved in both, 1.  So 64 in all: at 63 no fact, at 64 the
+   fact.  The equalities at a function and at a proposition are not
+   collected and cost nothing; the equality 0 = 0 is collected, reaches no
+   target and costs its sides in the declarations alone, 2: at 65 no fact,
+   at 66 the fact. *)
+Hammer_spec_limits "hyp_work" 63.
+Goal forall k m (e : k = S m) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-work-over.p". Abort.
+Hammer_spec_limits "hyp_work" 64.
+Goal forall k m (e : k = S m) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-work-at.p". Abort.
+Goal forall k m (e : k = S m) (g : nat -> nat) (eg : g = S) (A B : Prop)
+    (ep : A = B) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-work-uncollected.p". Abort.
+Hammer_spec_limits "hyp_work" 65.
+Goal forall k m (e : k = S m) (ez : 0 = 0) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-work-unused.p". Abort.
+Hammer_spec_limits "hyp_work" 66.
+Goal forall k m (e : k = S m) (ez : 0 = 0) (h : fin k), True.
+Proof. intros. hammer_dump "lf-eq-work-unused-at.p". Abort.
+(* The work of hb : B12 g1 k next to three equalities x_i = S y_i that no
+   target reaches.  The declarations: the declared types of the twelve
+   constructors, forall n : nat, P n -> B12 g_i n, 11 nodes each, 132, the
+   indices g1 and k, 2, and the sides of the equalities, 1 and 3 each, 12,
+   so 146.  The matches: the atom B12(i, j), 5, and for each of the twelve
+   branches the targets g1 and k, 2, the index patterns, 2, the guard
+   $HasType(n, nat), 5, and the payload P n, 3, so 5 + 12 * 12 = 149.
+   The typing of k, solved in b1, 1.  So 296 in all: at 295 no fact, at
+   296 the fact P k.  Counted in the match of every constructor, the sides
+   of the equalities, 1 and 2 as patterns, would add 12 * 3 * 3 = 108. *)
+Hammer_spec_limits "hyp_work" 295.
+Goal forall (x1 y1 x2 y2 x3 y3 : nat) (q1 : x1 = S y1) (q2 : x2 = S y2)
+    (q3 : x3 = S y3) k (hb : B12 g1 k), True.
+Proof. intros. hammer_dump "lf-eq-work-many-over.p". Abort.
+Hammer_spec_limits "hyp_work" 296.
+Goal forall (x1 y1 x2 y2 x3 y3 : nat) (q1 : x1 = S y1) (q2 : x2 = S y2)
+    (q3 : x3 = S y3) k (hb : B12 g1 k), True.
+Proof. intros. hammer_dump "lf-eq-work-many-at.p". Abort.
+Hammer_spec_limits "hyp_work" 4096.
+(* h : F8 k1 next to k_i = o8 k_(i+1) ... k_(i+1), i = 1 ... 21: each
+   equality is read once, 18 nodes, but the target k1 unfolds to
+   (8 ^ 22 - 1) / 7 nodes, past every bound, which the count saturates at
+   once: no fact, for the work. *)
+Goal forall (k1 k2 k3 k4 k5 k6 k7 k8 k9 k10 k11 k12 k13 k14 k15 k16 k17 k18 k19
+    k20 k21 k22 : o8t)
+    (e1 : k1 = o8 k2 k2 k2 k2 k2 k2 k2 k2)
+    (e2 : k2 = o8 k3 k3 k3 k3 k3 k3 k3 k3)
+    (e3 : k3 = o8 k4 k4 k4 k4 k4 k4 k4 k4)
+    (e4 : k4 = o8 k5 k5 k5 k5 k5 k5 k5 k5)
+    (e5 : k5 = o8 k6 k6 k6 k6 k6 k6 k6 k6)
+    (e6 : k6 = o8 k7 k7 k7 k7 k7 k7 k7 k7)
+    (e7 : k7 = o8 k8 k8 k8 k8 k8 k8 k8 k8)
+    (e8 : k8 = o8 k9 k9 k9 k9 k9 k9 k9 k9)
+    (e9 : k9 = o8 k10 k10 k10 k10 k10 k10 k10 k10)
+    (e10 : k10 = o8 k11 k11 k11 k11 k11 k11 k11 k11)
+    (e11 : k11 = o8 k12 k12 k12 k12 k12 k12 k12 k12)
+    (e12 : k12 = o8 k13 k13 k13 k13 k13 k13 k13 k13)
+    (e13 : k13 = o8 k14 k14 k14 k14 k14 k14 k14 k14)
+    (e14 : k14 = o8 k15 k15 k15 k15 k15 k15 k15 k15)
+    (e15 : k15 = o8 k16 k16 k16 k16 k16 k16 k16 k16)
+    (e16 : k16 = o8 k17 k17 k17 k17 k17 k17 k17 k17)
+    (e17 : k17 = o8 k18 k18 k18 k18 k18 k18 k18 k18)
+    (e18 : k18 = o8 k19 k19 k19 k19 k19 k19 k19 k19)
+    (e19 : k19 = o8 k20 k20 k20 k20 k20 k20 k20 k20)
+    (e20 : k20 = o8 k21 k21 k21 k21 k21 k21 k21 k21)
+    (e21 : k21 = o8 k22 k22 k22 k22 k22 k22 k22 k22)
+    (h : F8 k1), True.
+Proof. intros. hammer_dump "lf-eq-work-unfolding.p". Abort.
 Unset Hammer LocalFacts.

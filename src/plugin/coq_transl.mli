@@ -10,14 +10,51 @@ val conjecture_name : string
 val reinit : hhdef list -> unit
 
 (* [register_hypotheses names] registers the hypotheses of the goal's
-   context, in the order of the context, whose translations may state local
-   facts (Hammer LocalFacts): a local assumption [h : I p u] of an
-   inductive family, decided on its type alone, gets after its own axiom,
-   in its own bundle, the axiom [$_hinv_<h>$<I>] (Atp_names.hinv_name), a
-   closed formula with no antecedent that follows from the axiom of [h],
-   the generic inverse of [I], injectivity, discrimination and the typing
-   axioms: the alternatives of the constructors that survive at [u], or the
-   conjuncts they all state (Spec_rules.local_fact).  A name is admitted
+   context, in the order of the context, outermost first, whose
+   translations may state local facts (Hammer LocalFacts): a local
+   assumption [h : I p u] of an inductive family, decided on its type
+   alone, gets after its own axiom, in its own bundle, the axiom
+   [$_hinv_<h>$<I>$<e1>...$<en>] (Atp_names.hinv_name), a closed formula
+   with no antecedent: the alternatives of the constructors that survive
+   at [u], or the conjuncts they all state (Spec_rules.local_fact).  The
+   constructors are matched at [u] with the unconditional equalities of
+   the context as the local equalities (Spec_rules.match_indices): every
+   local assumption [e : s = t] of Leibniz equality, read where the
+   translation states it as the equation of [s] and [t]
+   (Coq_convert.equality_carrier), whose carrier, as written, is a
+   saturated application of a data inductive, one outside [Prop] and
+   [SProp]; an equality under a binder or a connective, at a function
+   type, at a sort, at a proposition or at a type variable, one stated
+   through a definition of [eq] or as any other relation, and a local
+   definition, are none.  The equalities are collected once for the
+   registered hypotheses, at the first hypothesis whose type is admitted,
+   and each hypothesis reads their sides in its own trial, as written: a
+   side is compared with a target by its translated term, so a side that
+   is only convertible to a target is another term, and a local definition
+   on a side is not unfolded, where in an index it is read through its
+   value as far as that exposes a constructor
+   (Coq_erasure.read_occurrence).  An equality acts in two ways: where a
+   stuck target meets a constructor, an equality between that term and a
+   constructor replaces it by the constructor, the first such equality for
+   the term and none that leads back to it; and where two constructors
+   meet whose parameters differ, an equality between two of their
+   parameters identifies them.  So an equality between two variables or
+   two stuck terms replaces nothing, and can only identify parameters.
+   [e1 ... en] are the equalities that the trials of the constructors
+   consulted, those that clash included, sorted and each once
+   (Spec_rules.consulted_equalities).  The fact follows from the axiom of
+   [h], the generic inverse of [I], injectivity, discrimination, the typing
+   axioms and the axioms of [e1 ... en].  The work of a hypothesis,
+   bounded by [opt_spec_hyp_work] and charged before it is done, counts
+   the equalities twice: the two sides of every equality of the context,
+   once, with the declarations it reads before a template is started, for
+   reading and preparing them (Spec_rules.prepare_local_equalities); and in
+   the match of each constructor (Spec_rules.visit_work), the targets at
+   their unfolding by the replacements (Spec_rules.unfolded_size), each
+   stuck term that has a replacement counted as its constructor,
+   recursively.  So an equality that no target reaches costs a hypothesis
+   its reading alone, and a hypothesis whose unfolded targets exceed the
+   bound has no fact.  A name is admitted
    only where [reinit] gave it the hypothesis's definition, one with no
    body: a hypothesis is added before the premises, the first definition of
    a name is kept, and the name of a global is qualified, so no global
@@ -25,8 +62,9 @@ val reinit : hhdef list -> unit
    it names.  The registered hypotheses are those of the problem being
    translated: they are cleared with the population of [Defhash], by
    [reinit], which establishes it, and by [cleanup], which drops it, and
-   [register_hypotheses] only adds [names] to them, so a caller registers
-   right after [reinit].  A name translated after a [reinit] with no
+   [register_hypotheses] only adds [names] to them, after those it holds
+   and in their order, so a caller registers right after [reinit].  A name
+   translated after a [reinit] with no
    registration, such as a section variable that a diagnostic translates,
    states no local fact.
 
@@ -50,7 +88,21 @@ val reinit : hhdef list -> unit
    them delivers them, as it does for any cached lift.  They are not kept
    among the lifts that a later lift may be linked to: a link equation
    delivers nothing, and would name a symbol that the problem does not
-   define. *)
+   define.
+
+   A problem states the local fact of a proof hypothesis, one whose type is
+   a proposition, only where no proof hypothesis earlier in the order of
+   registration has a fact equal to it up to the names of its bound
+   variables (Hashing.canonical), whatever its family and its name: the
+   facts of proof hypotheses of one type, or of two types that the
+   equalities make the same, are stated once, by the outermost.  The fact
+   of a data hypothesis names the hypothesis and is always stated.  Only
+   the fact axiom is left out of the problem and of its provenance
+   ([problem_provenance]), not out of the bundle of the hypothesis, and
+   the axioms of the template committed with it stay.  It is decided on
+   the problem, whatever the order of the translations, the caches and the
+   premises, and leaves no line in the decision log, which a problem
+   composed twice, for itself and for its provenance, would repeat. *)
 val register_hypotheses : string list -> unit
 val translate : string (* name *) -> fol_axioms (* axioms *)
 

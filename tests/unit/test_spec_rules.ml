@@ -53,6 +53,10 @@ let check_bool label expected actual =
   if expected <> actual then
     report label (string_of_bool expected) (string_of_bool actual)
 
+let check_int label expected actual =
+  if expected <> actual then
+    report label (string_of_int expected) (string_of_int actual)
+
 (******************************************************************************)
 (* Building patterns and branches *)
 
@@ -91,7 +95,8 @@ let branch fields indices = {
 }
 
 let run ?(local_eqs = []) targets br =
-  match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br
+  match_indices ~dependent_ctor ~ctor_inductive
+    ~local_eqs:(prepare_local_equalities local_eqs) ~targets br
 
 let check_match ?local_eqs label targets br expected =
   check_outcome label expected (fst (run ?local_eqs targets br))
@@ -297,7 +302,8 @@ let () =
     (Match ([], [zero, nil (c "A")]));
   check_outcome "constructors read as of one inductive" Clash
     (fst (match_indices ~dependent_ctor ~ctor_inductive:(fun _ -> "nat")
-            ~local_eqs:[] ~targets:[zero] (branch [] [nil (c "A")])))
+            ~local_eqs:no_local_equalities ~targets:[zero]
+            (branch [] [nil (c "A")])))
 
 (* A rigid variable against a constructor is the equation that demands a
    split. *)
@@ -509,7 +515,27 @@ let () =
       [stuck "k1"; stuck "k2"]
       (branch ["n"; "p"] [succ (PVar "n"); succ (PVar "p")]) in
   check_outcome "two clashes" Clash outcome;
-  check_names "two clashes: used" ["e1"; "e2"] used.local_eqs
+  check_names "two clashes: used" ["e1"; "e2"] used.local_eqs;
+  let (outcome, used) =
+    run ~local_eqs:["e1", stuck "k1", zero; "e2", stuck "k2", succ (stuck "m")]
+      [stuck "k1"; stuck "k2"]
+      (branch ["n"; "p"] [succ (PVar "n"); succ (PVar "p")]) in
+  check_outcome "a replacement after a clash" Clash outcome;
+  check_names "a replacement after a clash: used" ["e1"; "e2"] used.local_eqs
+
+(* The equalities that the trials of a fact consulted, a clashing one's
+   included, sorted and each once. *)
+let () =
+  let used local_eqs = { local_eqs; dependent_injectivity = false } in
+  let clashing =
+    snd (run ~local_eqs:["e1", stuck "k", zero] [stuck "k"]
+           (branch ["n"] [succ (PVar "n")])) in
+  check_names "consulted equalities"
+    ["e"; "e'"; "e0"; "e1"; "e10"; "e2"]
+    (consulted_equalities
+       [used ["e2"; "e10"]; clashing; used []; used ["e0"; "e'"; "e2"];
+        used ["e"; "e1"]]);
+  check_names "consulted equalities: none" [] (consulted_equalities [])
 
 (* A replacement whose constructor then differs in its parameters leaves
    the equation of the two constructors, and the replacement is on
@@ -608,11 +634,137 @@ let () =
   check_rejected "field in a stuck target" (fun () -> run [n_in] br);
   check_rejected "field in a parameter of a target"
     (fun () -> run [nil (Var "n")] br);
+  let br_s = branch ["n"] [succ (PVar "n")] in
   check_rejected "field in the left side of a local equality"
-    (fun () -> run ~local_eqs:["e", n_in, zero] [stuck "a"] br);
+    (fun () -> run ~local_eqs:["e", succ (PVar "n"), stuck "a"] [stuck "a"]
+                 br_s);
   check_rejected "field in the right side of a local equality"
-    (fun () -> run ~local_eqs:["e", stuck "k", succ (PVar "n")] [stuck "a"]
-                 br)
+    (fun () -> run ~local_eqs:["e", stuck "k", succ (PVar "n")] [stuck "k"]
+                 br_s);
+  check_rejected "field in an equality that identifies parameters"
+    (fun () ->
+       run ~local_eqs:["e", stuck "A", PStuck (App (c "g", Var "x"))]
+         [cons (c "A") (stuck "a") (stuck "l")]
+         (branch ["x"; "l0"]
+            [cons (App (c "g", Var "x")) (PVar "x") (PVar "l0")]));
+  (* an equality is read where it is consulted: one with a field that no
+     comparison consults is accepted *)
+  let (outcome, used) =
+    run ~local_eqs:["e", n_in, zero; "e2", stuck "k", succ (PVar "n")]
+      [stuck "a"] br_s in
+  check_outcome "field in an equality not consulted"
+    (Match ([], [stuck "a", succ (PVar "n")])) outcome;
+  check_names "field in an equality not consulted: used" [] used.local_eqs
+
+(******************************************************************************)
+(* Prepared local equalities *)
+
+(* A stuck term is replaced by the constructor of the first equality
+   between it and a constructor, whichever the side, and is unfolded at
+   that constructor. *)
+let () =
+  let br = branch ["n"] [succ (PVar "n")] in
+  let prepared = prepare_local_equalities in
+  check_int "unfolded size: no equality" 1
+    (unfolded_size no_local_equalities (stuck "k"));
+  check_int "unfolded size: as written without equalities" 5
+    (unfolded_size no_local_equalities
+       (succ (cons (c "A") zero (stuck "k"))));
+  check_int "unfolded size: a replacement" 2
+    (unfolded_size (prepared ["e", stuck "k", succ (stuck "m")]) (stuck "k"));
+  check_int "unfolded size: a replacement in the other orientation" 2
+    (unfolded_size (prepared ["e", succ (stuck "m"), stuck "k"]) (stuck "k"));
+  check_int "unfolded size: the constructor side is not replaced" 2
+    (unfolded_size (prepared ["e", stuck "k", succ (stuck "m")])
+       (succ (stuck "m")));
+  check_int "unfolded size: under a constructor" 4
+    (unfolded_size (prepared ["e", stuck "k", succ (succ (stuck "m"))])
+       (succ (stuck "k")));
+  check_int "unfolded size: no constructor side" 1
+    (unfolded_size (prepared ["e", stuck "k", stuck "m"]) (stuck "k"));
+  List.iter
+    begin fun (label, local_eqs) ->
+      check_int ("first equality wins: " ^ label ^ ": unfolded size") 1
+        (unfolded_size (prepared local_eqs) (stuck "k"));
+      let (outcome, used) = run ~local_eqs [stuck "k"] br in
+      check_outcome ("first equality wins: " ^ label) Clash outcome;
+      check_names ("first equality wins: " ^ label ^ ": used") ["e1"]
+        used.local_eqs
+    end
+    ["same orientation", ["e1", stuck "k", zero; "e2", stuck "k",
+                          succ (stuck "m")];
+     "other orientation", ["e1", zero, stuck "k"; "e2", stuck "k",
+                           succ (stuck "m")];
+     "second other", ["e1", stuck "k", zero; "e2", succ (stuck "m"),
+                      stuck "k"]]
+
+(* A replacement that leads back to the term it replaces is dropped; a term
+   that reaches such a cycle without being on it keeps its own. *)
+let () =
+  let prepared = prepare_local_equalities in
+  let br = branch ["n"] [succ (PVar "n")] in
+  let cycle = ["e", stuck "k", succ (stuck "k")] in
+  check_int "cycle dropped: unfolded size" 1
+    (unfolded_size (prepared cycle) (stuck "k"));
+  let (outcome, used) = run ~local_eqs:cycle [stuck "k"] br in
+  check_outcome "cycle dropped"
+    (Match ([], [stuck "k", succ (PVar "n")])) outcome;
+  check_names "cycle dropped: used" [] used.local_eqs;
+  let long_cycle =
+    ["e1", stuck "k", succ (stuck "j"); "e2", stuck "j", succ (stuck "k")] in
+  check_int "long cycle dropped: unfolded size" 1
+    (unfolded_size (prepared long_cycle) (stuck "j"));
+  let into_cycle =
+    ["e1", stuck "k", succ (stuck "a"); "e2", stuck "a", succ (stuck "a")] in
+  check_int "a term that reaches a cycle keeps its replacement" 2
+    (unfolded_size (prepared into_cycle) (stuck "k"));
+  let (outcome, used) = run ~local_eqs:into_cycle [stuck "k"] br in
+  check_outcome "a term that reaches a cycle: match"
+    (Match (["n", stuck "a"], [])) outcome;
+  check_names "a term that reaches a cycle: used" ["e1"] used.local_eqs
+
+(* The equality of two parameters is the first whose sides they are, in
+   either orientation. *)
+let () =
+  let targets = [cons (c "A") (stuck "a") (stuck "l")] in
+  let br = branch ["x"; "l0"] [cons (c "B") (PVar "x") (PVar "l0")] in
+  List.iter
+    begin fun (label, local_eqs) ->
+      let (outcome, used) = run ~local_eqs targets br in
+      check_outcome ("identification: " ^ label)
+        (Match (["x", stuck "a"; "l0", stuck "l"], [])) outcome;
+      check_names ("identification: " ^ label ^ ": used") ["e1"]
+        used.local_eqs
+    end
+    ["first of two", ["e1", stuck "A", stuck "B"; "e2", stuck "A",
+                      stuck "B"];
+     "first, the other orientation", ["e1", stuck "B", stuck "A";
+                                      "e2", stuck "A", stuck "B"];
+     "after an unrelated one", ["e0", stuck "A", stuck "C";
+                                "e1", stuck "B", stuck "A"]]
+
+(* The unfolded size counts a shared unfolding at each of its uses: with
+   [k_i = (k_(i+1), k_(i+1))] at the parameters [T] and [T] it is
+   [2 ^ (n + 2) - 3] for [k_1] at depth [n], each stuck term unfolded
+   once, and it saturates at the cap where it would exceed it. *)
+let () =
+  let prod = pair (c "T") (c "T") in
+  let k i = stuck ("k" ^ string_of_int i) in
+  let chain depth =
+    prepare_local_equalities
+      (List.init depth
+         (fun i ->
+            ("e" ^ string_of_int i, k (i + 1),
+             prod (k (i + 2)) (k (i + 2)))))
+  in
+  check_int "shared unfolding at depth 1" 5 (unfolded_size (chain 1) (k 1));
+  check_int "shared unfolding at depth 2" 13 (unfolded_size (chain 2) (k 1));
+  check_int "shared unfolding at depth 10" (4096 - 3)
+    (unfolded_size (chain 10) (k 1));
+  check_int "shared unfolding saturates" clause_estimate_cap
+    (unfolded_size (chain 100) (k 1));
+  check_int "shared unfolding saturates under a constructor"
+    clause_estimate_cap (unfolded_size (chain 100) (succ (k 1)))
 
 (******************************************************************************)
 (* A branch at targets *)
@@ -1244,10 +1396,6 @@ let check_estimate label polarity expected fm =
   if actual <> expected then
     report label (show_estimate expected) (show_estimate actual)
 
-let check_int label expected actual =
-  if expected <> actual then
-    report label (string_of_int expected) (string_of_int actual)
-
 let atom name = App (c name, Var "x")
 let a = atom "a" and b = atom "b" and c3 = atom "c" and d = atom "d"
 and e = atom "e"
@@ -1686,8 +1834,39 @@ let () =
    patterns, seven and one, and the spine, nine. *)
 let () =
   check_int "visit work" (9 + 3 + 9 + 11 + 9 + 7 + 1 + 9)
-    (visit_work (formal_template formal_branch)
+    (visit_work (formal_template formal_branch) ~local_eqs:no_local_equalities
        ~targets:[PVar "z"; succ (PVar "k")])
+
+(* The targets are counted at their unfolding by the local equalities, in
+   each branch: with [k = S(S(m))] the target [S(k)] counts four nodes,
+   [S(S(S(m)))], two more than as written.  [z = f(a, b)], whose sides are
+   no constructor, and [j = S(m)], which no target reaches, add nothing;
+   a target unfolded past the cap saturates it. *)
+let () =
+  let local_eqs =
+    prepare_local_equalities
+      ["e", stuck "k", succ (succ (stuck "m"));
+       "e2", PVar "z", PStuck (mk_long_app (Const "f") [Const "a"; Const "b"]);
+       "e3", stuck "j", succ (stuck "m")]
+  in
+  let targets = [PVar "z"; succ (stuck "k")] in
+  let tm = formal_template formal_branch in
+  let two = { tm with tm_branches = [formal_branch; formal_branch] } in
+  check_int "visit work with local equalities"
+    (9 + 5 + 9 + 11 + 9 + 7 + 1 + 9)
+    (visit_work tm ~local_eqs ~targets);
+  check_int "visit work with local equalities, two branches"
+    (visit_work two ~local_eqs:no_local_equalities ~targets + 2 * 2)
+    (visit_work two ~local_eqs ~targets);
+  let unfolding =
+    prepare_local_equalities
+      (List.init 100
+         (fun i ->
+            let k j = stuck ("k" ^ string_of_int j) in
+            ("e" ^ string_of_int i, k i, cons (c "A") (k (i + 1)) (k (i + 1)))))
+  in
+  check_int "visit work saturates" clause_estimate_cap
+    (visit_work two ~local_eqs:unfolding ~targets:[PVar "z"; stuck "k0"])
 
 let () =
   check_int "saturating product with zero" 0 (saturating_mul 5 0);

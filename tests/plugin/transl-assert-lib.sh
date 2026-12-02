@@ -38,6 +38,21 @@ lines_with_prefix() {
   awk -v prefix="$1" 'index($0, prefix) == 1' "$out"
 }
 
+# Fails unless the limits of the speculative translation are at their
+# defaults at the end of the output <all>.  Hammer_spec_limits prints every
+# limit on a line "spec limits: ..." at each change, and Hammer_cleanup
+# resets none of them, so the last such line is what the file leaves set.
+require_spec_limits_restored() {
+  local defaults last
+  defaults="spec limits: depth=2 family_size_factor=4 family_clause_factor=4"
+  defaults="$defaults cover_work=16384 charge_skipped=1 hyp_survivors=2"
+  defaults="$defaults hyp_work=4096 hyp_size=4096 hyp_clause_factor=4"
+  defaults="$defaults hyp_clause_cap=256"
+  last=$(awk 'index($0, "spec limits: ") == 1' "$1" | tail -n 1)
+  [ "$last" = "$defaults" ] ||
+    fail "limits (the defaults are not restored: ${last:-no limits printed})"
+}
+
 # Sets scratch to a new temporary directory, removed when the script exits,
 # for the files the helpers below write.
 make_scratch_dir() {
