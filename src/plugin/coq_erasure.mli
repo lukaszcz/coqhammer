@@ -446,19 +446,41 @@ val dependent_ctor : string -> bool
     with no such record raises [Hammer_errors.HammerError]. *)
 
 val constructor_argument_mask :
-  siblings:fixpoint_siblings -> coqcontext -> string -> coqterm list ->
-  (int * bool list) option
-(** [constructor_argument_mask ~siblings ctx cname args] is, when the
-    application of [cname] to [args] in [ctx] is represented by a constructor
-    pattern, the number of parameters of its inductive and whether each of
-    [args] is informative: its type in the telescope of [cname], instantiated
-    with the arguments before it, is not a proposition.  It is represented
-    when [cname] is a constructor in [Defhash] of an inductive outside [Prop]
-    and [SProp] whose constructors are all there; the application is
-    saturated; the class of the inductive at the parameters among [args] is
-    neither [CSubset], [CPropSingleton] nor [CEmpty], read with
-    [~memoized:false]; and every argument is decided to be informative or
-    not.  The fresh identifiers the reading consumes are given back. *)
+  siblings:fixpoint_siblings -> varying:string list -> coqcontext -> string ->
+  coqterm list -> (int * bool list) option
+(** [constructor_argument_mask ~siblings ~varying ctx cname args] is, when
+    the application of [cname] to [args] in [ctx] is represented by a
+    constructor pattern, the number of parameters of its inductive and
+    whether each of [args] is informative: its type in the telescope of
+    [cname], instantiated with the arguments before it, is not a
+    proposition.  It is represented when [cname] is a constructor in
+    [Defhash] of an inductive outside [Prop] and [SProp] whose constructors
+    are all there; the application is saturated; the class of the inductive
+    at the parameters among [args] is neither [CSubset], [CPropSingleton]
+    nor [CEmpty], read with [~memoized:false]; every argument is decided to
+    be informative or not; and the mask of the fields is determined at
+    every instance of the variables [varying] of [ctx].
+
+    The mask is determined when the conclusion of the type of each
+    informative field, after its products, lets and casts, in weak head
+    normal form under the budgeted head reduction, is a sort, an inductive,
+    a constant that does not unfold, or a variable not in [varying]; or any
+    other term that mentions no variable of [varying].  A proof field stays
+    a proof at every instance, its type being a proposition.  Why: a
+    pattern is read once, at the variables of [ctx], and a rule that states
+    it is applied at every instance of [varying].  At an instance where an
+    informative field becomes a proof the translation drops it, so the
+    constructor's spine there has fewer arguments than the pattern, and a
+    rule stated with the pattern would assume that one spine is uniform
+    across the two instances.  [vcons A n x u] is determined where [A] is a
+    parameter of the declaration, at which every spine of its inverse is
+    read, and is not where [A] is a variable of [varying], which a
+    constructor may instantiate with a proposition and another with a data
+    type; nor is a field of type [nat -> A], [id A] or [forall n, P n],
+    with [A] or [P] in [varying], or of a type [match b with true => True |
+    false => nat end] with [b] in [varying]; a field of type [list A] is
+    data whatever [A] is, and is determined.  The fresh identifiers the
+    reading consumes are given back. *)
 
 val family_argument_mask :
   coqcontext -> string -> coqterm list -> bool list option

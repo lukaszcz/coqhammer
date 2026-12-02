@@ -598,19 +598,6 @@ let rule ~outer ~atom consequent =
      | Implication c -> mk_impl atom c
      | Nothing -> mk_impl atom (Const "$True"))
 
-let occurrences ~block alt =
-  let mentioning =
-    List.filter_map
-      (fun c -> List.find_opt (fun f -> term_mentions_const [f] c) block)
-      (conjuncts alt)
-  in
-  alt.alt_recursive
-  @ List.map
-      (fun f ->
-         { re_family = f; re_subject = None; re_same_params = false;
-           re_indices = None })
-      (Hhlib.drop (List.length alt.alt_recursive) mentioning)
-
 let weaker_guards br solved =
   List.filter_map
     (fun (y, ys) ->

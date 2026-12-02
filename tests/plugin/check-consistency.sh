@@ -791,7 +791,8 @@ compile_canaries() {
 # parameter follows from the applied typing of the type formers; vlen_spec,
 # applied at the index of an application of vapp; q_all, whose guards at
 # list bool and b :: l follow from the typing of bool, the bridge of bool and
-# the applied typing of list and cons.
+# the applied typing of list and cons; and, under Hammer DataPatternRules,
+# the rule of vec at the pattern vec A (S k), applied at the index S n + m.
 at_defs=applied_typing_defs
 dt=Corelib.Init.Datatypes
 at_vec_inverse="fof('\$_inversion_$at_defs.vec', axiom, "
@@ -807,6 +808,8 @@ require_problem_typing_pairs "$tmpdir/applied-typing-m02.p" "$at_defs.vec" "$dt.
 require_problem_line "$tmpdir/applied-typing-f01.p" \
   "fof('$at_defs.vlen_spec', axiom, " "vlen_spec"
 require_problem_typing_pairs "$tmpdir/applied-typing-f01.p" "$at_defs.vapp" Corelib.Init.Nat.add
+require_problem_line "$tmpdir/applied-typing-a01.p" \
+  "fof('\$_inversion_$at_defs.vec\$2', axiom, " "the rule of vec at S(k)"
 
 if [ "$mode" = shapes ]; then
   echo "consistency canary shapes passed"
@@ -905,6 +908,8 @@ assert_provable "$tmpdir/applied-typing-m02.p" "$TIMEOUT" \
   "applied typing: w : vec (list nat) (S n), 1024 premises" "E Vampire"
 assert_provable "$tmpdir/applied-typing-f01.p" "$TIMEOUT" \
   "applied typing: vlen (vapp u v) = n + m, 1024 premises" "E Vampire"
+assert_provable "$tmpdir/applied-typing-a01.p" "$TIMEOUT" \
+  "applied typing: the rule of vec at S(k), 1024 premises" "E Vampire"
 # Vampire alone: E gives up without a result at the limit.
 assert_provable "$tmpdir/applied-typing-list-bool.p" "$LARGE_TIMEOUT" \
   "applied typing: Q (list bool) (b :: l), 1024 premises" "Vampire"

@@ -82,9 +82,10 @@ Inductive tr : Set := nd : list tr -> tr
 with fo : Set := fc : tr -> fo.
 
 (* A field of a family of another block, and one of a family of the block.
-   Both guards are expanded, and have no recursive entry; with the
-   constructors of those families hidden from the search they are atoms,
-   and the one of the block has an entry. *)
+   Both guards are expanded: the first has no recursive entry, and the
+   second one that nothing is known of; with the constructors of those
+   families hidden from the search they are atoms, and the entry of the one
+   of the block is known. *)
 Inductive hbox : nat -> Set := hboxc : forall n, hbox n.
 Inductive usehb : Set := uh : hbox 0 -> usehb.
 Inductive m1 : nat -> Set := m1c : forall n, m2 n -> m1 (S n)
@@ -92,8 +93,8 @@ with m2 : nat -> Set := m2c : forall n, m2 n.
 
 (* A field of a family of the block at an equation, whose guard is expanded
    to the constructor of that family and its payload, a member of the block
-   under an existential: no recursive entry, and the equation is lifted
-   once. *)
+   under an existential: a recursive entry that nothing is known of, and
+   the equation is lifted once. *)
 Inductive e1 : nat -> Type :=
 | e1a : forall n, e2 (n = 0) -> e1 n
 | e1b : e1 0

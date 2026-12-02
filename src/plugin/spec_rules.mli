@@ -47,25 +47,30 @@ type item =
   | Payload of coqterm
   (* a proof field, as its translated proposition *)
 
-(* A field whose translated guard is the typing atom of a family of the
-   inductive's mutual block, or a payload whose translated proposition is
-   the atom of one: an occurrence of the block in a branch.
+(* An occurrence of the inductive's mutual block in a branch: a field or a
+   payload whose type, as the telescope declares it, names a family of the
+   block, or whose translated guard is the typing atom of one, or its
+   translated proposition the atom of one.
 
-   The arguments of the atom are read against the type of the field as the
-   telescope states it.  Where that type is an application of the family of
-   the atom, the retained arguments of the atom are attributed to its
-   arguments by their count: where every proof argument is dropped, or every
-   one kept (see [PCtor]).  The occurrence is known where they are
-   attributed: [re_indices] are then the index patterns, read off the
+   The occurrence is known where its translation is that atom, the declared
+   type is an application of the atom's family, and the retained arguments
+   of the atom are attributed to the arguments of the declared type by
+   their count: where every proof argument is dropped, or every one kept
+   (see [PCtor]).  [re_indices] are then the index patterns, read off the
    arguments of the atom.  It is one that nothing is known of, with
    [re_indices = None] and [re_same_params = false], where a proof argument
    that the translation keeps stands among the arguments beside one that it
    drops, so that the retained arguments cannot be attributed; where the
-   type is not an application of the family of the atom, such as a [let]
-   that the translation turned into the atom; and where it is not decided
-   which of the arguments are informative.  A caller
-   that needs the indices treats such an occurrence as one it knows nothing
-   of.
+   declared type is not an application of the family of the atom, such as a
+   [let] that the translation turned into the atom; where it is not decided
+   which of the arguments are informative; and where the translation is no
+   such atom: the family is under a binder ([forall y, R y x -> accn R y],
+   [nat -> fan A n]), nested in another type ([list rose]), the argument of
+   a definition ([id (evi n)]), in a type that the translation lifts
+   ([forall k, fan A k], whose guard is the typing atom of a lifted type)
+   or in a guard that it expands, or a cast payload ([(evc n : Prop)]).  A
+   caller that needs the indices treats such an occurrence as one it knows
+   nothing of.
 
    The occurrence is at the same parameters ([re_same_params]) when it is
    known and its parameter arguments are, position by position, the
@@ -81,17 +86,20 @@ type item =
    applies to it.  A non-uniform parameter at another argument, as
    [nest (A * A)] in a branch of [nest A], is not at the same parameters.
 
-   No entry does not make a branch non-recursive: an occurrence that the
-   translation does not turn into the atom of the family has none, such as
-   one behind a definition ([id (evi n)]), under a binder
-   ([forall y, R y x -> accn R y], [nat -> fnest n]), inside another type
-   ([list rose]), or one whose guard or proposition is lifted (a cast
-   payload [(evc n : Prop)]) or expanded.  A coinductive family has its
-   entries too, so a caller that needs well-foundedness must ask for the
-   inductive's finiteness. *)
+   The declared type is read as it stands, outside the types of the proofs
+   that replace its proof variables, which the translation erases; nothing
+   is unfolded.  So an occurrence that only the unfolding of a definition
+   whose name is no family of the block shows is not seen; a declaration
+   that Rocq admits has none, since a definition is declared before the
+   block and its value cannot name a family of it.  What is not seen bears
+   on the termination of proof search only, never on soundness: a rule
+   that states an occurrence is a consequence of the generic inverse
+   whatever the occurrence.  A coinductive family has its entries too, so
+   a caller that needs well-foundedness must ask for the inductive's
+   finiteness. *)
 type recursive_entry = {
   re_family : string;
-  (* the family of the atom *)
+  (* the family of the occurrence *)
   re_subject : string option;
   (* the field, for a field, and [None] for a payload *)
   re_same_params : bool;
@@ -491,29 +499,6 @@ val pattern_consequent :
 val rule :
   outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
 
-(* [occurrences ~block alt] are the occurrences of the mutual block in the
-   alternative [alt], [block] the families of the block: its recursive
-   entries, and as many entries that nothing is known of ([re_indices =
-   None], [re_same_params = false]) as the conjuncts of [alt], links and
-   equations, that mention a family of [block] outnumber its entries.  An
-   entry that nothing is known of has the family that a conjunct mentions
-   first in the order of [block], a conjunct after the first [n] that
-   mention the block, [n] the number of entries: an entry stands for an
-   occurrence that nothing is known of whatever its family.
-
-   The count rests on an invariant of the alternatives that [alternative]
-   builds from a branch: each entry of [alt_recursive] is of exactly one
-   conjunct of [alt], the guard of its field or its payload, a different
-   one for each entry, and that conjunct is the atom of the entry's family,
-   or its typing atom, so it mentions the family; the substitution of the
-   solutions keeps it, since it is no equation.  So the conjuncts that
-   mention the block beyond the number of entries are occurrences that
-   nothing is known of, such as one behind a definition or under a binder
-   ([recursive_entry]), or a mention of the block in an equation.  An
-   occurrence inside a lifted symbol, whose conjunct does not mention the
-   family's constant and whose axioms do instead, is not seen. *)
-val occurrences : block:string list -> alternative -> recursive_entry list
-
 (* [weaker_guards br solved] are the fields of [br.br_computed] whose type
    mentions a field of [solved], in telescope order: the fields whose guard
    an alternative at [solved] states at a type that might compute at the
@@ -766,7 +751,7 @@ val walk_cover :
    that the simplified generic inverse solves; whether a survivor's match
    decomposed a constructor by dependent injectivity ([used]), which the
    rule then rests on; the occurrences of the mutual block in the
-   alternatives of the survivors, in order ([occurrences]); whether the
+   alternatives of the survivors, in order ([alt_recursive]); whether the
    rule states nothing ([pattern_consequent] is [Nothing]); whether the
    translation of the leaf's node, or of a node above it, added anything,
    an axiom, a structural dependency or an effect such as the ownership of
@@ -827,7 +812,20 @@ val descends :
      hold, or does not descend from the targets ([descends], a constructor
      [d] finite where [finite (ctor_inductive d)] holds).
    A rule may rest on dependent injectivity ([cd_dependent]), which the
-   injectivity axioms of the constructors state too. *)
+   injectivity axioms of the constructors state too.
+
+   The conditions read the same for a data family, whose alternatives each
+   end with the equation of the subject with the constructor's spine
+   ([alternative]).  A leaf with one survivor, no field solved and nothing
+   eliminated is "no simplification": its rule is the generic inverse at
+   the leaf's patterns.  No premise states the equation of the subject, so
+   a rule of a data family that has a survivor always states something,
+   and one with no survivor is the negated typing atom of the subject,
+   [~$HasType(w, fin(O))].  An occurrence of the block is the typing atom
+   of a field, [$HasType(u, vec(A, k))], whose entry has the field as its
+   subject and descends from the targets as the atom of a [Prop]-sorted
+   family does; a field whose type holds the family, as [list (tree A n)]
+   does, is an occurrence that nothing is known of ([recursive_entry]). *)
 val emission :
   finite:(string -> bool) -> ctor_inductive:(string -> string) ->
   targets:pat list -> candidate -> (unit, string) result

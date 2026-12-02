@@ -234,10 +234,12 @@ require_exact_line "report of the diagnostic" "Hammer error: " \
   "Hammer error: Not an inductive type: $dt.nat_rect"
 forbid_line "report of the diagnostic" "CoqHammer bug"
 
-# A recursive entry exists exactly where a field's guard is an atom of a
-# family of the block: of a member of the block, a coinductive one included,
-# and of a family of the block whose constructor is hidden; not of a list of
-# the block, of a family of another block, or of an expanded guard.
+# A recursive entry exists exactly where a field's type names a family of
+# the block.  It is known where the field's guard is a typing atom of the
+# family: of a member of the block, a coinductive one included, and of a
+# family of the block whose constructor is hidden.  Nothing is known of one
+# in a list of the block or in an expanded guard, and a family of another
+# block has none.
 template families spec_template.fo
 require_line_matching "member of the block in $current" "recursive " \
   "^recursive spec_template\\.tr $anon same \\[\\]$"
@@ -248,10 +250,13 @@ require_line_matching "coinductive member in $current" "recursive " \
 template hidden spec_template.m1
 require_line_matching "atom of the block in $current" "recursive " \
   "^recursive spec_template\\.m2 $anon same \\[PVar var_0_n_$n\\]$"
-for part_family in families:spec_template.tr families:spec_template.usehb \
-                   families:spec_template.m1 families:spec_template.e1 \
-                   hidden:spec_template.usehb; do
-  template "${part_family%%:*}" "${part_family#*:}"
+for check in tr:tr m1:m2 e1:e2; do
+  template families "spec_template.${check%%:*}"
+  require_line_matching "unknown occurrence in $current" "recursive " \
+    "^recursive spec_template\\.${check#*:} $anon other \\?$"
+done
+for part in families hidden; do
+  template "$part" spec_template.usehb
   forbid_line "recursive entry in $current" "recursive "
 done
 # An occurrence that is not attributed is not at the same parameters, and

@@ -28,3 +28,12 @@ Proof. intros n w. hammer_dump "applied-typing-m02.p". Abort.
 Goal forall (A : Type) (n m : nat) (u : vec A n) (v : vec A m),
   vlen (vapp u v) = n + m.
 Proof. intros A n m u v. hammer_dump "applied-typing-f01.p". Abort.
+
+(* The rule of vec at its pattern vec A (S k), with the guards stated: at
+   the index S n + m, which the definition of Nat.add makes S (n + m), it
+   gives the spine of u. *)
+Set Hammer DataPatternRules.
+Goal forall (A : Type) (n m : nat) (u : vec A (S n + m)),
+  exists x t, u = @vcons A (n + m) x t.
+Proof. intros A n m u. hammer_dump "applied-typing-a01.p". Abort.
+Unset Hammer DataPatternRules.

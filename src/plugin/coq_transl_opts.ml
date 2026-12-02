@@ -105,8 +105,20 @@ let opt_inversion_simplification = ref true
    bundle: the inverse at the leaf's index patterns, as [ev(S(S(k))) =>
    Nat(k) & ev(k)] at the leaf [S(S(k))] of [ev], or the negated atom
    where no constructor survives, as [~ev(S(O))].  With Hammer
-   PredicatePatternRules unset no cover is computed. *)
+   PredicatePatternRules unset no cover of a [Prop]-sorted family is
+   computed. *)
 let opt_predicate_pattern_rules = ref false
+(* should a regular data family state its inverse at the patterns of the
+   leaves of its cover?  As for a [Prop]-sorted family under Hammer
+   PredicatePatternRules, each leaf whose rule is emitted gives the axiom
+   [$_inversion_<family>$<n>] after the generic inverse: the inverse at the
+   leaf's index patterns, over the subject [w] of the family atom, each
+   surviving constructor stating the equation of [w] with its spine, as
+   [$HasType(w, vec(A, S(k))) => Nat(k) & ?[x, u]: (... & w = vcons(A, k,
+   x, u))], or the negated atom where no constructor survives, as
+   [~$HasType(w, fin(O))].  With Hammer DataPatternRules unset no cover of
+   a data family is computed. *)
+let opt_data_pattern_rules = ref false
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

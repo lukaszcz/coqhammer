@@ -145,9 +145,9 @@ before it asks the provers:
 
 Applied typing has positive canaries at 1024 premises, each dumped with
 `Hammer InversionGuardOmission` unset, so that the inverses keep the typing
-guards of their parameters and indices. Three are in
+guards of their parameters and indices. Four are in
 `applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`;
-the fourth is the last goal of `consistency_canaries.v`. The checker requires
+the fifth is the last goal of `consistency_canaries.v`. The checker requires
 in each problem the formulas its proof needs, among them the typing axiom and
 the `$applied` axiom of each constant concerned, before it asks the provers:
 
@@ -161,6 +161,12 @@ the `$applied` axiom of each constant concerned, before it asks the provers:
   with `vlen_spec` required in the problem, which applies to `vapp u v` at the
   index `n + m` through the applied typing of `vapp` and `Nat.add`. E or
   Vampire must prove it within the limit of the other canaries.
+- `applied-typing-a01.p`: `u : vec A (S n + m) ⊢ exists x t,
+  u = vcons (n + m) x t`, dumped under `Hammer DataPatternRules`, with the
+  rule of `vec` at `vec A (S k)` required in the problem; the definition of
+  `Nat.add` makes the index `S (n + m)`. E or Vampire must prove it within
+  the limit of the other canaries; on the development machine both do in
+  under a second, and with the switch unset neither proves it in 30 s.
 - `applied-typing-list-bool.p`: `b : bool, l : list bool ⊢ Q (list bool)
   (b :: l)` from the hypothesis `q_all`, with the bridge of `bool` and the
   typing of `bool` required in the problem: the guards `Type(list bool)` and
@@ -323,7 +329,9 @@ remains.
 
 Passing end-to-end `hammer` goals in `spec_reconstr.v`, the fourteen probe
 goals of `spec_defs.v`, `p01`-`p03` once more under
-`Hammer PredicatePatternRules` and `g05` once more with Vampire alone, each
+`Hammer PredicatePatternRules`, `g02`, `g03`, `g05`, `g08` and `g10` once
+more under `Hammer DataPatternRules` and `g05` once more with Vampire alone,
+each
 with the reconstruction batch and tactic recorded on the development
 machine:
 
@@ -381,6 +389,21 @@ Predicates with the rules of `ev` at its patterns, `~ev(S(O))` and
   `hauto inv: ev`. The inversions the core names are reported as
   `spec_defs.ev`, the rules' suffixes stripped.
 
+Data families with the rules of `vec` and `fin` at their patterns,
+`X = vnil(A)` at `vec A O`, `Nat(k)` and the spine `vcons` at `vec A (S k)`,
+`~HasType(X, fin O)` and `F1` or `FS` at `fin (S k)`, beside their generic
+inverses (`Hammer DataPatternRules`, set for these five alone):
+
+- `g02_rules`, `g03_rules`, `g08_rules`, `g10_rules`: the goals of `g02`,
+  `g03`, `g08` and `g10` -- batch 8, `hauto lq: on dep: on` or, `g10_rules`,
+  `hauto dep: on`
+- `g05_rules`: the goal of `g05` -- batch 1, `hauto inv: fin`
+
+On the development machine the core of each cited a rule: CVC4's of `g02`
+the rule of `vec` at `O`; CVC4's of `g03` that at `S(k)` beside the generic
+inverse; CVC4's of `g05` the rule of `fin` at `O`; CVC4's, Vampire's and E's
+of `g08` the rule of `fin` at `S(k)`; and Z3's of `g10` both rules of `vec`.
+
 Each goal is stated after `intros` with explicit names and run with
 `Set Hammer SAutoLimit 0`, so it goes to the ATPs and is reconstructed from the
 returned core. The file's own lemmas are on the search blacklist, so no probe
@@ -397,7 +420,7 @@ unset E finds no proof within 20 s.
 
 ### Documented deviations
 
-No probe goal is wrapped in `Fail`: all eighteen lemmas close.
+No probe goal is wrapped in `Fail`: all twenty-three lemmas close.
 
 ## guard_omission
 
@@ -1282,3 +1305,110 @@ over `ev` and the closure of `ev`. `check-pattern-rules-pred.sh` asserts:
   the problems of a goal over `ev` with and without an unrelated hypothesis
   at 16 and at 256 predictions, which hold the declaration of `nat`, and in
   the closure of `ev`, which does not.
+
+## pattern_rules_data
+
+### Enforced now
+
+`Hammer DataPatternRules`, off by default, adds to the bundle of a regular
+data family, after its generic inverse, the rule of each leaf of the
+family's cover that is emitted, as `$_inversion_<family>$<n>`, `n` the
+ordinal of the leaf. The conditions, the shape, the guards, the names and
+the place of the rules are those of `Hammer PredicatePatternRules`, whose
+emission is the same function; each switch selects the families of its
+sort. A data family's rule states the subject `X` of the typing atom at the
+leaf's indices and, for each surviving constructor, the equation of `X` with
+its spine at the declaration's formal parameters, as the generic inverse
+does; a leaf with no surviving constructor has the rule
+`~HasType(X, I p π)`. A recursive occurrence is a field whose declared
+type names a family of the block; it is read where the field's guard is
+the typing atom of the family, and one in a type whose guard is no such
+atom (`list (tree A n)`, `nat -> fan A n`, `forall k, fan_all A k`) is not
+read, and its leaf is skipped for `recursion`. A family is split at a
+constructor only where the mask of each informative field of the
+constructor's terms is determined: the conclusion of the field's type,
+head-reduced, is a sort, an inductive, a constant that does not unfold or
+a variable that the split does not leave varying, or a term that mentions
+no varying variable. A field typed by a varying variable, applied or not,
+or by a stuck elimination that mentions one, may be a proof at an
+instance, and its constructor's term is stuck: a type index instantiated
+with a type and with a proposition, at which a constructor's field of that
+type, of type `nat -> A`, `id A` or `forall n, P n`, or of a type that
+matches on the index, is a datum and a proof, is not split there. With the
+switch off no cover of a data family is computed and every problem is the
+one the translation writes without it.
+
+`pattern_rules_data.v` prints the switch before anything is translated,
+then the bundles of `vec`, `fin`, `pv`, with a proof field, `tree`, `fan`
+and `fan_all`, with occurrences in a field's type that its guard is no
+typing atom of, `grow`, whose field at `S(k)` is at `S(S(k))`, `tyd`,
+indexed by a type alone, `tyt`, by a type and a number, the mutual block
+`dm`/`pm` of a data and a Prop-sorted family, the subset `pos`, the
+enumerations `col` and `indexed`, `dnd`, whose leaf states a lift, `W` and
+`H`, over `box A`, whose constructor `wrap` has a field of type `A`, `Wi`,
+`Wp`, `Wm`, `Wl` and `Ws`, over boxes whose field is of type `id A`,
+`forall n, P n`, a match on the box's parameter `b`, `list A` and `Type`,
+`D`, and `ev`: set, as the first translation of the process; unset; set
+again; with `Hammer InversionGuardOmission` unset; and with
+`Hammer ClosureGuards` set. It prints the covers of the families whose
+leaves have no rule or that are not split, `Wf` among them, over a box
+whose field is of type `nat -> A`, and those of `vec` and `fin` in both
+charging modes, counts the covers that dumps compute, dumps a goal over
+`vec` with and without an unrelated hypothesis at 16 and at 256
+predictions and the closure of `vec`, and dumps a goal over `vec`, `W`,
+`Wf` and `Wi` at a proposition, and one over `D` and `indexed` each at
+`nat` and at `True`, with the switch unset and set.
+`check-pattern-rules-data.sh` asserts:
+
+- The rules, the covers and the reasons are `pattern_rules_data.expected`
+  up to fresh identifiers.
+- The switch is off by default. Every rule is closed, and each family with
+  rules has exactly one generic inverse, printed before them.
+- `vec` has exactly two rules, `X = vnil(A)` at `O` and, at `S(k)`,
+  `Nat(k) & ?x. (A(x) & ?u. (vec A k(u) & X = vcons(A, k, x, u)))`
+  by default; with the guards stated, `Type(A) -> Nat(k) -> vec A (S k)(X)
+  -> ...`. `fin` has `~HasType(X, fin O)` and, at `S(k)`, `Nat(k)` and the
+  disjunction of `X = F1(k)` and `X = FS(k, y)`, both constructors
+  surviving with their predecessor fields solved.
+- `pv` has its rule at `S(k)` with the payload `le(O, k)` as a conjunct and
+  the spine `pvS(k, u)` with no slot for it; `dm`, in a block with `pm`,
+  has its rule at `S(k)` with the payload `pm(k)`; `tyt` states the
+  equation of its type index at each leaf. `tree`, `fan`, `fan_all` and
+  `grow` have their rules at `O` alone, their leaves at `S(k)` skipped for
+  `recursion`, since an occurrence in a field's type that its guard is no
+  typing atom of is not read and the typing atom of `grow`'s field does not
+  descend; `D` has its rules at `O` and at `S(S(k))`, both negations, its
+  leaf at `S(O)` skipped for `no simplification`; `H`, split at its
+  parameter, has its rules at `wrap A a` and `nobox A`, and `Wl` and `Ws`
+  theirs at both constructors of their boxes. `tyd`, `W`, `Wf`, `Wi`, `Wp`
+  and `Wm` are not split, `dnd`'s leaf is skipped for `side axiom`, `pos`,
+  `col` and `indexed` have no cover, and the Prop-sorted `pm` and `ev` have
+  no rule.
+- With the switch set the bundle of every family translated, `dnd`'s
+  included, is the one with it unset, rules left out, up to fresh
+  identifiers: no lift or side axiom is added. Set, unset and set again in
+  one process gives the first translation of the process.
+- The covers of `vec` and `fin` are the same in both charging modes.
+- A dump of a goal over `vec` with the switch off computes no cover; with
+  it set alone the closure of `ev` computes none and that of `vec` one; with
+  `Hammer PredicatePatternRules` set alone the closure of `vec` computes
+  none. The problems with no cover hold the generic inverse of `vec` and no
+  rule of it.
+- The rules of `vec` are the same, up to the names of bound variables, in
+  the problems of a goal over `vec` with and without an unrelated hypothesis
+  at 16 and at 256 predictions, which hold the declaration of `nat`, in the
+  closure of `vec`, which does not, and in the problems of the goals at a
+  proposition.
+- At a proposition: `vec (a = a)` renders the closed proof in the slot of
+  its parameter's type erased, `vcons$a3`, which no axiom of `vec` states;
+  its rules state the spine of the declaration. `W`, whose type index is
+  `nat` at `w1` and a proposition at `w2`, has its generic inverse, which
+  states `wrap` with and without the field, and no rule, and so do `Wf`
+  and `Wi` with `wrapf` and `wrapi`. The goal over `D` and `indexed`
+  renders `ds` with three arguments at `nat` and at `True`, `I` among them,
+  and `mk` with two at `nat` and one at `True`; its problem states the
+  rules `D$1` and `D$3` alone, neither of which states `ds`, a generic
+  inverse of `D` that states `ds` with three arguments only, no rule of
+  `indexed`, and a generic inverse of `indexed` that states `mk` with two
+  arguments only. The generic inverses of `vec`, `W`, `Wf`, `Wi`, `D` and
+  `indexed` are the same with the switch unset and set.

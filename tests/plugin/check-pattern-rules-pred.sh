@@ -23,46 +23,13 @@ dt=Corelib.Init.Datatypes
 transl_parts=(fresh off on guarded closure conservative emitted)
 
 for part in "${transl_parts[@]}" skipped dependent stats; do
-  select_section "$all" "$marker" "$part"
-  cp "$out" "$scratch/$part"
+  save_rule_part "$all" "$marker" "$part"
 done
-
-# The rules of the part <part>, the lines of its rules at patterns.
-rules() {
-  grep -E '^\$_inversion_[^ ]*\$[0-9]+: ' "$scratch/$1" || true
-}
-
-# The names of the rules of <family> in the part <part>, on one line.
-rule_names() {
-  rules "$1" | awk -v f="\$_inversion_$2\$" '
-    index($0, f) == 1 {
-      printf "%s%s", sep, substr($0, 1, index($0, ": ") - 1); sep = " "
-    }'
-}
-
-# The formula of the axiom <name> in the part <part>.
-formula() {
-  awk -v head="$2: " '
-    index($0, head) == 1 { print substr($0, length(head) + 1) }' "$scratch/$1"
-}
-
-# The formula <formula> without its outer universal binders.
-body() {
-  local rest=$1
-  while [[ $rest =~ ^\!\[[^]]*\]:\ \((.*)\)$ ]]; do
-    rest=${BASH_REMATCH[1]}
-  done
-  printf '%s\n' "$rest"
-}
 
 # The rules, the covers and the markers of the parts that print them, up to
 # fresh identifiers, are pattern_rules_pred.expected.
-for part in fresh guarded closure skipped dependent conservative emitted; do
-  echo "$marker$part"
-  awk '/^\$_inversion_[^ ]*\$[0-9]+: / ||
-       /^(spec_cover|positions|leaf|rule|family|not eligible)[: ]/' \
-    "$scratch/$part"
-done | canonical_ids line > "$scratch/pinned"
+pinned_rules "$marker" fresh guarded closure skipped dependent conservative \
+  emitted > "$scratch/pinned"
 diff -u "$expected" "$scratch/pinned" >&2 ||
   fail "rules (differ from $expected up to fresh identifiers)"
 
@@ -72,24 +39,10 @@ current=default
 require_exact_line "the default of the switch" "Hammer PredicatePatternRules" \
   "Hammer PredicatePatternRules is off"
 
-# Every rule is closed, and states only what the generic inverse does: the
-# family has exactly one generic inverse, printed before its rules.
+# Every rule is closed, and its family has exactly one generic inverse,
+# printed before its rules.
 for part in "${transl_parts[@]}"; do
-  current=$part
-  rules "$part" | sed 's/^[^ ]*: /rule /' | open_rules > "$scratch/open"
-  [ ! -s "$scratch/open" ] ||
-    fail "$part (rules with a free variable: $(head -n 1 "$scratch/open"))"
-  for family in $(rules "$part" |
-                  sed -E 's/^\$_inversion_(.*)\$[0-9]+: .*/\1/' | sort -u); do
-    inverse="\$_inversion_$family: "
-    [ "$(grep -cF -- "$inverse" "$scratch/$part")" -eq 1 ] ||
-      fail "$part ($family has not one generic inverse)"
-    awk -v inv="$inverse" -v rule="\$_inversion_$family\$" '
-      index($0, inv) == 1 { seen = 1 }
-      index($0, rule) == 1 && !seen { bad = 1 }
-      END { exit bad }' "$scratch/$part" ||
-      fail "$part (a rule of $family before its generic inverse)"
-  done
+  require_rules_after_inverse "$part"
 done
 
 # The rules emitted, by family: at O, S(O) and S(S(k)) ev has the rules at
@@ -152,29 +105,11 @@ done
 # state with it unset but the rules: the axioms of the bundles of every
 # family translated, ond's, whose leaf is side, included, are the same,
 # rules left out, up to fresh identifiers.
-grep -Ev '^\$_inversion_[^ ]*\$[0-9]+: ' "$scratch/on" | canonical_ids line \
-  > "$scratch/on-norules"
-canonical_ids line < "$scratch/off" > "$scratch/off-canonical"
-diff -u "$scratch/off-canonical" "$scratch/on-norules" >&2 ||
-  fail "off (the bundles with the switch set state more than the rules)"
-grep -q '^\$_lam_' "$scratch/off" ||
-  fail "off (no lift in the bundles: the comparison checks nothing)"
+require_only_rules_added off on
 
 # Set, unset and set again in one process gives the translation of the
-# first use of the process, up to fresh identifiers.
-canonical_ids line < "$scratch/fresh" > "$scratch/fresh-canonical"
-canonical_ids line < "$scratch/on" > "$scratch/on-canonical"
-diff -u "$scratch/fresh-canonical" "$scratch/on-canonical" >&2 ||
-  fail "on (differs from the first translation of the process)"
-
-# The first cover of <family> in the part <part>, up to fresh
-# identifiers, without its totals.
-cover_of() {
-  awk -v head="spec_cover $2" '
-    index($0, "spec_cover ") == 1 { inside = ($0 == head && !done) }
-    inside && index($0, "family ") == 1 { inside = 0; done = 1 }
-    inside' "$scratch/$1" | canonical_ids line
-}
+# first use of the process.
+require_first_translation fresh on
 
 # The charging modes: ev has the same cover in both; at the size allowance
 # of once the inverse Side has no split in the conservative mode and two
@@ -234,33 +169,16 @@ grep -Fq "fof('\$_inversion_$ev'" "$dump/pattern-rules-off.p" &&
 # every problem: the goal with and without the unrelated hypothesis, at 16
 # and at 256 predictions, and the closure of ev.  The goal's problems hold
 # the declaration of nat, the closure does not.
-ev_records() {
-  grep -F "fof('\$_inversion_$ev" "$1" | awk '
-    {
-      rest = $0; res = ""; n = 0; split("", id)
-      while (match(rest, /[A-Za-z0-9_]+/)) {
-        tok = substr(rest, RSTART, RLENGTH)
-        res = res substr(rest, 1, RSTART - 1)
-        rest = substr(rest, RSTART + RLENGTH)
-        if (tok ~ /^V/) {
-          if (!(tok in id)) id[tok] = "V" (++n)
-          tok = id[tok]
-        }
-        res = res tok
-      }
-      print res rest
-    }'
-}
 current=invariance
 nat_decl="fof('\$_inversion_$dt.nat'"
-ev_records "$dump/pattern-rules-ev.p" > "$scratch/reference"
+inversion_records "$dump/pattern-rules-ev.p" "$ev" > "$scratch/reference"
 [ "$(grep -c "fof('\\\$_inversion_$ev" "$scratch/reference")" -eq 3 ] ||
   fail "$current (the closure of ev has not its inverse and two rules)"
 ! grep -Fq "$nat_decl" "$dump/pattern-rules-ev.p" ||
   fail "$current (the closure of ev holds the declaration of nat)"
 for problem in 16 16-extra 256 256-extra; do
   file=$dump/pattern-rules-$problem.p
-  ev_records "$file" > "$scratch/again"
+  inversion_records "$file" "$ev" > "$scratch/again"
   diff -u "$scratch/reference" "$scratch/again" >&2 ||
     fail "$current (the rules of ev in $problem)"
   grep -Fq "$nat_decl" "$file" ||

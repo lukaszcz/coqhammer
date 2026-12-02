@@ -3896,29 +3896,32 @@ let align_arguments mask retained =
    variables [vars] as pattern variables: [pat_of] on a term already
    translated.  The typed term decides the reading and the translation gives
    its pieces, aligned argument by argument.  A constructor application is a
-   [PCtor] only when its translation drops every proof argument
-   ([align_arguments]): one with a proof argument that the translation keeps
+   [PCtor] only when the mask of its fields is determined at every instance
+   of the variables [varying] ([Coq_erasure.constructor_argument_mask]) and
+   its translation drops every proof argument ([align_arguments]); any other
    is stuck. *)
-let rec read_pat ctx vars t tr =
+let rec read_pat ctx ~varying vars t tr =
   match t, tr with
   | Var x, Var x' when x = x' && List.mem x vars -> Spec_rules.PVar x
   | _ ->
-     match constructor_pattern ctx vars t tr with
+     match constructor_pattern ctx ~varying vars t tr with
      | Some p -> p
      | None -> Spec_rules.PStuck tr
 
-and constructor_pattern ctx vars t tr =
+and constructor_pattern ctx ~varying vars t tr =
   match flatten_app t, flatten_app tr with
   | (Const d, args), (Const d', retained) when d = d' ->
      begin match
-       Coq_erasure.constructor_argument_mask ~siblings:index_siblings ctx d args
+       Coq_erasure.constructor_argument_mask ~siblings:index_siblings ~varying
+         ctx d args
      with
      | Some (params_num, mask) ->
         begin match align_arguments mask retained with
         | Dropped aligned ->
            let fields =
              List.filter_map
-               (fun (arg, tr) -> Option.map (read_pat ctx vars arg) tr)
+               (fun (arg, tr) ->
+                  Option.map (read_pat ctx ~varying vars arg) tr)
                (Hhlib.drop params_num (List.combine args aligned))
            in
            Some
@@ -3933,38 +3936,56 @@ and constructor_pattern ctx vars t tr =
 
 (* [read_pat], with the invariant of the patterns checked: the term of the
    pattern is the translation it is read from. *)
-let checked_pat ctx vars t tr =
-  let p = read_pat ctx vars t tr in
+let checked_pat ctx ~varying vars t tr =
+  let p = read_pat ctx ~varying vars t tr in
   if Spec_rules.term_of_pat p <> tr then
     internal_error
       ("the pattern of " ^ string_of_coqterm t ^ " is not its translation "
        ^ string_of_coqterm tr);
   p
 
-let pat_of ctx ~vars t =
+let pat_of ctx ~varying ~vars t =
   convert_term ctx t >>= fun tr ->
-  return (checked_pat ctx vars t tr)
+  return (checked_pat ctx ~varying vars t tr)
+
+(* The first family of the mutual block of [indname], in the order of the
+   block, that the type [ty] names outside the types of its proofs, the
+   casts that replace its proof variables ([subst_proof]), which the
+   translation erases; nothing is unfolded. *)
+let named_family indname ty =
+  let erased =
+    map_coqterm
+      (fun _ t ->
+         match t with Cast (Const "$Proof", _) -> Const "$Proof" | _ -> t)
+      ty
+  in
+  List.find_opt (fun f -> term_mentions_const [f] erased)
+    (Coq_erasure.mutual_block indname)
 
 (* The recursive entries of a field [subject], or of a payload when it is
-   [None], of the type [ty] in [ctx], translated to [translated], its guard or
-   its proposition, in a branch of the inverse of [indname] at the
-   parameters [params] whose earlier informative fields are [vars]: one
-   entry when [translated] is the typing atom [$HasType(subject, F ...)], or
-   for a payload the atom [F ...], of a family [F] of [indname]'s mutual
-   block, and none otherwise, so a field whose guard is expanded has none
-   ([Spec_rules.recursive_entry]).  Where [ty] is an application of [F],
-   the arguments of the atom are aligned with its arguments by whether each
-   is informative ([Coq_erasure.family_argument_mask], [align_arguments]),
-   so no index is translated again.  Where they are attributed, the index
+   [None], of the declared type [ty] in [ctx], translated to [translated],
+   its guard or its proposition, in a branch of the inverse of [indname] at
+   the parameters [params] whose earlier informative fields are [vars]
+   ([Spec_rules.recursive_entry]): one entry where [ty] names a family of
+   [indname]'s mutual block ([named_family]) or [translated] is the typing
+   atom [$HasType(subject, F ...)], or for a payload the atom [F ...], of a
+   family [F] of the block, and none otherwise.  The entry is known where
+   [translated] is that atom and [ty] an application of [F]: the arguments
+   of the atom are aligned with those of [ty] by whether each is
+   informative ([Coq_erasure.family_argument_mask], [align_arguments]), so
+   no index is translated again, and where they are attributed the index
    patterns are read off them by [checked_pat] at the index positions whose
-   argument is informative, and the parameter arguments of [ty] are
-   compared with [params].  The entry is one that nothing is known of where
-   some proof is kept and some dropped, where it is not decided which
-   arguments are informative, and where [ty] is not an application of [F]
-   but a term that the translation turned into its atom, such as a [let]:
-   nothing is reduced to recover an application.  An application of [F]
-   whose atom has an informative argument dropped, or more arguments than
-   it, is an internal error: the reading and the translation disagree. *)
+   argument is informative, with [vars] as the pattern variables and as
+   [varying] ([read_pat]), and the parameter arguments of [ty] are compared
+   with [params].  Any other entry is one that nothing is known of: the
+   family is nested in another type ([list (tree A n)]), under a binder
+   ([nat -> fan A n]), in a type the translation lifts or a guard it
+   expands, behind a definition applied to it, or [ty] is a term that the
+   translation turned into the atom, such as a [let]; or some proof is
+   kept and some dropped, or it is not decided which arguments are
+   informative.  An application of [F] whose atom has an informative
+   argument dropped, or more arguments than it, is an internal error: the
+   reading and the translation disagree. *)
 let recursive_entries indname ctx vars params subject ty translated =
   let atom =
     match subject, translated with
@@ -3973,13 +3994,14 @@ let recursive_entries indname ctx vars params subject ty translated =
     | Some _, _ -> None
     | None, atom -> Some atom
   in
+  let entry family same_params indices =
+    [{ Spec_rules.re_family = family; re_subject = subject;
+       re_same_params = same_params; re_indices = indices }]
+  in
   match Option.map flatten_app atom with
   | Some (Const family, retained)
        when Coq_erasure.same_mutual_block indname family ->
-     let entry same_params indices =
-       [{ Spec_rules.re_family = family; re_subject = subject;
-          re_same_params = same_params; re_indices = indices }]
-     in
+     let entry = entry family in
      let unknown = entry false None in
      begin match flatten_app ty, Coq_erasure.get_inductive family with
      | (Const f, args), Some (_, params_num, _, _) when f = family ->
@@ -3992,7 +4014,8 @@ let recursive_entries indname ctx vars params subject ty translated =
                 (Some
                    (List.filter_map
                       (fun (index, tr) ->
-                         Option.map (checked_pat ctx vars index) tr)
+                         Option.map
+                           (checked_pat ctx ~varying:vars vars index) tr)
                       (Hhlib.drop params_num (List.combine args aligned))))
            | Unattributed -> unknown
            | Misaligned ->
@@ -4004,7 +4027,10 @@ let recursive_entries indname ctx vars params subject ty translated =
         end
      | _ -> unknown
      end
-  | _ -> []
+  | _ ->
+     match named_family indname ty with
+     | Some family -> entry family false None
+     | None -> []
 
 (* The fields that an informative field is recorded with in [br_computed]
    ([Spec_rules.branch]), given its type [ty], its translated guard [guard]
@@ -4059,7 +4085,9 @@ let computed_type_fields vars ty guard =
    positions.  Each field is classified, guarded and substituted away as
    [convert_quant] does for an existential; then the index patterns are
    translated, the last position first, and the spine, in the order of the
-   equations of the inverse ([Spec_rules.alternative] at [root_match]). *)
+   equations of the inverse ([Spec_rules.alternative] at [root_match]).  An
+   index pattern is read with the informative fields as its variables and
+   as [varying] ([read_pat]); the parameters are the declaration's. *)
 let template_branch indname ctx ~data ~index_mask params
       (cname, (patterns, fields)) =
   if List.compare_lengths patterns index_mask <> 0 then
@@ -4103,7 +4131,8 @@ let template_branch indname ctx ~data ~index_mask params
            (fun (p, informative) -> if informative then Some p else None)
            (List.combine patterns index_mask)
        in
-       mapM (pat_of ctx ~vars) (List.rev selected) >>= fun indices ->
+       mapM (pat_of ctx ~varying:vars ~vars) (List.rev selected)
+       >>= fun indices ->
        begin match spine with
        | Some tm -> convert_term ctx tm >>= fun tm -> return (Some tm)
        | None -> return None
@@ -4532,18 +4561,40 @@ type cover_node = {
   nd_side : bool;
 }
 
+(* Whether the constructor term [c qs fields] of the constructor [c] of
+   [I qs], at the fields [fields] of [c] at [qs], is represented by a
+   constructor pattern in the context of [node], with the node's variables
+   and the fields as [varying] ([Coq_erasure.constructor_argument_mask]):
+   the reading of the term that the child of [c] holds ([cover_children]),
+   with nothing translated and the fresh identifiers given back. *)
+let split_represented node qs params_num c =
+  with_unique_ids_returned (fun () ->
+    let (_, fields) =
+      Coq_erasure.constructor_index_data ~siblings:index_siblings qs
+        params_num c
+    in
+    Coq_erasure.constructor_argument_mask ~siblings:index_siblings
+      ~varying:
+        (List.map Spec_rules.formal_name node.nd_variables
+         @ List.map fst fields)
+      (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None)
+
 (* The constructors of the type [I qs] of the variable [k] of [node], with
    the number of parameters of [I] and [qs], where [k] may be split: it is
    at a stable data position ([index_position]) of a non-indexed inductive
-   whose constructors are all among the declarations; [None] where it may
-   not. *)
+   whose constructors are all among the declarations, and the constructor
+   term of each constructor is represented by a constructor pattern
+   ([split_represented]: not at [box A], whose constructor is [wrap : A ->
+   box A], with [A] a variable of the node); [None] where it may not. *)
 let cover_split_type node k =
   match List.assoc_opt k node.nd_ctx with
   | Some ty when index_position ty = Data_position ->
      begin match inductive_application ty with
      | Some ((constrs, params_num, _, _), qs)
           when List.length qs = params_num &&
-                 List.for_all Defhash.mem constrs ->
+                 List.for_all Defhash.mem constrs &&
+                 List.for_all (split_represented node qs params_num) constrs
+       ->
         Some (constrs, params_num, qs)
      | _ -> None
      end
@@ -4595,14 +4646,23 @@ let cover_split_work node k =
    of the term with the pattern of the replacement substituted, since a
    pattern records the parameters, fields and proofs of each constructor
    from its typed term and the translation of a term over variables
-   commutes with substituting a translated term for a variable.  So the
-   only translation of a child is that of its constructor term and of the
-   guards of its variables: a field's guard where the candidates state the
-   guards of the node's variables ([guards]), and the guard of a later
-   variable whose type mentions [k] and that has one, at its type with [k]
-   replaced.  The context is walked once, from the outermost entry in, and
-   the node's variables alongside it, in the same order.  Each child is
-   built on trial ([speculate_translation]) and what it adds is dropped
+   commutes with substituting a translated term for a variable.  The
+   pattern of the constructor term is the constructor over the child's
+   informative fields, in order, or the split is an internal error: the
+   reading of the telescope at [qs], which says which fields are
+   informative, and the translation, which says which arguments the term
+   retains, agree, so a child's target holds the spine that the translation
+   writes for that term and for every term of that instance whose proof
+   arguments it drops ([pat_of]).  A constructor term that fails a
+   representation condition is stuck: it demands no split, and is the term
+   of no child.  So the only translation of a child is that of its
+   constructor term and of the guards of its variables: a field's guard
+   where the candidates state the guards of the node's variables
+   ([guards]), and the guard of a later variable whose type mentions [k]
+   and that has one, at its type with [k] replaced.  The context is walked
+   once, from the outermost entry in, and the node's variables alongside
+   it, in the same order.  Each child is built on trial
+   ([speculate_translation]) and what it adds is dropped
    ([declaration_cover]): a child is side where it adds an axiom, a
    structural dependency or an effect, and so is every child of a side
    node, whose targets hold the node's. *)
@@ -4665,7 +4725,17 @@ let cover_children ~guards node k =
     >>= fun (ctx, unmet, formals, informative) ->
     if unmet <> [] then
       internal_error "a variable of a node out of the order of its context";
-    pat_of ctx ~vars:(List.rev informative) ctor >>= fun p ->
+    let fields = List.rev informative in
+    pat_of ctx ~varying:(List.map formal_name formals) ~vars:fields ctor
+    >>= fun p ->
+    begin match p with
+    | PCtor (d, _, args)
+         when d = cname && args = List.map (fun y -> PVar y) fields -> ()
+    | _ ->
+       internal_error
+         ("the constructor term " ^ string_of_coqterm ctor
+          ^ " of a split is read as " ^ string_of_pat p)
+    end;
     return
       { nd_params = node.nd_params; nd_ctx = ctx;
         nd_variables = List.rev formals;
@@ -4684,9 +4754,8 @@ let cover_children ~guards node k =
              speculation.spec_effects <> [] })
     constrs
 
-(* The visit of [node] of the cover of the family of the template [tm], of
-   the mutual block [block], whose branches solve [root_solved] fields each
-   at the root
+(* The visit of [node] of the cover of the family of the template [tm],
+   whose branches solve [root_solved] fields each at the root
    ([root_match]).  The template is refreshed for the visit
    ([Spec_rules.refresh_template]), so that the fields and the subject of
    no two candidates share a name, and put at the node: at its parameters,
@@ -4705,7 +4774,7 @@ let cover_children ~guards node k =
    rule is emitted ([add_pattern_rules]).  A survivor demands a split of
    [k] where it leaves the residual [k = d(...)] of a variable [k] of the
    targets and a constructor. *)
-let cover_visit ~block tm root_solved node =
+let cover_visit tm root_solved node =
   let open Spec_rules in
   let at =
     template_at_targets (refresh_template tm) ~params:node.nd_params
@@ -4762,23 +4831,24 @@ let cover_visit ~block tm root_solved node =
           List.exists
             (fun (_, _, _, _, used) -> used.dependent_injectivity)
             survivors;
-        cd_recursive = List.concat_map (occurrences ~block) alternatives;
+        cd_recursive =
+          List.concat_map (fun alt -> alt.alt_recursive) alternatives;
         cd_states_nothing = (consequent = Nothing);
         cd_side = node.nd_side;
         cd_rule = rule } }
 
-(* Whether the candidate [candidate] at the targets [targets] of the cover
-   of the family [indname] is emitted: where [indname] is [Prop]-sorted,
-   the conditions of [Spec_rules.emission], with the finiteness and the
-   constructors' inductives that the kernel records; a data family states
-   no rule at a pattern.  A family has a cover only where it states the
-   generic inverse ([optional_scope]). *)
-let pattern_rule_emission indname ~targets candidate =
-  match Coq_erasure.get_inductive indname with
-  | Some (_, _, arity, _) when Coq_typing.check_type_target_is_prop arity ->
-     Spec_rules.emission ~finite:Coq_erasure.finite_inductive
-       ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
-  | _ -> Error "data family"
+(* Whether the candidate [candidate] at the targets [targets] of a cover
+   is emitted: the conditions of [Spec_rules.emission], with the finiteness
+   and the constructors' inductives that the kernel records, the same for a
+   [Prop]-sorted family and for a data family.  They do not read the
+   switches of the pattern rules, which select only the families whose
+   rules the translation states ([pattern_rules_switched_on]), so a cover,
+   charged by them ([make_cover]), is the same whichever switch is set.  A
+   family has a cover only where it states the generic inverse
+   ([optional_scope]). *)
+let pattern_rule_emission ~targets candidate =
+  Spec_rules.emission ~finite:Coq_erasure.finite_inductive
+    ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
 
 (* The cover of the family [indname], whose arity telescope is [args],
    parameters first, and whose informative index positions are
@@ -4848,15 +4918,13 @@ let make_cover indname args positions =
      let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
      let charged targets candidate =
        !opt_spec_charge_skipped = 1 ||
-         pattern_rule_emission indname ~targets candidate = Ok ()
+         pattern_rule_emission ~targets candidate = Ok ()
      in
      let cover =
        walk_cover limits ~charged
          { co_targets = (fun node -> node.nd_targets);
            co_work = (fun node -> visit_work tm ~targets:node.nd_targets);
-           co_visit =
-             cover_visit ~block:(Coq_erasure.mutual_block indname) tm
-               root_solved;
+           co_visit = cover_visit tm root_solved;
            co_splittable = (fun node k -> cover_split_type node k <> None);
            co_split_work = cover_split_work;
            co_split = cover_children ~guards }
@@ -4894,10 +4962,10 @@ let declaration_cover indname =
             indname (fun () -> make_cover indname args positions)
           >>= fun fc -> return (Ok fc)
 
-let leaf_emission indname lf =
+let leaf_emission lf =
   match lf.Spec_rules.lf_visit with
   | Some v ->
-     pattern_rule_emission indname ~targets:lf.Spec_rules.lf_targets
+     pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
        v.Spec_rules.vs_candidate
   | None -> Error "root"
 
@@ -4943,18 +5011,18 @@ let add_inversion_axioms indname =
      | Some tm -> axiom stages tm
      | None -> internal_error ("no template of " ^ indname)
 
-(* The rules at the patterns of the [Prop]-sorted family [indname]
-   (Hammer PredicatePatternRules): for each leaf of its cover
-   ([declaration_cover]) whose rule is emitted ([leaf_emission]), the axiom
-   [$_inversion_<indname>$<n>] of the leaf's candidate, [n] its ordinal.  A
-   family that has no cover has none. *)
+(* The rules at the patterns of the family [indname], [Prop]-sorted or
+   data: for each leaf of its cover ([declaration_cover]) whose rule is
+   emitted ([leaf_emission]), the axiom [$_inversion_<indname>$<n>] of the
+   leaf's candidate, [n] its ordinal.  A family that has no cover has
+   none. *)
 let add_pattern_rules indname =
   declaration_cover indname >>= function
   | Error _ -> return ()
   | Ok fc ->
      List.fold_left
        (fun added lf ->
-          match leaf_emission indname lf, lf.Spec_rules.lf_visit with
+          match leaf_emission lf, lf.Spec_rules.lf_visit with
           | Ok (), Some v ->
              added >>
                add_axiom
@@ -4964,6 +5032,23 @@ let add_pattern_rules indname =
                     v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
           | _ -> added)
        (return ()) fc.fc_cover.Spec_rules.cv_leaves
+
+(* Whether the translation states the rules at the patterns of a family,
+   [Prop]-sorted with [prop]: Hammer PredicatePatternRules selects the
+   [Prop]-sorted families, and Hammer DataPatternRules the data families. *)
+let pattern_rules_switched_on ~prop =
+  if prop then !opt_predicate_pattern_rules else !opt_data_pattern_rules
+
+(* The generic inverse of the family [indname], [Prop]-sorted with [prop],
+   followed, where its switch is set ([pattern_rules_switched_on]), by its
+   rules at the patterns of its cover ([add_pattern_rules]).  The inverse
+   is built first: building the cover takes the template from the cache of
+   the declarations, refreshed, and the inverse is assembled from the
+   template as built where nothing asked for it before. *)
+let add_inverse_and_pattern_rules indname ~prop =
+  add_inversion_axioms indname >>= fun () ->
+  if pattern_rules_switched_on ~prop then add_pattern_rules indname
+  else return ()
 
 let add_def_axioms ((name, value, ty, srt) as def) =
   debug 2 (fun () -> print_endline ("add_def_axioms: " ^ name));
@@ -4982,9 +5067,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                     the exhaustiveness principle used after losing the old
                     packaged case split; this is covered by the split/disjunctive
                     case interderivability theorem. *)
-                 (add_inversion_axioms name >>= fun () ->
-                  if !opt_predicate_pattern_rules then add_pattern_rules name
-                  else return ())
+                 add_inverse_and_pattern_rules name ~prop:true
                else
                  return ()
              end >>
@@ -5017,7 +5100,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                  exhaustiveness principle; the split/disjunctive-case
                  interderivability theorem justifies relying on it after the old
                  packaged case disjunction is no longer emitted. *)
-              add_inversion_axioms name
+              add_inverse_and_pattern_rules name ~prop:false
             else
               return ()
           end

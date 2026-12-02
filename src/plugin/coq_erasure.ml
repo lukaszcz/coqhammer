@@ -2582,24 +2582,58 @@ let dependent_ctor =
     (function Hh_term.Constructor_facts dep -> Some dep
             | Hh_term.Inductive_facts _ | Hh_term.No_facts -> None)
 
-(* Whether each of the arguments [args] in [ctx] of a head of the telescope
-   [telescope] is informative: its type, instantiated with the arguments
-   before it, is not a proposition.  [Not_classifiable] when that is not
-   decided. *)
-let argument_mask ctx telescope args =
+(* The types of the arguments [args] of the telescope [telescope], each
+   instantiated with the arguments before it. *)
+let argument_types telescope args =
   let rec hlp formals actuals acc telescope args =
     match telescope, args with
     | (name, ty) :: telescope', arg :: args' ->
-        let informative =
-          not (check_prop ctx (subst_params formals actuals ty))
-        in
-        hlp ((name, ty) :: formals) (arg :: actuals) (informative :: acc)
-          telescope' args'
+        hlp ((name, ty) :: formals) (arg :: actuals)
+          (subst_params formals actuals ty :: acc) telescope' args'
     | _ -> List.rev acc
   in
   hlp [] [] [] telescope args
 
-let constructor_argument_mask ~siblings ctx cname args =
+(* Whether each argument of the types [types] in [ctx] is informative: its
+   type is not a proposition.  [Not_classifiable] when that is not
+   decided. *)
+let mask_of_types ctx types =
+  List.map (fun ty -> not (check_prop ctx ty)) types
+
+(* Whether each of the arguments [args] in [ctx] of a head of the telescope
+   [telescope] is informative ([mask_of_types] of [argument_types]). *)
+let argument_mask ctx telescope args =
+  mask_of_types ctx (argument_types telescope args)
+
+(* Whether an informative argument of type [ty] is informative at every
+   instance of the variables [varying]: the conclusion of [ty], after its
+   products, lets and casts, head-reduced as [reduce_head] reduces it, is a
+   sort, a constant -- an inductive, or a constant that does not unfold
+   -- or a variable not in [varying], whose sort no instance changes; or it
+   is any other term, a stuck elimination or one that the reduction could
+   not finish, that mentions no variable of [varying], which an instance
+   leaves as it is.  A variable of [varying], applied or not, may be a
+   proposition at an instance, and so may a stuck elimination that
+   mentions one. *)
+let informative_at_every_instance ~varying ty =
+  let rec determined varying ty =
+    let exhausted = ref false in
+    match reduce_head ~exhausted ty with
+    | Prod (name, _, body) ->
+        determined (List.filter (fun x -> x <> name) varying) body
+    | Cast (tm, _) -> determined varying tm
+    | head ->
+        let stays () = not (List.exists (fun x -> var_occurs x head) varying)
+        in
+        if !exhausted then stays () else
+          match flatten_app head with
+          | (SortProp | SortSet | SortType), [] | Const _, _ -> true
+          | Var x, _ -> not (List.mem x varying)
+          | _ -> stays ()
+  in
+  determined varying ty
+
+let constructor_argument_mask ~siblings ~varying ctx cname args =
   if not (Defhash.mem cname && Coq_typing.is_constructor cname) then
     None
   else
@@ -2618,7 +2652,19 @@ let constructor_argument_mask ~siblings ctx cname args =
                 with
                 | CSubset _ | CPropSingleton | CEmpty -> None
                 | CEnum _ | CRegular ->
-                    Some (params_num, argument_mask ctx telescope args)
+                    let types = argument_types telescope args in
+                    let mask = mask_of_types ctx types in
+                    if
+                      List.for_all2
+                        (fun informative ty ->
+                           not informative ||
+                             informative_at_every_instance ~varying ty)
+                        (Hhlib.drop params_num mask)
+                        (Hhlib.drop params_num types)
+                    then
+                      Some (params_num, mask)
+                    else
+                      None
                 end
             | _ -> None
             end

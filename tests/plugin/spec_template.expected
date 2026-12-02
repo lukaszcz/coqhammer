@@ -350,6 +350,7 @@ atom (($HasType @ X#75) @ spec_template.tr)
 constructor spec_template.nd
 Field var_0_$Anonymous_#76 : (($HasType @ var_0_$Anonymous_#76) @ (Corelib.Init.Datatypes.list @ spec_template.tr))
 spine (spec_template.nd @ var_0_$Anonymous_#76)
+recursive spec_template.tr var_0_$Anonymous_#76 other ?
 inductive spec_template.nd: spec_template.tr
 dependent spec_template.nd: no
 scope: yes
@@ -376,6 +377,7 @@ Field var_0_n_#81 : (($HasType @ var_0_n_#81) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#82 : ((& @ (var_1_$Anonymous_#82 = (spec_template.e2a @ (($_prop_#83 @ var_0_$Anonymous_#79) @ var_0_n_#81)))) @ ?[var_1_x_#84 : $Any]: (((& @ (($HasType @ var_1_x_#84) @ (spec_template.e1 @ Corelib.Init.Datatypes.O))) @ $True)))
 index PVar var_0_n_#81
 spine ((spec_template.e1a @ var_0_n_#81) @ var_1_$Anonymous_#82)
+recursive spec_template.e2 var_1_$Anonymous_#82 other ?
 constructor spec_template.e1b
 index PCtor(Corelib.Init.Datatypes.O; ; )
 spine spec_template.e1b
@@ -425,6 +427,7 @@ Field var_0_n_#93 : (($HasType @ var_0_n_#93) @ Corelib.Init.Datatypes.nat)
 Field var_1_$Anonymous_#94 : ((& @ (var_1_$Anonymous_#94 = (spec_template.m2c @ var_0_n_#93))) @ $True)
 index PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_n_#93)
 spine ((spec_template.m1c @ var_0_n_#93) @ var_1_$Anonymous_#94)
+recursive spec_template.m2 var_1_$Anonymous_#94 other ?
 inductive Corelib.Init.Datatypes.S: Corelib.Init.Datatypes.nat
 dependent Corelib.Init.Datatypes.S: no
 inductive spec_template.m1c: spec_template.m1

@@ -2021,46 +2021,6 @@ let () =
         entry "ev" (Some [PStuck (f (Var "k"))]);
         entry ~same:false "ev" None])
 
-(* An occurrence of the block that has no entry, behind a definition, is
-   one that nothing is known of, alone and beside an entry, before or after
-   its conjunct; a conjunct per entry adds none, and so does a conjunct
-   with an entry that mentions two families of the block. *)
-let () =
-  let ev t = App (c "ev", t) in
-  let od t = App (c "od", t) in
-  let unknown = entry ~same:false "ev" None in
-  let hidden = Conjunct (App (c "id", ev (Var "k"))) in
-  let alone = { alt_links = [hidden]; alt_equations = [];
-                alt_recursive = [] } in
-  check_bool "hidden occurrence" true
-    (occurrences ~block:["od"; "ev"] alone = [unknown]);
-  let known = { alt_links = [Conjunct (ev (Var "k")); Conjunct (c "Q")];
-                alt_equations = [];
-                alt_recursive = [entry "ev" (Some [PVar "k"])] } in
-  check_bool "known occurrence" true
-    (occurrences ~block:["ev"] known = known.alt_recursive);
-  check_bool "no occurrence outside the block" true
-    (occurrences ~block:["od"] known = known.alt_recursive);
-  let after = { known with alt_links = known.alt_links @ [hidden] } in
-  check_bool "hidden occurrence after an entry" true
-    (occurrences ~block:["ev"] after = known.alt_recursive @ [unknown]);
-  let before = { known with alt_links = hidden :: known.alt_links } in
-  check_bool "hidden occurrence before an entry" true
-    (occurrences ~block:["ev"] before = known.alt_recursive @ [unknown]);
-  let in_equation =
-    { known with alt_equations = [mk_eq (Var "j") (od (Var "k"))] } in
-  check_bool "an equation that mentions the block" true
-    (occurrences ~block:["ev"; "od"] in_equation
-     = known.alt_recursive @ [entry ~same:false "od" None]);
-  let two = { alt_links = [Conjunct (ev (od (Var "k")))];
-              alt_equations = [];
-              alt_recursive = [entry "ev" (Some [PStuck (od (Var "k"))])] } in
-  check_bool "an entry that mentions two families" true
-    (occurrences ~block:["od"; "ev"] two = two.alt_recursive);
-  let two_hidden = { alone with alt_links = [Conjunct (od (ev (Var "k")))] } in
-  check_bool "a hidden occurrence that mentions two families" true
-    (occurrences ~block:["ev"; "od"] two_hidden = [unknown])
-
 (* The descent of index tuples.  [C] is a constructor of a coinductive
    type, which [finite_ctor] rejects. *)
 let () =
@@ -2137,6 +2097,121 @@ let () =
                      cd_recursive = [entry ~same:false "ev" None] };
   check "side axiom first" "side axiom"
     { candidate with cd_side = true; cd_eliminated = 0; cd_solved = 0 }
+
+(* A data family, [vec A n] with [vnil] and [vcons], at the leaf [S(k)]:
+   [vnil] clashes, and [vcons] solves its index field [n] and ends with the
+   equation of the subject [X] with its spine at the solution.  The
+   occurrence of the family is the typing atom of the field [u], whose entry
+   has [u] as its subject, and it descends from the targets, so the rule is
+   emitted; its consequent keeps the guard [Nat(k)] where the antecedent
+   does not state it.  Where no constructor survives, as for [fin] at [O],
+   the rule is the negated typing atom of the subject. *)
+let () =
+  let a = Var "A" in
+  let vec_entry n =
+    { re_family = "vec"; re_subject = Some "u"; re_same_params = true;
+      re_indices = Some [n] } in
+  let vnil = { (branch [] [zero]) with
+               br_ctor = "vnil"; br_spine = Some (App (c "vnil", a)) } in
+  let vcons = {
+    br_ctor = "vcons";
+    br_telescope =
+      [Field ("n", nat_guard "n"); Field ("x", has_type "x" a);
+       Field ("u", has_type "u" (vec a (Var "n")))];
+    br_indices = [succ (PVar "n")];
+    br_spine =
+      Some (mk_long_app (c "vcons") [a; Var "n"; Var "x"; Var "u"]);
+    br_recursive = [vec_entry (PVar "n")];
+    br_computed = [] } in
+  let targets = [succ (PVar "k")] in
+  let k = Var "k" in
+  check_match "vnil at S(k)" targets vnil Clash;
+  check_match "vcons at S(k)" targets vcons (Match (["n", PVar "k"], []));
+  let alt = alternative ~subject:(Some "X") vcons ["n", PVar "k"] [] in
+  check_alternative "vcons at S(k)"
+    { alt_links =
+        [Conjunct (nat_guard "k"); Witness "x"; Conjunct (has_type "x" a);
+         Witness "u"; Conjunct (has_type "u" (vec a k))];
+      alt_equations =
+        [mk_eq (Var "X") (mk_long_app (c "vcons") [a; k; Var "x"; Var "u"])];
+      alt_recursive = [vec_entry (PVar "k")] }
+    alt;
+  let candidate = {
+    cd_variables = []; cd_survivors = ["vcons"]; cd_eliminated = 1;
+    cd_solved = 1; cd_dependent = false;
+    cd_recursive = alt.alt_recursive;
+    cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
+  check_bool "vcons at S(k): emitted" true
+    (emission ~finite:(fun _ -> true) ~ctor_inductive ~targets candidate
+     = Ok ());
+  check_bool "vcons at S(k): no descent at the root" true
+    (emission ~finite:(fun _ -> true) ~ctor_inductive ~targets:[PVar "k"]
+       candidate
+     = Error "recursion");
+  let atom = has_type "X" (vec a (App (c "S", k))) in
+  let spine_eq =
+    mk_eq (Var "X") (mk_long_app (c "vcons") [a; k; Var "x"; Var "u"]) in
+  let fields =
+    mk_exists "x" type_any
+      (mk_and (has_type "x" a)
+         (mk_exists "u" type_any (mk_and (has_type "u" (vec a k)) spine_eq)))
+  in
+  check_term "vcons at S(k): rule"
+    (mk_impl atom (mk_and (nat_guard "k") fields))
+    (rule ~outer:Fun.id ~atom (at_pattern [alt]));
+  check_term "vcons at S(k): rule under the guard of k"
+    (mk_impl atom fields)
+    (rule ~outer:Fun.id ~atom (at_pattern ~premises:[nat_guard "k"] [alt]));
+  let fin_atom = has_type "X" (App (c "fin", c "O")) in
+  check_term "fin at O: no survivor" (mk_not fin_atom)
+    (rule ~outer:Fun.id ~atom:fin_atom (at_pattern []))
+
+(* The occurrences of a data family that a field's type names where its
+   guard is no typing atom of the family: nested in another type, as
+   [list (tree A n)], whose guard is the typing atom of [list], or under a
+   binder, as [forall k, tree A k], whose guard is the typing atom of a
+   lifted type.  The translation gives each field an entry that nothing is
+   known of, with the field as its subject; the alternative at [S(k)] keeps
+   it, and the rule is not emitted.  Without the entry, the guard of the
+   lifted type mentions no family and the rule would be emitted. *)
+let () =
+  let a = Var "A" in
+  let tree n = App (App (c "tree", a), n) in
+  let unknown =
+    { re_family = "tree"; re_subject = Some "l"; re_same_params = false;
+      re_indices = None } in
+  let node guard recursive = {
+    (branch ["n"; "l"] [succ (PVar "n")]) with
+    br_ctor = "node";
+    br_telescope = [Field ("n", nat_guard "n"); Field ("l", guard)];
+    br_spine = Some (mk_long_app (c "node") [a; Var "n"; Var "l"]);
+    br_recursive = recursive } in
+  let emitted br =
+    let alt = alternative ~subject:(Some "X") br ["n", PVar "k"] [] in
+    let candidate = {
+      cd_variables = []; cd_survivors = ["node"]; cd_eliminated = 1;
+      cd_solved = 1; cd_dependent = false;
+      cd_recursive = alt.alt_recursive;
+      cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
+    (alt.alt_recursive,
+     match
+       emission ~finite:(fun _ -> true) ~ctor_inductive
+         ~targets:[succ (PVar "k")] candidate
+     with
+     | Ok () -> "yes"
+     | Error reason -> reason)
+  in
+  let check label guard recursive (entries, reason) =
+    let (entries', reason') = emitted (node guard recursive) in
+    check_bool (label ^ ": entries") true (entries' = entries);
+    check_names (label ^ ": emission") [reason] [reason']
+  in
+  let nested = has_type "l" (App (c "list", tree (Var "n"))) in
+  let lifted = has_type "l" (App (c "$_type_1", a)) in
+  check "a nested occurrence" nested [unknown] ([unknown], "recursion");
+  check "an occurrence in a lifted type" lifted [unknown]
+    ([unknown], "recursion");
+  check "a lifted type without its entry" lifted [] ([], "yes")
 
 let () =
   if !failures > 0 then

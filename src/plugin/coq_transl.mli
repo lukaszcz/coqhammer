@@ -29,24 +29,27 @@ val index_siblings : Coq_erasure.fixpoint_siblings
    adds to a list of axioms. *)
 type 'a axioms_monad = 'a * (fol_axioms -> fol_axioms)
 
-(* [pat_of ctx ~vars t] is the pattern of the term [t] of [ctx], with the
-   variables [vars] as pattern variables, and the axioms of its translation.
-   [t] is translated once, as a term ([convert_term]: what an equation of the
-   inverse translates it by), and the pattern is read off the typed term and
-   its translation together.  A variable of [vars] is a [PVar].  A saturated
-   application of a constructor is a [PCtor] when
-   [Coq_erasure.constructor_argument_mask] answers for it and its translation
-   is the constructor applied to the translations of the arguments that are
-   not proofs after erasure, as [convert_unbridged] translates an
-   application; its parameters are their translations, its proof fields are
-   skipped and its informative fields are read in turn.  An application with
-   a proof argument that its translation keeps, a constant or a lemma
-   application, which the translation does not convert to [$Proof], is not
-   such a translation.  Anything else is a [PStuck] of its translation.
-   [Spec_rules.term_of_pat] of the pattern is the translation of [t]; a
-   pattern that is not raises [Hammer_errors.HammerError]. *)
+(* [pat_of ctx ~varying ~vars t] is the pattern of the term [t] of [ctx],
+   with the variables [vars] as pattern variables, and the axioms of its
+   translation.  [t] is translated once, as a term ([convert_term]: what an
+   equation of the inverse translates it by), and the pattern is read off
+   the typed term and its translation together.  A variable of [vars] is a
+   [PVar].  A saturated application of a constructor is a [PCtor] when
+   [Coq_erasure.constructor_argument_mask] answers for it, with [varying]
+   the variables of [ctx] at whose instances the pattern is to hold, and
+   its translation is the constructor applied to the translations of the
+   arguments that are not proofs after erasure, as [convert_unbridged]
+   translates an application; its parameters are their translations, its
+   proof fields are skipped and its informative fields are read in turn.
+   An application with a proof argument that its translation keeps, a
+   constant or a lemma application, which the translation does not convert
+   to [$Proof], is not such a translation.  Anything else is a [PStuck] of
+   its translation.  [Spec_rules.term_of_pat] of the pattern is the
+   translation of [t]; a pattern that is not raises
+   [Hammer_errors.HammerError]. *)
 val pat_of :
-  coqcontext -> vars:string list -> coqterm -> Spec_rules.pat axioms_monad
+  coqcontext -> varying:string list -> vars:string list -> coqterm ->
+  Spec_rules.pat axioms_monad
 
 (* [inverse_template ctx indname params] is the template of the inverse of
    the family [indname] at the parameters [params] of [ctx], with no
@@ -217,7 +220,8 @@ type family_cover = {
    Only the constructor terms and the guards of the variables of the
    children are translated.  Every candidate is charged, or, with
    [Coq_transl_opts.opt_spec_charge_skipped] at 0, each one whose rule is
-   emitted ([Spec_rules.emission]).
+   emitted ([Spec_rules.emission]), which reads no switch of the pattern
+   rules, so the cover is the same whichever of them is set.
 
    A cover delivers nothing beyond its template.  Every child of a split is
    built on trial, and what its translation adds, axioms, structural
@@ -231,11 +235,12 @@ type family_cover = {
    any cached lift.
 
    The cover is computed only when this function is called, which the
-   translation of a problem does for a [Prop]-sorted family that it states
-   the generic inverse of, under Hammer PredicatePatternRules alone
-   ([leaf_emission]), and once for the population of the
-   declarations: it is kept with the caches of the declarations, the
-   first use is the cover as built and a later one is the cover under
+   translation of a problem does for a family that it states the generic
+   inverse of where the switch of the family's kind is set, Hammer
+   PredicatePatternRules for a [Prop]-sorted family and Hammer
+   DataPatternRules for a data family, and once for the population of the
+   declarations: it is kept with the caches of the declarations, the first
+   use is the cover as built and a later one is the cover under
    [Spec_rules.refresh_cover].  It keeps the limits and the settings it was
    computed under: a limit or a switch set between two uses takes effect
    for the family once the caches of the declarations are cleared.  Every
@@ -247,17 +252,24 @@ type family_cover = {
    was translated before. *)
 val declaration_cover : string -> (family_cover, string) result axioms_monad
 
-(* Whether the family [indname] states the rule of the leaf [lf] of its
-   cover, [Ok ()], or why not: "root" for the root, which has no
-   candidate; "data family" for a family that is not [Prop]-sorted; and
-   otherwise [Spec_rules.emission] of the leaf's candidate at its targets,
-   with the finiteness of the inductives and the inductives of the
-   constructors as the kernel records them.  Under Hammer
-   PredicatePatternRules the translation of the family adds, after its
-   generic inverse, the axiom [$_inversion_<indname>$<n>] of each leaf
-   whose rule is emitted, its candidate's rule, [n] the leaf's ordinal. *)
+(* Whether a family states the rule of the leaf [lf] of its cover, [Ok ()],
+   or why not: "root" for the root, which has no candidate, and otherwise
+   [Spec_rules.emission] of the leaf's candidate at its targets, with the
+   finiteness of the inductives and the inductives of the constructors as
+   the kernel records them.  The answer is the same for a [Prop]-sorted
+   family and for a data family, and does not read the switches of the
+   pattern rules: it says whether the rule is stated where the family's
+   switch is set.  Under Hammer PredicatePatternRules for a [Prop]-sorted
+   family, and Hammer DataPatternRules for a data family, the translation
+   of the family adds, after its generic inverse, the axiom
+   [$_inversion_<indname>$<n>] of each leaf whose rule is emitted, its
+   candidate's rule, [n] the leaf's ordinal.  The rule of a data family
+   holds the subject of its family atom, bound by the rule, and each
+   surviving constructor states the equation of the subject with the
+   constructor's spine, the spine of the template of the declaration, at
+   its formal parameters, with the solutions of the fields substituted. *)
 val leaf_emission :
-  string -> Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
+  Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
 
 (* The number of covers computed since it was last taken, by
    [declaration_cover]; taking it sets it to zero. *)

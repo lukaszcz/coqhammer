@@ -1721,8 +1721,10 @@ let prepare_declarations env sigma name0 =
    otherwise "survivors=<c>,... eliminated=<e> solved=<s>
    dependent=<yes|no> size=<z> clauses=<c>", "-" for no survivor and
    "unknown" for an unknown clause estimate, and the emission "yes" where
-   Hammer PredicatePatternRules states the leaf's rule, or "no:<why>" with
-   the reason it does not ([Coq_transl.leaf_emission]), followed, for a
+   the switch of the family's kind, Hammer PredicatePatternRules for a
+   [Prop]-sorted family and Hammer DataPatternRules for a data family,
+   states the leaf's rule, whether or not it is set, or "no:<why>" with the
+   reason it does not ([Coq_transl.leaf_emission]), followed, for a
    leaf with a candidate, by the line "rule <formula>" with the
    candidate's rule, the formula that the axiom of an emitted rule states;
    then the line
@@ -1766,7 +1768,7 @@ let spec_cover_lines name =
     Printf.sprintf "leaf %d [%s] %s stop=%s emit=%s" lf.lf_ordinal
       (String.concat "; " (List.map string_of_pat lf.lf_targets))
       (candidate lf) (string_of_stop lf.lf_stop)
-      (match Coq_transl.leaf_emission name lf with
+      (match Coq_transl.leaf_emission lf with
        | Ok () -> "yes"
        | Error reason -> "no:" ^ reason)
     :: match lf.lf_visit with

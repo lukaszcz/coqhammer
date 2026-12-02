@@ -2,10 +2,11 @@
    hammer, with the ATPs and SAutoLimit 0, so that every goal goes to the
    provers and is reconstructed from their core, then p01-p03 once more
    under Hammer PredicatePatternRules, with the rules of ev at its patterns
-   beside its generic inverse, and g05 once more with Vampire alone, at the
-   end.  Each is stated after [intros] with explicit
-   names; spec_replay.v replays fixed cores of some of them without a
-   prover.
+   beside its generic inverse, g02, g03, g05, g08 and g10 once more under
+   Hammer DataPatternRules, with the rules of vec and fin, and g05 once more
+   with Vampire alone, at the end.  Each is stated after [intros] with
+   explicit names; spec_replay.v replays fixed cores of some of them without
+   a prover.
 
    The comment before each lemma says what the goal exercises and records
    the reconstruction batch and tactic it closed with on the development
@@ -157,6 +158,45 @@ Proof.
 Qed.
 
 Unset Hammer PredicatePatternRules.
+
+(* g02, g03, g05, g08 and g10 under Hammer DataPatternRules, with the
+   rules of vec and fin at their patterns beside their generic inverses:
+   X = vnil(A) at vec A O; Nat(k) and the spine vcons at vec A (S k);
+   ~HasType(X, fin O); and F1 or FS at fin (S k). *)
+Set Hammer DataPatternRules.
+
+Lemma g02_rules : forall A (v : vec A 0), v = vnil A.
+Proof.
+  intros A v.
+  hammer.
+Qed.
+
+Lemma g03_rules : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
+Proof.
+  intros A n v.
+  hammer.
+Qed.
+
+Lemma g05_rules : forall (x : fin 0), False.
+Proof.
+  intros x.
+  hammer.
+Qed.
+
+Lemma g08_rules : forall n (x : fin (S n)), x = F1 n \/ exists y, x = FS n y.
+Proof.
+  intros n x.
+  hammer.
+Qed.
+
+Lemma g10_rules : forall A (v : vec A 2),
+    exists x y, v = vcons A 1 x (vcons A 0 y (vnil A)).
+Proof.
+  intros A v.
+  hammer.
+Qed.
+
+Unset Hammer DataPatternRules.
 
 (* g05 with Vampire alone.  The run on the slice of 64 premises answers
    Theorem first.  On the problem of 1024 premises Vampire's refutation does

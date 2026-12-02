@@ -453,3 +453,138 @@ require_text_count_exact() {
     fail "$label (expected $expected occurrences of $needle; found $count)"
   fi
 }
+
+# The helpers below read the parts of the output of a file that translates
+# families with the rules at the patterns of their covers, each saved as
+# $scratch/<part> (see make_scratch_dir).  Hammer_transl prints an axiom a
+# line, "<name>: <formula>"; a rule at a pattern is named
+# $_inversion_<family>$<n>, n the ordinal of its leaf.
+
+# Saves the part <part> of the output <all>, the section after the line
+# "<marker><part>" (see select_section), as $scratch/<part>.
+save_rule_part() {
+  select_section "$1" "$2" "$3"
+  cp "$out" "$scratch/$3"
+}
+
+# The rules of the part <part>, the lines of its rules at patterns.
+rules() {
+  grep -E '^\$_inversion_[^ ]*\$[0-9]+: ' "$scratch/$1" || true
+}
+
+# The names of the rules of <family> in the part <part>, on one line.
+rule_names() {
+  rules "$1" | awk -v f="\$_inversion_$2\$" '
+    index($0, f) == 1 {
+      printf "%s%s", sep, substr($0, 1, index($0, ": ") - 1); sep = " "
+    }'
+}
+
+# The formula of the axiom <name> in the part <part>.
+formula() {
+  awk -v head="$2: " '
+    index($0, head) == 1 { print substr($0, length(head) + 1) }' "$scratch/$1"
+}
+
+# The formula <formula> without its outer universal binders.
+body() {
+  local rest=$1
+  while [[ $rest =~ ^\!\[[^]]*\]:\ \((.*)\)$ ]]; do
+    rest=${BASH_REMATCH[1]}
+  done
+  printf '%s\n' "$rest"
+}
+
+# The rules and the covers printed in the parts <part>..., each after the
+# line "<marker><part>", up to fresh identifiers.
+pinned_rules() {
+  local marker=$1
+  local part
+  shift
+  for part in "$@"; do
+    echo "$marker$part"
+    awk '/^\$_inversion_[^ ]*\$[0-9]+: / ||
+         /^(spec_cover|positions|leaf|rule|family|not eligible)[: ]/' \
+      "$scratch/$part"
+  done | canonical_ids line
+}
+
+# Every rule of the part <part> is closed, and the family of each rule has
+# exactly one generic inverse in the part, printed before its rules.
+require_rules_after_inverse() {
+  local part=$1
+  local family inverse
+  current=$part
+  rules "$part" | sed 's/^[^ ]*: /rule /' | open_rules > "$scratch/open"
+  [ ! -s "$scratch/open" ] ||
+    fail "$part (rules with a free variable: $(head -n 1 "$scratch/open"))"
+  for family in $(rules "$part" |
+                  sed -E 's/^\$_inversion_(.*)\$[0-9]+: .*/\1/' | sort -u); do
+    inverse="\$_inversion_$family: "
+    [ "$(grep -cF -- "$inverse" "$scratch/$part")" -eq 1 ] ||
+      fail "$part ($family has not one generic inverse)"
+    awk -v inv="$inverse" -v rule="\$_inversion_$family\$" '
+      index($0, inv) == 1 { seen = 1 }
+      index($0, rule) == 1 && !seen { bad = 1 }
+      END { exit bad }' "$scratch/$part" ||
+      fail "$part (a rule of $family before its generic inverse)"
+  done
+}
+
+# The translation with the rules states no axiom that it does not state
+# without them but the rules: the axioms of the part <on>, rules left out,
+# are those of the part <off>, up to fresh identifiers, and <off> holds a
+# lift, so that the comparison sees the lifts a leaf adds.
+require_only_rules_added() {
+  local off=$1
+  local on=$2
+  current=$off
+  grep -Ev '^\$_inversion_[^ ]*\$[0-9]+: ' "$scratch/$on" |
+    canonical_ids line > "$scratch/$on-norules"
+  canonical_ids line < "$scratch/$off" > "$scratch/$off-canonical"
+  diff -u "$scratch/$off-canonical" "$scratch/$on-norules" >&2 ||
+    fail "$off (the bundles with the rules state more than the rules)"
+  grep -q '^\$_lam_' "$scratch/$off" ||
+    fail "$off (no lift in the bundles: the comparison checks nothing)"
+}
+
+# Set, unset and set again in one process gives the translation of the
+# first use of the process: the part <again> is the part <first>, up to
+# fresh identifiers.
+require_first_translation() {
+  canonical_ids line < "$scratch/$1" > "$scratch/$1-canonical"
+  canonical_ids line < "$scratch/$2" > "$scratch/$2-canonical"
+  diff -u "$scratch/$1-canonical" "$scratch/$2-canonical" >&2 ||
+    fail "$2 (differs from the first translation of the process)"
+}
+
+# The first cover of <family> in the part <part>, up to fresh
+# identifiers, without its totals.
+cover_of() {
+  awk -v head="spec_cover $2" '
+    index($0, "spec_cover ") == 1 { inside = ($0 == head && !done) }
+    inside && index($0, "family ") == 1 { inside = 0; done = 1 }
+    inside' "$scratch/$1" | canonical_ids line
+}
+
+# The axioms of the problem <file> whose names begin with
+# $_inversion_<family>, the generic inverse and the rules of <family>, each
+# with its variables, the names beginning with "V", numbered by order of
+# first occurrence.
+inversion_records() {
+  grep -F "fof('\$_inversion_$2" "$1" | awk '
+    {
+      rest = $0; res = ""; n = 0; split("", id)
+      while (match(rest, /[A-Za-z0-9_]+/)) {
+        tok = substr(rest, RSTART, RLENGTH)
+        res = res substr(rest, 1, RSTART - 1)
+        rest = substr(rest, RSTART + RLENGTH)
+        if (tok ~ /^V/) {
+          if (!(tok in id)) id[tok] = "V" (++n)
+          tok = id[tok]
+        }
+        res = res tok
+      }
+      print res rest
+    }'
+}
