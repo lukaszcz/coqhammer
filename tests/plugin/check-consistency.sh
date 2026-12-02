@@ -1086,7 +1086,8 @@ derive_pattern_rules "$tmpdir/pattern-rules-closure.p" "pg dg" \
   $pattern_rule_counts pg:2
 
 # The local facts of local_fact_canaries.v, keyed by family, each derived
-# from its problem with the guards omitted, stated and closed; the fact of
+# from its problem with the guards omitted, stated and closed, the chains
+# of vec and of evt among them; the fact of
 # x : fin 0 is $false, and E or Vampire refutes each of its problems.  The
 # facts that consult equalities, named after them, are derived with the
 # axioms of the equalities among the rest of their problem.
@@ -1094,7 +1095,7 @@ lfc_fact="fof('\$_hinv_"
 for setting in default guarded closure; do
   derive_axioms "$tmpdir/local-facts-$setting.p" '[$]_hinv_[^$]*[$][^$]*' \
     '^[$]_hinv_[^$]*[$]local_fact_canaries[.]' '' "" \
-    dpair:1 ev:1 fin:1 packet:1 vec:2
+    dpair:1 ev:1 evt:1 fin:1 packet:1 vec:3
   assert_refuted "$tmpdir/local-facts-fin0-$setting.p" "$TIMEOUT"
   for fact in 'f$local_fact_canaries.fin$e' 'q$local_fact_canaries.Qp$e2$et' \
               'q2$local_fact_canaries.Qp$et2' 't$local_fact_canaries.Tp' \

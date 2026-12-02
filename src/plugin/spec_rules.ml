@@ -247,17 +247,38 @@ let saturating_mul a b =
 
 let sum f xs = List.fold_left (fun n x -> n + f x) 0 xs
 
-(* The nodes of the pattern [p], those of a stuck term [t] counted by
-   [stuck t], the rest as the term it stands for, saturating. *)
-let rec pattern_size ~stuck p =
-  match p with
-  | PVar _ -> 1
-  | PCtor (_, qs, fs) ->
-     List.fold_left (fun n f -> saturating_add n (pattern_size ~stuck f))
-       (saturating_add 1 (sum term_size qs)) fs
-  | PStuck t -> stuck t
+(* A reading of patterns: what a variable is, what a constructor is from its
+   parameters and the readings of its fields, and what a stuck term is. *)
+type 'a reading = {
+  rd_var : string -> 'a;
+  rd_ctor : string -> coqterm list -> 'a list -> 'a;
+  rd_stuck : coqterm -> 'a;
+}
 
-let pat_size = pattern_size ~stuck:term_size
+let rec read_pat rd p =
+  match p with
+  | PVar x -> rd.rd_var x
+  | PCtor (d, qs, fs) -> rd.rd_ctor d qs (List.map (read_pat rd) fs)
+  | PStuck t -> rd.rd_stuck t
+
+(* The nodes of a pattern, those of a stuck term [t] counted by [stuck t],
+   the rest as the term it stands for, saturating. *)
+let sizes ~stuck = {
+  rd_var = (fun _ -> 1);
+  rd_ctor =
+    (fun _ qs ns ->
+       List.fold_left saturating_add (saturating_add 1 (sum term_size qs)) ns);
+  rd_stuck = stuck;
+}
+
+(* A pattern as it is. *)
+let patterns = {
+  rd_var = (fun x -> PVar x);
+  rd_ctor = (fun d qs fs -> PCtor (d, qs, fs));
+  rd_stuck = (fun t -> PStuck t);
+}
+
+let pat_size = read_pat (sizes ~stuck:term_size)
 
 type local_equality = { le_name : string; le_sides : pat * pat }
 
@@ -270,13 +291,36 @@ type local_equalities = {
   eqs_identifications : (coqterm * coqterm, local_equality) Hashtbl.t;
   (* the unfolded size of each stuck term that has a replacement *)
   eqs_unfolded : (coqterm, int) Hashtbl.t;
+  (* the unfolded pattern of each stuck term that has a replacement, where
+     it was asked for *)
+  eqs_unfolded_patterns : (coqterm, pat) Hashtbl.t;
 }
 
 let no_local_equalities = {
   eqs_replacements = Hashtbl.create 1;
   eqs_identifications = Hashtbl.create 1;
   eqs_unfolded = Hashtbl.create 1;
+  eqs_unfolded_patterns = Hashtbl.create 1;
 }
+
+(* [p] read with [rd] at its unfolding by [replacements]: a stuck term that
+   is a pattern itself and has a replacement is read as its replacement,
+   recursively, each such term read once and its reading kept in [memo];
+   any other stuck term is read by [rd], and a stuck term inside a
+   translated term is not touched. *)
+let read_unfolded replacements memo rd p =
+  let rec stuck t =
+    match Hashtbl.find_opt replacements t with
+    | None -> rd.rd_stuck t
+    | Some (_, u) ->
+       match Hashtbl.find_opt memo t with
+       | Some v -> v
+       | None ->
+          let v = read_pat { rd with rd_stuck = stuck } u in
+          Hashtbl.add memo t v;
+          v
+  in
+  read_pat { rd with rd_stuck = stuck } p
 
 (* The stuck terms of [p] that are patterns themselves, not inside a
    translated term, prepended to [acc]. *)
@@ -334,28 +378,23 @@ let prepare_local_equalities eqs =
   (* no replacement leads back to the term it replaces, so the unfolding
      ends; each stuck term is unfolded once *)
   let unfolded = Hashtbl.create (Hashtbl.length replacements) in
-  let rec unfold t =
-    match Hashtbl.find_opt replacements t with
-    | None -> term_size t
-    | Some (_, u) ->
-       match Hashtbl.find_opt unfolded t with
-       | Some n -> n
-       | None ->
-          let n = pattern_size ~stuck:unfold u in
-          Hashtbl.add unfolded t n;
-          n
-  in
-  Hashtbl.iter (fun t _ -> ignore (unfold t)) replacements;
+  Hashtbl.iter
+    (fun t _ ->
+       ignore
+         (read_unfolded replacements unfolded (sizes ~stuck:term_size)
+            (PStuck t)))
+    replacements;
   { eqs_replacements = replacements;
     eqs_identifications = identifications;
-    eqs_unfolded = unfolded }
+    eqs_unfolded = unfolded;
+    eqs_unfolded_patterns = Hashtbl.create (Hashtbl.length replacements) }
 
 let unfolded_size eqs p =
-  pattern_size p
-    ~stuck:(fun t ->
-      match Hashtbl.find_opt eqs.eqs_unfolded t with
-      | Some n -> n
-      | None -> term_size t)
+  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded
+    (sizes ~stuck:term_size) p
+
+let unfolded_pattern eqs p =
+  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded_patterns patterns p
 
 type outcome =
   | Clash
@@ -617,10 +656,11 @@ let formulas = {
   as_or = mk_or;
 }
 
-(* The conjunction of the links of [alt] and then its equations, the
-   conjuncts for which [keep] holds, each witness binding what follows it;
-   [None] where nothing is left, a witness over nothing stating nothing. *)
-let kept alg ~keep alt =
+(* The conjunction of the links of [alt], then its equations and then the
+   parts [below], the conjuncts for which [keep] holds, each witness
+   binding what follows it; [None] where nothing is left, a witness over
+   nothing stating nothing. *)
+let kept alg ~keep ~below alt =
   List.fold_right
     (fun link body ->
        match link, body with
@@ -630,17 +670,18 @@ let kept alg ~keep alt =
        | Conjunct c, None -> Some (alg.as_conjunct c)
        | Conjunct c, Some f -> Some (alg.as_and (alg.as_conjunct c) f))
     alt.alt_links
-    (match List.filter keep alt.alt_equations with
+    (match
+       List.map alg.as_conjunct (List.filter keep alt.alt_equations) @ below
+     with
      | [] -> None
-     | equations ->
-        Some (join_right alg.as_and (List.map alg.as_conjunct equations)))
+     | parts -> Some (join_right alg.as_and parts))
 
 let formula_of_alternative alt =
   let alt =
     if alt.alt_equations = [] then { alt with alt_equations = [Const "$True"] }
     else alt
   in
-  Option.get (kept formulas ~keep:(fun _ -> true) alt)
+  Option.get (kept formulas ~keep:(fun _ -> true) ~below:[] alt)
 
 let conjuncts alt =
   List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
@@ -686,17 +727,19 @@ let inverse_consequent alternatives =
 (* The consequent of [pattern_consequent], read with [alg]: none where no
    alternative is left, the conjunction of the hoisted conjuncts and the
    disjunction of what is left of the alternatives, and nothing where that
-   states nothing. *)
+   states nothing.  The parts [below] close each alternative, after its
+   equations ([kept]); a caller gives them only to a single alternative,
+   whose witnesses they may mention. *)
 type 'a assembled = No_alternative | Assembled of 'a | Says_nothing
 
-let assemble alg ~premises alternatives =
+let assemble alg ~premises ~below alternatives =
   match alternatives with
   | [] -> No_alternative
   | _ ->
      let unstated c = not (List.mem c premises) in
      let hoisted = List.filter unstated (shared_conjuncts alternatives) in
      let keep c = unstated c && not (List.mem c hoisted) in
-     let parts = List.map (kept alg ~keep) alternatives in
+     let parts = List.map (kept alg ~keep ~below) alternatives in
      let hoisted = List.map alg.as_conjunct hoisted in
      match hoisted, List.mem None parts with
      | [], true -> Says_nothing
@@ -707,7 +750,7 @@ let assemble alg ~premises alternatives =
              (join_right alg.as_or (List.filter_map Fun.id parts)))
 
 let pattern_consequent ~premises alternatives =
-  match assemble formulas ~premises alternatives with
+  match assemble formulas ~premises ~below:[] alternatives with
   | No_alternative -> Negation
   | Assembled c -> Implication c
   | Says_nothing -> Nothing
@@ -800,6 +843,7 @@ let simplifies ~targets br solved residual =
 
 type local_limits = {
   ll_survivors : int;
+  ll_layers : int;
   ll_size : int;
   ll_clauses : int option;
 }
@@ -809,13 +853,34 @@ type local_fact =
   | Common_fact of string * coqterm
   | No_fact of string
 
+type 'n layer = {
+  ly_node : 'n;
+  ly_targets : pat list;
+  ly_constructors : int;
+  ly_stated : coqterm list;
+  ly_survivors : (alternative * bool) list;
+  ly_used : used list;
+}
+
+type 'n offer =
+  | Layer of 'n layer
+  | No_layer
+  | Refused
+
+type 'n local_chain = {
+  lc_fact : local_fact;
+  lc_layers : 'n layer list;
+  lc_equalities : string list;
+  lc_cut : string option;
+}
+
 (* A record of a local fact, by how it is read with an assembly: [None]
    where it states nothing. *)
 type record = { read_with : 'a. 'a assembly -> 'a option }
 
-(* The formula of [record] where it is within [limits], measured from its
-   conjuncts before it is built, or why it is not. *)
-let within limits record =
+(* Whether [record] is within [limits], measured from its conjuncts before
+   it is built, or why it is not. *)
+let measured limits record =
   match record.read_with sizes with
   | None -> Error "says nothing"
   | Some n when n > limits.ll_size -> Error "size"
@@ -826,51 +891,86 @@ let within limits record =
      match limits.ll_clauses, estimate with
      | Some allowance, Some (clauses, _)
           when clauses <= allowance && clauses < clause_estimate_cap ->
-        Ok (Option.get (record.read_with formulas))
+        Ok ()
      | _ -> Error "clauses"
 
-let local_fact limits ~constructors ~stated survivors =
-  let alternatives = List.map fst survivors in
+let built record = Option.get (record.read_with formulas)
+
+(* What a layer states: the alternatives of its survivors, or the
+   conjuncts common to them. *)
+type layer_record =
+  | Alternatives of alternative list
+  | Conjuncts of coqterm list
+
+(* A layer of a fact with its record, the layer it is attached below, and
+   the layers attached below its one survivor, in the order attached. *)
+type 'n attached = {
+  at_layer : 'n layer;
+  at_record : layer_record;
+  at_parent : 'n attached option;
+  mutable at_below : 'n attached list;
+}
+
+(* The record of [at], with the layers attached below it, read with [alg]:
+   the alternatives as [pattern_consequent] assembles them with the typings
+   that the layer states as the premises, each layer below closing its one
+   alternative ([assemble]), or [$False] with no alternative; or the
+   conjunction of the common conjuncts. *)
+let rec read_attached alg at =
+  match at.at_record with
+  | Conjuncts cs -> Some (join_right alg.as_and (List.map alg.as_conjunct cs))
+  | Alternatives alternatives ->
+     match
+       assemble alg ~premises:at.at_layer.ly_stated
+         ~below:(List.filter_map (read_attached alg) at.at_below)
+         alternatives
+     with
+     | No_alternative -> Some (alg.as_conjunct (Const "$False"))
+     | Assembled a -> Some a
+     | Says_nothing -> None
+
+let record_of at = { read_with = (fun alg -> read_attached alg at) }
+
+(* What the decision of a local fact makes of a layer, before the
+   allowances of the size and the clauses: the full record of its
+   survivors; the conjuncts common to them that the layer does not state,
+   with why there is no full record; or why there is neither. *)
+type decision =
+  | Full_record of alternative list
+  | Common_record of string * coqterm list
+  | No_record of string
+
+(* The common conjuncts of [layer] with [why], the reason there is no full
+   record, or why there is none either. *)
+let common_record layer why =
+  match
+    List.filter (fun c -> not (List.mem c layer.ly_stated))
+      (common_conjuncts (List.map fst layer.ly_survivors))
+  with
+  | [] -> Error (why ^ "; no common conjunct")
+  | cs -> Ok (why, cs)
+
+let decide limits layer =
+  let alternatives = List.map fst layer.ly_survivors in
   let survived = List.length alternatives in
   let full =
-    { read_with =
-        (fun alg ->
-           match assemble alg ~premises:stated alternatives with
-           | No_alternative -> Some (alg.as_conjunct (Const "$False"))
-           | Assembled a -> Some a
-           | Says_nothing -> None) }
+    { at_layer = layer; at_record = Alternatives alternatives;
+      at_parent = None; at_below = [] }
   in
-  let common =
-    match
-      List.filter (fun c -> not (List.mem c stated))
-        (common_conjuncts alternatives)
-    with
-    | [] -> None
-    | cs ->
-       Some
-         { read_with =
-             (fun alg -> Some (join_right alg.as_and
-                                 (List.map alg.as_conjunct cs))) }
+  let constructors = layer.ly_constructors in
+  let without_full why =
+    match common_record layer why with
+    | Ok (why, cs) -> Common_record (why, cs)
+    | Error why -> No_record why
   in
-  let simplified =
-    constructors > survived || constructors = 1 || List.exists snd survivors
-  in
-  if full.read_with sizes = None then
-    No_fact "says nothing"
+  if (record_of full).read_with sizes = None then No_record "says nothing"
+  else if survived > limits.ll_survivors then without_full "survivors"
+  else if not (constructors > survived || constructors = 1 ||
+                 List.exists snd layer.ly_survivors)
+  then
+    without_full "no simplification"
   else
-    match
-      if survived > limits.ll_survivors then Error "survivors"
-      else if not simplified then Error "no simplification"
-      else within limits full
-    with
-    | Ok fm -> Full_fact fm
-    | Error why ->
-       match common with
-       | None -> No_fact (why ^ "; no common conjunct")
-       | Some record ->
-          match within limits record with
-          | Ok fm -> Common_fact (why, fm)
-          | Error why_not -> No_fact (why ^ "; common " ^ why_not)
+    Full_record alternatives
 
 type stop = No_demand | Depth | Size | Clauses | Work
 
@@ -1116,10 +1216,16 @@ type candidate = {
 type side = Antecedent | Consequent
 
 (* The size of the tuple [ps] at the side [side] and the occurrences of its
-   variables, one per occurrence; [None] for a consequent with a term that
-   is not first-order or a constructor of a type [finite_ctor] rejects,
-   which counts one, with no occurrence, in an antecedent *)
-let tuple_measure side ~finite_ctor ps =
+   variables, one per occurrence, each the term [Var x]; [None] for a
+   consequent with a term that is not first-order or a constructor of a
+   type [finite_ctor] rejects, which counts one, with no occurrence, in an
+   antecedent.  With [rigid], a stuck constant [PStuck (Const c)] counts as
+   a variable, of size one with its occurrences, the term [Const c].  Only
+   a stuck constant that is a pattern itself counts so; a constant inside a
+   translated term, a parameter of a constructor or a stuck application, is
+   weighed as without [rigid], which only makes the test more
+   conservative. *)
+let tuple_measure side ~finite_ctor ~rigid ps =
   let opaque () =
     match side with Antecedent -> Some (1, []) | Consequent -> None
   in
@@ -1129,7 +1235,7 @@ let tuple_measure side ~finite_ctor ps =
   in
   let rec term t =
     match t with
-    | Var x -> Some (1, [x])
+    | Var _ -> Some (1, [t])
     | Const _ -> Some (1, [])
     | App (a, b) ->
        Option.map (fun (n, xs) -> (n + 1, xs)) (both term a b)
@@ -1137,7 +1243,8 @@ let tuple_measure side ~finite_ctor ps =
   in
   let rec pattern p =
     match p with
-    | PVar x -> Some (1, [x])
+    | PVar x -> Some (1, [Var x])
+    | PStuck (Const _ as t) when rigid -> Some (1, [t])
     | PCtor (d, qs, fs) when finite_ctor d ->
        List.fold_left
          (fun acc arg ->
@@ -1153,31 +1260,173 @@ let tuple_measure side ~finite_ctor ps =
          Option.map (fun (n', xs') -> (n + n', xs' @ xs)) (pattern p)))
     (Some (0, [])) ps
 
-let descends ~finite_ctor antecedent consequent =
+(* [descends] where, with [rigid], a stuck constant counts as a variable
+   ([tuple_measure]) *)
+let measured_descent ~rigid ~finite_ctor antecedent consequent =
   match
-    tuple_measure Antecedent ~finite_ctor antecedent,
-    tuple_measure Consequent ~finite_ctor consequent
+    tuple_measure Antecedent ~finite_ctor ~rigid antecedent,
+    tuple_measure Consequent ~finite_ctor ~rigid consequent
   with
   | Some (a, xs), Some (c, ys) ->
      let count x zs = List.length (List.filter (( = ) x) zs) in
      c < a && List.for_all (fun y -> count y ys <= count y xs) ys
   | _ -> false
 
-let emission ~finite ~ctor_inductive ~targets c =
-  let descent re =
-    match re.re_indices with
+let descends ~finite_ctor = measured_descent ~rigid:false ~finite_ctor
+
+(* Whether the recursive entry [re] of a branch at [targets] is known, at
+   the same parameters, of a family for which [finite] holds, and its
+   indices, as [read] gives them, descend from the targets
+   ([measured_descent] with [rigid], a constructor [d] finite where [finite
+   (ctor_inductive d)] holds); indices that [read] gives none of do not
+   descend. *)
+let descending ~rigid ~finite ~ctor_inductive ~read ~targets re =
+  re.re_same_params && finite re.re_family &&
+    match Option.bind re.re_indices read with
     | Some indices ->
-       re.re_same_params && finite re.re_family &&
-         descends ~finite_ctor:(fun d -> finite (ctor_inductive d)) targets
-           indices
+       measured_descent ~rigid
+         ~finite_ctor:(fun d -> finite (ctor_inductive d)) targets indices
     | None -> false
-  in
+
+let emission ~finite ~ctor_inductive ~targets c =
   if c.cd_side then Error "side axiom"
   else if c.cd_eliminated = 0 && c.cd_solved = 0 then
     Error "no simplification"
   else if c.cd_states_nothing then Error "says nothing"
-  else if not (List.for_all descent c.cd_recursive) then Error "recursion"
+  else if
+    not (List.for_all
+           (descending ~rigid:false ~finite ~ctor_inductive
+              ~read:(fun indices -> Some indices) ~targets)
+           c.cd_recursive)
+  then
+    Error "recursion"
   else Ok ()
+
+let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
+  let chain fact layers cut =
+    { lc_fact = fact; lc_layers = layers;
+      lc_equalities =
+        consulted_equalities (List.concat_map (fun l -> l.ly_used) layers);
+      lc_cut = cut }
+  in
+  let no_fact why = chain (No_fact why) [] None in
+  let at_root record =
+    { at_layer = root; at_record = record; at_parent = None; at_below = [] }
+  in
+  let common_fact why cs =
+    let record = record_of (at_root (Conjuncts cs)) in
+    match measured limits record with
+    | Ok () -> chain (Common_fact (why, built record)) [root] None
+    | Error why_not -> no_fact (why ^ "; common " ^ why_not)
+  in
+  let unfolded_sizes ps =
+    List.fold_left (fun n p -> saturating_add n (unfolded_size local_eqs p))
+      0 ps
+  in
+  (* the entries of the one survivor of [at] that a layer is attached at:
+     those whose indices descend from the targets of [at], both at their
+     unfolding.  The measure of a consequent is at least its size, and
+     that of an antecedent less than twice its size, so indices whose
+     unfolded size is at least twice that of the targets do not descend,
+     and are not unfolded. *)
+  let descent at =
+    match at.at_record with
+    | Alternatives [alt] ->
+       let targets = at.at_layer.ly_targets in
+       let bound = saturating_mul 2 (unfolded_sizes targets) in
+       let read indices =
+         if unfolded_sizes indices < bound then
+           Some (List.map (unfolded_pattern local_eqs) indices)
+         else None
+       in
+       let targets = List.map (unfolded_pattern local_eqs) targets in
+       List.filter_map
+         (fun re ->
+            if descending ~rigid:true ~finite ~ctor_inductive ~read ~targets
+                 re
+            then Some (at, re)
+            else None)
+         alt.alt_recursive
+    | Alternatives _ | Conjuncts _ -> []
+  in
+  (* the conjuncts of the one alternative of [at] and of each layer above
+     it *)
+  let rec stated_above at =
+    (match at.at_record with
+     | Alternatives [alt] -> conjuncts alt
+     | Alternatives _ | Conjuncts _ -> [])
+    @ match at.at_parent with Some parent -> stated_above parent | None -> []
+  in
+  let rec path at =
+    match at.at_parent with
+    | Some parent -> path parent @ [at.at_layer]
+    | None -> [at.at_layer]
+  in
+  if limits.ll_layers < 1 then no_fact "layers"
+  else
+    match decide limits root with
+    | No_record why -> no_fact why
+    | Common_record (why, cs) -> common_fact why cs
+    | Full_record alternatives ->
+       let top = at_root (Alternatives alternatives) in
+       let whole = record_of top in
+       (* the fact with the layers [attached], the latest first, and the
+          entries [queue] to attach a layer at, breadth-first *)
+       let rec walk attached queue =
+         let finish cut =
+           chain (Full_fact (built whole)) (List.rev attached) cut
+         in
+         match queue with
+         | [] -> finish None
+         | _ :: _ when List.length attached >= limits.ll_layers ->
+            finish (Some "layers")
+         | (parent, re) :: rest ->
+            match offer parent.at_layer.ly_node re with
+            | Refused -> finish (Some "work")
+            | No_layer -> walk attached rest
+            | Layer layer ->
+               let layer =
+                 { layer with
+                   ly_stated = layer.ly_stated @ stated_above parent }
+               in
+               let below record =
+                 { at_layer = layer; at_record = record;
+                   at_parent = Some parent; at_below = [] }
+               in
+               (* the layer attached with [record], where the whole fact
+                  with it is within the allowances *)
+               let attach record =
+                 let at = below record in
+                 let before = parent.at_below in
+                 parent.at_below <- before @ [at];
+                 match measured limits whole with
+                 | Ok () -> walk (layer :: attached) (rest @ descent at)
+                 | Error why ->
+                    parent.at_below <- before;
+                    finish (Some why)
+               in
+               match decide limits layer with
+               | No_record _ -> walk attached rest
+               | Full_record [] ->
+                  let falsity =
+                    { read_with =
+                        (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
+                  in
+                  begin match measured limits falsity with
+                  | Ok () ->
+                     chain (Full_fact (built falsity))
+                       (path (below (Alternatives []))) None
+                  | Error why -> finish (Some why)
+                  end
+               | Full_record alternatives -> attach (Alternatives alternatives)
+               | Common_record (_, cs) -> attach (Conjuncts cs)
+       in
+       match measured limits whole with
+       | Ok () -> walk [root] (descent top)
+       | Error why ->
+          match common_record root why with
+          | Ok (why, cs) -> common_fact why cs
+          | Error why -> no_fact why
 
 (* [x] without the prefix [var_] and the suffix [_<digits>] that
    [refresh_varname] adds, where it has both *)

@@ -315,6 +315,18 @@ val no_local_equalities : local_equalities
    [p] as written. *)
 val unfolded_size : local_equalities -> pat -> int
 
+(* [unfolded_pattern eqs p] is the pattern [p] at the unfolding that
+   [unfolded_size] counts: each stuck term that is a pattern itself and has
+   a replacement replaced by its replacement, recursively, in a field of a
+   constructor too, and every other stuck term, those inside a translated
+   term included, as it is.  The two are one traversal, so below the cap
+   [unfolded_size no_local_equalities] of the result, its size as written,
+   is [unfolded_size eqs p].  The unfolding of a
+   stuck term is built once, at its first use, and shared by its later
+   uses, so a caller unfolds only a pattern whose unfolded size it has
+   charged: a walk of the result visits it whole. *)
+val unfolded_pattern : local_equalities -> pat -> pat
+
 (* [match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br]
    compares the targets with [br.br_indices], position by position from the
    left.
@@ -669,12 +681,14 @@ val simplifies :
   targets:pat list -> branch -> (string * pat) list -> (pat * pat) list ->
   bool
 
-(* The bounds of a local fact: the survivors of a full fact, at most
-   [ll_survivors]; its size ([size]), at most [ll_size]; and its clause
+(* The bounds of a local fact: the survivors of a full record, at most
+   [ll_survivors]; the layers of the fact, the first included, at most
+   [ll_layers]; its size ([size]), at most [ll_size]; and its clause
    estimate ([clause_estimate] at [Positive]), at most [ll_clauses], below
    the cap, with no allowance where [ll_clauses] is [None]. *)
 type local_limits = {
   ll_survivors : int;
+  ll_layers : int;
   ll_size : int;
   ll_clauses : int option;
 }
@@ -686,38 +700,140 @@ type local_fact =
   | Common_fact of string * coqterm
   | No_fact of string
 
-(* [local_fact limits ~constructors ~stated survivors] is the record a
-   hypothesis of a family of [constructors] constructors states, with
-   [survivors] the alternatives of the constructors that survive at its
-   indices, in constructor order, each with whether its match [simplifies];
-   [stated] are formulas that the problem states otherwise, the typings of
-   the context's variables that the caller found among the conjuncts.
+(* A layer of a local fact, as the translation offers it: its node, the
+   translation's own; its targets; the number of constructors of its
+   family; the formulas that the problem states otherwise, the typings of
+   the context's variables that the caller found among the conjuncts; the
+   alternatives of the constructors that survive at the targets, in
+   constructor order, each with whether its match [simplifies]; and what
+   the trials of all the constructors used ([used]), those that clash
+   included. *)
+type 'n layer = {
+  ly_node : 'n;
+  ly_targets : pat list;
+  ly_constructors : int;
+  ly_stated : coqterm list;
+  ly_survivors : (alternative * bool) list;
+  ly_used : used list;
+}
 
-   The full fact is the consequent of [pattern_consequent] with [stated] as
-   the premises: the conjuncts of the survivors that are not stated, those
-   common to all of them hoisted out of their disjunction, [c1 & ... & (a1
-   | ... | an)]; [$False] where nothing survives.  It is emitted where at
-   most [ll_survivors] constructors survive and the hypothesis simplifies
-   the generic inverse at its indices: a constructor clashed (fewer
-   survivors than [constructors]), the family has one constructor, or a
-   survivor [simplifies]; and where it is within the size and the clause
-   allowances of [limits].  Otherwise the conjuncts of [common_conjuncts]
-   of the survivors that are not stated, [c1 & ... & cn], are emitted
-   instead where there is one and they are within the allowances, as
-   [Common_fact (why, c)], [why] the reason there is no full fact:
-   "survivors", "no simplification", "size" or "clauses".  Never both.
-   Otherwise there is [No_fact why]: "says nothing", where the full fact
-   states nothing, every conjunct of a survivor being stated, so that no
-   common conjunct is left either; "<reason>; no common conjunct"; or
-   "<reason>; common size" or "<reason>; common clauses".  A record is
-   measured from its conjuncts, size and clause estimate, before its
-   formula is built, so a record over a limit is never built; the measures
-   are those of the formula ([size], [clause_estimate]).  A record is never
-   partial: a survivor's alternative is in a full fact whole, and a common
-   conjunct is one that every survivor states. *)
+(* What the translation offers at a recursive entry: the layer of the
+   entry; no layer, where the family of the entry has no template at the
+   parameters of the layer above; or nothing, where the work of the layer
+   does not fit in what is left of the work of the hypothesis, which is
+   charged before anything is read.  The work of a layer offered, and of
+   the first, counts its targets at their unfolding ([visit_work]). *)
+type 'n offer =
+  | Layer of 'n layer
+  | No_layer
+  | Refused
+
+(* The local fact of a hypothesis with the layers it states, the first
+   first and the others in the order they were attached; the names of the
+   local equalities that their trials consulted ([consulted_equalities]),
+   the equalities the fact rests on; and why the walk of the chain stopped
+   with entries left: "layers", where it holds [ll_layers] layers and
+   entries that could have a layer were not visited, which says nothing of
+   whether any of them would have had one; "work", "size" or "clauses",
+   where a layer was not attached for that bound; or [None] where no entry
+   was left. *)
+type 'n local_chain = {
+  lc_fact : local_fact;
+  lc_layers : 'n layer list;
+  lc_equalities : string list;
+  lc_cut : string option;
+}
+
+(* [local_fact limits ~finite ~ctor_inductive ~local_eqs offer root] is the
+   record a hypothesis states, at its first layer [root], with the layers of
+   its chain that [offer] gives, [local_eqs] the local equalities its
+   layers were matched with.
+
+   The record of a layer.  The full record is the consequent of
+   [pattern_consequent] with the stated formulas as the premises: the
+   conjuncts of the survivors that are not stated, those common to all of
+   them hoisted out of their disjunction, [c1 & ... & (a1 | ... | an)];
+   [$False] where nothing survives.  It is the record of the layer where
+   at most [ll_survivors] constructors survive and the layer simplifies the
+   generic inverse at its targets: a constructor clashed (fewer survivors
+   than constructors), the family has one constructor, or a survivor
+   [simplifies].  Otherwise the record is the conjuncts of
+   [common_conjuncts] of the survivors that are not stated, [c1 & ... &
+   cn], where there is one, with the reason there is no full record:
+   "survivors" or "no simplification".  Otherwise the layer has none: "says
+   nothing", where the full record states nothing, every conjunct of a
+   survivor being stated, so that no common conjunct is left either, or
+   "<reason>; no common conjunct".  Never both records.
+
+   The first layer.  Its full record is the fact where it is within the
+   size and the clause allowances of [limits]; otherwise its common
+   conjuncts are the fact, as [Common_fact (why, c)], [why] "size" or
+   "clauses" or the reason of the record, where they are within the
+   allowances; otherwise there is [No_fact why]: the reason of the record,
+   "<reason>; common size" or "<reason>; common clauses".  With
+   [ll_layers] under one there is [No_fact "layers"].
+
+   The chain.  Below a full record of one survivor, its recursive entries
+   ([alt_recursive], at the solution) are visited, in telescope order,
+   that are known, at the same parameters, of a family for which [finite]
+   holds, and descend from the targets of the layer ([descends], a
+   constructor [d] finite where [finite (ctor_inductive d)] holds), as
+   [emission] asks of a rule, with two differences.  A stuck constant
+   [PStuck (Const c)], a hypothesis of the targets as [pat_of] reads it,
+   counts as a variable, one node with its occurrences.  And the targets and
+   the indices of the entry, as written after the solution, are compared at
+   their unfolding by the replacements of [local_eqs] ([unfolded_pattern]),
+   so that a layer matched through a replacement descends from what the
+   replacement exposes.  With its constants counted as variables, a descent
+   holds at every substitution, the unfolding included, so the unfolded
+   size of the targets strictly decreases along a chain, and the
+   replacements lead back to no term they replace; no substitution
+   instantiates the tuples of a chain, whose constants are atoms of the
+   fact, and a chain ends within [ll_layers].  An equality that only this
+   measure reads justifies no conjunct and is not among the equalities of
+   the fact; the trials of the layers record what the fact rests on.  The
+   targets are unfolded after the work of their layer is charged, and the
+   indices of an entry only where their unfolded size is below twice that
+   of the targets, as it is wherever they descend.  The entries are visited
+   breadth-first, in the order they are found, and [offer node re] gives
+   the layer of the entry [re] of the layer of the node [node]: its targets
+   are the index patterns of [re], at which the fields of the layer above
+   are rigid.  The stated formulas of a layer below the first are its own
+   and the conjuncts, its equations included, of the one alternative of
+   each layer above it on its path: the layer stands inside their witnesses
+   after their conjuncts, so each holds where it stands; they are compared
+   as written, witnesses included.  A layer with no record, a layer all of
+   whose conjuncts are stated among them, which says nothing, and an entry
+   with no layer, attach nothing and are not descended into.  A layer with
+   a record is attached below the layer above, as one more conjunct of its
+   one alternative, after its own conjuncts, its equations included, and
+   inside its witnesses, which the layer's targets may mention; the layers
+   attached below one survivor are in the order attached.  Below a layer
+   whose record is a full record of one survivor the walk goes on; a layer
+   of two survivors or of common conjuncts ends it there.
+
+   The bounds.  The fact holds at most [ll_layers] layers, the first
+   included: where it holds as many and an entry is left, the walk stops,
+   and so it does where [offer] refuses the work of a layer, and where the
+   whole fact with a layer is over the size or the clause allowance of
+   [limits]; that layer is not attached, and the fact is the one with the
+   layers attached before it, which was within the allowances.  So a fact
+   is never partial: a layer is in it whole, and so is its record.
+
+   Nothing survives.  A layer of a chain whose full record has no survivor
+   is below one survivor of each layer above, so the whole fact is
+   [$False], with the layers from the first to it, where [$False] is
+   within the allowances.
+
+   A record is measured from its conjuncts, size and clause estimate,
+   before its formula is built, so a fact over a limit is never built; the
+   measures are those of the formula ([size], [clause_estimate]).  The
+   equalities of the fact are those that the trials of its layers
+   consulted, and of no other layer. *)
 val local_fact :
-  local_limits -> constructors:int -> stated:coqterm list ->
-  (alternative * bool) list -> local_fact
+  local_limits -> finite:(string -> bool) ->
+  ctor_inductive:(string -> string) -> local_eqs:local_equalities ->
+  ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
 
 (* The cover of a family: the patterns at which the generic inverse is
    specialized, the leaves of a tree of index tuples grown from the tuple of

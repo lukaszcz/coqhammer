@@ -16,23 +16,35 @@ val reinit : hhdef list -> unit
    alone, gets after its own axiom, in its own bundle, the axiom
    [$_hinv_<h>$<I>$<e1>...$<en>] (Atp_names.hinv_name), a closed formula
    with no antecedent: the alternatives of the constructors that survive
-   at [u], or the conjuncts they all state (Spec_rules.local_fact).  The
-   constructors are matched at [u] with the unconditional equalities of
-   the context as the local equalities (Spec_rules.match_indices): every
-   local assumption [e : s = t] of Leibniz equality, read where the
-   translation states it as the equation of [s] and [t]
-   (Coq_convert.equality_carrier), whose carrier, as written, is a
-   saturated application of a data inductive, one outside [Prop] and
-   [SProp]; an equality under a binder or a connective, at a function
-   type, at a sort, at a proposition or at a type variable, one stated
-   through a definition of [eq] or as any other relation, and a local
-   definition, are none.  The equalities are collected once for the
-   registered hypotheses, at the first hypothesis whose type is admitted,
-   and each hypothesis reads their sides in its own trial, as written: a
-   side is compared with a target by its translated term, so a side that
-   is only convertible to a target is another term, and a local definition
-   on a side is not unfolded, where in an index it is read through its
-   value as far as that exposes a constructor
+   at [u], or the conjuncts they all state (Spec_rules.local_fact), with
+   the layers of its chain.  Below the one survivor of a layer, each of its
+   recursive fields of a family of the mutual block of [I] at [p], whose
+   indices descend from those of the layer, both at their unfolding by the
+   equalities below (Spec_rules.local_fact), has a layer of its own: the
+   constructors of its family matched at those indices, breadth-first, the
+   fields in the order of their telescopes, at most [opt_spec_hyp_layers]
+   layers, the first included.  A layer where nothing survives makes the
+   fact [$false], and one of two survivors or of common conjuncts ends its
+   branch of the chain.  The template of another family of the block is
+   built at [p] where a field of that family is first offered a layer, at
+   most once for the hypothesis.  The bounds of [Coq_transl_opts] are
+   those of the whole fact, every layer of it: the first layer that is not
+   affordable stops the chain, and the fact is the one with the layers
+   before it.  The constructors of every layer are matched with the
+   unconditional equalities of the context as the local equalities
+   (Spec_rules.match_indices): every local assumption [e : s = t] of Leibniz
+   equality, read where the translation states it as the equation of [s] and
+   [t] (Coq_convert.equality_carrier), whose carrier, as written, is a
+   saturated application of a data inductive, one outside [Prop] and [SProp];
+   an equality under a binder or a connective, at a function type, at a sort,
+   at a proposition or at a type variable, one stated through a definition of
+   [eq] or as any other relation, and a local definition, are none.  The
+   equalities are collected once for the registered hypotheses, at the first
+   hypothesis whose type is admitted, and each hypothesis reads their sides
+   in its own trial, as written: a side is compared with a target by its
+   translated term, so a side that is only convertible to a target is another
+   term, and a local definition on a side is not unfolded, where in an index
+   it is read through its value as far as that exposes a constructor
    (Coq_erasure.read_occurrence).  An equality acts in two ways: where a
    stuck target meets a constructor, an equality between that term and a
    constructor replaces it by the constructor, the first such equality for
@@ -40,18 +52,20 @@ val reinit : hhdef list -> unit
    meet whose parameters differ, an equality between two of their
    parameters identifies them.  So an equality between two variables or
    two stuck terms replaces nothing, and can only identify parameters.
-   [e1 ... en] are the equalities that the trials of the constructors
-   consulted, those that clash included, sorted and each once
-   (Spec_rules.consulted_equalities).  The fact follows from the axiom of
-   [h], the generic inverse of [I], injectivity, discrimination, the typing
-   axioms and the axioms of [e1 ... en].  The work of a hypothesis,
-   bounded by [opt_spec_hyp_work] and charged before it is done, counts
-   the equalities twice: the two sides of every equality of the context,
-   once, with the declarations it reads before a template is started, for
-   reading and preparing them (Spec_rules.prepare_local_equalities); and in
-   the match of each constructor (Spec_rules.visit_work), the targets at
-   their unfolding by the replacements (Spec_rules.unfolded_size), each
-   stuck term that has a replacement counted as its constructor,
+   [e1 ... en] are the equalities that the trials of the constructors of
+   the layers of the fact consulted, those that clash included, sorted and
+   each once (Spec_rules.consulted_equalities).  The fact follows from the
+   axiom of [h], the generic inverses of the families of its layers,
+   injectivity, discrimination, the typing axioms and the axioms of
+   [e1 ... en].  The work of a hypothesis, bounded by [opt_spec_hyp_work]
+   and charged before it is done, counts the equalities twice: the two sides
+   of every equality of the context, once, with the declarations it reads
+   before a template is started, for reading and preparing them
+   (Spec_rules.prepare_local_equalities); and in the match of each
+   constructor of every layer (Spec_rules.visit_work), with the declarations
+   of another family of the block charged before its template is built, the
+   targets at their unfolding by the replacements (Spec_rules.unfolded_size),
+   each stuck term that has a replacement counted as its constructor,
    recursively.  So an equality that no target reaches costs a hypothesis
    its reading alone, and a hypothesis whose unfolded targets exceed the
    bound has no fact.  A name is admitted
@@ -68,27 +82,34 @@ val reinit : hhdef list -> unit
    registration, such as a section variable that a diagnostic translates,
    states no local fact.
 
-   The template of a hypothesis is built on trial and kept only with a
-   fact, and a fact keeps the whole template: the axioms of the translation
-   of every branch, those of the constructors that the fact eliminates
-   included, such as the typing of an arrow type that only the field of an
-   eliminated constructor has.  They are definitional, as those of the
-   generic inverse are.  So a problem with Hammer LocalFacts set differs
-   from the problem with it unset by the facts and the axioms of the
+   The template of a hypothesis is built on trial and kept only with a fact.
+   The templates of the other families of the block are built one after
+   another, each registering its lifts while the trial runs, so a template
+   built later may be linked to a lift of one built before it; they are
+   kept as a prefix of that order: every one up to the last that a layer of
+   the fact is matched at, those whose layers attach nothing included, and
+   none built after it, so that every lift a kept template may be linked to
+   is kept with it.  A fact keeps the whole of each template: the axioms of
+   the translation of every branch, those of the constructors that the fact
+   eliminates included, such as the typing of an arrow type that only the
+   field of an eliminated constructor has.  They are definitional, as those
+   of the generic inverse are.  So a problem with Hammer LocalFacts set
+   differs from the problem with it unset by the facts and the axioms of the
    templates committed with them, which are translations of the parameters
-   and the indices of the hypothesis and of the constructors of its family,
-   as the generic inverse of the family at those parameters would state
-   them, and in the numbers of the symbols minted after a template.  A
-   template discarded adds no axiom, and the lifts it registered are
-   unregistered ([Hashing.tentative_registrations]), as are those of the
-   trial translation of the typing axiom of a hypothesis among the
-   solutions, which is always discarded.  The lifts that such a template or
-   trial minted stay in the caches of the translation, with their axioms
-   and dependencies, and a later translation that meets the term of one of
-   them delivers them, as it does for any cached lift.  They are not kept
-   among the lifts that a later lift may be linked to: a link equation
-   delivers nothing, and would name a symbol that the problem does not
-   define.
+   and the indices of the hypothesis and of the constructors of the
+   families of the templates kept, as the generic inverses of those
+   families at those parameters would state them, and in the numbers of the
+   symbols minted after a template.  A template discarded adds no axiom,
+   and the lifts it
+   registered are unregistered ([Hashing.tentative_registrations]), as are
+   those of the trial translation of the typing axiom of a hypothesis among
+   the solutions, which is always discarded.  The lifts that such a
+   template or trial minted stay in the caches of the translation, with
+   their axioms and dependencies, and a later translation that meets the
+   term of one of them delivers them, as it does for any cached lift.  They
+   are not kept among the lifts that a later lift may be linked to: a link
+   equation delivers nothing, and would name a symbol that the problem does
+   not define.
 
    A problem states the local fact of a proof hypothesis, one whose type is
    a proposition, only where no proof hypothesis earlier in the order of
@@ -401,7 +422,8 @@ val take_cover_count : unit -> int
 
 (* The number of templates of local facts started since it was last taken,
    by the translations of the registered hypotheses whose types are
-   admitted ([register_hypotheses]); taking it sets it to zero.  With Hammer
+   admitted ([register_hypotheses]), those of the other families of their
+   blocks included; taking it sets it to zero.  With Hammer
    LocalFacts unset no template is started. *)
 val take_hyp_template_count : unit -> int
 

@@ -764,7 +764,50 @@ let () =
   check_int "shared unfolding saturates" clause_estimate_cap
     (unfolded_size (chain 100) (k 1));
   check_int "shared unfolding saturates under a constructor"
-    clause_estimate_cap (unfolded_size (chain 100) (succ (k 1)))
+    clause_estimate_cap (unfolded_size (chain 100) (succ (k 1)));
+  (* the unfolded pattern of the same chain: each use of k2 unfolded, built
+     once and shared, of the size that [unfolded_size] counts *)
+  let k3 = prod (k 4) (k 4) in
+  let k2 = prod k3 k3 in
+  check_pat "shared unfolded pattern at depth 2" (prod k2 k2)
+    (unfolded_pattern (chain 3) (k 1));
+  (match unfolded_pattern (chain 3) (k 1) with
+   | PCtor (_, _, [l; r]) ->
+      check_bool "shared unfolded pattern: one unfolding of k2" true (l == r)
+   | _ -> report "shared unfolded pattern" "a pair" "another shape");
+  List.iter
+    (fun depth ->
+       check_int
+         ("unfolded pattern of the unfolded size at depth "
+          ^ string_of_int depth)
+         (unfolded_size (chain depth) (succ (k 1)))
+         (unfolded_size no_local_equalities
+            (unfolded_pattern (chain depth) (succ (k 1)))))
+    [0; 1; 2; 10]
+
+(* The unfolded pattern replaces a stuck term that is a pattern itself, in
+   a field of a constructor too, recursively, and leaves a stuck term
+   without a replacement, and one inside a translated term, as written;
+   without equalities it is the pattern as written. *)
+let () =
+  let eqs =
+    prepare_local_equalities
+      ["e1", stuck "k", succ (succ (stuck "m"));
+       "e2", stuck "m", cons (c "k") (stuck "a") (nil (c "k"))]
+  in
+  let p =
+    pair (c "k") (App (c "f", c "k")) (succ (stuck "k"))
+      (PStuck (App (c "g", c "m")))
+  in
+  check_pat "unfolded pattern in a field, recursively"
+    (pair (c "k") (App (c "f", c "k"))
+       (succ (succ (succ (cons (c "k") (stuck "a") (nil (c "k"))))))
+       (PStuck (App (c "g", c "m"))))
+    (unfolded_pattern eqs p);
+  check_int "unfolded pattern in a field: its size" (unfolded_size eqs p)
+    (unfolded_size no_local_equalities (unfolded_pattern eqs p));
+  check_pat "unfolded pattern without equalities" p
+    (unfolded_pattern no_local_equalities p)
 
 (******************************************************************************)
 (* A branch at targets *)
@@ -2650,7 +2693,27 @@ let check_local_fact label expected actual =
   if expected <> actual then
     report label (show_local_fact expected) (show_local_fact actual)
 
-let unbounded = { ll_survivors = 2; ll_size = max_int; ll_clauses = Some 256 }
+let unbounded =
+  { ll_survivors = 2; ll_layers = 8; ll_size = max_int; ll_clauses = Some 256 }
+
+(* A layer of the node [node] at [targets], of a family of [constructors]
+   constructors, whose trials consulted the equalities [used], each in a
+   trial of its own. *)
+let layer ?(constructors = 2) ?(stated = []) ?(used = [])
+      ?(targets = [succ (succ (PVar "k"))]) node survivors =
+  { ly_node = node; ly_targets = targets; ly_constructors = constructors;
+    ly_stated = stated; ly_survivors = survivors;
+    ly_used =
+      List.map (fun e -> { local_eqs = [e]; dependent_injectivity = false })
+        used }
+
+(* The fact of a hypothesis whose survivors are [survivors], with no layer
+   below its first. *)
+let lone_fact limits ~constructors ~stated survivors =
+  (local_fact limits ~finite:(fun _ -> true) ~ctor_inductive
+     ~local_eqs:no_local_equalities (fun () _ -> No_layer)
+     (layer ~constructors ~stated () survivors))
+    .lc_fact
 
 (* The full fact of [fin (S n)] with the typing of [n] stated by the
    problem: the two alternatives without it, in constructor order, the
@@ -2664,7 +2727,7 @@ let fin_fact =
 let () =
   let fact ?(limits = unbounded) ?(constructors = 2) ?(stated = [])
         survivors =
-    local_fact limits ~constructors ~stated survivors
+    lone_fact limits ~constructors ~stated survivors
   in
   check_local_fact "no survivor" (Full_fact (c "$False")) (fact []);
   check_local_fact "fin at S n"
@@ -2705,7 +2768,7 @@ let () =
   in
   let survivors = [(at_f1, true); (at_fs, true); (third, true)] in
   let fact n =
-    local_fact { unbounded with ll_survivors = n } ~constructors:3 ~stated:[]
+    lone_fact { unbounded with ll_survivors = n } ~constructors:3 ~stated:[]
       survivors
   in
   (match fact 3 with
@@ -2716,7 +2779,7 @@ let () =
     (Common_fact ("survivors", nat_guard "n")) (fact 2);
   check_local_fact "two survivors at 1"
     (Common_fact ("survivors", nat_guard "n"))
-    (local_fact { unbounded with ll_survivors = 1 } ~constructors:2
+    (lone_fact { unbounded with ll_survivors = 1 } ~constructors:2
        ~stated:[] [(at_f1, true); (at_fs, true)])
 
 (* The size and the clause bounds at their boundaries: the record is
@@ -2726,7 +2789,7 @@ let () =
 let () =
   let full = mk_and (nat_guard "n") fin_fact in
   let survivors = [(at_f1, true); (at_fs, true)] in
-  let fact limits = local_fact limits ~constructors:2 ~stated:[] survivors in
+  let fact limits = lone_fact limits ~constructors:2 ~stated:[] survivors in
   let n = size full in
   let clauses =
     match clause_estimate Positive full with
@@ -2762,6 +2825,308 @@ let () =
   check_bool "shared conjuncts of one alternative" true
     (shared_conjuncts [at_fs] = []);
   check_bool "common conjuncts of none" true (common_conjuncts [] = [])
+
+(******************************************************************************)
+(* The chain of a local fact *)
+
+(* The atom [<p>(k)] of a layer. *)
+let atom p = App (c p, Var "k")
+
+(* An alternative that states the atom [<p>(k)], under the witness [y]
+   where it is given, with the recursive entries [entries]. *)
+let stating ?witness p entries =
+  { alt_links =
+      (match witness with Some y -> [Witness y] | None -> [])
+      @ [Conjunct (atom p)];
+    alt_equations = []; alt_recursive = entries }
+
+(* An entry of the family [family] at [k], which descends from the targets
+   [S (S k)] of every layer below. *)
+let down family = entry family (Some [PVar "k"])
+
+(* The chain from the layer [root], each entry of the family [f] offered the
+   layer [List.assoc f layers], with [No_layer] for a family not there and
+   [Refused] for one in [refused]; the families offered, in order. *)
+let chain ?(limits = unbounded) ?(finite = fun _ -> true) ?(refused = [])
+      ?(local_eqs = no_local_equalities) layers root =
+  let offered = ref [] in
+  let offer _ re =
+    offered := re.re_family :: !offered;
+    if List.mem re.re_family refused then Refused
+    else
+      match List.assoc_opt re.re_family layers with
+      | Some l -> Layer l
+      | None -> No_layer
+  in
+  let result = local_fact limits ~finite ~ctor_inductive ~local_eqs offer root
+  in
+  (result, List.rev !offered)
+
+let show_chain (result, offered) =
+  show_local_fact result.lc_fact
+  ^ " layers=" ^ String.concat "," (List.map (fun l -> l.ly_node)
+                                      result.lc_layers)
+  ^ " eqs=" ^ String.concat "," result.lc_equalities
+  ^ " cut=" ^ Option.value ~default:"-" result.lc_cut
+  ^ " offered=" ^ String.concat "," offered
+
+let check_chain label expected actual =
+  if show_chain actual <> expected then
+    report label expected (show_chain actual)
+
+let conj = function
+  | [] -> c "$True"
+  | xs -> join_right mk_and xs
+
+(* Breadth-first, in telescope order: the root [r] with the witness [y]
+   and the entries [a] and [b]; [a] with the entry [c], [b] with [d].  The
+   layers below a survivor close its alternative, inside its witness and
+   after its own conjuncts, in the order attached.  The budget counts the
+   root, and the fields left at the budget are not expanded. *)
+let () =
+  let single ?used p entries =
+    layer ?used p [(stating p entries, true)]
+  in
+  let layers =
+    [("a", single ~used:["e2"] "a" [down "c"]);
+     ("b", single ~used:["e3"] "b" [down "d"]);
+     ("c", single "c" []); ("d", single "d" [])]
+  in
+  let root =
+    layer ~used:["e1"] "r"
+      [(stating ~witness:"y" "r" [down "a"; down "b"], true)]
+  in
+  let fact layers = mk_exists "y" type_any (mk_and (atom "r") (conj layers))
+  in
+  let full layers = "Full_fact " ^ string_of_coqterm (fact layers) in
+  let a_c = mk_and (atom "a") (atom "c") and b_d = mk_and (atom "b") (atom "d")
+  in
+  check_chain "breadth-first"
+    (full [a_c; b_d] ^ " layers=r,a,b,c,d eqs=e1,e2,e3 cut=-"
+     ^ " offered=a,b,c,d")
+    (chain layers root);
+  check_chain "a budget of 4"
+    (full [a_c; atom "b"]
+     ^ " layers=r,a,b,c eqs=e1,e2,e3 cut=layers offered=a,b,c")
+    (chain ~limits:{ unbounded with ll_layers = 4 } layers root);
+  check_chain "a budget of 2"
+    (full [atom "a"] ^ " layers=r,a eqs=e1,e2 cut=layers offered=a")
+    (chain ~limits:{ unbounded with ll_layers = 2 } layers root);
+  check_chain "a budget of 1"
+    ("Full_fact " ^ string_of_coqterm
+                      (mk_exists "y" type_any (atom "r"))
+     ^ " layers=r eqs=e1 cut=layers offered=")
+    (chain ~limits:{ unbounded with ll_layers = 1 } layers root);
+  check_chain "a budget of 0"
+    "No_fact layers layers= eqs= cut=- offered="
+    (chain ~limits:{ unbounded with ll_layers = 0 } layers root);
+  (* the first layer that is not affordable stops the walk: the layers
+     attached before it are kept, and no later field is offered *)
+  check_chain "the work refused"
+    (full [atom "a"] ^ " layers=r,a eqs=e1,e2 cut=work offered=a,b")
+    (chain ~refused:["b"] layers root);
+  let size_of layers = size (fact layers) in
+  check_chain "the size at the bound"
+    (full [a_c; b_d] ^ " layers=r,a,b,c,d eqs=e1,e2,e3 cut=-"
+     ^ " offered=a,b,c,d")
+    (chain ~limits:{ unbounded with ll_size = size_of [a_c; b_d] }
+       layers root);
+  check_chain "the size over the bound at b"
+    (full [atom "a"] ^ " layers=r,a eqs=e1,e2 cut=size offered=a,b")
+    (chain
+       ~limits:{ unbounded with ll_size = size_of [atom "a"; atom "b"] - 1 }
+       layers root);
+  check_chain "the clauses over the bound at b"
+    (full [atom "a"] ^ " layers=r,a eqs=e1,e2 cut=clauses offered=a,b")
+    (chain ~limits:{ unbounded with ll_clauses = Some 2 } layers root);
+  (* the first layer over its allowances keeps its fallback *)
+  check_chain "the root over the size bound"
+    "No_fact size; common size layers= eqs= cut=- offered="
+    (chain ~limits:{ unbounded with ll_size = 1 } layers root)
+
+(* A layer with no survivor below single survivors makes the whole fact
+   $False, named after the layers from the root to it alone; a layer with
+   no record, and an entry with no layer, attach nothing, and the
+   equalities of their trials are not in the name. *)
+let () =
+  let root =
+    layer ~used:["e1"] "r"
+      [(stating "r" [down "a"; down "n"; down "s"; down "b"], true)]
+  in
+  let layers =
+    [("a", layer ~used:["e2"] "a" [(stating "a" [], true)]);
+     ("s", layer ~used:["e4"] "s"
+             [({ alt_links = []; alt_equations = []; alt_recursive = [] },
+               true)]);
+     ("b", layer ~used:["e3"] "b" [])]
+  in
+  check_chain "nothing survives"
+    "Full_fact $False layers=r,b eqs=e1,e3 cut=- offered=a,n,s,b"
+    (chain layers root);
+  (* without the impossible layer: a layer that says nothing and the entry
+     of no layer leave the fact of r and a *)
+  check_chain "says nothing, no layer"
+    ("Full_fact "
+     ^ string_of_coqterm (mk_and (atom "r") (atom "a"))
+     ^ " layers=r,a eqs=e1,e2 cut=- offered=a,n,s,b")
+    (chain (List.remove_assoc "b" layers) root);
+  (* $False needs its own allowance only *)
+  check_chain "nothing survives, the root at its size"
+    "Full_fact $False layers=r,b eqs=e3 cut=- offered=b"
+    (chain ~limits:{ unbounded with ll_size = size (atom "r") } layers
+       (layer "r" [(stating "r" [down "b"], true)]))
+
+(* A layer of two survivors and a layer of common conjuncts are attached
+   and not descended into; neither is an entry that is unknown, at other
+   parameters, of a family that is not finite or that does not descend. *)
+let () =
+  let root =
+    layer "r"
+      [(stating "r"
+          [down "two"; down "common"; entry "u" None;
+           entry ~same:false "p" (Some [PVar "k"]); down "inf";
+           entry "grow" (Some [succ (succ (PVar "k"))]);
+           entry "fresh" (Some [PVar "m"])], true)]
+  in
+  let layers =
+    [("two", layer "two" [(stating "x" [down "deep"], true);
+                          (stating "z" [down "deep"], true)]);
+     ("common",
+      layer "common"
+        [({ (stating "x" [down "deep"]) with
+            alt_links = [Conjunct (atom "g"); Witness "w";
+                         Conjunct (atom "x")] }, false);
+         ({ (stating "z" [down "deep"]) with
+            alt_links = [Conjunct (atom "g"); Witness "w";
+                         Conjunct (atom "z")] }, false)]);
+     ("deep", layer "deep" [(stating "deep" [], true)])]
+  in
+  check_chain "two survivors and the common conjuncts"
+    ("Full_fact "
+     ^ string_of_coqterm
+         (mk_and (atom "r")
+            (mk_and (mk_or (atom "x") (atom "z")) (atom "g")))
+     ^ " layers=r,two,common eqs= cut=- offered=two,common")
+    (chain ~finite:(fun f -> f <> "inf") layers root);
+  (* every entry is offered where each condition holds *)
+  check_chain "the conditions of descent"
+    ("Full_fact " ^ string_of_coqterm (atom "r")
+     ^ " layers=r eqs= cut=- offered=two,common,inf")
+    (chain [] root)
+
+(* A hypothesis of the targets, a stuck constant, counts as a variable in a
+   chain: ev at S (S (S (S n))) descends to S (S n), and to n from there,
+   but not to n twice; a stuck application does not descend, and
+   [descends] itself, as [emission] asks it, keeps a stuck consequent
+   opaque. *)
+let () =
+  let n = stuck "n" in
+  let at targets family = entry family (Some targets) in
+  let root =
+    layer ~targets:[succ (succ (succ (succ n)))] "r"
+      [(stating "r"
+          [at [succ (succ n)] "a"; at [n; n] "twice";
+           at [PStuck (App (c "f", Const "n"))] "app"], true)]
+  in
+  let layers =
+    [("a", layer ~targets:[succ (succ n)] "a"
+             [(stating "a" [at [n] "b"], true)]);
+     ("b", layer ~targets:[n] "b" [(stating "b" [], true)])]
+  in
+  check_chain "a stuck constant descends"
+    ("Full_fact "
+     ^ string_of_coqterm
+         (mk_and (atom "r") (mk_and (atom "a") (atom "b")))
+     ^ " layers=r,a,b eqs= cut=- offered=a,b")
+    (chain layers root);
+  check_bool "descends keeps a stuck consequent opaque" false
+    (descends ~finite_ctor:(fun _ -> true) [succ (succ n)] [n])
+
+(* The descent of a chain is measured at the unfolding of the targets and
+   of the indices: with k = S (S m) and m = S (S p), ev at k, matched
+   through the first, descends to m, and m to p, which as written are of
+   the size of k; the equalities read by the measure alone are not in the
+   name.  An entry whose unfolded indices are no smaller does not
+   descend. *)
+let () =
+  let k = stuck "k" and m = stuck "m" and p = stuck "p" in
+  let local_eqs =
+    prepare_local_equalities
+      ["e1", k, succ (succ m); "e2", m, succ (succ p)]
+  in
+  let at targets family = entry family (Some targets) in
+  let root =
+    layer ~targets:[succ (succ k)] "r" [(stating "r" [at [k] "a"], true)]
+  in
+  let layers =
+    [("a", layer ~used:["e1"] ~targets:[k] "a"
+             [(stating "a" [at [m] "b"; at [succ k] "up"], true)]);
+     ("b", layer ~targets:[m] "b" [(stating "b" [at [p] "c"], true)]);
+     ("c", layer ~targets:[p] "c" [(stating "c" [at [p] "d"], true)]);
+     ("up", layer ~targets:[succ k] "up" [(stating "up" [], true)])]
+  in
+  let fact =
+    mk_and (atom "r") (mk_and (atom "a") (mk_and (atom "b") (atom "c")))
+  in
+  check_chain "descent through a replacement"
+    ("Full_fact " ^ string_of_coqterm fact
+     ^ " layers=r,a,b,c eqs=e1 cut=- offered=a,b,c")
+    (chain ~local_eqs layers root);
+  check_chain "no descent through a replacement as written"
+    ("Full_fact " ^ string_of_coqterm (mk_and (atom "r") (atom "a"))
+     ^ " layers=r,a eqs=e1 cut=- offered=a")
+    (chain layers root)
+
+(* A layer is decided and measured with the conjuncts of the layers above
+   it on its path among its stated formulas, witnesses included: a
+   conjunct that one of them states is left out of it, the size and the
+   clauses measured are those of the fact built, and a layer all of whose
+   conjuncts are stated says nothing, attaches nothing and is not
+   descended into. *)
+let () =
+  let g y = App (c "g", Var y) in
+  let states ?witness conjuncts entries =
+    { alt_links =
+        (match witness with Some y -> [Witness y] | None -> [])
+        @ List.map (fun t -> Conjunct t) conjuncts;
+      alt_equations = []; alt_recursive = entries }
+  in
+  let root =
+    layer "r" [(states ~witness:"y" [atom "r"; g "y"] [down "a"; down "s"],
+                true)]
+  in
+  let layers =
+    [("a", layer "a" [(states [g "y"; atom "a"] [down "b"], true)]);
+     ("b", layer "b" [(states [atom "r"; atom "b"] [], true)]);
+     ("s", layer "s" [(states [g "y"; atom "r"] [down "deep"], true)]);
+     ("deep", layer "deep" [(states [atom "deep"] [], true)])]
+  in
+  let fact =
+    mk_exists "y" type_any
+      (mk_and (atom "r") (mk_and (g "y") (mk_and (atom "a") (atom "b"))))
+  in
+  let expected cut =
+    "Full_fact " ^ string_of_coqterm fact ^ " layers=r,a,b eqs= cut="
+    ^ cut ^ " offered=a,s,b"
+  in
+  check_chain "conjuncts stated above" (expected "-") (chain layers root);
+  check_chain "conjuncts stated above: the size at the bound" (expected "-")
+    (chain ~limits:{ unbounded with ll_size = size fact } layers root);
+  let clauses =
+    match clause_estimate Positive fact with
+    | Some (clauses, _) -> clauses
+    | None -> 0
+  in
+  check_chain "conjuncts stated above: the clauses at the bound"
+    (expected "-")
+    (chain ~limits:{ unbounded with ll_clauses = Some clauses } layers root);
+  check_chain "conjuncts stated above: the size over the bound"
+    ("Full_fact "
+     ^ string_of_coqterm
+         (mk_exists "y" type_any
+            (mk_and (atom "r") (mk_and (g "y") (atom "a"))))
+     ^ " layers=r,a eqs= cut=size offered=a,s,b")
+    (chain ~limits:{ unbounded with ll_size = size fact - 1 } layers root)
 
 let () =
   if !failures > 0 then

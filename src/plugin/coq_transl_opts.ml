@@ -243,14 +243,19 @@ let opt_spec_charge_skipped = ref 1
 
 (* The bounds of the local fact of a hypothesis (Coq_transl.add_local_fact,
    Spec_rules.local_fact), set as those of the cover are, and read by each
-   hypothesis translated after they are set.  A full fact holds at most
-   [opt_spec_hyp_survivors] constructors.  The fact is within
-   [opt_spec_hyp_size] nodes, and within [opt_spec_hyp_clause_factor] times
-   the clause estimate of the generic inverse at the hypothesis and at most
-   [opt_spec_hyp_clause_cap] estimated clauses.  Reading the declarations,
-   matching the constructors and reading the typings of the context visit
-   at most [opt_spec_hyp_work] term nodes. *)
+   hypothesis translated after they are set.  A full record of a layer of
+   the fact holds at most [opt_spec_hyp_survivors] constructors, and the
+   fact at most [opt_spec_hyp_layers] layers, its first included, shared
+   by the recursive fields of every layer.  The whole fact, every layer of
+   it, is within [opt_spec_hyp_size] nodes, and within
+   [opt_spec_hyp_clause_factor] times the clause estimate of the generic
+   inverse at the hypothesis and at most [opt_spec_hyp_clause_cap]
+   estimated clauses.  Reading the declarations, those of the families of
+   the layers included, matching the constructors of every layer and
+   reading the typings of the context visit at most [opt_spec_hyp_work]
+   term nodes. *)
 let opt_spec_hyp_survivors = ref 2
+let opt_spec_hyp_layers = ref 8
 let opt_spec_hyp_work = ref 4096
 let opt_spec_hyp_size = ref 4096
 let opt_spec_hyp_clause_factor = ref 4
@@ -265,6 +270,7 @@ let spec_limits = [
   ("cover_work", (opt_spec_cover_work, max_int));
   ("charge_skipped", (opt_spec_charge_skipped, 1));
   ("hyp_survivors", (opt_spec_hyp_survivors, max_int));
+  ("hyp_layers", (opt_spec_hyp_layers, max_int));
   ("hyp_work", (opt_spec_hyp_work, max_int));
   ("hyp_size", (opt_spec_hyp_size, max_int));
   ("hyp_clause_factor", (opt_spec_hyp_clause_factor, max_int));

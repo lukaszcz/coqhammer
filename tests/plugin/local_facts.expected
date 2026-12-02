@@ -168,57 +168,123 @@ lf-eq-work-many-at.p
 fof('$_hinv_hb$local_facts.B12', axiom, cspec__defs_2eP___24a1(ck)).
 lf-eq-work-unfolding.p
 none
-local_fact h spec_defs.packet full  size=35 clauses=4
+lf-ev4.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & (cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cn)))).
+lf-ev5.p
+fof('$_hinv_h$spec_defs.ev', axiom, p(c_24False)).
+lf-ev-eq.p
+fof('$_hinv_h$spec_defs.ev$e', axiom, (cspec__defs_2eev___24a1(ck) & cspec__defs_2eev___24a1(cm))).
+lf-tw.p
+fof('$_hinv_h$chain_defs.tw', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ca)) & (cchain__defs_2etw___24a2(cCorelib_2eInit_2eDatatypes_2eS___24a1(ca),cb) & (cchain__defs_2etw___24a2(cb,cCorelib_2eInit_2eDatatypes_2eS___24a1(ca)) & (?[Vvar__var__1__m__15__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__var__1__m__15__#1) & (cchain__defs_2etw___24a2(ca,Vvar__var__1__m__15__#1) & (cchain__defs_2etw___24a2(Vvar__var__1__m__15__#1,ca) & (cb = cCorelib_2eInit_2eDatatypes_2eS___24a1(Vvar__var__1__m__15__#1))))) & ?[Vvar__var__0__n__14__#2]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__var__0__n__14__#2) & (cchain__defs_2etw___24a2(Vvar__var__0__n__14__#2,ca) & (cchain__defs_2etw___24a2(ca,Vvar__var__0__n__14__#2) & (cb = cCorelib_2eInit_2eDatatypes_2eS___24a1(Vvar__var__0__n__14__#2)))))))))).
+lf-gw.p
+fof('$_hinv_h$chain_defs.gw', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__1___24Anonymous__#1]:(cchain__defs_2egw___24t(cCorelib_2eInit_2eDatatypes_2efalse,cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__1___24Anonymous__#1) & ((ch = cchain__defs_2egwt___24a2(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__1___24Anonymous__#1)) & ((Vvar__1___24Anonymous__#1 = cchain__defs_2egw1___24a1(ck)) | ?[Vvar__var__1___24Anonymous__37__#2]:(cchain__defs_2egw___24t(cCorelib_2eInit_2eDatatypes_2efalse,ck,Vvar__var__1___24Anonymous__37__#2) & (Vvar__1___24Anonymous__#1 = cchain__defs_2egw2___24a2(ck,Vvar__var__1___24Anonymous__37__#2)))))))).
+lf-nd.p
+fof('$_hinv_h$chain_defs.nd', axiom, ?[Vvar__1__m__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__1__m__#1) & cchain__defs_2end___24a1(Vvar__1__m__#1))).
+lf-vec2.p
+fof('$_hinv_v$spec_defs.vec', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cA___24t(Vvar__2___24Anonymous__#1) & ?[Vvar__3___24Anonymous__#2]:(cspec__defs_2evec___24t(cA,cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__3___24Anonymous__#2) & ((cv = cspec__defs_2evcons___24a4(cA,cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1,Vvar__3___24Anonymous__#2)) & ?[Vvar__var__2___24Anonymous__29__#3]:(cA___24t(Vvar__var__2___24Anonymous__29__#3) & ?[Vvar__var__3___24Anonymous__28__#4]:(cspec__defs_2evec___24t(cA,ck,Vvar__var__3___24Anonymous__28__#4) & (Vvar__3___24Anonymous__#2 = cspec__defs_2evcons___24a4(cA,ck,Vvar__var__2___24Anonymous__29__#3,Vvar__var__3___24Anonymous__28__#4))))))))).
+lf-evn.p
+fof('$_hinv_h$chain_defs.evn', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & (cchain__defs_2eodd___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & cchain__defs_2eevn___24a1(ck)))).
+lf-odd.p
+fof('$_hinv_g$chain_defs.odd', axiom, cchain__defs_2eevn___24a1(ck)).
+lf-odd-evn.p
+fof('$_hinv_g$chain_defs.odd', axiom, cchain__defs_2eevn___24a1(ck)).
+fof('$_hinv_h$chain_defs.evn', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & (cchain__defs_2eodd___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & cchain__defs_2eevn___24a1(ck)))).
+lf-evn-odd.p
+fof('$_hinv_g$chain_defs.odd', axiom, cchain__defs_2eevn___24a1(ck)).
+fof('$_hinv_h$chain_defs.evn', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & (cchain__defs_2eodd___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & cchain__defs_2eevn___24a1(ck)))).
+lf-evl.p
+fof('$_hinv_h$chain_defs.evl', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cchain__defs_2eodl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1) & ((ch = cchain__defs_2eevlS___24a3(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1)) & ?[Vvar__var__2___24Anonymous__84__#2]:(c_24__arrow___24t(cCorelib_2eInit_2eDatatypes_2ebool,c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),Vvar__var__2___24Anonymous__84__#2) & ?[Vvar__var__3___24Anonymous__83__#3]:(cchain__defs_2eevl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),ck,Vvar__var__3___24Anonymous__83__#3) & (Vvar__2___24Anonymous__#1 = cchain__defs_2eodlS___24a4(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),ck,Vvar__var__2___24Anonymous__84__#2,Vvar__var__3___24Anonymous__83__#3)))))))).
+lf-tw-layers2.p
+fof('$_hinv_h$chain_defs.tw', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ca)) & (cchain__defs_2etw___24a2(cCorelib_2eInit_2eDatatypes_2eS___24a1(ca),cb) & (cchain__defs_2etw___24a2(cb,cCorelib_2eInit_2eDatatypes_2eS___24a1(ca)) & ?[Vvar__var__1__m__15__#1]:(cCorelib_2eInit_2eDatatypes_2enat___24t(Vvar__var__1__m__15__#1) & (cchain__defs_2etw___24a2(ca,Vvar__var__1__m__15__#1) & (cchain__defs_2etw___24a2(Vvar__var__1__m__15__#1,ca) & (cb = cCorelib_2eInit_2eDatatypes_2eS___24a1(Vvar__var__1__m__15__#1))))))))).
+lf-ev4-layers1.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))))).
+lf-ev-eq-layers1.p
+fof('$_hinv_h$spec_defs.ev', axiom, cspec__defs_2eev___24a1(ck)).
+lf-evl-layers1.p
+fof('$_hinv_h$chain_defs.evl', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cchain__defs_2eodl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1) & (ch = cchain__defs_2eevlS___24a3(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1))))).
+lf-ev4-work-root.p
+none
+lf-ev4-work-2.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))))).
+lf-ev4-work-at.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & (cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cn)))).
+lf-ev4-size-2.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))))).
+lf-ev4-size-at.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & (cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cn)))).
+lf-ev4-cap-2.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))))).
+lf-ev4-cap-at.p
+fof('$_hinv_h$spec_defs.ev', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & (cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cspec__defs_2eev___24a1(cn)))).
+lf-evl-work-decl.p
+fof('$_hinv_h$chain_defs.evl', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cchain__defs_2eodl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1) & (ch = cchain__defs_2eevlS___24a3(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1))))).
+lf-evl-work-2.p
+fof('$_hinv_h$chain_defs.evl', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cchain__defs_2eodl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1) & (ch = cchain__defs_2eevlS___24a3(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1))))).
+lf-evl-size-2.p
+fof('$_hinv_h$chain_defs.evl', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(ck)) & ?[Vvar__2___24Anonymous__#1]:(cchain__defs_2eodl___24t(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1) & (ch = cchain__defs_2eevlS___24a3(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(ck),Vvar__2___24Anonymous__#1))))).
+lf-ev-eq2.p
+fof('$_hinv_h$spec_defs.ev$e1$e2', axiom, (cspec__defs_2eev___24a1(ck) & (cspec__defs_2eev___24a1(cm) & cspec__defs_2eev___24a1(cp)))).
+lf-pp.p
+fof('$_hinv_h$chain_defs.pp', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & (p(c_24True) & (cchain__defs_2epp___24a2(c_24True,cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))) & cchain__defs_2epp___24a2(c_24True,cn))))).
+lf-ta-later.p
+fof('$_hinv_h$chain_defs.ta', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cy)) & (cchain__defs_2etb___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cx) & (cchain__defs_2etc___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(cy)) & ?[Vvar__var__2___24Anonymous__113__#1]:(c_24__arrow___24t(cCorelib_2eInit_2eDatatypes_2enat,c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),Vvar__var__2___24Anonymous__113__#1) & cchain__defs_2end___24a1(cy)))))).
+lf-ta-first.p
+fof('$_hinv_h$chain_defs.ta', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cx)) & (cchain__defs_2etb___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(cx)) & (cchain__defs_2etc___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cy) & ?[Vvar__var__2___24Anonymous__77__#1]:(c_24__arrow___24t(cCorelib_2eInit_2eDatatypes_2ebool,c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),Vvar__var__2___24Anonymous__77__#1) & cchain__defs_2end___24a1(cx)))))).
+lf-ta-first-layers2.p
+fof('$_hinv_h$chain_defs.ta', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cx)) & (cchain__defs_2etb___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(cx)) & (cchain__defs_2etc___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cy) & ?[Vvar__var__2___24Anonymous__77__#1]:(c_24__arrow___24t(cCorelib_2eInit_2eDatatypes_2ebool,c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),Vvar__var__2___24Anonymous__77__#1) & cchain__defs_2end___24a1(cx)))))).
+lf-ta-later-layers1.p
+fof('$_hinv_h$chain_defs.ta', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cy)) & (cchain__defs_2etb___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cx) & cchain__defs_2etc___24a2(c_24__arrow___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enat),cCorelib_2eInit_2eDatatypes_2eS___24a1(cy))))).
+local_fact h spec_defs.packet full  size=35 clauses=4 layers=1
 local_fact i - none no index
-local_fact v spec_defs.vec full  size=5 clauses=1
+local_fact v spec_defs.vec full  size=5 clauses=1 layers=1
 local_fact A - none not a family
-local_fact v spec_defs.vec full  size=35 clauses=3
+local_fact v spec_defs.vec full  size=35 clauses=3 layers=1
 local_fact n - none no index
 local_fact A - none not a family
-local_fact h spec_defs.ev full  size=11 clauses=2
-local_fact p spec_defs.dpair full  size=33 clauses=3
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact p spec_defs.dpair full  size=33 clauses=3 layers=1
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact x spec_defs.fin full  size=1 clauses=1
-local_fact h spec_defs.appf full  size=65 clauses=6
+local_fact x spec_defs.fin full  size=1 clauses=1 layers=1
+local_fact h spec_defs.appf full  size=65 clauses=6 layers=1
 local_fact k - none no index
-local_fact h local_facts.app3 full  size=39 clauses=3
+local_fact h local_facts.app3 full  size=39 clauses=3 layers=1
 local_fact m - none no index
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
-local_fact h local_facts.tri common survivors size=3 clauses=1
+local_fact h local_facts.tri common survivors size=3 clauses=1 layers=1
 local_fact n - none no index
-local_fact h' spec_defs.fin full  size=27 clauses=2
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h' spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact x16 spec_defs.fin full  size=27 clauses=2
-local_fact x15 spec_defs.fin full  size=27 clauses=2
-local_fact x14 spec_defs.fin full  size=27 clauses=2
-local_fact x13 spec_defs.fin full  size=27 clauses=2
-local_fact x12 spec_defs.fin full  size=27 clauses=2
-local_fact x11 spec_defs.fin full  size=27 clauses=2
-local_fact x10 spec_defs.fin full  size=27 clauses=2
-local_fact x9 spec_defs.fin full  size=27 clauses=2
-local_fact x8 spec_defs.fin full  size=27 clauses=2
-local_fact x7 spec_defs.fin full  size=27 clauses=2
-local_fact x6 spec_defs.fin full  size=27 clauses=2
-local_fact x5 spec_defs.fin full  size=27 clauses=2
-local_fact x4 spec_defs.fin full  size=27 clauses=2
-local_fact x3 spec_defs.fin full  size=27 clauses=2
-local_fact x2 spec_defs.fin full  size=27 clauses=2
-local_fact x1 spec_defs.fin full  size=27 clauses=2
+local_fact x16 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x15 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x14 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x13 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x12 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x11 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x10 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x9 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x8 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x7 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x6 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x5 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x4 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x3 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x2 spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact x1 spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h local_facts.J full  size=3 clauses=1
+local_fact h local_facts.J full  size=3 clauses=1 layers=1
 local_fact y - none not a family
 local_fact k - none no index
-local_fact h local_facts.J full  size=29 clauses=3
+local_fact h local_facts.J full  size=29 clauses=3 layers=1
 local_fact k - none no index
-local_fact m local_facts.LfMod.lfam full  size=5 clauses=1
+local_fact m local_facts.LfMod.lfam full  size=5 clauses=1 layers=1
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=43 clauses=3
+local_fact h spec_defs.fin full  size=43 clauses=3 layers=1
 local_fact l - none no index
 local_fact n - none no index
 local_fact A - none not a family
@@ -230,58 +296,58 @@ local_fact h - none type index
 local_fact q - none states nothing
 local_fact h local_facts.lifted none no simplification; no common conjunct
 local_fact k - none no index
-local_fact h local_facts.lifted full  size=29 clauses=2
+local_fact h local_facts.lifted full  size=29 clauses=2 layers=1
 local_fact h local_facts.wq none no simplification; no common conjunct
 local_fact k - none no index
-local_fact hh spec_defs.fin full  size=51 clauses=3
+local_fact hh spec_defs.fin full  size=51 clauses=3 layers=1
 local_fact h - none no inversion
 local_fact h local_facts.blk_mark none says nothing
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
 local_fact e - none not a family
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h spec_defs.packet full  size=35 clauses=4
+local_fact h spec_defs.packet full  size=35 clauses=4 layers=1
 local_fact i - none no index
-local_fact x spec_defs.fin full  size=1 clauses=1
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact x spec_defs.fin full  size=1 clauses=1 layers=1
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h spec_defs.packet full  size=35 clauses=4
+local_fact h spec_defs.packet full  size=35 clauses=4 layers=1
 local_fact i - none no index
-local_fact h spec_defs.ev full  size=11 clauses=2
+local_fact h spec_defs.ev full  size=11 clauses=2 layers=1
 local_fact h spec_defs.fin none work
 local_fact n - none no index
 local_fact h spec_defs.fin none work
 local_fact n - none no index
 local_fact h spec_defs.fin none work
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
 local_fact h spec_defs.fin none size; no common conjunct
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
 local_fact h spec_defs.fin none clauses; no common conjunct
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
 local_fact h spec_defs.fin none clauses; no common conjunct
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h local_facts.tri full  size=27 clauses=2
+local_fact h local_facts.tri full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
 local_fact e - none not a family
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact m - none no index
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
@@ -291,15 +357,15 @@ local_fact m - none no index
 local_fact k - none no index
 local_fact A - none not a family
 local_fact e - none not a family
-local_fact h local_facts.clp full  size=3 clauses=1
+local_fact h local_facts.clp full  size=3 clauses=1 layers=1
 local_fact j - none no index
 local_fact k - none no index
-local_fact h local_facts.clp full  size=9 clauses=1
+local_fact h local_facts.clp full  size=9 clauses=1 layers=1
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=1 clauses=1
+local_fact h spec_defs.fin full  size=1 clauses=1 layers=1
 local_fact e - none not a family
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact e2 - none not a family
 local_fact e1 - none not a family
 local_fact m - none no index
@@ -314,43 +380,43 @@ local_fact e - none not a family
 local_fact m - none no index
 local_fact n - none no index
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=51 clauses=3
+local_fact h spec_defs.fin full  size=51 clauses=3 layers=1
 local_fact e - none not a family
 local_fact m - none no index
 local_fact n - none no index
 local_fact k - none no index
-local_fact h local_facts.Qp full  size=17 clauses=4
+local_fact h local_facts.Qp full  size=17 clauses=4 layers=1
 local_fact e2 - none not a family
 local_fact e - none not a family
-local_fact t local_facts.Tp full  size=29 clauses=5
+local_fact t local_facts.Tp full  size=29 clauses=5 layers=1
 local_fact a - none no index
-local_fact h local_facts.Qp full  size=37 clauses=5
+local_fact h local_facts.Qp full  size=37 clauses=5 layers=1
 local_fact e - none not a family
-local_fact t local_facts.Tp full  size=29 clauses=5
+local_fact t local_facts.Tp full  size=29 clauses=5 layers=1
 local_fact a - none no index
-local_fact h2 spec_defs.ev full  size=11 clauses=2
+local_fact h2 spec_defs.ev full  size=11 clauses=2 layers=1
 local_fact e - none not a family
 local_fact k - none no index
-local_fact h1 spec_defs.ev full  size=11 clauses=2
-local_fact hb spec_defs.ev full  size=11 clauses=2
-local_fact ha spec_defs.ev full  size=11 clauses=2
-local_fact ha spec_defs.ev full  size=11 clauses=2
-local_fact hb spec_defs.ev full  size=11 clauses=2
-local_fact hb spec_defs.fin full  size=27 clauses=2
-local_fact ha spec_defs.fin full  size=27 clauses=2
+local_fact h1 spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact hb spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact ha spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact ha spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact hb spec_defs.ev full  size=11 clauses=2 layers=1
+local_fact hb spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact ha spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact n - none no index
-local_fact hb local_facts.tri common survivors size=3 clauses=1
-local_fact ha local_facts.tri common survivors size=3 clauses=1
+local_fact hb local_facts.tri common survivors size=3 clauses=1 layers=1
+local_fact ha local_facts.tri common survivors size=3 clauses=1 layers=1
 local_fact n - none no index
 local_fact h spec_defs.fin none work
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact ep - none not a family
 local_fact B - none not a family
 local_fact A - none not a family
@@ -364,7 +430,7 @@ local_fact ez - none not a family
 local_fact e - none not a family
 local_fact m - none no index
 local_fact k - none no index
-local_fact h spec_defs.fin full  size=27 clauses=2
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
 local_fact ez - none not a family
 local_fact e - none not a family
 local_fact m - none no index
@@ -380,7 +446,7 @@ local_fact y2 - none no index
 local_fact x2 - none no index
 local_fact y1 - none no index
 local_fact x1 - none no index
-local_fact hb local_facts.B12 full  size=3 clauses=1
+local_fact hb local_facts.B12 full  size=3 clauses=1 layers=1
 local_fact k - none no index
 local_fact q3 - none not a family
 local_fact q2 - none not a family
@@ -435,3 +501,83 @@ local_fact k4 - none no index
 local_fact k3 - none no index
 local_fact k2 - none no index
 local_fact k1 - none no index
+local_fact h spec_defs.ev full  size=25 clauses=3 layers=2
+local_fact n - none no index
+local_fact h spec_defs.ev full  size=1 clauses=1 layers=3
+local_fact h spec_defs.ev full  size=9 clauses=2 layers=2
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h chain_defs.tw full  size=95 clauses=11 layers=3
+local_fact b - none no index
+local_fact a - none no index
+local_fact h chain_defs.gw full  size=67 clauses=5 layers=2
+local_fact k - none no index
+local_fact h chain_defs.nd full  size=13 clauses=2 layers=1
+local_fact k - none no index
+local_fact v spec_defs.vec full  size=87 clauses=7 layers=2
+local_fact k - none no index
+local_fact A - none not a family
+local_fact h chain_defs.evn full  size=21 clauses=3 layers=2
+local_fact k - none no index
+local_fact g chain_defs.odd full  size=3 clauses=1 layers=1
+local_fact k - none no index
+local_fact h chain_defs.evn full  size=21 clauses=3 layers=2
+local_fact g chain_defs.odd full  size=3 clauses=1 layers=1
+local_fact k - none no index
+local_fact g chain_defs.odd full  size=3 clauses=1 layers=1
+local_fact h chain_defs.evn full  size=21 clauses=3 layers=2
+local_fact k - none no index
+local_fact h chain_defs.evl full  size=99 clauses=6 layers=2
+local_fact k - none no index
+local_fact h chain_defs.tw full chain layers size=61 clauses=7 layers=2
+local_fact b - none no index
+local_fact a - none no index
+local_fact h spec_defs.ev full chain layers size=19 clauses=2 layers=1
+local_fact n - none no index
+local_fact h spec_defs.ev full chain layers size=3 clauses=1 layers=1
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h chain_defs.evl full chain layers size=45 clauses=3 layers=1
+local_fact k - none no index
+local_fact h spec_defs.ev none work
+local_fact n - none no index
+local_fact h spec_defs.ev full chain work size=19 clauses=2 layers=1
+local_fact n - none no index
+local_fact h spec_defs.ev full chain work size=25 clauses=3 layers=2
+local_fact n - none no index
+local_fact h spec_defs.ev full chain size size=19 clauses=2 layers=1
+local_fact n - none no index
+local_fact h spec_defs.ev full  size=25 clauses=3 layers=2
+local_fact n - none no index
+local_fact h spec_defs.ev full chain clauses size=19 clauses=2 layers=1
+local_fact n - none no index
+local_fact h spec_defs.ev full  size=25 clauses=3 layers=2
+local_fact n - none no index
+local_fact h chain_defs.evl full chain work size=45 clauses=3 layers=1
+local_fact k - none no index
+local_fact h chain_defs.evl full chain work size=45 clauses=3 layers=1
+local_fact k - none no index
+local_fact h chain_defs.evl full chain size size=45 clauses=3 layers=1
+local_fact k - none no index
+local_fact h spec_defs.ev full  size=15 clauses=3 layers=3
+local_fact e2 - none not a family
+local_fact e1 - none not a family
+local_fact p - none no index
+local_fact m - none no index
+local_fact k - none no index
+local_fact h chain_defs.pp full  size=33 clauses=4 layers=2
+local_fact n - none no index
+local_fact h chain_defs.ta full  size=57 clauses=5 layers=2
+local_fact y - none no index
+local_fact x - none no index
+local_fact h chain_defs.ta full  size=57 clauses=5 layers=2
+local_fact y - none no index
+local_fact x - none no index
+local_fact h chain_defs.ta full chain layers size=57 clauses=5 layers=2
+local_fact y - none no index
+local_fact x - none no index
+local_fact h chain_defs.ta full chain layers size=33 clauses=3 layers=1
+local_fact y - none no index
+local_fact x - none no index

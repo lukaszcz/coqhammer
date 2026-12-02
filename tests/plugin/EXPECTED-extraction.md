@@ -1531,15 +1531,41 @@ data family the equation of `h` with the constructor's spine; with no
 survivor it is `$false`. Otherwise the fact is the conjunction of the
 conjuncts that every survivor states and that mention no field, or there
 is none. A guard at a solution that is the typing axiom of a hypothesis is
-not stated again. The fact is within the bounds of `Hammer_spec_limits`:
-`hyp_survivors` (2), `hyp_work` (4096 term nodes read, among them the
-sides of every equality of the context, once, with the declarations, and
-in the match of each constructor the targets at their unfolding by the
-equalities, so that an equality no target reaches costs its reading
-alone), `hyp_size` (4096
-nodes), and `hyp_clause_factor` (4) times the clause estimate of the
-generic inverse at `u`, at most `hyp_clause_cap` (256); over a bound the
-conjunction of the common conjuncts is stated, or nothing. A family whose
+not stated again. The fact is a chain of layers, the first of them this
+record: below the one survivor of a layer, each recursive field of a
+family of the mutual block of `I` at `p` whose indices descend from those
+of the layer (the measure of the pattern rules, a hypothesis of the
+indices counted as a variable, the indices and the targets both at their
+unfolding by the equalities, which puts no equality in the name) has a
+layer of its own, the constructors of its family matched at its indices
+and attached as one more conjunct of the survivor, inside its witnesses;
+breadth-first, the fields in telescope order. A layer leaves out the
+conjuncts that the layers above it on its path state. A layer of two
+survivors or of common conjuncts is attached and not descended into; a
+layer with no record, or all of whose conjuncts are stated above it,
+attaches nothing; a layer where nothing survives makes the whole fact
+`$false`. The template of another family of the block is built where a
+field of it is first offered a layer, and the templates of the other
+families are kept as a prefix of the order they were built in: up to the
+last one that a layer of the fact is matched at, those whose layers attach
+nothing included, so that a lift a kept template may be linked to is kept
+too. The names of the equalities are those of the layers of the fact. The
+fact is within the bounds of `Hammer_spec_limits`, which cover the whole
+fact: `hyp_survivors`
+(2) for each layer, `hyp_layers` (8 layers, the first included),
+`hyp_work` (4096 term nodes read, among them the sides of every equality
+of the context, once, with the declarations, the declarations of another
+family of the block, and in the match of each constructor of every layer
+the targets at their unfolding by the equalities, so that an equality no
+target reaches costs its reading alone), `hyp_size` (4096 nodes), and
+`hyp_clause_factor` (4) times the clause estimate of the generic inverse
+at `u`, at most `hyp_clause_cap` (256); over a bound at the first layer
+the conjunction of the common conjuncts is stated, or nothing, and at a
+later one the chain stops there and the fact is the one with the layers
+before it. The decision log gives the layers of a fact, and the bound that
+stopped its chain as the reason `chain <bound>`; `chain layers` says that
+entries that could have had a layer were left unvisited at the budget, not
+that any of them would have had one. A family whose
 constructors are not all among the declarations has no fact. The template
 is built on trial: kept with the fact and dropped where there is none,
 with the lifts it registers. A problem states the fact of a proof
@@ -1587,6 +1613,23 @@ proposition, and next to `0 = 0` at 65 and 66; `B12 g1 k`, a family of
 twelve constructors, next to three equalities that no target reaches, at
 295 and 296; and `F8 k1` next to `k_i = o8 k_(i+1) ... k_(i+1)` for
 `i = 1 ... 21`, whose unfolding is exponential.
+With the switch set again it dumps the chains, over the families of
+`chain_defs.v`: `ev` at `S (S (S (S n)))` and at `5`; `ev` at `S (S k)`
+next to `k = S (S m)`; `tw` at `S (S a)` and `S b`, two sibling fields;
+`gw` at `true` and `S (S k)`, whose second layer has two survivors; `nd`
+at `S k`, whose field is at a fresh index; `vec A (S (S k))`; the mutual
+`evn` at `S (S k)` and `odd` at `S k`, alone and together in both orders;
+and the mutual data family `evl (nat -> nat)` at `S (S k)`, whose sibling
+`odl` has a field `bool -> A`. Then `tw` with `hyp_layers` 2, and `ev`,
+`ev` next to the equality and `evl` with 1; and the cutoffs: `ev` at
+`S (S (S (S n)))` with `hyp_work` 49, 71 and 72, `hyp_size` 24 and 25 and
+`hyp_clause_cap` 2 and 3, `evl` with `hyp_work` 113 and 175 and
+`hyp_size` 98; `ev` at `S (S k)` next to `k = S (S m)` and
+`m = S (S p)`; `pp True` at `S (S (S (S n)))`, a proof parameter; the
+mutual `ta (nat -> nat)`, whose siblings `tb` and `tc` have the fields
+`bool -> A` and `nat -> A`, at `S x` and `S (S y)` and at `S (S x)` and
+`S y`, the first with `hyp_layers` 1 and the second with 2; and `ev` with
+the switch unset.
 `check-local-facts.sh` asserts:
 
 - The facts, up to fresh identifiers, and the decision log, which names
@@ -1594,7 +1637,43 @@ twelve constructors, next to three equalities that no target reaches, at
 - The switch is off by default. `Hammer_spec_stats` counts no template
   with the switch unset, one for each hypothesis of a family, and none for
   a global, an assumption of no family, a local definition, an equation, a
-  function, `isT bool`, `two_p` and `hh` in the diagnostic.
+  function, `isT bool`, `two_p` and `hh` in the diagnostic; among the
+  chains one more for the sibling family offered a layer, `odd` for `evn`,
+  kept, `evn` for `odd`, whose layer has no record, and `odl` for `evl`,
+  none where the layer budget stops the chain first, and none for `odl`
+  where its declarations are refused.
+- The chains. `ev` at `S (S (S (S n)))` has two layers, `ev(S(S(n)))`
+  retained and `ev(n)`; `ev 5` has `$false`, of three layers; `ev` at
+  `S (S k)` next to `e : k = S (S m)` has `ev(k)` and `ev(m)`, named
+  `$_hinv_h$spec_defs.ev$e` for its second layer, and with one layer no
+  `$e`. `tw` has three layers, and with `hyp_layers` 2 the second sibling
+  is left as its atom. `gw` has two layers, the second the disjunction of
+  `gw1` and `gw2`; `nd` one. The equation of the second layer of
+  `vec A (S (S k))` is of the field of the first, its witness. The facts of
+  `evn` and `odd` are the same alone, and together in either order. `ev` at
+  `S (S k)` next to `k = S (S m)` and `m = S (S p)` has `ev(k)`, `ev(m)`
+  and `ev(p)`, named `$_hinv_h$spec_defs.ev$e1$e2`: its second layer,
+  matched through `e1`, descends at the unfolding. `pp True` states
+  `p(True)` once for its two layers.
+- The siblings. At `S x` and `S (S y)` the layer of `tb`, built first,
+  attaches nothing and that of `tc` is attached, and the problem has the
+  typings of `bool -> nat -> nat` and of `nat -> nat -> nat` that their
+  templates lift, which the problem of one layer lacks; at `S (S x)` and
+  `S y` the layer of `tb` is attached and that of `tc`, built after it,
+  attaches nothing: the problem has the first typing, not the second, and
+  is that of `hyp_layers` 2, where `tc` is not built, up to fresh
+  identifiers.
+- The cutoffs. `ev` has no fact with `hyp_work` 49, the fact of one layer
+  with 71, `hyp_size` 24 and `hyp_clause_cap` 2, and that of two with 72,
+  25 and 3: the first layer is 50 nodes of work, the second 22 and the
+  third 17; the fact of one layer is of size 19 and 2 clauses, that of two
+  of 25 and 3. The problem of each cut at its second layer is that of one
+  layer, up to fresh identifiers, and the problem with no fact is that with
+  the switch unset. `evl` has the fact of one layer with `hyp_work` 113,
+  under the 24 nodes of the declarations of `odl`, with 175, where its
+  template is started and dropped, and with `hyp_size` 98, and each problem
+  is that of one layer: the typing of `bool -> nat -> nat` that the
+  template of `odl` lifts is in the problem of two layers alone.
 - `fin k` next to `k = S m`, before or after it, in either orientation, has
   the fact of `fin (S m)`, `$_hinv_h$spec_defs.fin$e`; next to
   `A -> k = S m`, to `k = n + m` and to the cycle it has none, and next to
@@ -1665,11 +1744,18 @@ twelve constructors, next to three equalities that no target reaches, at
 
 `local_facts_clauses.v` dumps the goal over `h : fin (S n)` with the switch
 set, and `check-local-facts.sh clauses` requires E's clausifier
-(`eprover --cnf --no-preprocessing`) to make 2 clauses of its fact.
+(`eprover --cnf --no-preprocessing`) to make 2 clauses of its fact. It
+dumps the problems of the chains cut off too, `ev 5`, `tw` with
+`hyp_layers` 2, `ev` at `S (S (S (S n)))` with no fact and cut at its
+second layer by the work, the size and the clauses, and `evl` cut at its
+second layer by the work and the size, and E's clausifier must accept each
+of the eight, and the file must end with every limit at its default.
 
 The local facts have canaries of both kinds in `local_fact_canaries.v`.
 With the switch set, one goal over a hypothesis of each of `packet`, `vec`
-at `0` and at `S n`, `fin` at `S n`, `ev` at `2` and `dpair nat fin`, at
+at `0`, at `S n` and at `S (S n)`, a chain of two layers, `fin` at `S n`,
+`ev` at `2`, the mutual data family `evt` at `S (S n)`, a chain through
+its sibling `odt`, and `dpair nat fin`, at
 96 predictions, so that the premises hold the declaration of every family
 and of `nat`, and the goal of `x : fin 0`, are dumped with the guards
 omitted, stated and closed, and so is a goal over `fin k` next to
@@ -1678,7 +1764,7 @@ omitted, stated and closed, and so is a goal over `fin k` next to
 and the hypotheses `t` and `t2` of `Tp`. For each problem
 `check-consistency.sh` removes the conjecture and every local fact
 `$_hinv_<h>$<family>`, checks that the facts and the lines kept add up to
-the lines of the problem, and requires one fact for each family and two
+the lines of the problem, and requires one fact for each family and three
 for `vec`, and in the problem of the equalities one for `fin`,
 `$_hinv_f$...fin$e`, two for `Qp`, `$_hinv_q$...Qp$e2$et` and
 `$_hinv_q2$...Qp$et2`, and two for `Tp`; it then poses each fact as the

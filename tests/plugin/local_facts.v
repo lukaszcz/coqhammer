@@ -12,7 +12,7 @@
    Hammer_cleanup is needed between them. *)
 
 From Hammer Require Import Hammer.
-Require Import spec_defs.
+Require Import spec_defs chain_defs.
 
 (* An index that computes to a constructor: S n + m is S (n + m). *)
 Inductive app3 : nat -> Set :=
@@ -493,3 +493,146 @@ Goal forall (k1 k2 k3 k4 k5 k6 k7 k8 k9 k10 k11 k12 k13 k14 k15 k16 k17 k18 k19
     (h : F8 k1), True.
 Proof. intros. hammer_dump "lf-eq-work-unfolding.p". Abort.
 Unset Hammer LocalFacts.
+
+(* Chains: below the one survivor of a layer, the layers of its recursive
+   fields that descend, breadth-first, within the layer budget and the
+   bounds of the whole fact.  The first count of templates is that of the
+   last eight dumps of the equalities, one each; then one for each
+   hypothesis of a family, and one more for a sibling family whose entry
+   is offered a layer: odd for h : evn, kept, and evn for g : odd, whose
+   layer at k has no record and leaves nothing. *)
+Set Hammer LocalFacts.
+Goal True. idtac "local_facts: chains". Abort.
+Hammer_spec_stats.
+(* ev(S(S(n))) retained, then ev(n); ev at n has two survivors and no
+   record, and ends the chain *)
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4.p". Abort.
+(* ev at 3, then at 1, where nothing survives: $false *)
+Goal forall (h : ev 5), False.
+Proof. intros. hammer_dump "lf-ev5.p". Abort.
+(* the second layer, at k, is matched through e alone *)
+Goal forall k m (e : k = S (S m)) (h : ev (S (S k))), ev m.
+Proof. intros. hammer_dump "lf-ev-eq.p". Abort.
+(* two sibling fields, tw (S a) b and tw b (S a), each one layer with a
+   witness at which nothing descends *)
+Goal forall a b (h : tw (S (S a)) (S b)), True.
+Proof. intros. hammer_dump "lf-tw.p". Abort.
+(* gw false at S k: gw1 and gw2 survive, attached, not descended into *)
+Goal forall k (h : gw true (S (S k))), True.
+Proof. intros. hammer_dump "lf-gw.p". Abort.
+(* nd at a fresh witness m: no descent *)
+Goal forall k (h : nd (S k)), True.
+Proof. intros. hammer_dump "lf-nd.p". Abort.
+(* the subject of the second layer is the field of the first *)
+Goal forall A k (v : vec A (S (S k))), True.
+Proof. intros. hammer_dump "lf-vec2.p". Abort.
+(* the mutual chain evn, odd; then cold and warm caches, in both orders *)
+Goal forall k (h : evn (S (S k))), True.
+Proof. intros. hammer_dump "lf-evn.p". Abort.
+Goal forall k (g : odd (S k)), True.
+Proof. intros. hammer_dump "lf-odd.p". Abort.
+Goal forall k (g : odd (S k)) (h : evn (S (S k))), True.
+Proof. intros. hammer_dump "lf-odd-evn.p". Abort.
+Goal forall k (h : evn (S (S k))) (g : odd (S k)), True.
+Proof. intros. hammer_dump "lf-evn-odd.p". Abort.
+(* the mutual data chain evl, odl, at nat -> nat *)
+Goal forall k (h : evl (nat -> nat) (S (S k))), True.
+Proof. intros. hammer_dump "lf-evl.p". Abort.
+Hammer_spec_stats.
+(* The layer budget: tw with two layers, the second sibling left
+   unexpanded; one layer, no sibling template. *)
+Hammer_spec_limits "hyp_layers" 2.
+Goal forall a b (h : tw (S (S a)) (S b)), True.
+Proof. intros. hammer_dump "lf-tw-layers2.p". Abort.
+Hammer_spec_limits "hyp_layers" 1.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-layers1.p". Abort.
+Goal forall k m (e : k = S (S m)) (h : ev (S (S k))), ev m.
+Proof. intros. hammer_dump "lf-ev-eq-layers1.p". Abort.
+Goal forall k (h : evl (nat -> nat) (S (S k))), True.
+Proof. intros. hammer_dump "lf-evl-layers1.p". Abort.
+Hammer_spec_limits "hyp_layers" 8.
+Hammer_spec_stats.
+(* Cutoffs.  The work of ev at S (S (S (S n))) is charged layer by layer.
+   The first: the declared types of ev0, ev 0, 3 nodes, and of evSS,
+   forall n : nat, ev n -> ev (S (S n)), 13, and the index, 9, so 25; the
+   matches, the atom ev(i), 3, the target S (S (S (S n))), 5, for each of
+   the two branches, the index patterns O and S (S m), 1 and 3, and the
+   guard $HasType(m, nat), 5, and payload ev(m), 3, of evSS, so 25; 50 in
+   all.  The second, at S (S n): the matches, 3 + 2 * 3 + 1 + 3 + 5 + 3 =
+   21, and the typing of n, solved, 1, so 22.  The third, at n: 3 + 2 * 1
+   + 1 + 3 + 5 + 3 = 17, with no solution.  So at 49 no fact, at 71 the
+   fact of one layer, at 72 that of two, its third layer refused.  The
+   size of the fact of one layer is 19, of two 25; its clauses 2 and 3. *)
+Hammer_spec_limits "hyp_work" 49.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-work-root.p". Abort.
+Hammer_spec_limits "hyp_work" 71.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-work-2.p". Abort.
+Hammer_spec_limits "hyp_work" 72.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-work-at.p". Abort.
+Hammer_spec_limits "hyp_work" 4096.
+Hammer_spec_limits "hyp_size" 24.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-size-2.p". Abort.
+Hammer_spec_limits "hyp_size" 25.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-size-at.p". Abort.
+Hammer_spec_limits "hyp_size" 4096.
+Hammer_spec_limits "hyp_clause_cap" 2.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-cap-2.p". Abort.
+Hammer_spec_limits "hyp_clause_cap" 3.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-ev4-cap-at.p". Abort.
+Hammer_spec_limits "hyp_clause_cap" 256.
+(* The first layer of evl at nat -> nat and S (S k) is 90 nodes of work;
+   the declarations of odl, the declared type of odlS, 21, and the
+   parameter nat -> nat, 3, so 24, are charged before its template is
+   started, and its layer at S k is 62 more.  So at 113 no template of odl
+   is started, and at 175 it is, and dropped with its lift; the fact of
+   two layers is of size 99. *)
+Hammer_spec_limits "hyp_work" 113.
+Goal forall k (h : evl (nat -> nat) (S (S k))), True.
+Proof. intros. hammer_dump "lf-evl-work-decl.p". Abort.
+Hammer_spec_stats.
+Hammer_spec_limits "hyp_work" 175.
+Goal forall k (h : evl (nat -> nat) (S (S k))), True.
+Proof. intros. hammer_dump "lf-evl-work-2.p". Abort.
+Hammer_spec_limits "hyp_work" 4096.
+Hammer_spec_limits "hyp_size" 98.
+Goal forall k (h : evl (nat -> nat) (S (S k))), True.
+Proof. intros. hammer_dump "lf-evl-size-2.p". Abort.
+Hammer_spec_limits "hyp_size" 4096.
+Hammer_spec_stats.
+(* The descent is measured at the unfolding by the equalities: ev at k,
+   matched through e1, descends to m, which e2 unfolds, and m to p; e2 is
+   consulted by the third layer. *)
+Goal forall k m p (e1 : k = S (S m)) (e2 : m = S (S p)) (h : ev (S (S k))),
+    ev p.
+Proof. intros. hammer_dump "lf-ev-eq2.p". Abort.
+(* The second layer of pp leaves out p(True), which the first states. *)
+Goal forall n (h : pp True (S (S (S (S n))))), True.
+Proof. intros. hammer_dump "lf-pp.p". Abort.
+(* The templates of tb and tc, built in that order, are kept as a prefix
+   of it: tb at x attaches nothing and is kept with tc at S y, attached;
+   tb at S x is attached, and tc at y, built after it, attaches nothing
+   and is dropped, as with the layer budget at 2, where it is not
+   built. *)
+Goal forall x y (h : ta (nat -> nat) (S x) (S (S y))), True.
+Proof. intros. hammer_dump "lf-ta-later.p". Abort.
+Goal forall x y (h : ta (nat -> nat) (S (S x)) (S y)), True.
+Proof. intros. hammer_dump "lf-ta-first.p". Abort.
+Hammer_spec_limits "hyp_layers" 2.
+Goal forall x y (h : ta (nat -> nat) (S (S x)) (S y)), True.
+Proof. intros. hammer_dump "lf-ta-first-layers2.p". Abort.
+Hammer_spec_limits "hyp_layers" 1.
+Goal forall x y (h : ta (nat -> nat) (S x) (S (S y))), True.
+Proof. intros. hammer_dump "lf-ta-later-layers1.p". Abort.
+Hammer_spec_limits "hyp_layers" 8.
+Unset Hammer LocalFacts.
+Goal forall n (h : ev (S (S (S (S n))))), ev n.
+Proof. intros. hammer_dump "lf-off-ev4.p". Abort.

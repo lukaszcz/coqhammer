@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo local_facts_clauses.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo pattern_rules_data.vo local_facts.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo chain_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo pattern_rules_data.vo local_facts.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -28,9 +28,9 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # problem; pattern_rules_pred.vo and pattern_rules_data.vo translate
 # families with the rules at their patterns, print covers and dump
 # problems; local_facts.vo dumps the problems of goals with the local facts
-# of their hypotheses; spec_defs.vo only declares.  fake_provers.vo runs
-# hammer live, but with the fakes of fakebin/ in place of the provers,
-# serving fixed outputs from cores/.
+# of their hypotheses; spec_defs.vo and chain_defs.vo only declare.
+# fake_provers.vo runs hammer live, but with the fakes of fakebin/ in place
+# of the provers, serving fixed outputs from cores/.
 # hook_modes.vo runs the evaluation hook, whose reconstruction mode replays
 # fixed outputs from cores/.  omission_limit_ext.vo and
 # applied_typing_canaries.vo make the assertions of check-omission-limits.sh
@@ -46,7 +46,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo pattern_rules_data.vo local_facts.vo inverse_shapes_transl.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo chain_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo pattern_rules_data.vo local_facts.vo inverse_shapes_transl.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -281,6 +281,9 @@ applied_typing_canaries.vo: applied_typing_canaries.v applied_typing_defs.v chec
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v
 
+chain_defs.vo: chain_defs.v
+	$(COQC) chain_defs.v
+
 inverse_shapes_transl.vo: inverse_shapes_transl.v inverse_shapes_transl.expected check-inverse-shapes-transl.sh transl-assert-lib.sh
 	@set -e; \
 	$(COQC) inverse_shapes_transl.v > inverse_shapes_transl.out 2>&1 && \
@@ -322,7 +325,7 @@ pattern_rules_data.vo: pattern_rules_data.v spec_defs.vo pattern_rules_data.expe
 	  cat pattern_rules_data.out; rm -f pattern_rules_data.vo pattern_rules_data.out; exit 1; }; \
 	rm -f pattern_rules_data.out
 
-local_facts.vo: local_facts.v spec_defs.vo local_facts.expected check-local-facts.sh transl-assert-lib.sh
+local_facts.vo: local_facts.v spec_defs.vo chain_defs.vo local_facts.expected check-local-facts.sh transl-assert-lib.sh
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
@@ -333,13 +336,14 @@ local_facts.vo: local_facts.v spec_defs.vo local_facts.expected check-local-fact
 	rm -f local_facts.out
 
 # E's clausifier counts the clauses of the local fact of h : fin (S n) that
-# local_facts_clauses.v dumps.
-local_facts_clauses.vo: local_facts_clauses.v spec_defs.vo check-local-facts.sh transl-assert-lib.sh
+# local_facts_clauses.v dumps, and parses the problems of the chains cut
+# off there.
+local_facts_clauses.vo: local_facts_clauses.v spec_defs.vo chain_defs.vo check-local-facts.sh transl-assert-lib.sh
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) local_facts_clauses.v > local_facts_clauses.out 2>&1 && \
-	bash ./check-local-facts.sh clauses "$$tmp" || { \
+	bash ./check-local-facts.sh clauses "$$tmp" local_facts_clauses.out || { \
 	  cat local_facts_clauses.out; rm -f local_facts_clauses.vo local_facts_clauses.out; exit 1; }; \
 	rm -f local_facts_clauses.out
 

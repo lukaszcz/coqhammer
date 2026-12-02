@@ -20,7 +20,8 @@ Parameter P : nat -> Prop.
 Inductive packet : nat -> Set :=
 | pack : forall n, nat -> nat -> P n -> packet n.
 
-(* At 0 and at S n, one survivor each. *)
+(* At 0 and at S n, one survivor each; at S (S n) a chain of two layers,
+   the field of vcons and its own. *)
 Inductive vec (A : Type) : nat -> Type :=
 | vnil : vec A 0
 | vcons : forall n, A -> vec A n -> vec A (S n).
@@ -34,6 +35,14 @@ Inductive fin : nat -> Type :=
 Inductive ev : nat -> Prop :=
 | ev0 : ev 0
 | evSS : forall n, ev n -> ev (S (S n)).
+
+(* At S (S n), the mutual chain of two layers: the field of evtS, of odt
+   at S n, and its field, of evt at n. *)
+Inductive evt : nat -> Set :=
+| evt0 : evt 0
+| evtS : forall n, odt n -> evt (S n)
+with odt : nat -> Set :=
+| odtS : forall n, evt n -> odt (S n).
 
 (* A dependent pair, with no index. *)
 Inductive dpair (A : Type) (B : A -> Type) : Type :=
@@ -50,7 +59,8 @@ Set Hammer LocalFacts.
 
 Notation over_hypotheses :=
   (forall A i n (h : packet i) (v0 : vec A 0) (vs : vec A (S n))
-     (f : fin (S n)) (e : ev 2) (p : dpair nat fin), i = i).
+     (vs2 : vec A (S (S n))) (f : fin (S n)) (e : ev 2)
+     (m : evt (S (S n))) (p : dpair nat fin), i = i).
 
 (* fin at k with k = S m; Qp at t with t = mkTp (0 + a) true and
    0 + a = a, b solved; Qp at t2 with t2 = mkTp (0 + a2) false alone, the

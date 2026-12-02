@@ -7,12 +7,14 @@
 # The local fact of a hypothesis h of a family I is the record
 # $_hinv_<h>$<I> of a dumped problem.
 #
-# With "clauses" and a directory, it reads instead the problem
-# local-facts-clauses.p that local_facts_clauses.v dumps there, and counts
-# the clauses E's clausifier makes of the local fact of h : fin (S n).
+# With "clauses", a directory and the output of local_facts_clauses.v, it
+# reads instead the problem local-facts-clauses.p that local_facts_clauses.v
+# dumps there, and counts the clauses E's clausifier makes of the local fact
+# of h : fin (S n); E parses each problem local-facts-parse-<name>.p of a
+# chain cut off, which it dumps there too.
 #
 # Usage: check-local-facts.sh <output> <dump directory> <decision log>
-#        check-local-facts.sh clauses <dump directory>
+#        check-local-facts.sh clauses <dump directory> <output>
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -43,6 +45,15 @@ if [ "$1" = clauses ]; then
   echo "local facts: h : fin (S n) is $clauses clauses under E"
   [ "$clauses" -eq 2 ] ||
     fail "clauses (the fact of h : fin (S n) is $clauses clauses, not 2)"
+  parsed=0
+  for problem in "$dump"/local-facts-parse-*.p; do
+    [ -e "$problem" ] || continue
+    eprover --cnf --no-preprocessing "$problem" > /dev/null 2>&1 ||
+      fail "parse (E does not accept $(basename "$problem"))"
+    parsed=$((parsed + 1))
+  done
+  [ "$parsed" -eq 8 ] || fail "parse ($parsed problems of chains, not 8)"
+  require_spec_limits_restored "$3"
   exit 0
 fi
 
@@ -65,7 +76,12 @@ fixtures=(packet vec0 vecS ev2 dpair finS fin0 appf app3 eq tri two sixteen
           eq-cycle eq-plus eq-hyps eq-params eq-params-residual dedup-eq
           dedup-ab dedup-ba dedup-data dedup-data-common eq-work-over
           eq-work-at eq-work-uncollected eq-work-unused eq-work-unused-at
-          eq-work-many-over eq-work-many-at eq-work-unfolding)
+          eq-work-many-over eq-work-many-at eq-work-unfolding ev4 ev5 ev-eq tw
+          gw nd vec2 evn odd odd-evn evn-odd evl tw-layers2 ev4-layers1
+          ev-eq-layers1 evl-layers1 ev4-work-root ev4-work-2 ev4-work-at
+          ev4-size-2 ev4-size-at ev4-cap-2 ev4-cap-at evl-work-decl
+          evl-work-2 evl-size-2 ev-eq2 pp ta-later ta-first ta-first-layers2
+          ta-later-layers1)
 for problem in "${fixtures[@]}"; do
   echo "lf-$problem.p"
   facts "$problem"
@@ -93,12 +109,19 @@ require_exact_line "the default of the switch" "Hammer LocalFacts" \
 # and one with the work at it, where the matches stop the template; one
 # for each other dump at the bounds; none with the switch unset again; then
 # the one of the dump with the switch set again, and one for each
-# hypothesis of a family among the fixtures of the equalities.
-counts=$(for part in default facts controls limits off equalities; do
+# hypothesis of a family among the fixtures of the equalities.  Among the
+# chains: one for each of the last eight dumps of the equalities; one for
+# each hypothesis of a family, and one for the sibling odd or evn of evn
+# and odd, offered a layer at its entry, and of odl for evl, 21; one for
+# each of the four with the layer budget, where no sibling is offered a
+# layer; one for each of the seven of ev and the one of evl where the
+# declarations of odl are refused; and two for each of the two of evl
+# that start the template of odl and drop it.
+counts=$(for part in default facts controls limits off equalities chains; do
            select_section "$all" "$marker" "$part"
            lines_with_prefix "covers="
          done | sed 's/^covers=0 hyp_templates=//' | tr '\n' ' ')
-[ "$counts" = "0 0 0 33 0 0 4 10 0 1 9 0 1 24 " ] ||
+[ "$counts" = "0 0 0 33 0 0 4 10 0 1 9 0 1 24 8 21 4 8 4 " ] ||
   fail "stats (templates started: $counts)"
 
 # Each fact is closed: every variable it names is bound by one of its
@@ -209,12 +232,14 @@ grep -Fq "conjecture, p(cspec__defs_2eP___24a1(ci)))." \
 # nat -> nat.
 current="whole problems"
 added() {
-  diff <(canonical_problem "$dump/lf-$1.p") \
-       <(canonical_problem "$dump/lf-$2.p") |
+  local changes
+  changes=$(diff <(canonical_problem "$dump/lf-$1.p") \
+                 <(canonical_problem "$dump/lf-$2.p") || true)
+  printf '%s\n' "$changes" |
     sed -n "s/^> fof('\\([^']*\\)'.*/\\1/p" | tr '\n' ' '
-  diff <(canonical_problem "$dump/lf-$1.p") \
-       <(canonical_problem "$dump/lf-$2.p") | grep -q '^<' &&
-    echo "(and states less)" || true
+  if printf '%s\n' "$changes" | grep -q '^<'; then
+    echo "(and states less)"
+  fi
 }
 for pair in default-finS:off-finS default-eq:off-eq \
             default-lifted:off-lifted off-lifted:lifted-on \
@@ -296,10 +321,100 @@ for problem in dedup-eq dedup-ab dedup-ba dedup-data dedup-data-common; do
     fail "$current (lf-$problem.p and its provenance sidecar disagree)"
 done
 
+# The chains.  The fact of h : ev (S (S (S (S n)))) states ev(S(S(n)))
+# and ev(n), of h : ev 5 is $false; of the hypothesis of ev at S (S k) with
+# e : k = S (S m) it is named after e, which its second layer consulted,
+# and not with one layer.  The equation of the second layer of v : vec A
+# (S (S k)) is of the witness of the first, its field.  The facts of h :
+# evn (S (S k)) and g : odd (S k) are the same alone and together, in
+# either order.
+current=chains
+ev=cspec__defs_2eev___24a1
+S=cCorelib_2eInit_2eDatatypes_2eS___24a1
+grep -F "fof('\$_hinv_h\$spec_defs.ev', " "$dump/lf-ev4.p" |
+  grep -Fq "$ev($S($S(cn))) & $ev(cn)" ||
+  fail "$current (the fact of ev at S (S (S (S n))) is not of two layers)"
+[ "$(facts ev5)" = "fof('\$_hinv_h\$spec_defs.ev', axiom, p(c_24False))." ] ||
+  fail "$current (the fact of h : ev 5 is not \$false)"
+grep -Fq "fof('\$_hinv_h\$spec_defs.ev\$e', " "$dump/lf-ev-eq.p" &&
+  grep -Fq "fof('\$_hinv_h\$spec_defs.ev', " "$dump/lf-ev-eq-layers1.p" ||
+  fail "$current (e is not in the name of the fact of two layers alone)"
+field=$(grep -F "fof('\$_hinv_v\$spec_defs.vec', " "$dump/lf-vec2.p" |
+          grep -o "vcons___24a4(cA,$S(ck),[^,]*,[^)]*)" |
+          sed 's/.*,//; s/)$//')
+grep -F "fof('\$_hinv_v\$spec_defs.vec', " "$dump/lf-vec2.p" |
+  grep -Fq "($field = cspec__defs_2evcons___24a4(cA,ck," ||
+  fail "$current (the subject of the second layer of vec is not ${field:-?})"
+fact_of() {
+  grep -F "fof('\$_hinv_$1\$" "$dump/lf-$2.p" | canonical_ids line
+}
+for want in h:evn g:odd; do
+  for problem in odd-evn evn-odd; do
+    [ "$(fact_of "${want%:*}" "$problem")" = \
+        "$(fact_of "${want%:*}" "${want#*:}")" ] ||
+      fail "$current (the fact of ${want%:*} in lf-$problem.p)"
+  done
+done
+
+# The descent is measured at the unfolding by the equalities: with
+# e1 : k = S (S m) and e2 : m = S (S p), the fact of h : ev (S (S k))
+# reaches ev(p), named after both.  A layer leaves out what the layers
+# above it state: the fact of h : pp True (S (S (S (S n)))) states
+# p(True) once, for its two layers.
+grep -F "fof('\$_hinv_h\$spec_defs.ev\$e1\$e2', " "$dump/lf-ev-eq2.p" |
+  grep -Fq "$ev(ck) & ($ev(cm) & $ev(cp))" ||
+  fail "$current (the fact of ev at S (S k) does not reach ev(p))"
+pp_fact=$(grep -F "fof('\$_hinv_h\$chain_defs.pp', " "$dump/lf-pp.p")
+[ "$(printf '%s\n' "$pp_fact" | grep -o 'p(c_24True)' | wc -l)" -eq 1 ] &&
+  printf '%s\n' "$pp_fact" | grep -Fq "pp___24a2(c_24True,cn)" ||
+  fail "$current (the fact of pp does not state p(True) once, of two layers)"
+
+# The templates of tb and tc, the other families of the block of ta, are
+# kept as a prefix of the order they were built in, each recognized by the
+# typing its template lifts, of bool -> A and of nat -> A at
+# A := nat -> nat.  At S x and S (S y) the template of tb, whose layer
+# attaches nothing, is kept with that of tc, built after it; at S (S x) and
+# S y that of tc, whose layer attaches nothing, is dropped, and the problem
+# is that of the layer budget at 2, where it is not built.
+current=siblings
+lifted_at() {
+  local nat=cCorelib_2eInit_2eDatatypes_2enat
+  grep "^fof('[\$]_arrow_" "$dump/lf-$2.p" |
+    grep -Fc "(c_24__arrow___24t($1,c_24__arrow___24a2($nat,$nat),V" || true
+}
+bool_arrow=cCorelib_2eInit_2eDatatypes_2ebool
+nat_arrow=cCorelib_2eInit_2eDatatypes_2enat
+for want in ta-later:1:1 ta-later-layers1:0:0 ta-first:1:0; do
+  problem=${want%%:*}
+  counts="$(lifted_at "$bool_arrow" "$problem"):$(lifted_at "$nat_arrow" \
+            "$problem")"
+  [ "$counts" = "${want#*:}" ] ||
+    fail "$current (lf-$problem.p lifts bool -> A and nat -> A $counts times)"
+done
+[ -z "$(added ta-first-layers2 ta-first)" ] ||
+  fail "$current (lf-ta-first.p adds $(added ta-first-layers2 ta-first))"
+
+# A layer the budget or a bound cuts off leaves nothing: the problem of a
+# fact cut at its second layer is that of one layer, the lift of the
+# template of odl, which the fact of two layers of evl adds, included; the
+# problem with the first layer refused is that with the switch unset.
+current=cutoffs
+for pair in ev4-layers1:ev4-work-2 ev4-layers1:ev4-size-2 \
+            ev4-layers1:ev4-cap-2 evl-layers1:evl-work-decl \
+            evl-layers1:evl-work-2 evl-layers1:evl-size-2 \
+            off-ev4:ev4-work-root; do
+  [ -z "$(added "${pair%:*}" "${pair#*:}")" ] ||
+    fail "$current (lf-${pair#*:}.p adds $(added "${pair%:*}" "${pair#*:}"))"
+done
+[ "$(added evl-layers1 evl)" = \
+    "\$_arrow_#1 \$_hinv_h\$chain_defs.evl (and states less)" ] ||
+  fail "$current (lf-evl.p adds $(added evl-layers1 evl))"
+
 # The size and the clause estimate of the fact of h : fin (S n).
 read -r size clauses < <(
   grep -P "^local_fact\th\t$(literal_pattern "$fin")\tfull\t" "$log" |
-    head -n 1 | sed -E 's/.*size=([0-9]+)\tclauses=([0-9]+)$/\1 \2/')
+    head -n 1 |
+    sed -E 's/.*size=([0-9]+)\tclauses=([0-9]+)\tlayers=1$/\1 \2/')
 echo "local facts: h : fin (S n) is of size $size, estimated $clauses clauses"
 
 # The file sets every limit it changes back to its default.
