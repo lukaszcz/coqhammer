@@ -1,0 +1,4 @@
+% A hand-written core, labelled synthetic in README.md: the local
+% fact of h in fam_c, and nothing else.
+% SZS status Theorem
+'$_hinv_h$rule_invariance.fam_c'

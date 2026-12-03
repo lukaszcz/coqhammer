@@ -13,6 +13,10 @@ lines.
 `../run-hook-modes.sh` places some of them as the outputs
 `atp/o/<prover>-<cell>/<lemma>.p` that the `reconstr` mode of
 `hammer_hook` replays in `hook_modes.v`.
+`rule_invariance.v` writes with `hammer_replay_min` the minimized
+problems of the cores `rule-*.out` and `hinv-*.out` described below, and
+of `hinv.out` for `packet`, in which `../check-rule-invariance.sh`
+requires the local fact of `h` that the problems of g01 state.
 The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
@@ -21,7 +25,10 @@ The axiom names refer to the declarations of `spec_defs.v` (module
 of `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
 `index-good.out` to the constructor `good` of `index_terms_atp.v` (module
 `index_terms_atp`), and in `hinv-evn.out`, `hinv-odd.out` and `hinv-ta.out`
-to the families of `chain_defs.v` (module `chain_defs`); renaming a
+to the families of `chain_defs.v` (module `chain_defs`), and in
+`rule-allp.out`, `hinv-allp.out`, `rule-famc.out` and `hinv-famc.out` to
+the families `allp` and `fam_c` of `rule_invariance.v` (module
+`rule_invariance`); renaming a
 declaration there, or the names given by `intros`, invalidates the files.
 The real captures also name objects of the standard library, as premises
 and in the owners and definitions of the decoded record:
@@ -136,7 +143,7 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `owner-bare-hypothesis.out` | `forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1` (`n shadowed u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `shadowed`, named like the lemma `spec_replay.shadowed`, only |
 | `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet` and `$_typeof_h` |
 | `inversion-ordinal.out` | g01, in `spec_replay.v` with an unrelated local (`n h u`) and in `spec_minimize.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet$1`, a split inversion name no translation emits yet, and `$_typeof_h` |
-| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, a local-fact name no translation emits yet, only |
+| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, the local fact of `h` in `packet`, which the translation emits with `Hammer LocalFacts` set, only; read by `spec_replay.v`, `spec_minimize.v` and `rule_invariance.v` |
 | `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
 | `hinv-three.out` | `forall n (h1 h2 h3 h4 : packet n), n = n` (`n h1 h2 h3 h4`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h1$spec_defs.packet`, `$_hinv_h2$spec_defs.packet` and `$_hinv_h3$spec_defs.packet`, local-fact names no translation emits yet, only |
 | `hinv-four.out` | the goal of `hinv-three.out` | `cvc4` | none, hand-written | — | **synthetic**: the three local facts of `hinv-three.out` and `$_hinv_h4$spec_defs.packet`, only |
@@ -153,6 +160,27 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
 | `mutual-odd.out` | `odd 1 = true`, with `odd` of `mutual_fixpoints_transl.v`, declared with `even` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the successor equation `$_def_mutual_fixpoints_transl.odd$S` only |
 | `index-good.out` | `Good (1 + k)`, with `Good` of `index_terms_atp.v` (`k`) | `cvc4` | none, hand-written | — | **synthetic**: the constructor statement `index_terms_atp.good` only |
+
+The cores of `rule_invariance.v` are hand-written, **synthetic**, in the
+`cvc4` format, each naming one record and nothing else: the rule of a
+family at one pattern, `$_inversion_<family>$<n>`, or the local fact of the
+hypothesis `h` in it, `$_hinv_h$<family>`.  Each goal is introduced with
+`intros`, its hypothesis named `h`; `rule-packet.out` names the generic
+inverse of `packet`, which has no rule at a pattern.
+
+| file | goal | record |
+|---|---|---|
+| `rule-ev.out` | `forall n (h : ev (S (S (S (S n))))), ev n` | `$3` |
+| `hinv-ev.out` | the goal of `rule-ev.out` | the fact of `h` |
+| `rule-fin.out` | `forall n (h : fin (S n)), h = F1 n \/ ...` | `$2` |
+| `hinv-fin.out` | the goal of `rule-fin.out` | the fact of `h` |
+| `rule-vec.out` | `forall n (h : vec bool (S (S n))), exists ...` | `$2` |
+| `hinv-vec.out` | the goal of `rule-vec.out` | the fact of `h` |
+| `rule-packet.out` | g01 `forall n (h : packet n), P n` | the inverse |
+| `rule-allp.out` | `forall l (h : allp nat _ (1 :: 2 :: l)), 0 < 2` | `$2` |
+| `hinv-allp.out` | the goal of `rule-allp.out` | the fact of `h` |
+| `rule-famc.out` | `forall k (h : fam_c (S (S (S k)))), True` | `$1` |
+| `hinv-famc.out` | the goal of `rule-famc.out` | the fact of `h` |
 
 Vampire did not prove g03 within 20 s (`Timeout`), so g03 has only the E
 capture. For g05, whose hypothesis `x : fin 0` lies in an empty fiber, E

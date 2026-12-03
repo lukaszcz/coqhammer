@@ -1789,3 +1789,72 @@ among the rest of the problem. Each problem of the families as dumped,
 with its facts and the conjecture replaced by `$false`, is a refutation
 question that no prover may refute, and E or Vampire must refute each
 problem of `fin 0`.
+
+## rule_invariance
+
+### Enforced now
+
+`rule_invariance.v` sets `Hammer PredicatePatternRules`,
+`Hammer DataPatternRules` and `Hammer LocalFacts` and dumps the problems of
+goals over a hypothesis `h` of `ev` at `S (S (S (S n)))`, `fin` at `S n`,
+`vec bool` at `S (S n)`, `packet`, the polymorphic predicate `allp` at a
+lambda and `fam_c`, indexed by a block of three mutual fixpoints;
+`check-rule-invariance.sh` asserts on the output and the dumps. Records are
+compared as `canon-rules.py` prints them: the names of records read back
+from the writer's escapes, the defining axioms of each lifted symbol a
+record mentions appended to it, the variables of each formula renamed in
+order of occurrence in it and the symbols the translation mints in order
+of occurrence in the record with its definitions, the number of a bridge
+too, and the encodings the writer chooses for a typing or an atom
+normalized. The prefixes and the normal form are those of `eval/tools`,
+which the script imports; `test-canon-rules.sh` first checks it on
+problems written by hand that differ only by their numbers, by the
+writer's encoding or by the names a formula binds, and on names that hold
+a prime.
+
+- The generic inverse and the rules at the patterns of each family, and
+  the local fact of `h`, are the same at 16, 128 and 1024 predictions,
+  with an unrelated lemma declared, and in the problems `hammer_replay_min`
+  writes from a core naming one rule alone (the cores `rule-*.out`) and the
+  fact alone (`hinv-*.out`, `hinv.out` for `packet`); each family but
+  `packet` has a rule at a pattern. The problem minimized to the rule of
+  `ev` holds no inverse of `nat`, which the one at 1024 holds.
+- Each problem holds exactly one generic inverse of each family it states.
+  With 2 and 16 inhabitants of `fin`, half of them variables of
+  `fin (S n)` and half functions into it, each has one typing axiom
+  `$_typeof_<c>`, each function its applied typing and each variable a local
+  fact, and the problem one inverse of `fin`.
+- For `ev`, `fin`, `vec`, `allp` and `fam_c`, the records of the bundle
+  but the rules have the same names, up to fresh numbers, with the pattern
+  rules switched on and off; the bundle with them states the rules of the
+  goals, and the one without them none.
+- The bundles of `ev` and `vec`, each translated first, second, and again
+  after `Hammer_transl` without `Hammer_cleanup`, state the rules of the
+  goals, and so do the goals over both in either order, whose facts are the
+  same, that of `ev` the fact of the goal over `ev` alone.
+- A cover cut by the work (`cover_work` 60 for `ev`, 100 for `fin`)
+  states no rule at a pattern and the generic inverse of the full cover.
+  The cover of `ev` is cut at a leaf that is not its root, after a leaf
+  decided before it (`stop=no`); that of `fin` at its root. The local
+  facts of `ev` at `S (S (S (S n)))` and of `evl` cut by `hyp_work` after
+  an admissible first layer are those cut by `hyp_layers` 1, and differ
+  from the facts of every layer; in the four dumps of a fact cut short the
+  generic inverse and the rules of `ev`, or of `evl`, are those of the
+  goal with no limit lowered. Each dump of a cutoff holds one generic
+  inverse of the family cut.
+- In every dump the lifted symbols of the rules and facts are defined, a
+  bridge is present wherever a type with a bridge in some dump is a term of
+  them, each applied arity of a constant has its arity axiom, no predicate
+  is a term and no name is that of two records. The goals over `vec bool`
+  hold one bridge of `bool`, and the fact of `h` over `allp` carries the
+  defining axiom of the lift of its lambda. E's clausifier accepts every
+  dump.
+- The file ends with every limit of `Hammer_spec_limits` at its default.
+
+### Documented deviations
+
+E's clausifier is run with `--definitional-cnf=4` besides
+`--cnf --no-preprocessing`: without definitions it runs out of time and
+memory on the induction principle of `Corelib.Init.Hexadecimal.uint`, a
+library premise selected for `vec` at 1024 predictions, whose clausal form
+is exponential.

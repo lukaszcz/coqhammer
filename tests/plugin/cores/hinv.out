@@ -1,4 +1,4 @@
-% A hand-written core, labelled synthetic in README.md: a local fact of h
-% inverted in packet, a name no translation emits yet, and nothing else.
+% A hand-written core, labelled synthetic in README.md: the local fact of h
+% inverted in packet, and nothing else.
 % SZS status Theorem
 '$_hinv_h$spec_defs.packet'

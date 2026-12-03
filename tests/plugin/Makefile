@@ -1,6 +1,6 @@
 COQC ?= rocq c
 
-EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo local_facts_clauses.vo
+EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_reconstr.vo guard_omission_transl.vo prop_param_transl.vo membership_bridge_transl.vo applied_typing_transl.vo switches_off_transl.vo omission_limit_poly.vo index_terms_atp.vo guard_clause_factor.vo local_facts_clauses.vo rule_invariance.vo
 PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo chain_defs.vo spec_replay.vo spec_minimize.vo provenance.vo fake_provers.vo hook_modes.vo omission_limit_ext.vo applied_typing_canaries.vo mutual_fixpoints_transl.vo index_terms_transl.vo guard_expansion_bounds.vo spec_template.vo spec_cover.vo pattern_rules_pred.vo pattern_rules_data.vo local_facts.vo inverse_shapes_transl.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
@@ -37,6 +37,10 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # and check-consistency.sh on the text of the problems that dump with no
 # prover, and run none; those checkers make them again with the rest of their
 # assertions in test-extraction.
+# rule_invariance.vo dumps problems and runs no prover to make them, but its
+# checker compares them with canon-rules.py, which needs Python, and has E's
+# clausifier read each; it is reached through test-extraction and
+# tests-plugin.
 # premise_isolation.vo dumps problems too and needs no prover either, but its
 # goal is an Equations-generated function, and coq-equations is not a test
 # dependency of coq-hammer; like extraction_deptypes.vo it is therefore reached
@@ -369,6 +373,22 @@ spec_minimize.vo: spec_minimize.v spec_defs.vo check-spec-minimize.sh transl-ass
 	bash ./check-spec-minimize.sh "$$tmp" || { \
 	  cat spec_minimize.out; rm -f spec_minimize.vo spec_minimize.out; exit 1; }; \
 	rm -f spec_minimize.out
+
+# canon-rules.py reads the Python modules of ../../eval/tools, and is
+# checked on problems written by hand before it compares the dumps.
+rule_invariance.vo: rule_invariance.v spec_defs.vo chain_defs.vo \
+  check-rule-invariance.sh test-canon-rules.sh canon-rules.py \
+  transl-assert-lib.sh $(SPEC_CORES) $(wildcard ../../eval/tools/*.py)
+	@set -e; \
+	bash ./test-canon-rules.sh; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	COQHAMMER_DUMP_DIR="$$tmp" \
+	  $(COQC) rule_invariance.v > rule_invariance.out 2>&1 && \
+	bash ./check-rule-invariance.sh rule_invariance.out "$$tmp" || { \
+	  cat rule_invariance.out; \
+	  rm -f rule_invariance.vo rule_invariance.out; exit 1; }; \
+	rm -f rule_invariance.out
 
 provenance.vo: provenance.v check-provenance.sh transl-assert-lib.sh
 	@set -e; \

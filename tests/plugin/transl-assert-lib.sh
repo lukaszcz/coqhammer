@@ -54,6 +54,15 @@ require_spec_limits_restored() {
     fail "limits (the defaults are not restored: ${last:-no limits printed})"
 }
 
+# canon-rules.py of this directory on the arguments given: the records of
+# a dumped problem up to the numbers the translation mints, or with
+# --resolve what dumped problems lack to resolve them.  Python writes no
+# compiled module into the source tree.
+canon_rules() {
+  PYTHONDONTWRITEBYTECODE=1 \
+    python3 "$(dirname "${BASH_SOURCE[0]}")/canon-rules.py" "$@"
+}
+
 # Sets scratch to a new temporary directory, removed when the script exits,
 # for the files the helpers below write.
 make_scratch_dir() {
