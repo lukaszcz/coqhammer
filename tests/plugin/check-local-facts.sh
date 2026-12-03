@@ -81,7 +81,7 @@ fixtures=(packet vec0 vecS ev2 dpair finS fin0 appf app3 eq tri two sixteen
           ev-eq-layers1 evl-layers1 ev4-work-root ev4-work-2 ev4-work-at
           ev4-size-2 ev4-size-at ev4-cap-2 ev4-cap-at evl-work-decl
           evl-work-2 evl-size-2 ev-eq2 pp ta-later ta-first ta-first-layers2
-          ta-later-layers1)
+          ta-later-layers1 ql nl r2-eq ql-eq)
 for problem in "${fixtures[@]}"; do
   echo "lf-$problem.p"
   facts "$problem"
@@ -393,6 +393,29 @@ for want in ta-later:1:1 ta-later-layers1:0:0 ta-first:1:0; do
 done
 [ -z "$(added ta-first-layers2 ta-first)" ] ||
   fail "$current (lf-ta-first.p adds $(added ta-first-layers2 ta-first))"
+
+# The parameters of a recursive field are compared with those of the
+# hypothesis up to bound names: the fact of ql at fun y => y > 0 has two
+# layers, and that of nl, whose field changes the parameter, one.  An
+# equality put for a parameter is an atom of the clause estimate: the fact
+# of r2 nat eq l nil is l = nil, and that of ql nat (eq 0) (n :: nil)
+# states 0 = n as the atom of =.
+current=parameters
+for want in ql:2 nl:1; do
+  family=${want%:*}
+  layers=$(grep -F "fof('\$_hinv_h\$local_facts.$family', " \
+             "$dump/lf-$family.p" |
+             grep -o "local__facts_2e${family}___24a" | wc -l)
+  [ "$layers" -eq "${want#*:}" ] ||
+    fail "$current (the fact of $family is of $layers layers)"
+done
+nat=cCorelib_2eInit_2eDatatypes_2enat
+[ "$(facts r2-eq)" = "fof('\$_hinv_h\$local_facts.r2', axiom, \
+(cl = cCorelib_2eInit_2eDatatypes_2enil___24a1($nat)))." ] ||
+  fail "$current (the fact of h : r2 nat eq l nil is not l = nil)"
+grep -F "fof('\$_hinv_h\$local_facts.ql', " "$dump/lf-ql-eq.p" |
+  grep -Fq "c_3d___24a3($nat,cCorelib_2eInit_2eDatatypes_2eO,cn)" ||
+  fail "$current (the fact of h : ql nat (eq 0) (n :: nil) lacks 0 = n)"
 
 # A layer the budget or a bound cuts off leaves nothing: the problem of a
 # fact cut at its second layer is that of one layer, the lift of the

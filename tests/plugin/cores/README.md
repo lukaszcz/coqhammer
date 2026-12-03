@@ -20,8 +20,9 @@ The axiom names refer to the declarations of `spec_defs.v` (module
 `pinned` of `spec_replay.v`, and in `mutual-odd.out` to the fixpoint `odd`
 of `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
 `index-good.out` to the constructor `good` of `index_terms_atp.v` (module
-`index_terms_atp`); renaming a declaration there, or the names given by
-`intros`, invalidates the files.
+`index_terms_atp`), and in `hinv-evn.out`, `hinv-odd.out` and `hinv-ta.out`
+to the families of `chain_defs.v` (module `chain_defs`); renaming a
+declaration there, or the names given by `intros`, invalidates the files.
 The real captures also name objects of the standard library, as premises
 and in the owners and definitions of the decoded record:
 `g05-vampire.contradictory.out` names `Stdlib.ZArith.Znat.Nat2Z.inj_0`,
@@ -139,6 +140,9 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
 | `hinv-three.out` | `forall n (h1 h2 h3 h4 : packet n), n = n` (`n h1 h2 h3 h4`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h1$spec_defs.packet`, `$_hinv_h2$spec_defs.packet` and `$_hinv_h3$spec_defs.packet`, local-fact names no translation emits yet, only |
 | `hinv-four.out` | the goal of `hinv-three.out` | `cvc4` | none, hand-written | — | **synthetic**: the three local facts of `hinv-three.out` and `$_hinv_h4$spec_defs.packet`, only |
+| `hinv-evn.out` | `forall n (h : evn (S (S (S n)))), odd n`, with `evn` and `odd` of `chain_defs.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.evn`, a local fact in the first family of a mutual block of two, only |
+| `hinv-odd.out` | `forall n (h : odd (S (S n))), odd n`, with `odd` of `chain_defs.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.odd`, a local fact in the second family of that block, only |
+| `hinv-ta.out` | `forall n m (h : ta nat (S (S n)) (S m)), nd n`, with `ta` and `nd` of `chain_defs.v` (`n m h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.ta`, a local fact in the first family of a mutual block of three, only |
 | `ev-inverse.out` | `ev 16` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev` and the conjecture only |
 | `vec-inverse.out` | `forall n m : nat, Nat.eqb n m = true -> n = m` (`n m`), and g01 (`n h`) in the fake cases `retry` and `no_retry`, as a first proof that cannot reconstruct it | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.vec` and the conjecture only; no local of the goal is in `vec` |
 | `ev-hidden.out` | `forall n (h : ev_twice (S (S n))), ev n`, with `ev_twice` of `spec_replay.v`, which unfolds to `ev` through two definitions (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev`, `$_typeof_h` and the conjecture |

@@ -486,6 +486,25 @@ let locate_inductives names =
     end
     names
 
+(* The inversion hints [hints] of the core [info] with the families of the
+   mutual block of each family of a local fact of [info]
+   (Atp_names.inversion_hints), read from the kernel ([kernel_facts]) as
+   the names of the core resolve; a name that resolves to no inductive
+   adds none, and [locate_inductives] reports it.  Reconstruction is given
+   these hints ([get_tac_args]) and the report of the core shows them
+   ([report_success]). *)
+let block_hints env info hints =
+  let block s =
+    match locate_premise s with
+    | Some (Names.GlobRef.IndRef _ as r) ->
+       begin match kernel_facts env r with
+       | Hh_term.Inductive_facts { if_block; _ } -> if_block
+       | Hh_term.Constructor_facts _ | Hh_term.No_facts -> []
+       end
+    | _ -> []
+  in
+  Atp_names.inversion_hints ~block info.Provers.hinvs hints
+
 let get_tac_args env info =
   let is_hyp = is_hyp_name env in
   (* A name that is a hypothesis is local only, whatever OwnerRetention says:
@@ -499,7 +518,9 @@ let get_tac_args env info =
     if !Opt.owner_retention then List.filter is_hyp info.Provers.owners else []
   in
   let inverts =
-    Hhlib.sort_uniq Stdlib.compare (info.Provers.inversions @ info.Provers.cases)
+    block_hints env info
+      (Hhlib.sort_uniq Stdlib.compare
+         (info.Provers.inversions @ info.Provers.cases))
   in
   let filter_consts =
     List.filter (fun r -> match r with Names.GlobRef.ConstRef(_) -> true | _ -> false)
@@ -1114,7 +1135,12 @@ let report_success pname info hyps deps goal =
     else
       info
   in
-  let msg = Provers.prn_atp_info info in
+  let msg =
+    Provers.prn_atp_info
+      { info with
+        Provers.inversions =
+          block_hints (Global.env ()) info info.Provers.inversions }
+  in
   if msg <> "" then
     Msg.info msg;
   info

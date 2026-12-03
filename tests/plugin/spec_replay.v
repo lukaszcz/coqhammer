@@ -1,10 +1,11 @@
 (* Prover-free replays of fixed ATP cores (cores/, see cores/README.md) with
-   hammer_replay, against the probe definitions of spec_defs.v.  Each lemma
-   prints a "spec_replay: begin <lemma>" marker; check-spec-replay.sh reads
-   the output between one marker and the next.  The rule of spec_replay.vo
-   compiles this file with -test-mode, under which each Fail prints the
-   message the command failed with, so that the checker can tell why.  The
-   intros names are those the cores were captured with, so that
+   hammer_replay, against the probe definitions of spec_defs.v and, for
+   the local facts in a mutual block, the families of chain_defs.v.  Each
+   lemma prints a "spec_replay: begin <lemma>" marker; check-spec-replay.sh
+   reads the output between one marker and the next.  The rule of
+   spec_replay.vo compiles this file with -test-mode, under which each Fail
+   prints the message the command failed with, so that the checker can tell
+   why.  The intros names are those the cores were captured with, so that
    $_typeof_<hyp> names the hypothesis.
 
    Hammer ClearUnused keeps its default (on) throughout.  g01, g05 and g07
@@ -18,6 +19,7 @@
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
+Require chain_defs.
 
 Lemma g01_vampire : forall n, spec_defs.packet n -> P n.
 Proof.
@@ -285,6 +287,40 @@ Proof.
   hammer_replay "cvc4" "cores/hinv-equality.out".
 Qed.
 Print Assumptions hinv_equality.
+
+(* A local fact in a family of a mutual block hints its family first and
+   then the other families of the block, in the order of the block, which
+   its chain may reach; the goals of chain_defs.v close with those hints,
+   and not with the family of the fact alone. *)
+Set Hammer LocalFacts.
+
+Lemma hinv_evn :
+  forall n (h : chain_defs.evn (S (S (S n)))), chain_defs.odd n.
+Proof.
+  idtac "spec_replay: begin hinv_evn".
+  intros n h.
+  hammer_replay "cvc4" "cores/hinv-evn.out".
+Qed.
+Print Assumptions hinv_evn.
+
+Lemma hinv_odd : forall n (h : chain_defs.odd (S (S n))), chain_defs.odd n.
+Proof.
+  idtac "spec_replay: begin hinv_odd".
+  intros n h.
+  hammer_replay "cvc4" "cores/hinv-odd.out".
+Qed.
+Print Assumptions hinv_odd.
+
+Lemma hinv_ta :
+  forall n m (h : chain_defs.ta nat (S (S n)) (S m)), chain_defs.nd n.
+Proof.
+  idtac "spec_replay: begin hinv_ta".
+  intros n m h.
+  hammer_replay "cvc4" "cores/hinv-ta.out".
+Qed.
+Print Assumptions hinv_ta.
+
+Unset Hammer LocalFacts.
 
 (* The experimental reconstruction arms, Hammer DepRouting and Hammer
    DirectedInversion, each set for its own lemmas only.  With both off, as

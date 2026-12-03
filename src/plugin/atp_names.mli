@@ -53,6 +53,18 @@ val hinv_name : hinv -> string
    no initial-letter filter applies, so a Unicode-initial family is kept. *)
 val get_inversions : string list -> string list
 
+(* [inversion_hints ~block hinvs hints] are the inversion hints [hints]
+   as reconstruction is given them: each family of a local fact of [hinvs]
+   among them followed by the families of its mutual block, [block ind]
+   being those of the block of [ind] in the order of its declaration.  So
+   a local fact hints its family first and then every other family of the
+   block, which the layers of its chain may be matched at: they are
+   matched at families of that block alone.  Each family is kept once, at
+   its first place, and the others keep their order; a family of no local
+   fact, as of an $_inversion_ axiom alone, adds no other. *)
+val inversion_hints :
+  block:(string -> string list) -> hinv list -> string list -> string list
+
 (* The families of the $_inversion_ axioms only: the declarations a minimized
    problem must keep.  A local fact travels with its hypothesis, so its family
    is not one of them.  Filtered as for [get_inversions]. *)

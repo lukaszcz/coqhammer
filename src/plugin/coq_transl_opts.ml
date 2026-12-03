@@ -249,7 +249,8 @@ let opt_spec_charge_skipped = ref 1
    by the recursive fields of every layer.  The whole fact, every layer of
    it, is within [opt_spec_hyp_size] nodes, and within
    [opt_spec_hyp_clause_factor] times the clause estimate of the generic
-   inverse at the hypothesis and at most [opt_spec_hyp_clause_cap]
+   inverse at the parameters of the hypothesis
+   (Coq_transl.local_fact_build) and at most [opt_spec_hyp_clause_cap]
    estimated clauses.  Reading the declarations, those of the families of
    the layers included, matching the constructors of every layer and
    reading the typings of the context visit at most [opt_spec_hyp_work]

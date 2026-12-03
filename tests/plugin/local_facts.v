@@ -636,3 +636,31 @@ Hammer_spec_limits "hyp_layers" 8.
 Unset Hammer LocalFacts.
 Goal forall n (h : ev (S (S (S (S n))))), ev n.
 Proof. intros. hammer_dump "lf-off-ev4.p". Abort.
+(* The parameters of a recursive field are those of the hypothesis up to
+   the names of their bound variables: ql at fun y => y > 0 has two
+   layers, and nl, whose field is at fun y => Q (S y) and not at the
+   parameter of the hypothesis, one.  An equality eq A put for a parameter
+   and applied in a field is an atom of the clause estimate: the fact of
+   r2 nat eq l nil is l = nil, and that of ql nat (eq 0) (n :: nil)
+   states 0 = n as the atom of =.  The families are declared here, after
+   the other dumps, whose premises they would otherwise be among. *)
+Inductive ql (A : Type) (Q : A -> Prop) : list A -> Prop :=
+| qlnil : ql A Q nil
+| qlcons : forall x l, Q x -> ql A Q l -> ql A Q (x :: l).
+Inductive nl (Q : nat -> Prop) : nat -> Prop :=
+| nl0 : nl Q 0
+| nlS : forall n, nl (fun y => Q (S y)) n -> nl Q (S n).
+Inductive r2 (A : Type) (R : A -> A -> Prop) : list A -> list A -> Prop :=
+| r2nil : r2 A R nil nil
+| r2cons : forall x y l l', R x y -> r2 A R l l' ->
+    r2 A R (x :: l) (y :: l').
+Set Hammer LocalFacts.
+Goal forall l (h : ql nat (fun y => y > 0) (1 :: 2 :: l)), True.
+Proof. intros. hammer_dump "lf-ql.p". Abort.
+Goal forall n (h : nl (fun y => y > 0) (S (S n))), True.
+Proof. intros. hammer_dump "lf-nl.p". Abort.
+Goal forall (l : list nat) (h : r2 nat eq l nil), True.
+Proof. intros. hammer_dump "lf-r2-eq.p". Abort.
+Goal forall n (h : ql nat (eq 0) (n :: nil)), True.
+Proof. intros. hammer_dump "lf-ql-eq.p". Abort.
+Unset Hammer LocalFacts.

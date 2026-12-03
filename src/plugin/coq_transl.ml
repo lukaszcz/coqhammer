@@ -4005,15 +4005,34 @@ let named_family indname ty =
    patterns are read off them by [checked_pat] at the index positions whose
    argument is informative, with [vars] as the pattern variables and as
    [varying] ([read_pat]), and the parameter arguments of [ty] are compared
-   with [params].  Any other entry is one that nothing is known of: the
-   family is nested in another type ([list (tree A n)]), under a binder
-   ([nat -> fan A n]), in a type the translation lifts or a guard it
-   expands, behind a definition applied to it, or [ty] is a term that the
-   translation turned into the atom, such as a [let]; or some proof is
+   with [params] up to the names of their bound variables
+   ([same_up_to_binders]).  Any other entry is one that nothing is known
+   of: the family is nested in another type ([list (tree A n)]), under a
+   binder ([nat -> fan A n]), in a type the translation lifts or a guard
+   it expands, behind a definition applied to it, or [ty] is a term that
+   the translation turned into the atom, such as a [let]; or some proof is
    kept and some dropped, or it is not decided which arguments are
    informative.  An application of [F] whose atom has an informative
    argument dropped, or more arguments than it, is an internal error: the
    reading and the translation disagree. *)
+(* Whether the terms [ts] and [us] of [ctx] are, position by position, the
+   same up to the names of their bound variables: equal in the canonical
+   form of [Hashing.canonical] over the slice of [ctx] they read, which
+   renames the variables of the slice and the bound variables alike.  The
+   telescope of a constructor is read with its binders refreshed
+   ([constructor_formals]), so an abstraction among the parameters that a
+   field's type repeats is written there with other bound names than in
+   [params].  Terms equal as written are the same with no canonical form
+   built, whose substitutions draw fresh names. *)
+let same_up_to_binders ctx ts us =
+  List.equal (=) ts us ||
+  let slice = Coq_erasure.context_slice ctx (ts @ us) in
+  let canonical t =
+    let (_, t, _) = Hashing.canonical slice t in
+    t
+  in
+  List.equal (fun t u -> canonical t = canonical u) ts us
+
 let recursive_entries indname ctx vars params subject ty translated =
   let atom =
     match subject, translated with
@@ -4038,7 +4057,8 @@ let recursive_entries indname ctx vars params subject ty translated =
         | Some mask ->
            begin match align_arguments mask retained with
            | Dropped aligned | Kept aligned ->
-              entry (Hhlib.take params_num args = params)
+              entry
+                (same_up_to_binders ctx (Hhlib.take params_num args) params)
                 (Some
                    (List.filter_map
                       (fun (index, tr) ->
@@ -5381,7 +5401,10 @@ type sibling_trial = {
    equalities [equalities] are read by [pat_of] in the same way, as
    written, with no exposure: their translations are those of the axioms of
    the equalities, and prepared once for the matches of every layer
-   ([Spec_rules.prepare_local_equalities]).
+   ([Spec_rules.prepare_local_equalities]).  They are read for each
+   hypothesis, in its trial, and not once for the goal: a discarded trial
+   must leave nothing, and a reading shared by the hypotheses would
+   outlive the trial that made it.
 
    A layer is the template of its family at its targets: each branch is put
    at the targets ([Spec_rules.branch_at_targets]) and matched there with

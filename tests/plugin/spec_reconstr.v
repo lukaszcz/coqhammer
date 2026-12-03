@@ -4,9 +4,10 @@
    under Hammer PredicatePatternRules, with the rules of ev at its patterns
    beside its generic inverse, g02, g03, g05, g08 and g10 once more under
    Hammer DataPatternRules, with the rules of vec and fin, and g05 once more
-   with Vampire alone, at the end.  Each is stated after [intros] with
-   explicit names; spec_replay.v replays fixed cores of some of them without
-   a prover.
+   with Vampire alone, at the end, followed by a goal over evn of
+   chain_defs.v with Hammer LocalFacts set.  Each is stated after [intros]
+   with explicit names; spec_replay.v replays fixed cores of some of them
+   without a prover.
 
    The comment before each lemma says what the goal exercises and records
    the reconstruction batch and tactic it closed with on the development
@@ -215,3 +216,22 @@ Proof.
   intros x.
   hammer.
 Qed.
+
+(* With Vampire alone and Hammer LocalFacts set, a goal over evn of
+   chain_defs.v, required here, after the other goals, so that its
+   declarations are among the premises of none of them.  The local fact of
+   h is in the family evn, its chain through odd, and reconstruction is
+   given evn and odd, the other family of the block, as hints; the replay
+   hinv_evn of spec_replay.v closes the goal from that fact alone, which
+   evn alone as a hint does not.  Batch 1, hauto inv: odd, evn. *)
+Require chain_defs.
+Set Hammer LocalFacts.
+
+Lemma evn_local_fact :
+  forall n (h : chain_defs.evn (S (S (S n)))), chain_defs.odd n.
+Proof.
+  intros n h.
+  hammer.
+Qed.
+
+Unset Hammer LocalFacts.

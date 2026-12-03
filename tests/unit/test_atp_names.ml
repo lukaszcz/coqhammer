@@ -275,6 +275,35 @@ let () =
   check_strings "reserved inversion premises" []
     (Atp_names.get_inversion_premises reserved)
 
+(* A local fact hints its family first and then the other families of its
+   mutual block, in the order of the block; each family once, at its first
+   place.  The family of an inverse alone adds no other, and without local
+   facts the hints are unchanged. *)
+let () =
+  let block = function
+    | "M.evn" | "M.odd" -> [ "M.evn"; "M.odd" ]
+    | "M.ta" | "M.tb" | "M.tc" -> [ "M.ta"; "M.tb"; "M.tc" ]
+    | ind -> [ ind ]
+  in
+  let hints names =
+    Atp_names.inversion_hints ~block (Atp_names.get_hinvs names)
+      (Atp_names.get_inversions names)
+  in
+  check_strings "local fact of a mutual family" [ "M.evn"; "M.odd" ]
+    (hints [ "$_hinv_h$M.evn" ]);
+  check_strings "local fact of the second family" [ "M.odd"; "M.evn" ]
+    (hints [ "$_hinv_h$M.odd" ]);
+  check_strings "local fact of three families" [ "M.tb"; "M.ta"; "M.tc" ]
+    (hints [ "$_hinv_h$M.tb$e" ]);
+  check_strings "a sibling hinted before" [ "M.evn"; "M.odd"; "M.x" ]
+    (hints [ "$_hinv_h$M.odd"; "$_inversion_M.evn"; "$_inversion_M.x" ]);
+  check_strings "two local facts" [ "M.evn"; "M.odd"; "M.ta"; "M.tb"; "M.tc" ]
+    (hints [ "$_hinv_g$M.ta"; "$_hinv_h$M.evn" ]);
+  check_strings "inverse of a mutual family" [ "M.evn" ]
+    (hints [ "$_inversion_M.evn" ]);
+  check_strings "no local fact" [ "M.a"; "M.b" ]
+    (Atp_names.inversion_hints ~block [] [ "M.a"; "M.b" ])
+
 (* A local fact's hypothesis and equalities own its axiom whatever their
    initial letter; a malformed local fact gives neither an owner nor a hint. *)
 let () =

@@ -112,6 +112,16 @@ let get_inversions lst =
     (get_inversion_premises lst
      @ drop_reserved (List.map (fun h -> h.hinv_ind) (get_hinvs lst)))
 
+let inversion_hints ~block hinvs hints =
+  let local = List.map (fun h -> h.hinv_ind) hinvs in
+  List.rev
+    (List.fold_left
+       (fun kept x -> if List.mem x kept then kept else x :: kept)
+       []
+       (List.concat_map
+          (fun x -> if List.mem x local then x :: block x else [x])
+          hints))
+
 let get_typed_names lst =
   (* A bare premise name carries no "$_" prefix; every prefixed name begins
      with '$' and is dropped as reserved. *)

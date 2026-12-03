@@ -1,5 +1,6 @@
 (* The families of the chains of local facts, which local_facts.v and
-   local_facts_clauses.v dump problems over; this file only declares. *)
+   local_facts_clauses.v dump problems over and spec_replay.v and
+   spec_reconstr.v reconstruct goals over; this file only declares. *)
 
 (* tw has two recursive fields, the indices swapped; gw true at S (S k)
    has gwt alone, whose field gw false at S k has gw1 and gw2; the

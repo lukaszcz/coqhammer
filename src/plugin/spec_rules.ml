@@ -803,9 +803,10 @@ let clause_estimate polarity fm =
        end
     | Equal _ -> (literal, literal)
     | Var _ | Const _ | App _ ->
-       begin match fst (flatten_app fm) with
-       | Var _ -> (literal, literal)
-       | Const c when not (is_logop c) -> (literal, literal)
+       begin match flatten_app fm with
+       | (Var _, _) -> (literal, literal)
+       | (Const c, _) when not (is_logop c) -> (literal, literal)
+       | (Const "=", [_; _; _]) -> (literal, literal)
        | _ -> raise Not_estimable
        end
     | _ -> raise Not_estimable
@@ -892,7 +893,8 @@ let measured limits record =
      | Some allowance, Some (clauses, _)
           when clauses <= allowance && clauses < clause_estimate_cap ->
         Ok ()
-     | _ -> Error "clauses"
+     | None, _ -> Error "estimate"
+     | Some _, _ -> Error "clauses"
 
 let built record = Option.get (record.read_with formulas)
 

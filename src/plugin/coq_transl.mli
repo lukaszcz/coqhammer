@@ -54,7 +54,8 @@ val reinit : hhdef list -> unit
    two stuck terms replaces nothing, and can only identify parameters.
    [e1 ... en] are the equalities that the trials of the constructors of
    the layers of the fact consulted, those that clash included, sorted and
-   each once (Spec_rules.consulted_equalities).  The fact follows from the
+   each once, as Spec_rules.local_fact collects them
+   (Spec_rules.consulted_equalities).  The fact follows from the
    axiom of [h], the generic inverses of the families of its layers,
    injectivity, discrimination, the typing axioms and the axioms of
    [e1 ... en].  The work of a hypothesis, bounded by [opt_spec_hyp_work]
@@ -62,13 +63,13 @@ val reinit : hhdef list -> unit
    of every equality of the context, once, with the declarations it reads
    before a template is started, for reading and preparing them
    (Spec_rules.prepare_local_equalities); and in the match of each
-   constructor of every layer (Spec_rules.visit_work), with the declarations
-   of another family of the block charged before its template is built, the
-   targets at their unfolding by the replacements (Spec_rules.unfolded_size),
-   each stuck term that has a replacement counted as its constructor,
-   recursively.  So an equality that no target reaches costs a hypothesis
-   its reading alone, and a hypothesis whose unfolded targets exceed the
-   bound has no fact.  A name is admitted
+   constructor of every layer, with the declarations of another family of
+   the block charged before its template is built, the targets at their
+   unfolding by the replacements, each stuck term that has a replacement
+   counted as its constructor, recursively (Spec_rules.visit_work, which
+   counts each target with Spec_rules.unfolded_size).  So an equality that
+   no target reaches costs a hypothesis its reading alone, and a hypothesis
+   whose unfolded targets exceed the bound has no fact.  A name is admitted
    only where [reinit] gave it the hypothesis's definition, one with no
    body: a hypothesis is added before the premises, the first definition of
    a name is kept, and the name of a global is qualified, so no global

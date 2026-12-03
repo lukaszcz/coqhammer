@@ -285,6 +285,14 @@ require_context inversion_ordinal keeps h drops u
 require_replay_closed hinv_equality
 require_inversions hinv_equality packet
 require_context hinv_equality keeps h e drops u
+# A local fact in a mutual block hints its family, then the rest of the
+# block in the order of its declaration.
+require_replay_closed hinv_evn
+require_value hinv_evn inversions "chain_defs.evn chain_defs.odd"
+require_replay_closed hinv_odd
+require_value hinv_odd inversions "chain_defs.odd chain_defs.evn"
+require_replay_closed hinv_ta
+require_value hinv_ta inversions "chain_defs.ta chain_defs.tb chain_defs.tc"
 
 # Both options off: the batch count of every attempt.
 for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
@@ -293,7 +301,7 @@ for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
              p01_eprover_omission g08_eprover_omission owner_inverted \
              owner_unicode owner_local_def owner_applied_typing \
              owner_qualified_global owner_bare_hypothesis inversion_ordinal \
-             hinv_equality eqb_vec \
+             hinv_equality hinv_evn hinv_odd hinv_ta eqb_vec \
              g01_vampire_unretained g01_eprover_unretained \
              g05_vampire_unretained g05_vampire_contradictory_unretained \
              g05_eprover_contradictory_unretained g07_vampire_unretained \

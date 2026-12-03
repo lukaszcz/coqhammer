@@ -1533,7 +1533,8 @@ conjuncts that every survivor states and that mention no field, or there
 is none. A guard at a solution that is the typing axiom of a hypothesis is
 not stated again. The fact is a chain of layers, the first of them this
 record: below the one survivor of a layer, each recursive field of a
-family of the mutual block of `I` at `p` whose indices descend from those
+family of the mutual block of `I` at `p`, up to the names of the bound
+variables of `p`, whose indices descend from those
 of the layer (the measure of the pattern rules, a hypothesis of the
 indices counted as a variable, the indices and the targets both at their
 unfolding by the equalities, which puts no equality in the name) has a
@@ -1559,7 +1560,11 @@ family of the block, and in the match of each constructor of every layer
 the targets at their unfolding by the equalities, so that an equality no
 target reaches costs its reading alone), `hyp_size` (4096 nodes), and
 `hyp_clause_factor` (4) times the clause estimate of the generic inverse
-at `u`, at most `hyp_clause_cap` (256); over a bound at the first layer
+at `p`, its index formals universally quantified, at most `hyp_clause_cap`
+(256), where an equality `eq A` put for a parameter and applied counts as
+an atom; where that estimate is unknown no record is within the allowance,
+and the decision log gives the reason `estimate` in place of `clauses`;
+over a bound at the first layer
 the conjunction of the common conjuncts is stated, or nothing, and at a
 later one the chain stops there and the fact is the one with the layers
 before it. The decision log gives the layers of a fact, and the bound that
@@ -1629,7 +1634,12 @@ and the mutual data family `evl (nat -> nat)` at `S (S k)`, whose sibling
 mutual `ta (nat -> nat)`, whose siblings `tb` and `tc` have the fields
 `bool -> A` and `nat -> A`, at `S x` and `S (S y)` and at `S (S x)` and
 `S y`, the first with `hyp_layers` 1 and the second with 2; and `ev` with
-the switch unset.
+the switch unset. Last, with the switch set again, it dumps the families
+it declares after the other dumps: `ql nat (fun y => y > 0)` at
+`1 :: 2 :: l`, whose parameter `Q` a field applies; `nl (fun y => y > 0)`
+at `S (S n)`, whose field is at the parameter `fun y => Q (S y)`;
+`r2 nat eq l nil`, a relation `R` put to `eq`; and `ql nat (eq 0)` at
+`n :: nil`.
 `check-local-facts.sh` asserts:
 
 - The facts, up to fresh identifiers, and the decision log, which names
@@ -1674,6 +1684,11 @@ the switch unset.
   template is started and dropped, and with `hyp_size` 98, and each problem
   is that of one layer: the typing of `bool -> nat -> nat` that the
   template of `odl` lifts is in the problem of two layers alone.
+- The parameters. The fact of `ql` at `fun y => y > 0` has two layers,
+  the parameters of its field the same as those of the hypothesis up to
+  bound names, and that of `nl` one. The fact of `r2 nat eq l nil` is
+  `l = nil`, and that of `ql nat (eq 0) (n :: nil)` states `0 = n` as the
+  atom of `=` at three arguments, both within the clause allowance.
 - `fin k` next to `k = S m`, before or after it, in either orientation, has
   the fact of `fin (S m)`, `$_hinv_h$spec_defs.fin$e`; next to
   `A -> k = S m`, to `k = n + m` and to the cycle it has none, and next to

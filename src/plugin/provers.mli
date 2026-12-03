@@ -21,7 +21,8 @@ open Hh_term
      resolved as globals; [defs] that are not hypotheses; [owners] that are
      hypotheses, kept by clearing under OwnerRetention; [inversions] and
      [cases], the inversion hints, each of which must resolve to an
-     inductive type;
+     inductive type, and [hinvs], each family of which it follows with the
+     other families of its mutual block (Hammer_main.block_hints);
    - Hammer_main.directed_hyps: [inversion_premises], [hinvs] and
      [typed_names];
    - [get_atp_deps], selecting a minimized problem: [deps], [defs],
@@ -29,6 +30,8 @@ open Hh_term
      Hammer_main.report_success compare the lengths of [deps] (and [defs]);
    - [prn_atp_info]: [deps], [defs], [inversions] and [cases], with Debug
      also [status], [owners], [inversion_premises] and [hinvs];
+     Hammer_main.report_success prints it with [inversions] as
+     Hammer_main.block_hints extends them;
    - none: [injections] and [discrims]. *)
 type atp_info = {
   status : Atp_names.szs_status; (* the accepted status of the output the rest is read from *)

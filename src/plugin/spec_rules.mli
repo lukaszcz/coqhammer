@@ -74,10 +74,11 @@ type item =
 
    The occurrence is at the same parameters ([re_same_params]) when it is
    known and its parameter arguments are, position by position, the
-   parameters of the branch's own family instance, syntactically, as the
-   telescope and the constructor's conclusion state them at the instance of
-   the template: the formals of the declaration's parameters, or the actual
-   parameters of a template at actual parameters.  A proof argument is
+   parameters of the branch's own family instance, syntactically up to the
+   names of bound variables, as the telescope and the constructor's
+   conclusion state them at the instance of the template: the formals of
+   the declaration's parameters, or the actual parameters of a template at
+   actual parameters.  A proof argument is
    compared as any other, whether the translation drops it or keeps it,
    since a proof that it keeps stands in the spine.  A sibling in the
    mutual block has as many parameters as the family, and an occurrence of
@@ -623,7 +624,13 @@ val saturating_mul : int -> int -> int
      looked at.  [$True] and [$False] are atoms too: the TPTP writer prints
      them as the atoms [p($True)] and [p($False)], which the axioms
      [_HAMMER_COQ_TRUE] and [_HAMMER_COQ_FALSE] decide, so a clausifier
-     keeps them as literals and leaves their deletion to the prover;
+     keeps them as literals and leaves their deletion to the prover.  An
+     application of [=] to three arguments, a type and two terms, is an
+     atom as well: an equality that stands as a term and is applied, as
+     where a template puts [eq A] for a parameter [R] of the family and a
+     field states [R x y], which no equation of the translation replaces
+     and which the TPTP writer prints as the atom of [=] at three
+     arguments;
    - a conjunction adds: [(c, L) & (d, M)] is [(c + d, L + M)];
    - a disjunction multiplies, each clause of one side joined with each of
      the other: [(c, L) | (d, M)] is [(c * d, d * L + c * M)];
@@ -653,8 +660,8 @@ val saturating_mul : int -> int -> int
    [Coqterms.is_fol] rejects; an application whose head is not a variable
    or a constant, which the TPTP writer cannot print as an atom; a logical
    constant, [&], [|], [=>], [<=>], [~], [!], [?] or [=], other than at the
-   head of a connective above, such as a connective applied to one argument
-   or standing alone.
+   head of a connective above or of the application of [=] above, such as
+   a connective applied to one argument or standing alone.
 
    The recursion is as deep as the connectives and quantifiers of [fm] are
    nested: one frame per level, as the TPTP writer takes to print it. *)
@@ -770,7 +777,9 @@ type 'n local_chain = {
    conjuncts are the fact, as [Common_fact (why, c)], [why] "size" or
    "clauses" or the reason of the record, where they are within the
    allowances; otherwise there is [No_fact why]: the reason of the record,
-   "<reason>; common size" or "<reason>; common clauses".  With
+   "<reason>; common size" or "<reason>; common clauses".  Where
+   [ll_clauses] is [None] no record is within the clause allowance, there
+   being none, and the reason is "estimate" in place of "clauses".  With
    [ll_layers] under one there is [No_fact "layers"].
 
    The chain.  Below a full record of one survivor, its recursive entries

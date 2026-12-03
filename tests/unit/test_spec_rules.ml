@@ -1561,6 +1561,21 @@ let () =
   check_estimate "abstraction inside an atom" Positive (Some (1, 1))
     (App (c "p", lam))
 
+(* An equality applied as a term, [=] at a type and two terms, is an atom:
+   a literal in both polarities and under a connective.  At fewer or more
+   arguments it is no formula. *)
+let () =
+  let applied = App (App (App (c "=", c "nat"), Var "x"), c "O") in
+  check_estimate "applied equality" Positive (Some (1, 1)) applied;
+  check_estimate "applied equality, denied" Negative (Some (1, 1)) applied;
+  check_estimate "applied equality in a disjunction" Positive (Some (2, 4))
+    (mk_or (mk_and a applied) b);
+  check_estimate "equality at two arguments" Positive None
+    (App (App (c "=", c "nat"), Var "x"));
+  check_estimate "equality at four arguments" Positive None
+    (App (applied, Var "y"));
+  check_estimate "equality alone" Positive None (c "=")
+
 (* The size counts every node: an atom [p(x)] is three, a connective three
    besides its formulas, a quantifier two besides its body. *)
 let () =
@@ -2785,7 +2800,8 @@ let () =
 (* The size and the clause bounds at their boundaries: the record is
    measured from its parts as its formula measures, and one node or one
    clause over falls back to the common conjuncts, and over those to
-   nothing.  No allowance is no fact. *)
+   nothing.  No allowance, the estimate of the generic inverse unknown, is
+   no fact, for the estimate. *)
 let () =
   let full = mk_and (nat_guard "n") fin_fact in
   let survivors = [(at_f1, true); (at_fs, true)] in
@@ -2814,7 +2830,7 @@ let () =
     (No_fact "clauses; common clauses")
     (fact { unbounded with ll_clauses = Some 0 });
   check_local_fact "no allowance"
-    (No_fact "clauses; common clauses")
+    (No_fact "estimate; common estimate")
     (fact { unbounded with ll_clauses = None })
 
 (* The conjuncts common to one alternative are its conjuncts that mention
