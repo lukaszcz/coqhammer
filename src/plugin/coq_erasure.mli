@@ -436,6 +436,12 @@ val log_decision : (unit -> string list) -> unit
     with a warning on the first one of the process, and changes nothing that
     is translated. *)
 
+val log_optional_decision : (unit -> string list option) -> unit
+(** [log_optional_decision fields] is [log_decision] for a line that may
+    not exist: where the log is written, the line of [fields ()] when it is
+    [Some], and no line when it is [None]; [fields] is not called
+    otherwise. *)
+
 val without_decision_log : (unit -> 'a) -> 'a
 (** [without_decision_log f] is [f ()] with no line written to the decision
     log, whether it returns or raises: for a translation that writes no

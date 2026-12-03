@@ -233,7 +233,11 @@ Hammer_spec_limits "cover_work" 16384.
    those of trace_switched, with the switches and the emitted mode, hold
    the rule of Side that only the emitted mode admits and the local facts.
    Setting a bound prints them all, the charging mode among them, which
-   check-hook-modes.sh reads after each of the last two lemmas. *)
+   check-hook-modes.sh reads after each of the last two lemmas.  A census
+   leaves the counts of Hammer_spec_stats too as they were: trace_switched
+   prints them, and so takes them, before its first hook, after it and
+   after its last, and the counts of the problem after the census are those
+   of the problem before it. *)
 Inductive Up : nat -> nat -> Prop :=
 | upz : forall y, Up O y
 | upc : forall x y, Side x (S (S y)) -> Up (S x) y
@@ -259,9 +263,12 @@ Hammer_spec_limits "charge_skipped" 0.
 
 Lemma trace_switched (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
 Proof.
+  Hammer_spec_stats.
   Cd "trace/before". hammer_hook "hook_modes" "trace_switched".
+  Hammer_spec_stats.
   Cd "../census". hammer_hook "hook_modes" "trace_switched".
   Cd "../after". hammer_hook "hook_modes" "trace_switched".
+  Hammer_spec_stats.
   Cd "../..".
   trivial.
 Qed.
@@ -303,6 +310,17 @@ From Corelib Require Import PrimArray.
 Lemma cen_array (h : ev 0) (a : array nat) (e : a = [| 0 | 0 |]) : True.
 Proof.
   hammer_hook "hook_modes" "cen_array".
+  trivial.
+Qed.
+
+(* A hypothesis in a family beside an equality whose type cannot be
+   converted: the local equalities, which every hypothesis in a family
+   reads, cannot be read, so neither h nor g is decided, as no problem of
+   the goal is written. *)
+Lemma cen_unread_eq (h : ev 0) (a : array nat) (e : a = [| 0 | 0 |])
+  (g : ev 2) : True.
+Proof.
+  hammer_hook "hook_modes" "cen_unread_eq".
   trivial.
 Qed.
 

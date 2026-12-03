@@ -76,14 +76,6 @@ bool_atom_text="@ $dt.bool)"
 bool_tptp=cCorelib_2eInit_2eDatatypes_2ebool___24t
 true_tptp=cCorelib_2eInit_2eDatatypes_2etrue
 
-# Sets line to the axiom <name> of the bundle of <part> <declaration>, up to
-# fresh identifiers.
-read_axiom() {
-  bundle "$1" "$2"
-  read_unique_line "$current axiom $3" "$3: "
-  line=$(printf '%s\n' "$unique_line" | canonical_ids line)
-}
-
 # The extended regular expression of the expanded guard of a variable, \1,
 # at an enumeration of the two constructors <c1> and <c2> with the payloads
 # <p1> and <p2>, all four regular expressions.
@@ -118,10 +110,10 @@ require_bool_bridge() {
 # off, up to fresh identifiers, and its bundle holds the bridge of bool.
 require_atoms() {
   local declaration=$1 name=$2 n=$3 off
-  read_axiom off "$declaration" "$name"
+  read_bundle_axiom off "$declaration" "$name"
   off=$line
   require_text_count_exact "off:$declaration $name" "$off" "$bool_atom_text" 0
-  read_axiom default "$declaration" "$name"
+  read_bundle_axiom default "$declaration" "$name"
   require_text_count_exact "$current $name" "$line" "$bool_atom_text" "$n"
   [ "$line" = "$(printf '%s\n' "$off" | atomize "$dt.bool" "$bool_expansion")" ] ||
     fail "$current $name (expected the translation with the bridge off with its bool guards as atoms; found: $line; off: $off)"
@@ -132,9 +124,9 @@ require_atoms() {
 # bridge off, up to fresh identifiers: its guards keep their expansions.
 require_expansions() {
   local part=$1 declaration=$2 name=$3 off
-  read_axiom off "$declaration" "$name"
+  read_bundle_axiom off "$declaration" "$name"
   off=$line
-  read_axiom "$part" "$declaration" "$name"
+  read_bundle_axiom "$part" "$declaration" "$name"
   [ "$line" = "$off" ] ||
     fail "$current $name (expected its translation with the bridge off: $off; found: $line)"
 }
@@ -170,25 +162,25 @@ for declaration in inside_premise under_exists five_def; do
   require_expansions default "$declaration" "$m.$declaration"
 done
 require_expansions default all_five "\$_def_$m.all_five"
-read_axiom default inside_premise "$m.inside_premise"
+read_bundle_axiom default inside_premise "$m.inside_premise"
 require_text_count_exact "$current $m.inside_premise" "$line" "= $dt.true)) @ \$True)" 5
-read_axiom default under_exists "$m.under_exists"
+read_bundle_axiom default under_exists "$m.under_exists"
 require_text_count_exact "$current $m.under_exists" "$line" "= $dt.true)) @ \$True)" 4
-read_axiom default five_def "$m.five_def"
+read_bundle_axiom default five_def "$m.five_def"
 [ "$line" = "$m.five_def: $m.all_five" ] ||
   fail "$current $m.five_def (expected the constant $m.all_five: $line)"
-read_axiom default all_five "\$_def_$m.all_five"
+read_bundle_axiom default all_five "\$_def_$m.all_five"
 require_text_count_exact "$current \$_def_$m.all_five" "$line" "= $dt.true)) @ \$True)" 5
 
 # The guard at ie true is a disjunction over the three constructors of ie,
 # the one of ie2 with the index equation true = false, so the two binders of
 # ie_all count 9 and take atoms, with the bridge of ie true in the bundle.
-read_axiom off ie_all "$m.ie_all"
+read_bundle_axiom off ie_all "$m.ie_all"
 for constructor in ie1 ie2 ie3; do
   require_text_count_exact "$current $m.ie_all" "$line" "= $m.$constructor))" 2
 done
 require_text_count_exact "$current $m.ie_all" "$line" "($dt.true = $dt.false)" 2
-read_axiom default ie_all "$m.ie_all"
+read_bundle_axiom default ie_all "$m.ie_all"
 require_text_count_exact "$current $m.ie_all" "$line" "@ ($m.ie @ $dt.true))" 2
 require_text_count_exact "$current $m.ie_all" "$line" "= $m.ie1))" 0
 read_unique_line "$current bridge of ie true" '$_member_'
@@ -197,7 +189,7 @@ read_unique_line "$current bridge of ie true" '$_member_'
 
 # With the bridge off, the applied typing of Ascii keeps its eight expanded
 # guards.
-read_axiom off Ascii "$ascii_applied"
+read_bundle_axiom off Ascii "$ascii_applied"
 require_text_count_exact "$current $ascii_applied" "$line" "= $dt.true)) @ \$True)" 8
 
 # The enumerations that get no bridge keep their expansions: an instance at
@@ -213,11 +205,11 @@ done
 # L is on no cycle and its four guards keep their expansions, with exactly
 # those guards stated by typing atoms, and L gets no bridge, whether xl or
 # l_all is translated first.
-read_axiom off l_all "$m.l_all"
+read_bundle_axiom off l_all "$m.l_all"
 off=$line
 require_text_count_exact "$current $m.l_all" "$off" '$HasType' 0
 for part in default xlfirst; do
-  read_axiom "$part" l_all "$m.l_all"
+  read_bundle_axiom "$part" l_all "$m.l_all"
   [ "$line" = "$(printf '%s\n' "$off" | atomize "$m.L" "$l_expansion")" ] ||
     fail "$current $m.l_all (expected the translation with the bridge off with its L guards as atoms; found: $line; off: $off)"
   bundle "$part" l_all

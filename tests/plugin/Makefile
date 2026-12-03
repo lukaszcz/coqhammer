@@ -181,11 +181,12 @@ applied_typing_transl.vo: applied_typing_transl.v check-applied-typing-transl.sh
 	  cat applied_typing_transl.out; rm -f applied_typing_transl.vo applied_typing_transl.out; exit 1; }; \
 	rm -f applied_typing_transl.out
 
-mutual_fixpoints_transl.vo: mutual_fixpoints_transl.v check-mutual-fixpoints-transl.sh transl-assert-lib.sh cores/mutual-odd.out
+mutual_fixpoints_transl.vo: mutual_fixpoints_transl.v check-mutual-fixpoints-transl.sh transl-assert-lib.sh cores/mutual-odd.out cores/mutual-par.out
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
-	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) mutual_fixpoints_transl.v > mutual_fixpoints_transl.out 2>&1 && \
+	COQHAMMER_DUMP_DIR="$$tmp" COQHAMMER_STAGE_R_LOG="$$tmp/decisions.log" \
+	  $(COQC) mutual_fixpoints_transl.v > mutual_fixpoints_transl.out 2>&1 && \
 	bash ./check-mutual-fixpoints-transl.sh mutual_fixpoints_transl.out "$$tmp" || { \
 	  cat mutual_fixpoints_transl.out; rm -f mutual_fixpoints_transl.vo mutual_fixpoints_transl.out; exit 1; }; \
 	rm -f mutual_fixpoints_transl.out

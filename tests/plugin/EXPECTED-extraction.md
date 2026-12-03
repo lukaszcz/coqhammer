@@ -751,8 +751,11 @@ blocks with `Hammer_transl` with `Hammer MutualFixpoints` set, unset and set
 again, dumps the closures of some of them with `Hammer_dump_transl`, and
 writes with `hammer_replay_min` the minimized problem of the core
 `cores/mutual-odd.out`, which names the successor equation of `odd` alone,
-with the switch set and unset; `check-mutual-fixpoints-transl.sh` asserts on
-the output and the problems. Shapes are compared up to fresh identifiers;
+with the switch set and unset, and that of `cores/mutual-par.out`, which
+names the definition of `par` and the successor equation of `od3`; it
+writes the decision log (`COQHAMMER_STAGE_R_LOG`), and
+`check-mutual-fixpoints-transl.sh` asserts on the output, the log and the
+problems. Shapes are compared up to fresh identifiers;
 the closures compared with the switch unset are each dumped after
 `Hammer_cleanup` and compared byte for byte.
 
@@ -794,6 +797,17 @@ the closures compared with the switch unset are each dumped after
 - The minimized problem holds the equations of `odd` and of `even`, and no
   fresh symbol; with the switch unset, those of `odd` and the fresh symbol
   of `even`, and no equation of `even`.
+- The decision log has the line `mutual_block<TAB><definition><TAB>
+  components=<n><TAB>with=<c><TAB>without=<o>` for each translation of a
+  definition whose value is a block of at least two components: the
+  components, those that are constants and the others, as the field
+  `mutual_blocks` of the census counts them. With the switch set, `even`
+  has `components=2 with=2 without=0`, `r0` `components=3 with=3
+  without=0` and `man`, whose block is written inside it, `components=2
+  with=1 without=1`; with it unset, `oe`, declared like `even`, and
+  `oman`, written like `man`, have the same lines. `od3`, which only the
+  definition of `par` mentions, has its line from the minimized problem of
+  the goal `par 1 = true`, which holds its equation.
 
 ## index_terms
 

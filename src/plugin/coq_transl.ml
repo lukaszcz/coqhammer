@@ -300,12 +300,46 @@ let fixpoint_siblings name =
      Hashtbl.add fixpoint_siblings_memo name siblings;
      siblings
 
+let fixpoint_block_counts siblings =
+  let components = List.length siblings in
+  let constants = 1 + List.length (List.filter Option.has_some siblings) in
+  (components, constants, components - constants)
+
+(* The line
+   [mutual_block<TAB><name><TAB>components=<n><TAB>with=<c><TAB>without=<o>]
+   of the decision log where the value of the definition [name] is a
+   fixpoint or cofixpoint block of at least two components
+   ([fixpoint_siblings]), whatever the setting of Hammer MutualFixpoints:
+   its components, those that are constants and the others
+   ([fixpoint_block_counts]).  [is_value] says whether the block met is the
+   value of [name]; it is asked only when the log is written. *)
+let log_mutual_block name ~is_value =
+  Coq_erasure.log_optional_decision (fun () ->
+    if not (is_value ()) then None
+    else
+      match fixpoint_siblings name with
+      | [] -> None
+      | siblings ->
+         let (components, constants, others) =
+           fixpoint_block_counts siblings
+         in
+         Some ["mutual_block"; name;
+               "components=" ^ string_of_int components;
+               "with=" ^ string_of_int constants;
+               "without=" ^ string_of_int others])
+
 (* The siblings the reader of constructor result indices binds the other
    components of a block to: those of [fixpoint_siblings] with [Hammer
    MutualFixpoints] set, none with it unset, where a reading through another
    component falls back to the index as written. *)
 let index_siblings name =
   if !opt_mutual_fixpoints then fixpoint_siblings name else []
+
+(* Whether the inductive whose arity is [arity] is a [Prop]-sorted family:
+   the dispatch of its translation ([add_def_axioms]) between the axioms of
+   a [Prop]-sorted family and those of a data family, which its generic
+   inverse, its cover, its rules and the local facts in it follow. *)
+let prop_family arity = Coq_typing.check_type_target_is_prop arity
 
 (* Raises the error of a broken invariant of the translation. *)
 let internal_error msg =
@@ -1453,15 +1487,22 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
       in
       let names1 = List.map ((^) fix_pref) names
       in
+      (* Whether the block is the value of the definition being
+         translated. *)
+      let is_value () =
+        axname <> "" && fvars = [] &&
+        dname = !translation_owner && Defhash.mem dname &&
+        coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
+      in
+      (* Such a block has its line in the decision log, once for each
+         translation of the definition, whatever the switch below. *)
+      log_mutual_block dname ~is_value;
       (* With Hammer MutualFixpoints, when the block is the value of the
          definition being translated, a component that has a sibling
          constant is named by it and not lifted: the sibling's own bundle
          states its equations. *)
       let siblings =
-        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
-           dname = !translation_owner && Defhash.mem dname &&
-           coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
-        then
+        if !opt_mutual_fixpoints && is_value () then
           fixpoint_siblings dname
         else
           []
@@ -4254,7 +4295,7 @@ let template_stages ctx indname instance =
   match Coq_erasure.get_inductive indname with
   | None -> internal_error ("no inductive declaration of " ^ indname)
   | Some (constrs, params_num, indtype, _) ->
-     let data = not (Coq_typing.check_type_target_is_prop indtype) in
+     let data = not (prop_family indtype) in
      if not (List.for_all Defhash.mem constrs) ||
           (data &&
              with_unique_ids_returned (fun () ->
@@ -4425,7 +4466,7 @@ let inversion_switched_on indname ~prop =
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
-     if Coq_typing.check_type_target_is_prop indtype then
+     if prop_family indtype then
        if not (inversion_switched_on indname ~prop:true) then
          Error "no inversion"
        else if constrs = [] then Error "empty"
@@ -5137,7 +5178,7 @@ let declaration_cover indname =
             indname
             (fun () ->
                make_cover indname
-                 ~data:(not (Coq_typing.check_type_target_is_prop arity))
+                 ~data:(not (prop_family arity))
                  args positions)
           >>= fun fc -> return (Ok fc)
 
@@ -5347,7 +5388,7 @@ let local_fact_family name ty =
             | Error why -> Error why
             | Ok () ->
                let args = Coq_typing.get_type_args arity in
-               let data = not (Coq_typing.check_type_target_is_prop arity) in
+               let data = not (prop_family arity) in
                if List.length args <> Coq_erasure.telescope_length arity then
                  Error "arity"
                else if not data && args = [] then
@@ -5596,9 +5637,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                      Hashing.tentative_registrations (fun () ->
                        inverse_template [] family params))
                  in
-                 let sibling_data =
-                   not (Coq_typing.check_type_target_is_prop sibling_arity)
-                 in
+                 let sibling_data = not (prop_family sibling_arity) in
                  let sb =
                    { sb_family = family;
                      sb_template =
@@ -5800,7 +5839,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
        add_axiom (mk_axiom name r)
      else
        begin
-         if Coq_typing.check_type_target_is_prop ty then
+         if prop_family ty then
            begin
              begin
                if inversion_switched_on name ~prop:true then
@@ -6035,6 +6074,14 @@ let cleanup () =
   translation_owner := "";
   Hashtbl.clear reentrant_memberships;
   Hashing.clear coqterm_hash
+
+let reinit_problem defs hyps =
+  reinit defs;
+  register_hypotheses (List.rev hyps)
+
+let begin_problem defs hyps =
+  cleanup ();
+  reinit_problem defs hyps
 
 (******************************************************************************)
 

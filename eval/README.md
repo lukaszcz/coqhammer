@@ -300,16 +300,29 @@ The fields of the second set follow `errors`:
   the leaves below the root and the rules of their candidates;
 - `local_facts`, for each hypothesis of the goal, innermost first, an
   entry: the decision on its local fact, with the hypotheses registered as
-  for a problem;
+  for a problem. `record=full` or `record=common` is that decision for the
+  hypothesis alone; a written problem keeps one fact where several proof
+  hypotheses give the same one, up to the names of the bound variables
+  (`without_repeated_facts` of `coq_transl.ml`), so these entries are an
+  upper bound on the local facts a problem holds;
 - `mutual_blocks`, for each fixpoint block of a constant that the
   statement or the context mentions directly, an entry: its components; a
   block that only the body of another definition reaches is not reported;
 - `spec_errors`, the items of the second set that could not be read: a
   cover in one charging mode, a block, a hypothesis whose translation
   raises or makes no decision, and the whole set, once, when it cannot be
-  read at all. The hypotheses are translated one by one, so the ones after
-  a hypothesis that raises are still decided, in a state that a written
-  problem, whose translation stops at the error, does not reach.
+  read at all. The hypotheses are translated one by one, with all of them
+  registered as for a problem. One whose own translation raises, such as a
+  local definition whose body cannot be converted, is an error, and the
+  others are still decided. Every hypothesis admitted to a family also
+  reads the local equalities of the context, from the types of all the
+  local assumptions: where one of those types cannot be converted, as that
+  of `e : a = [| 0 | 0 |]` with a primitive array, each such hypothesis is
+  an error, and only the hypotheses refused before, such as one in no
+  family, are decided. This is what the translation of a problem does: it
+  translates every hypothesis and stops at the first that raises, so a
+  goal with a hypothesis that raises has no problem written, and the
+  decisions reported beside it are those of no problem.
 
 An entry is a name, then its fields `|<key>=<value>`; the entries of a field
 are separated by commas. A list in a value is separated by `/`, `-` for
@@ -1357,7 +1370,10 @@ with 0 when there is no difference, 1 otherwise and 2 when it cannot read
 its arguments, when two directories hold no problem file `*.p` between
 them, or when a line begins as an inversion axiom and is not one record of
 one line. `tools/inversions.py` defines the forms of the minted numbers and
-the normal form.
+the normal form. `tests/plugin/test-canon-rules.sh` of the repository,
+which `make test` runs here as `test-canon-rules` with neither Rocq nor a
+prover, checks `tests/plugin/canon-rules.py`, which reads these modules, on
+problems written by hand.
 
 `tools/compare-inversions.py --whole-file LEFT RIGHT` compares two whole
 problem files. Every number the translation mints, in a constant, in a

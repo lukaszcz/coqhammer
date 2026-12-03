@@ -506,11 +506,9 @@ let prepare_atp deps1 hyps deps goal =
      problems.  The same file's growing selections then emit a 128-premise
      problem differing from the one a fresh process emits, which is the
      contamination [premise_isolation.vo] pins. *)
-  Coq_transl.cleanup ();
-  Coq_transl.reinit (goal :: hyps @ deps);
   (* [hyps] come innermost first ([Hammer_main.get_hyps]). *)
-  Coq_transl.register_hypotheses
-    (List.rev_map Hh_term.get_hhdef_name hyps);
+  Coq_transl.begin_problem (goal :: hyps @ deps)
+    (List.map Hh_term.get_hhdef_name hyps);
   if !Opt.debug_mode || !Opt.gs_mode = 0 then
     Msg.info ("Translating the problem to FOL...");
   Coq_transl.retranslate (name :: depnames);

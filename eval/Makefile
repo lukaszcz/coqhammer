@@ -82,13 +82,18 @@ test-summarize-kinds:
 test-goal-census:
 	python3 -B tests/test_goal_census.py
 
+# The checks of canon-rules.py of tests/plugin, which reads the modules of
+# tools/, on problems written by hand: no Rocq and no prover.
+test-canon-rules:
+	bash ../tests/plugin/test-canon-rules.sh
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
       test-confirmation-option-probe test-premise-summarizer \
       test-install-external-libs test-replay-candidates \
       test-curate-consistency-lemmas test-classify-contradictory \
       test-keep-hooks test-paired-eval test-summarize-paired test-goal-census \
-      test-compare-inversions test-summarize-kinds
+      test-compare-inversions test-summarize-kinds test-canon-rules
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -135,4 +140,4 @@ clean-problems: clean-vo
         test-replay-candidates test-curate-consistency-lemmas \
         test-classify-contradictory test-keep-hooks test-paired-eval test-summarize-paired \
         test-goal-census test-compare-inversions test-summarize-kinds \
-        check atp reconstr prove init all
+        test-canon-rules check atp reconstr prove init all

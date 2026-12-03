@@ -213,6 +213,28 @@ lemma_intros() {
   lemma_text "$1" | grep -m1 '^  intros ' || true
 }
 
+# The inversion hints of the tactic of the lemma in spec_replay.v: the
+# items of its option "inv:", up to the next option or the end of the
+# tactic, one per line, sorted.
+written_inversions() {
+  lemma_text "$1" |
+    sed -n '/^  .* inv: /{ s/.* inv: //; s/ [a-z_]*:.*//; s/\.$//; p; q; }' |
+    tr ', ' '\n\n' | sed '/^$/d' | sort -u
+}
+
+# The tactic of the pasted lemma of spec_replay.v has the inversion hints
+# that the replay of the lemma reported.  Which tactic of a batch wins may
+# vary from run to run, so of the tactic only its "inv:" option is
+# compared.
+require_pasted_inversions() {
+  local lemma=$1
+  local pasted=$2
+  local hints
+  mapfile -t hints < <(written_inversions "$pasted")
+  [ "${#hints[@]}" -gt 0 ] || fail "$pasted (no inv: in its tactic)"
+  require_inversions "$lemma" "${hints[@]}"
+}
+
 # The pasted lemma of spec_replay.v states the lemma, with the same text up
 # to Proof., and introduces as it does, with the same intros line.
 require_states() {
@@ -406,6 +428,7 @@ for lemma in g03_rule g03_rule_pasted inversion_ordinal; do
 done
 for lemma in p01_rule g03_rule nodup_fact hinv_equality evenish_chain; do
   require_states "$lemma" "${lemma}_pasted"
+  require_pasted_inversions "$lemma" "${lemma}_pasted"
 done
 report_axioms g03_rule g03_rule_pasted
 # The rule of g03's core with an unrelated local u added: v is kept, u

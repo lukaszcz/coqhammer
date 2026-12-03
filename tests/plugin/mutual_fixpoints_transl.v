@@ -141,6 +141,27 @@ Fixpoint fz (n : nat) : nat :=
 with gz (n : nat) : True :=
   match n with O => I | S k => match fz k with O => I | S _ => gz k end end.
 
+(* Blocks translated with the switch unset alone, for the decision log:
+   the lines of oe and oman are those of even and man. *)
+Fixpoint oe (n : nat) : bool :=
+  match n with O => true | S k => oo k end
+with oo (n : nat) : bool :=
+  match n with O => false | S k => oe k end.
+
+Definition oman : nat -> bool :=
+  fix a (n : nat) : bool := match n with O => true | S k => b k end
+  with b (n : nat) : bool := match n with O => false | S k => a k end
+  for a.
+
+(* A block that the statement of minimized_par does not mention: par is
+   defined by its component od3. *)
+Fixpoint ev3 (n : nat) : bool :=
+  match n with O => true | S k => od3 k end
+with od3 (n : nat) : bool :=
+  match n with O => false | S k => ev3 k end.
+
+Definition par (n : nat) : bool := od3 n.
+
 Goal True.
   idtac "mutual_fixpoints: on even". Hammer_transl "even".
   idtac "mutual_fixpoints: on odd". Hammer_transl "odd".
@@ -200,6 +221,8 @@ Goal True.
   idtac "mutual_fixpoints: off zs". Hammer_transl "zs".
   idtac "mutual_fixpoints: off fz". Hammer_transl "fz".
   idtac "mutual_fixpoints: off gz". Hammer_transl "gz".
+  idtac "mutual_fixpoints: off oe". Hammer_transl "oe".
+  idtac "mutual_fixpoints: off oman". Hammer_transl "oman".
   exact I.
 Qed.
 
@@ -236,3 +259,11 @@ Proof.
   reflexivity.
 Qed.
 Set Hammer MutualFixpoints.
+
+(* The core cites the definitions of par and of od3, which only the
+   definition of par mentions. *)
+Lemma minimized_par : par 1 = true.
+Proof.
+  hammer_replay_min "cvc4" "cores/mutual-par.out" "min-par.p".
+  reflexivity.
+Qed.

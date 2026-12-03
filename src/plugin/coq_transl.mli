@@ -157,6 +157,20 @@ val retranslate : string list (* names *) -> unit
 val get_axioms : string list (* definition names *) -> fol_axioms
 val remove_def : string (* name *) -> unit
 val cleanup : unit -> unit
+
+(* [begin_problem defs hyps] begins the translation state of a problem
+   whose declarations are [defs] and whose goal has the hypotheses named
+   [hyps], innermost first, as [Hammer_main] gives them: everything of an
+   earlier translation cleared ([cleanup]), then [reinit_problem]. *)
+val begin_problem : hhdef list -> string list -> unit
+
+(* [reinit_problem defs hyps] adds the declarations [defs] ([reinit]) and
+   registers the hypotheses named [hyps], given innermost first, in the
+   order of the context, outermost first ([register_hypotheses]), keeping
+   the caches that [reinit] keeps.  [Hammer_transl] begins its translation
+   so, after removing the goal and the hypotheses ([remove_def]) instead of
+   clearing everything, so that its caches persist across calls. *)
+val reinit_problem : hhdef list -> string list -> unit
 val speculation_stats : unit -> int * int
 (* [fixpoint_siblings c] are the constants defined as the other components
    of the fixpoint block that the raw value of [c] is, by component, [None]
@@ -164,6 +178,16 @@ val speculation_stats : unit -> int * int
    as; [[]] where the value of [c] is no block of at least two components.
    It does not read Hammer MutualFixpoints. *)
 val fixpoint_siblings : string -> string option list
+
+(* [fixpoint_block_counts siblings] are the numbers of the components of
+   the block whose answer of [fixpoint_siblings] is [siblings], a block of
+   at least two components: all of them, those that are constants, the
+   definition asked about included, and the others.  The translation of a
+   definition whose value is such a block writes them to the decision log,
+   on the line [mutual_block<TAB><definition><TAB>components=<n><TAB>
+   with=<c><TAB>without=<o>], once for each of its translations and
+   whatever the setting of Hammer MutualFixpoints. *)
+val fixpoint_block_counts : string option list -> int * int * int
 
 (* The siblings that [Coq_erasure.read_constructor] binds the other
    components of a fixpoint block to: those the translation names the

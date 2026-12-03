@@ -1931,9 +1931,8 @@ let hammer_transl_tac () =
       let name = Hh_term.get_hhdef_name goal in
       Coq_transl.remove_def name;
       List.iter (fun d -> Coq_transl.remove_def (Hh_term.get_hhdef_name d)) hyps;
-      Coq_transl.reinit (goal :: hyps @ defs);
-      Coq_transl.register_hypotheses
-        (List.rev_map Hh_term.get_hhdef_name hyps);
+      Coq_transl.reinit_problem (goal :: hyps @ defs)
+        (List.map Hh_term.get_hhdef_name hyps);
       List.iter
         begin fun (n, a) ->
           Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
@@ -2312,9 +2311,8 @@ let hook_census gl name =
       let (goal, hyps, defs) = hook_goal_context gl in
       Goal_census.census (goal :: hyps @ defs) (Hh_term.get_hhdef_name goal)
         (List.map Hh_term.get_hhdef_name hyps)
-    with
-    | Sys.Break as e -> raise e
-    | _ -> (Goal_census.failed, Goal_census.spec_failed ())
+    with e when not (Goal_census.critical e) ->
+      (Goal_census.failed, Goal_census.spec_failed ())
   in
   ignore (Sys.command "mkdir -p census");
   let fname = "census/" ^ name ^ ".tsv" in

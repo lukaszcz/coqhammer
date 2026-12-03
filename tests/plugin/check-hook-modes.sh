@@ -78,12 +78,13 @@ sh_name='sh$HOME`id`"q\c'
 
 # The goals hook_modes.v calls the hook on, and those of them that get a
 # problem: the context of cen_evar cannot be read, and a primitive array,
-# which cannot be translated, is in a hypothesis of cen_array and in a
-# constructor of the family of the hypothesis of cen_unread_ctors.
+# which cannot be translated, is in a hypothesis of cen_array and of
+# cen_unread_eq and in a constructor of the family of the hypothesis of
+# cen_unread_ctors.
 goals=(p01 g05 cen_vec cen_bool cen_forall cen_forall_compound cen_proplist
        cen_eq cen_ev_var cen_two cen_ev_add cen_noninformative "$sh_name" opts_kept
        cen_ev_rules cen_fin_fact cen_mutual cen_computed cen_work cen_evar
-       cen_array cen_unread_ctors)
+       cen_array cen_unread_eq cen_unread_ctors)
 translated=("${goals[@]:0:19}")
 
 # The calls of the hook of the lemmas trace_* (see run-hook-modes.sh).
@@ -328,7 +329,24 @@ for run in census census_intros; do
     spec_errors=0
   require_census "$run" cen_evar family_covers= local_facts= mutual_blocks= \
     spec_errors=1
+  # A local assumption whose type cannot be converted: the local equalities,
+  # which every hypothesis in a family reads, cannot be read, so each such
+  # hypothesis is an error and is not decided, as no problem of the goal is
+  # written; e is an error of its own translation, and a, in no family, is
+  # decided.  The cover of ev is read as for any goal.
+  unread_a='a|family=-|record=none|reason=not a family|layers=-|equalities=-'
+  require_census "$run" cen_array "family_covers=$ev_cover" \
+    "local_facts=e|record=-,$unread_a,h|record=-" mutual_blocks= spec_errors=2
+  require_census "$run" cen_unread_eq families=spec_defs.ev hyp_pred=2 \
+    hyp_pred_at_ctor=2 errors=1 "family_covers=$ev_cover" \
+    "local_facts=g|record=-,e|record=-,$unread_a,h|record=-" mutual_blocks= \
+    spec_errors=3
+  # The cover of arrfam cannot be read in either charging mode.
+  require_census "$run" cen_unread_ctors family_covers= mutual_blocks=
 done
+require_census census cen_unread_ctors local_facts= spec_errors=2
+require_census census_intros cen_unread_ctors "local_facts=H|record=-" \
+  spec_errors=3
 # A hypothesis of the context has a local fact; a binder of the statement
 # is a hypothesis only once intros makes it one.
 fin_fact='family=spec_defs.fin|record=full|reason=|layers=1|equalities=-'
@@ -430,6 +448,19 @@ for pair in trace_switched=0 trace_conservative=1; do
     fail "census_trace (after the hook of ${pair%=*}: ${limits:-no limits}; \
 expected charge_skipped=${pair#*=})"
 done
+# The counts of Hammer_spec_stats that trace_switched takes after the
+# problem before the census and after the problem after it are equal and
+# not zero: the census leaves the counts as it found them.
+mapfile -t stats < <(after_hook trace_switched |
+                       grep -E '^covers=[0-9]+ hyp_templates=[0-9]+$' |
+                       head -n 2)
+[ "${#stats[@]}" = 2 ] ||
+  fail "census_trace (trace_switched: ${#stats[@]} lines of counts; expected 2)"
+[ "${stats[0]}" = "${stats[1]}" ] ||
+  fail "census_trace (trace_switched: counts ${stats[1]} after the census; \
+expected ${stats[0]}, as before it)"
+[[ ${stats[0]} =~ ^covers=[1-9][0-9]*\ hyp_templates=[1-9][0-9]*$ ]] ||
+  fail "census_trace (trace_switched: counts ${stats[0]}; expected some of each)"
 
 # A census writes nothing to the decision log: the run census, all of whose
 # calls are censuses, leaves none, although the census decides the local

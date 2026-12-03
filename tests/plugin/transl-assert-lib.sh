@@ -57,7 +57,14 @@ require_spec_limits_restored() {
 # canon-rules.py of this directory on the arguments given: the records of
 # a dumped problem up to the numbers the translation mints, or with
 # --resolve what dumped problems lack to resolve them.  Python writes no
-# compiled module into the source tree.
+# compiled module into the source tree.  Of the three canonical forms here,
+# this is the one for dumped problems whose records are compared whole,
+# with the definitions of the lifted symbols they mention and with the
+# writer's two spellings of an applied constant and of a typing atom made
+# one; canonical_ids is the one for the output of Hammer_transl, and
+# inversion_records the one, free of Python, for the checks of the
+# translation that run without a prover (NO_PROVER_VOS of the Makefile),
+# which may not call Python.
 canon_rules() {
   PYTHONDONTWRITEBYTECODE=1 \
     python3 "$(dirname "${BASH_SOURCE[0]}")/canon-rules.py" "$@"
@@ -195,6 +202,61 @@ forbid_line() {
   fi
 }
 
+# The problem in $out has an axiom record named <name>, <label> naming it in
+# a failure.
+require_fof_axiom() {
+  require_line "$1 axiom $2" "fof('$2', axiom, "
+}
+
+# The problem in $out has no axiom record named <name>.
+forbid_fof_axiom() {
+  forbid_line "$1 axiom $2" "fof('$2', axiom, "
+}
+
+# The lines grep selects with the arguments given: none is no error, and
+# an error of grep is one.
+selected_lines() {
+  grep "$@" || [ $? -eq 1 ]
+}
+
+# The problem <file> holds exactly <count> records named <name>.
+require_records() {
+  local found
+  found=$(selected_lines -cF "fof('$2', " "$1")
+  [ "$found" -eq "$3" ] ||
+    fail "$(basename "$1") (expected $3 records $2; found $found)"
+}
+
+# Sets line to the one line of the axiom <name> in $out, the output of
+# Hammer_transl, up to fresh identifiers (canonical_ids); $current names it
+# in a failure.
+read_canonical_axiom() {
+  read_unique_line "$current axiom $1" "$1: "
+  line=$(printf '%s\n' "$unique_line" | canonical_ids line)
+}
+
+# The one axiom <name> in $out is <name>: <formula>, up to fresh
+# identifiers.
+require_canonical_axiom() {
+  read_canonical_axiom "$1"
+  [ "$line" = "$1: $2" ] ||
+    fail "$current (expected, up to fresh identifiers: $1: $2; found: $line)"
+}
+
+# Sets line to the one axiom <name> of the bundle of <part> <declaration>,
+# up to fresh identifiers.
+read_bundle_axiom() {
+  bundle "$1" "$2"
+  read_canonical_axiom "$3"
+}
+
+# The axiom <name> of the bundle of <part> <declaration> is <formula>, up
+# to fresh identifiers.
+require_bundle_axiom() {
+  bundle "$1" "$2"
+  require_canonical_axiom "$3" "$4"
+}
+
 # The generated binder names of one quantifier, in order of occurrence.
 parse_binders() {
   local label=$1
@@ -247,7 +309,9 @@ parse_binders() {
 # lifts over different inductives, or a lift and an axiom of another lift,
 # print differently.  Each number has one replacement, so that identifiers
 # made from one number stay related.  With "line", the numbering starts again
-# on each line; with "file", it runs through the whole input.
+# on each line; with "file", it runs through the whole input.  This is the
+# canonical form of the output of Hammer_transl, whose identifiers are
+# those of the translation; see canon_rules for the others.
 canonical_ids() {
   local scope=$1
   awk -v scope="$scope" '
@@ -658,7 +722,9 @@ record_names() {
 # The axioms of the problem <file> whose names begin with
 # $_inversion_<family>, the generic inverse and the rules of <family>, each
 # with its variables, the names beginning with "V", numbered by order of
-# first occurrence.
+# first occurrence.  The canonical form of the rules for the checks that
+# run without a prover and so without Python, where canon_rules may not
+# be called; it leaves the minted numbers of constants as they are.
 inversion_records() {
   grep -F "fof('\$_inversion_$2" "$1" | awk '
     {

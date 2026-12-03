@@ -2,7 +2,8 @@
 # The axiom names, with their dollar signs, are literal.
 # shellcheck disable=SC2016
 # Checks the output of mutual_fixpoints_transl.v ($1) and the problems it
-# dumps into the directory $2.  The output is split at the lines
+# dumps into the directory $2, which also holds its decision log
+# decisions.log.  The output is split at the lines
 # "mutual_fixpoints: <part> <declaration>" the file prints: the part "on" is
 # translated with Hammer MutualFixpoints set, "off" with it unset, and
 # "again" with it set again in the same process.
@@ -38,8 +39,10 @@ canonical() {
 }
 
 # The bundle of <part> <declaration> has one axiom that is <name>: <formula>
-# up to fresh identifiers.
-require_axiom() {
+# up to fresh identifiers, the lifted fixpoint components among them
+# (canonical): <name> may be that of a lifted component, which
+# require_bundle_axiom of the library would read as written.
+require_fix_axiom() {
   local expected="$3: $4" count
   bundle "$1" "$2"
   count=$(canonical < "$out" | grep -cxF -- "$expected" || true)
@@ -59,7 +62,7 @@ forbid_fresh_fix() {
 # c(S(x)) = s(x), with no fresh fixpoint symbol in its bundle.
 require_successor_names() {
   local c=$m.$1 s=$m.$2
-  require_axiom on "$1" "\$_def_$c\$S" "![$x : \$Any]: ((($c @ ($S @ $x)) = ($s @ $x)))"
+  require_fix_axiom on "$1" "\$_def_$c\$S" "![$x : \$Any]: ((($c @ ($S @ $x)) = ($s @ $x)))"
   forbid_fresh_fix
 }
 
@@ -81,14 +84,6 @@ problem() {
   out=$dumps/$1
   current=$1
   [ -s "$out" ] || fail "$1 (not written)"
-}
-
-require_formula() {
-  require_line "$current axiom $1" "fof('$1', axiom, "
-}
-
-forbid_formula() {
-  forbid_line "$current axiom $1" "fof('$1', axiom, "
 }
 
 # The closures on-<declaration>.p and off-<declaration>.p, each dumped after
@@ -113,37 +108,37 @@ require_successor_names ie io
 require_successor_names io ie
 
 # Different inductives: tsize over tree calls fsize over forest, and back.
-require_axiom on tsize "\$_def_$m.tsize\$node" \
+require_fix_axiom on tsize "\$_def_$m.tsize\$node" \
   "![$x : \$Any]: (![$y : \$Any]: ((($m.tsize @ (($m.node @ $x) @ $y)) = ($S @ ($m.fsize @ $y)))))"
 forbid_fresh_fix
-require_axiom on fsize "\$_def_$m.fsize\$fcons" \
+require_fix_axiom on fsize "\$_def_$m.fsize\$fcons" \
   "![$x : \$Any]: (![$y : \$Any]: ((($m.fsize @ (($m.fcons @ $x) @ $y)) = ((Corelib.Init.Nat.add @ ($m.tsize @ $x)) @ ($m.fsize @ $y)))))"
 forbid_fresh_fix
 
 # A section variable: the sibling is applied to it.
-require_axiom on pe "\$_def_$m.pe\$S" \
+require_fix_axiom on pe "\$_def_$m.pe\$S" \
   "![0_c : \$Any]: (![$x : \$Any]: (((($m.pe @ 0_c) @ ($S @ $x)) = (($m.po @ 0_c) @ $x))))"
 forbid_fresh_fix
-require_axiom on po "\$_def_$m.po\$S" \
+require_fix_axiom on po "\$_def_$m.po\$S" \
   "![0_c : \$Any]: (![$x : \$Any]: (((($m.po @ 0_c) @ ($S @ $x)) = (($m.pe @ 0_c) @ $x))))"
 forbid_fresh_fix
 
 # Parameters bound inside the block.
 x2='var_1_$Anonymous_#1'
 y2='var_2_$Anonymous_#2'
-require_axiom on le "\$_def_$m.le\$cons" \
+require_fix_axiom on le "\$_def_$m.le\$cons" \
   "![2_A : \$Any]: (![$x2 : \$Any]: (![$y2 : \$Any]: (((($m.le @ 2_A) @ ((($dt.cons @ 2_A) @ $x2) @ $y2)) = (($m.lo @ 2_A) @ $y2)))))"
 forbid_fresh_fix
-require_axiom on lo "\$_def_$m.lo\$cons" \
+require_fix_axiom on lo "\$_def_$m.lo\$cons" \
   "![2_A : \$Any]: (![$x2 : \$Any]: (![$y2 : \$Any]: (((($m.lo @ 2_A) @ ((($dt.cons @ 2_A) @ $x2) @ $y2)) = (($m.le @ 2_A) @ $y2)))))"
 forbid_fresh_fix
 
 # With the switch unset, the other component is a fresh symbol with its
 # equations in the bundle.
 fix='$_fix_N_1_odd'
-require_axiom off even "\$_def_$m.even\$S" "![$x : \$Any]: ((($m.even @ ($S @ $x)) = ($fix @ $x)))"
-require_axiom off even "$fix\$O" "(($fix @ $O) = $dt.false)"
-require_axiom off even "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.even @ $x)))"
+require_fix_axiom off even "\$_def_$m.even\$S" "![$x : \$Any]: ((($m.even @ ($S @ $x)) = ($fix @ $x)))"
+require_fix_axiom off even "$fix\$O" "(($fix @ $O) = $dt.false)"
+require_fix_axiom off even "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.even @ $x)))"
 
 # Set again after it was unset, in one process: the bundle is the one of the
 # switch set.
@@ -153,12 +148,12 @@ require_same_bundle even on again
 # of the module that is not its component, keep the fresh symbol, and their
 # bundles do not depend on the switch.
 fix='$_fix_N_1_b'
-require_axiom on man "\$_def_$m.man\$S" "![$x : \$Any]: ((($m.man @ ($S @ $x)) = ($fix @ $x)))"
-require_axiom on man "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.man @ $x)))"
+require_fix_axiom on man "\$_def_$m.man\$S" "![$x : \$Any]: ((($m.man @ ($S @ $x)) = ($fix @ $x)))"
+require_fix_axiom on man "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.man @ $x)))"
 require_same_bundle man on off
 fix='$_fix_N_1_odd'
-require_axiom on col "\$_def_$m.col\$S" "![$x : \$Any]: ((($m.col @ ($S @ $x)) = ($fix @ $x)))"
-require_axiom on col "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.col @ $x)))"
+require_fix_axiom on col "\$_def_$m.col\$S" "![$x : \$Any]: ((($m.col @ ($S @ $x)) = ($fix @ $x)))"
+require_fix_axiom on col "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.col @ $x)))"
 require_same_bundle col on off
 
 # Blocks that differ from the block of the binder's namesake only at
@@ -167,32 +162,32 @@ require_same_bundle col on off
 for pair in pcol:od fcol:fo; do
   c=${pair%:*}
   fix="\$_fix_N_1_${pair#*:}"
-  require_axiom on "$c" "\$_def_$m.$c\$S" "![$x : \$Any]: ((($m.$c @ ($S @ $x)) = ($fix @ $x)))"
-  require_axiom on "$c" "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.$c @ $x)))"
+  require_fix_axiom on "$c" "\$_def_$m.$c\$S" "![$x : \$Any]: ((($m.$c @ ($S @ $x)) = ($fix @ $x)))"
+  require_fix_axiom on "$c" "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.$c @ $x)))"
   require_same_bundle "$c" on off
 done
 fix='$_fix_N_1_jo'
-require_axiom on jcol "\$_def_$m.jcol\$S" \
+require_fix_axiom on jcol "\$_def_$m.jcol\$S" \
   "![2_r : \$Any]: (![$x : \$Any]: (((($m.jcol @ 2_r) @ ($S @ $x)) = (($fix @ 2_r) @ $x))))"
-require_axiom on jcol "$fix\$S" \
+require_fix_axiom on jcol "$fix\$S" \
   "![2_r : \$Any]: (![$x : \$Any]: (((($fix @ 2_r) @ ($S @ $x)) = (($m.jcol @ 2_r) @ $x))))"
 require_same_bundle jcol on off
 
 # A candidate whose type cannot be encoded is rejected.
 fix='$_fix_N_1_sod'
-require_axiom on sev "\$_def_$m.sev\$S" "![$x : \$Any]: ((($m.sev @ ($S @ $x)) = ($fix @ $x)))"
-require_axiom on sev "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.sev @ $x)))"
+require_fix_axiom on sev "\$_def_$m.sev\$S" "![$x : \$Any]: ((($m.sev @ ($S @ $x)) = ($fix @ $x)))"
+require_fix_axiom on sev "$fix\$S" "![$x : \$Any]: ((($fix @ ($S @ $x)) = ($m.sev @ $x)))"
 require_same_bundle sev on off
 
 # A block of cofixpoints names its components like a block of fixpoints;
 # with the switch unset, the other component is a fresh symbol.
-require_axiom on zs "\$_def_$m.zs" "($m.zs = (($m.scons @ $O) @ $m.os))"
+require_fix_axiom on zs "\$_def_$m.zs" "($m.zs = (($m.scons @ $O) @ $m.os))"
 forbid_fresh_fix
-require_axiom on os "\$_def_$m.os" "($m.os = (($m.scons @ ($S @ $O)) @ $m.zs))"
+require_fix_axiom on os "\$_def_$m.os" "($m.os = (($m.scons @ ($S @ $O)) @ $m.zs))"
 forbid_fresh_fix
 fix='$_fix_N_1_os'
-require_axiom off zs "\$_def_$m.zs" "($m.zs = (($m.scons @ $O) @ $fix))"
-require_axiom off zs "$fix" "($fix = (($m.scons @ ($S @ $O)) @ $m.zs))"
+require_fix_axiom off zs "\$_def_$m.zs" "($m.zs = (($m.scons @ $O) @ $fix))"
+require_fix_axiom off zs "$fix" "($fix = (($m.scons @ ($S @ $O)) @ $m.zs))"
 
 # A component whose type is a proposition is not named: fz keeps the fresh
 # symbol for gz, and neither bundle depends on the switch.
@@ -207,14 +202,14 @@ require_same_bundle gz on off
 problem on-even.p
 for c in even odd; do
   for a in "\$_def_$m.$c\$O" "\$_def_$m.$c\$S" "\$_typeof_$m.$c" "\$_typeof_$m.$c\$applied"; do
-    require_formula "$a"
+    require_fof_axiom "$current" "$a"
   done
 done
 forbid_fresh_fix
 problem on-r0.p
 for c in r0 r1 r2; do
   for a in "\$_def_$m.$c\$O" "\$_def_$m.$c\$S" "\$_typeof_$m.$c" "\$_typeof_$m.$c\$applied"; do
-    require_formula "$a"
+    require_fof_axiom "$current" "$a"
   done
 done
 forbid_fresh_fix
@@ -222,17 +217,17 @@ problem on-tsize.p
 for a in "\$_def_$m.fsize\$fnil" "\$_def_$m.fsize\$fcons" "\$_typeof_$m.fsize" \
          "\$_typeof_$m.fsize\$applied" "\$_inversion_$m.forest" "\$_typeof_$m.forest" \
          "\$_discrim_$m.fnil\$$m.fcons" "\$_inj_$m.fcons"; do
-  require_formula "$a"
+  require_fof_axiom "$current" "$a"
 done
 forbid_fresh_fix
 problem on-zs.p
-require_formula "\$_def_$m.os"
-require_formula "\$_typeof_$m.os"
+require_fof_axiom "$current" "\$_def_$m.os"
+require_fof_axiom "$current" "\$_typeof_$m.os"
 problem off-even.p
-forbid_formula "\$_def_$m.odd\$S"
-forbid_formula "\$_typeof_$m.odd"
+forbid_fof_axiom "$current" "\$_def_$m.odd\$S"
+forbid_fof_axiom "$current" "\$_typeof_$m.odd"
 problem on-fz.p
-forbid_formula "\$_def_$m.gz"
+forbid_fof_axiom "$current" "\$_def_$m.gz"
 
 # The closures of a declaration that is no block (Nat.add), of the blocks
 # whose candidates are rejected and of fz do not depend on the switch, byte
@@ -246,14 +241,54 @@ done
 # unset, the bundle of odd alone.
 problem min-odd.p
 for c in even odd; do
-  require_formula "\$_def_$m.$c\$O"
-  require_formula "\$_def_$m.$c\$S"
+  require_fof_axiom "$current" "\$_def_$m.$c\$O"
+  require_fof_axiom "$current" "\$_def_$m.$c\$S"
 done
 forbid_fresh_fix
 problem min-odd-off.p
-require_formula "\$_def_$m.odd\$S"
-forbid_formula "\$_def_$m.even\$S"
+require_fof_axiom "$current" "\$_def_$m.odd\$S"
+forbid_fof_axiom "$current" "\$_def_$m.even\$S"
 grep -q "^fof('\\\$_fix_[0-9]*_0_even\\\$S', axiom, " "$out" ||
   fail "$current (no fresh symbol of even)"
+
+# The decision log has a line for every block of at least two components
+# that is the value of a translated definition, whatever the switch: its
+# components, those that are constants and the others.  oe is the first
+# declaration of the part "off" with a line, so the lines before its first
+# one are of the switch set; oe and oman are translated in that part alone.
+log=$dumps/decisions.log
+[ -s "$log" ] || fail "decisions.log (not written)"
+
+# The line of the block of <declaration> with <components>, <with> and
+# <without>.
+block_line() {
+  printf 'mutual_block\t%s.%s\tcomponents=%s\twith=%s\twithout=%s' \
+    "$m" "$1" "$2" "$3" "$4"
+}
+
+# The file <file> of decision lines has the line of block_line <args>.
+require_block_line() {
+  local file=$1 expected
+  shift
+  expected=$(block_line "$@")
+  grep -qxF -- "$expected" "$file" ||
+    fail "$(basename "$file") (no decision line: $expected; found:
+$(grep '^mutual_block' "$file"))"
+}
+
+require_block_line "$log" oe 2 2 0
+require_block_line "$log" oman 2 1 1
+awk -v stop="$(printf 'mutual_block\t%s.oe\t' "$m")" \
+  'index($0, stop) == 1 { exit } { print }' "$log" > "$scratch/log-on"
+require_block_line "$scratch/log-on" even 2 2 0
+require_block_line "$scratch/log-on" man 2 1 1
+require_block_line "$scratch/log-on" r0 3 3 0
+
+# A block that only the definition of a premise mentions has its line from
+# the problem that holds it.
+problem min-par.p
+require_fof_axiom "$current" "\$_def_$m.par"
+require_fof_axiom "$current" "\$_def_$m.od3\$S"
+require_block_line "$log" od3 2 2 0
 
 echo "mutual fixpoints translation assertions passed"

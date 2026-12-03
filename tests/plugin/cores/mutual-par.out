@@ -1,0 +1,5 @@
+% A hand-written core, labelled synthetic in README.md: the definition of
+% par and the successor equation of od3.
+% SZS status Theorem
+'$_def_mutual_fixpoints_transl.par'
+'$_def_mutual_fixpoints_transl.od3$S'

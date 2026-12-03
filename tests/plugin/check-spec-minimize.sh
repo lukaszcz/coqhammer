@@ -18,14 +18,6 @@ problem() {
   [ -s "$out" ] || fail "$1 (not written)"
 }
 
-require_axiom() {
-  require_line "$1 axiom $2" "fof('$2', axiom, "
-}
-
-forbid_axiom() {
-  forbid_line "$1 axiom $2" "fof('$2', axiom, "
-}
-
 # The problem has no axiom named <name>, nor <name>$<n>, a rule at a
 # pattern.
 forbid_axiom_or_rules() {
@@ -52,34 +44,34 @@ forbid_family_bundle() {
     fail "$label (axioms of the declaration of $prefix: ${names[*]})"
 }
 
-# The positive control of the forbid_axiom checks below: the lemma is among
+# The positive control of the forbid_fof_axiom checks below: the lemma is among
 # the premises selected for the goal, so that only minimization can drop it.
 problem selected.p
 lines_with_prefix "fof('spec_minimize.unrelated', axiom, " | grep -q . ||
   fail "selected.p (spec_minimize.unrelated is not among the 64 premises selected for the goal: premise selection changed, not minimization; check the selection first, with predict 64 in the proof of minimized_packet, and replace the lemma by one that is selected)"
-require_axiom selected.p '$_inversion_spec_defs.packet'
+require_fof_axiom selected.p '$_inversion_spec_defs.packet'
 
 # The family is kept through its generic inverse.
 problem min-generic.p
-require_axiom min-generic.p '$_inversion_spec_defs.packet'
-require_axiom min-generic.p '$_typeof_h'
-forbid_axiom min-generic.p spec_minimize.unrelated
+require_fof_axiom min-generic.p '$_inversion_spec_defs.packet'
+require_fof_axiom min-generic.p '$_typeof_h'
+forbid_fof_axiom min-generic.p spec_minimize.unrelated
 
 # A local fact names the family as a hint only: the problem keeps h's
 # bundle, its typing and its fact, and none of the declaration of packet.
 problem min-hinv.p
-require_axiom min-hinv.p '$_typeof_h'
-require_axiom min-hinv.p '$_hinv_h$spec_defs.packet'
+require_fof_axiom min-hinv.p '$_typeof_h'
+require_fof_axiom min-hinv.p '$_hinv_h$spec_defs.packet'
 forbid_family_bundle min-hinv.p spec_defs.pack
-forbid_axiom min-hinv.p spec_minimize.unrelated
+forbid_fof_axiom min-hinv.p spec_minimize.unrelated
 
 # A rule at a pattern keeps the bundle of its family, the generic inverse
 # and the rules, just as the generic inverse does: the two problems are
 # identical.
 problem min-rule.p
-require_axiom min-rule.p '$_inversion_spec_defs.ev'
-require_axiom min-rule.p '$_inversion_spec_defs.ev$3'
-require_axiom min-rule.p h
+require_fof_axiom min-rule.p '$_inversion_spec_defs.ev'
+require_fof_axiom min-rule.p '$_inversion_spec_defs.ev$3'
+require_fof_axiom min-rule.p h
 problem min-inverse.p
 cmp -s "$dir/min-rule.p" "$dir/min-inverse.p" ||
   fail "min-rule.p (differs from min-inverse.p)"
@@ -90,12 +82,12 @@ cmp -s "$dir/min-rule.p" "$dir/min-inverse.p" ||
 # problem minimized to the fact holds no axiom of the declaration of NoDup
 # either: the hint NoDup comes from the fact's name alone.
 problem selected-nodup.p
-require_axiom selected-nodup.p '$_hinv_h$Stdlib.Lists.List.NoDup'
-require_axiom selected-nodup.p Stdlib.Lists.List.NoDup_nil
-require_axiom selected-nodup.p Stdlib.Lists.List.NoDup_cons
+require_fof_axiom selected-nodup.p '$_hinv_h$Stdlib.Lists.List.NoDup'
+require_fof_axiom selected-nodup.p Stdlib.Lists.List.NoDup_nil
+require_fof_axiom selected-nodup.p Stdlib.Lists.List.NoDup_cons
 forbid_axiom_or_rules selected-nodup.p '$_inversion_Stdlib.Lists.List.NoDup'
-forbid_axiom selected-nodup.p '$_typeof_Stdlib.Lists.List.NoDup'
+forbid_fof_axiom selected-nodup.p '$_typeof_Stdlib.Lists.List.NoDup'
 problem min-fact.p
-require_axiom min-fact.p '$_hinv_h$Stdlib.Lists.List.NoDup'
-require_axiom min-fact.p h
+require_fof_axiom min-fact.p '$_hinv_h$Stdlib.Lists.List.NoDup'
+require_fof_axiom min-fact.p h
 forbid_family_bundle min-fact.p Stdlib.Lists.List.NoDup

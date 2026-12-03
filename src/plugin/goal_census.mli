@@ -26,24 +26,38 @@ type spec
    type of the declaration [goal], in the context of the declarations
    [hyps], its hypotheses, innermost first; [defs] are the goal's, its
    hypotheses' and the accessible declarations.  The translation state is
-   begun with [defs] as [Provers.prepare_atp] begins a problem's.  The
-   counts are read from [Defhash] as [Coq_transl.reinit] leaves it.  The
-   second set is read from the translation of [defs] with Hammer
-   PredicatePatternRules, DataPatternRules and LocalFacts set: the covers
-   in both charging modes, each from a translation state of its own, and
-   the local facts from another.  A mutual fixpoint block is reported
-   where the statement or the context mentions one of its components
-   directly; a block that only the body of another definition reaches is
-   not.  It writes nothing to the decision log
-   ([Coq_erasure.without_decision_log]).  Then the switches, the charging
-   mode and the counts of [Coq_transl.take_cover_count] and
+   begun with [defs] by [Coq_transl.begin_problem], as
+   [Provers.prepare_atp] begins a problem's.  The counts are read from
+   [Defhash] as [Coq_transl.reinit] leaves it.  The second set is read from
+   the translation of [defs] with Hammer PredicatePatternRules,
+   DataPatternRules and LocalFacts set: the covers in both charging modes,
+   each from a translation state of its own and each at its mode, the
+   charging mode set again as it was after each, and the local facts from
+   another state, with the hypotheses registered, at the charging mode
+   set.  A mutual fixpoint block is reported where the statement or the
+   context mentions one of its components directly; a block that only the
+   body of another definition reaches is not.  It writes nothing to the
+   decision log ([Coq_erasure.without_decision_log]).  Then the switches
+   and the counts of [Coq_transl.take_cover_count] and
    [Coq_transl.take_hyp_template_count] are again as they were before it,
    and the translation state is cleared ([Coq_transl.cleanup]), so that no
    later problem depends on it, whether it returns or raises.  It raises
-   no exception other than [Sys.Break] and those of [Coq_transl.reinit]:
-   an item it cannot count adds to [errors], and one it cannot read to the
-   field [spec_errors], instead. *)
+   no exception other than those of [critical] and those of
+   [Coq_transl.reinit]: an item it cannot count adds to [errors], and one
+   it cannot read to the field [spec_errors], instead, and the next item
+   starts from a translation state begun anew.  Where a local assumption's
+   type cannot be converted, the local equalities that every hypothesis
+   admitted to a family reads cannot be read, and each such hypothesis is
+   one error in [spec_errors]; the translation of a problem of the goal
+   fails then as a whole, at that hypothesis's own translation. *)
 val census : Hh_term.hhdef list -> string -> string list -> counts * spec
+
+(* The exceptions that the census and the hook let through rather than
+   count as an error of an item: an interruption ([Sys.Break]), the
+   exhaustion of memory or of the stack, and a time limit, of Rocq
+   ([Control.Timeout]) or of a tactic ([Logic_monad.Tac_Timeout]).  An
+   anomaly of the translation is no such exception: it counts. *)
+val critical : exn -> bool
 
 (* The counts of a goal whose census could not be computed at all: nothing
    counted, one error. *)

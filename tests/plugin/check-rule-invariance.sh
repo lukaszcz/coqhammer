@@ -29,12 +29,6 @@ rule_dumps="16 128 1024 extra rule"
 # The dumps of the fact: those and the one minimized to the fact.
 fact_dumps="$rule_dumps fact"
 
-# The lines grep selects with the arguments given: none is no error, and
-# an error of grep is one.
-selected_lines() {
-  grep "$@" || [ $? -eq 1 ]
-}
-
 # The rules of the family <family> in the problem <file>.
 family_rules() {
   canon_rules "$1" "\$_inversion_$2" |
@@ -55,14 +49,6 @@ at_patterns() {
 # The generic inverses among the rules on the input.
 generic() {
   selected_lines -Ev '^[^ ]*\$[0-9]+: '
-}
-
-# The problem <file> holds exactly <count> records named <name>.
-require_records() {
-  local found
-  found=$(selected_lines -cF "fof('$2', " "$1")
-  [ "$found" -eq "$3" ] ||
-    fail "$(basename "$1") (expected $3 records $2; found $found)"
 }
 
 # The output of <command>... is the text of the reference <reference>,

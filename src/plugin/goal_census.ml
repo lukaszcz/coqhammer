@@ -102,16 +102,24 @@
      counted apart.
    * [local_facts]: for each hypothesis of the goal, innermost first, the
      decision of [Coq_transl.add_local_fact] ([Coq_transl.local_fact_decision])
-     with the hypotheses registered as for a problem.
+     with the hypotheses registered as for a problem.  A decision is that
+     of the hypothesis alone: a written problem leaves out a fact that
+     repeats that of an earlier hypothesis
+     ([without_repeated_facts] of coq_transl.ml).
    * [mutual_blocks]: the fixpoint blocks of the constants that the
      statement and the context mention directly
      ([Coq_transl.fixpoint_siblings]), with their numbers of components
-     with and without a constant of their own; a block that only the body
-     of another definition reaches is not among them.
+     with and without a constant of their own
+     ([Coq_transl.fixpoint_block_counts]); a block that only the body of
+     another definition reaches is not among them, and has its line
+     [mutual_block] in the decision log of a problem that holds it.
    * [spec_errors]: the items of the second set that could not be read: a
      cover in a charging mode, a block, a hypothesis whose translation
      fails or makes no decision, and the whole set, once, when it cannot be
-     read at all. *)
+     read at all.  Where the type of a local assumption cannot be
+     converted, every hypothesis admitted to a family is one, since each
+     reads the local equalities of the context; the translation of a
+     problem of the goal then fails as a whole (see [spec_census]). *)
 
 open Hammer_lib
 open Coqterms
@@ -146,11 +154,16 @@ type declaration = {
   ctor_positions : int list option;
 }
 
+(* The state of the counts of a goal: its hypotheses, the declarations
+   read, the constants mentioned, the counts so far, and the function that
+   begins anew the translation state they are read in, after an item that
+   raised. *)
 type state = {
   hyp_names : string list;
   declarations : (string, declaration option) Hashtbl.t;
   mentioned : (string, unit) Hashtbl.t;
   mutable counts : counts;
+  restart : unit -> unit;
 }
 
 (******************************************************************************)
@@ -193,10 +206,11 @@ type hypothesis = {
 }
 
 (* A fixpoint block of a mentioned constant: the constants defined as its
-   components, sorted, and its number of components. *)
+   components, sorted, and its numbers of components, all of them, those
+   that are constants and the others ([Coq_transl.fixpoint_block_counts]). *)
 type block = {
   bk_constants : string list;
-  bk_components : int;
+  bk_counts : int * int * int;
 }
 
 (* The second set of fields of a goal: its families, its hypotheses and its
@@ -275,61 +289,82 @@ let spec_switches =
 
 (* [census_scope f] is [f ()] with nothing written to the decision log
    ([Coq_erasure.without_decision_log]), and then the switches
-   [spec_switches], the charging mode of the covers and the counts of
-   [Hammer_spec_stats] again as they were before it, and the translation
-   state cleared, whether it returns or raises.  [f] sets the switches and
-   the charging mode for its own work, and this is their one restore.
-   Nothing is logged because a log shared with the problems of gen-atp
-   would otherwise hold the decisions of translations that write no
+   [spec_switches] and the counts of [Hammer_spec_stats] again as they were
+   before it, and the translation state cleared, whether it returns or
+   raises.  [f] sets the switches for its own work, and this is their one
+   restore.  Nothing is logged because a log shared with the problems of
+   gen-atp would otherwise hold the decisions of translations that write no
    problem. *)
 let census_scope f =
-  let open Coq_transl_opts in
   let saved = List.map ( ! ) spec_switches in
-  let charging = !opt_spec_charge_skipped in
   Fun.protect
     ~finally:(fun () ->
       List.iter2 ( := ) spec_switches saved;
-      opt_spec_charge_skipped := charging;
       Coq_transl.cleanup ())
     (fun () ->
       Coq_erasure.without_decision_log (fun () ->
         Coq_transl.keeping_counts f))
 
-(* The translation state of a problem's translation, with the declarations
-   [defs], as [Provers.prepare_atp] begins it. *)
-let fresh_state defs =
-  Coq_transl.cleanup ();
-  Coq_transl.reinit defs
+(* [at_charging mode f] is [f ()] with the charging mode of the covers set
+   to [mode], and then the mode again as it was before it, whether [f]
+   returns or raises. *)
+let at_charging mode f =
+  let open Coq_transl_opts in
+  let charging = !opt_spec_charge_skipped in
+  opt_spec_charge_skipped := mode;
+  Fun.protect ~finally:(fun () -> opt_spec_charge_skipped := charging) f
+
+let critical = function
+  | Sys.Break | Out_of_memory | Stack_overflow | Control.Timeout
+  | Logic_monad.Tac_Timeout ->
+      true
+  | _ ->
+      false
+
+(* [attempt ~restart f] is [Some (f ())], or, where [f] raises an
+   exception that is not [critical], [None] after [restart ()]: the item
+   that raised is one error of the census, an anomaly of the translation
+   included, and [restart] begins anew the state the next item starts
+   from, which the error may have left half updated. *)
+let attempt ~restart f =
+  try Some (f ()) with
+  | e when critical e -> raise e
+  | _ -> restart (); None
 
 (* The second set of fields, read with the switches [spec_switches] set,
-   in the scope of [census_scope]. *)
+   in the scope of [census_scope].  The covers in each charging mode and
+   the local facts start each from a translation state of their own
+   ([Coq_transl.begin_problem]), the blocks are read in that of the
+   conservative covers, and each item after an item that raised starts
+   from a state begun anew. *)
 let spec_census defs hyps families mentioned =
   let errors = ref 0 in
-  let guarded f =
-    try Some (f ()) with
-    | Sys.Break as e -> raise e
-    | _ -> incr errors; None
+  let guarded ~registered f =
+    attempt f ~restart:(fun () ->
+      incr errors;
+      Coq_transl.begin_problem defs registered)
   in
   let charging = !Coq_transl_opts.opt_spec_charge_skipped in
   let covers mode =
-    Coq_transl_opts.opt_spec_charge_skipped := mode;
-    fresh_state defs;
-    List.map
-      (fun name ->
-         guarded (fun () ->
-           Result.map
-             (fun fc ->
-                (fc.Coq_transl.fc_data, mode_cover fc.Coq_transl.fc_cover))
-             (fst (Coq_transl.as_translation name (fun () ->
-                Coq_transl.declaration_cover name)))))
-      families
+    at_charging mode (fun () ->
+      Coq_transl.begin_problem defs [];
+      List.map
+        (fun name ->
+           guarded ~registered:[] (fun () ->
+             Result.map
+               (fun fc ->
+                  (fc.Coq_transl.fc_data,
+                   mode_cover fc.Coq_transl.fc_cover))
+               (fst (Coq_transl.as_translation name (fun () ->
+                  Coq_transl.declaration_cover name)))))
+        families)
   in
   let blocks () =
     List.sort_uniq compare
       (List.filter_map
          (fun name ->
             Option.flatten
-              (guarded (fun () ->
+              (guarded ~registered:[] (fun () ->
                  match Coq_transl.fixpoint_siblings name with
                  | [] -> None
                  | siblings ->
@@ -337,7 +372,8 @@ let spec_census defs hyps families mentioned =
                       { bk_constants =
                           List.sort String.compare
                             (name :: List.filter_map Fun.id siblings);
-                        bk_components = List.length siblings })))
+                        bk_counts =
+                          Coq_transl.fixpoint_block_counts siblings })))
          mentioned)
   in
   let census () =
@@ -360,19 +396,27 @@ let spec_census defs hyps families mentioned =
               | _ -> None))
         (List.combine families (List.combine conservative emitted))
     in
-    fresh_state defs;
-    Coq_transl.register_hypotheses (List.rev hyps);
-    (* Each hypothesis is translated on its own, so that one whose
-       translation raises is counted in [spec_errors] and the later ones are
-       still decided.  They are decided in a state that a written problem
-       would not reach: the translation of the problem would have stopped at
-       the error. *)
+    Coq_transl.begin_problem defs hyps;
+    (* Each hypothesis is translated on its own, with every hypothesis
+       registered as for a problem.  One whose own translation raises, such
+       as a local definition whose body cannot be converted, is counted in
+       [spec_errors], and the others are still decided.  What every
+       admitted hypothesis reads is shared: the local equalities of the
+       context ([Coq_transl.add_local_fact]) are read from the types of all
+       the local assumptions, so where one of those types cannot be
+       converted, every hypothesis whose type is admitted to a family
+       raises there and is counted, and only those refused before, such as
+       one in no family, are decided.  A problem of such a goal is not
+       written at all: its translation translates every hypothesis, the one
+       that cannot be read included, and stops at the first error.  So a
+       hypothesis counted in [spec_errors] marks a goal that has no
+       problem. *)
     let hypotheses =
       List.map
         (fun name ->
            let decision =
              match
-               guarded (fun () ->
+               guarded ~registered:hyps (fun () ->
                  Coq_transl.retranslate [name];
                  Coq_transl.local_fact_decision name)
              with
@@ -386,7 +430,7 @@ let spec_census defs hyps families mentioned =
     { sp_families = families; sp_hypotheses = hypotheses; sp_blocks = blocks;
       sp_charging = charging; sp_errors = !errors }
   in
-  match guarded census with
+  match attempt census ~restart:(fun () -> incr errors) with
   | Some spec -> spec
   | None ->
       { (spec_failed ()) with sp_charging = charging; sp_errors = !errors }
@@ -458,11 +502,11 @@ let hypothesis_entry hp =
           ("equalities", listed d.hd_equalities)])
 
 let block_entry bk =
-  let named = List.length bk.bk_constants in
+  let (components, constants, others) = bk.bk_counts in
   entry (String.concat "/" bk.bk_constants)
-    [("components", string_of_int bk.bk_components);
-     ("with", string_of_int named);
-     ("without", string_of_int (bk.bk_components - named))]
+    [("components", string_of_int components);
+     ("with", string_of_int constants);
+     ("without", string_of_int others)]
 
 let header =
   String.concat "\t"
@@ -504,11 +548,12 @@ let update st f = st.counts <- f st.counts
 
 let incr_if b n = if b then n + 1 else n
 
-(* [Some (f ())], or [None] and one more error when it raises. *)
+(* [Some (f ())], or [None] and one more error when it raises
+   ([attempt]). *)
 let guarded_value st f =
-  try Some (f ()) with
-  | Sys.Break as e -> raise e
-  | _ -> update st (fun c -> { c with errors = c.errors + 1 }); None
+  attempt f ~restart:(fun () ->
+    update st (fun c -> { c with errors = c.errors + 1 });
+    st.restart ())
 
 (* [f ()], or one more error when it raises. *)
 let guarded st f = ignore (guarded_value st f)
@@ -742,11 +787,13 @@ let rec prefix st ctx = function
   | _ -> ()
 
 (* The first set of fields of the goal [goal] in the context [hyps], and
-   the constants that its statement and its context mention, sorted. *)
-let count goal hyps =
+   the constants that its statement and its context mention, sorted, read
+   in the translation state of the declarations [defs]. *)
+let count defs goal hyps =
   let st =
     { hyp_names = hyps; declarations = Hashtbl.create 64;
-      mentioned = Hashtbl.create 64; counts = empty }
+      mentioned = Hashtbl.create 64; counts = empty;
+      restart = (fun () -> Coq_transl.begin_problem defs []) }
   in
   let lookup name f =
     let def = ref None in
@@ -773,6 +820,6 @@ let count goal hyps =
 
 let census defs goal hyps =
   census_scope (fun () ->
-    fresh_state defs;
-    let (counts, mentioned) = count goal hyps in
+    Coq_transl.begin_problem defs [];
+    let (counts, mentioned) = count defs goal hyps in
     (counts, spec_census defs hyps counts.families mentioned))

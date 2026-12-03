@@ -34,18 +34,6 @@ implies() { printf '((=> @ %s) @ %s)' "$1" "$2"; }
 guarded() { printf '![%s : $Any]: (%s)' "$1" "$(implies "$2" "$3")"; }
 conj() { printf '((& @ %s) @ %s)' "$1" "$2"; }
 
-# The bundle in $out has one axiom <name>, which is <formula> up to fresh
-# identifiers.
-require_axiom() {
-  local name=$1
-  local expected="$1: $2"
-  local found
-  read_unique_line "$name in $current" "$name: "
-  found=$(printf '%s\n' "$unique_line" | canonical_ids line)
-  [ "$found" = "$expected" ] ||
-    fail "$name in $current ($unique_line; expected up to fresh identifiers: $expected)"
-}
-
 # The typing axiom of <constant> is <membership> and its applied typing axiom
 # <applied> by default and on again; with the switch off, the typing axiom is
 # <off> and there is no applied typing axiom.
@@ -53,11 +41,11 @@ require_typing_pair() {
   local decl=$1 constant=$2 membership=$3 applied=$4 off=$5 part
   for part in default on; do
     bundle "$part" "$decl"
-    require_axiom "$typeof$constant" "$membership"
-    require_axiom "$typeof$constant\$applied" "$applied"
+    require_canonical_axiom "$typeof$constant" "$membership"
+    require_canonical_axiom "$typeof$constant\$applied" "$applied"
   done
   bundle off "$decl"
-  require_axiom "$typeof$constant" "$off"
+  require_canonical_axiom "$typeof$constant" "$off"
   forbid_line "applied typing of $constant in $current" "$typeof$constant\$applied: "
 }
 
@@ -231,7 +219,7 @@ for part in default off on; do
   bundle "$part" ev
   forbid_line "typing of ev in $current" "$typeof$m.ev"
   bundle "$part" P
-  require_axiom "$typeof$m.P" "$(hastype "$m.P" "$(arrow "$nat" Prop)")"
+  require_canonical_axiom "$typeof$m.P" "$(hastype "$m.P" "$(arrow "$nat" Prop)")"
   forbid_line "applied typing of P in $current" "$typeof$m.P\$applied: "
 done
 
@@ -268,11 +256,11 @@ exist_applied() {
 }
 for part in default on; do
   bundle "$part" exist
-  require_axiom "$typeof$exist" "$(hastype "$exist" '$_type_#1')"
+  require_canonical_axiom "$typeof$exist" "$(hastype "$exist" '$_type_#1')"
   forbid_line "applied typing of exist in $current" "$typeof$exist\$applied: "
 done
 bundle off exist
-require_axiom "$typeof$exist" "$(conj "$(hastype "$exist" '$_type_#1')" "$(exist_applied 2 3 4)")"
+require_canonical_axiom "$typeof$exist" "$(conj "$(hastype "$exist" '$_type_#1')" "$(exist_applied 2 3 4)")"
 
 # With the switch on again every bundle is the default one, and with it off
 # the default one with its applied typing axioms removed, or joined into the
@@ -292,8 +280,8 @@ done
 # the switch off they have the membership alone.
 v='var_0_$Anonymous_#1'
 bundle closure S
-require_axiom "$typeof$S" "$(hastype "$S" "$(arrow "$nat" "$nat")")"
-require_axiom "$typeof$S\$applied" \
+require_canonical_axiom "$typeof$S" "$(hastype "$S" "$(arrow "$nat" "$nat")")"
+require_canonical_axiom "$typeof$S\$applied" \
   "$(guarded "$v" "$(hastype "$v" "$nat")" "$(hastype "$(app "$S" "$v")" "$nat")")"
 bundle closure vcons
 read_unique_line "applied typing of vcons in $current" "$typeof$vcons\$applied: "
@@ -305,9 +293,9 @@ for decl in S vcons; do
   require_applied_split "$decl closure-off" transl "$scratch/closure" "$scratch/closure-off"
 done
 bundle closure-off S
-require_axiom "$typeof$S" "$(hastype "$S" "$(arrow "$nat" "$nat")")"
+require_canonical_axiom "$typeof$S" "$(hastype "$S" "$(arrow "$nat" "$nat")")"
 bundle closure-off vcons
-require_axiom "$typeof$vcons" "$(hastype "$vcons" '$_type_#1')"
+require_canonical_axiom "$typeof$vcons" "$(hastype "$vcons" '$_type_#1')"
 
 # The dumped typing axioms of S and of the hypothesis f : nat -> nat, up to
 # fresh identifiers: the membership and the applied form by default, on

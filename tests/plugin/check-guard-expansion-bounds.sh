@@ -25,37 +25,21 @@ make_scratch_dir
 m=guard_expansion_bounds
 limits='16384 32768'
 
-# Sets line to the one axiom <name> of the bundle of <part> <declaration>,
-# up to fresh identifiers.
-read_axiom() {
-  bundle "$1" "$2"
-  read_unique_line "$current axiom $3" "$3: "
-  line=$(printf '%s\n' "$unique_line" | canonical_ids line)
-}
-
-# The axiom <name> of the bundle of <part> <declaration> is <axiom>, up to
-# fresh identifiers.
-require_axiom() {
-  read_axiom "$1" "$2" "$3"
-  [ "$line" = "$3: $4" ] ||
-    fail "$current (expected, up to fresh identifiers: $3: $4; found: $line)"
-}
-
 # The typing axiom of the constant <constant> of the bundle of <part>
 # <declaration> is its membership in the typing atom of <type>.
 require_atom_typing() {
-  require_axiom "$1" "$2" "\$_typeof_$m.$3" "((\$HasType @ $m.$3) @ $m.$4)"
+  require_bundle_axiom "$1" "$2" "\$_typeof_$m.$3" "((\$HasType @ $m.$3) @ $m.$4)"
 }
 
 # The axiom <name> of the bundle of <part> <declaration> holds <text>.
 require_axiom_text() {
-  read_axiom "$1" "$2" "$3"
+  read_bundle_axiom "$1" "$2" "$3"
   require_text "$current $3" "$line" "$4"
 }
 
 # The axiom <name> of the bundle of <part> <declaration> does not hold <text>.
 forbid_axiom_text() {
-  read_axiom "$1" "$2" "$3"
+  read_bundle_axiom "$1" "$2" "$3"
   forbid_text "$current $3" "$line" "$4"
 }
 
@@ -158,7 +142,7 @@ for limit in $limits; do
   # stays applied to its field in a term, its match has an equation per
   # constructor, and its structural axioms are emitted.
   require_atom_typing on le0 le0 loopE
-  require_axiom on lrolled "\$_def_$m.lrolled" \
+  require_bundle_axiom on lrolled "\$_def_$m.lrolled" \
     "($m.lrolled = ($m.rollE @ ((((Corelib.Init.Logic.ex_intro @ $m.loopE) @ \$_lam_#1) @ $m.baseE) @ Corelib.Init.Logic.I)))"
   require_atom_typing on lrolled lrolled loopE
   bundle on lbase
@@ -179,7 +163,7 @@ for limit in $limits; do
     "@ Corelib.Init.Datatypes.nat)) @ ((Corelib.Init.Peano.lt @ "
   require_axiom_text on pnest "\$_typeof_$m.pnest" ") @ $m.pnest))) @ "
   # Instantiated with a payload past the budget, [pbox] is regular.
-  require_axiom on pheavy "\$_typeof_$m.pheavy" \
+  require_bundle_axiom on pheavy "\$_typeof_$m.pheavy" \
     "((\$HasType @ $m.pheavy) @ ($m.pbox @ \$_lam_#1))"
 
   # The expansion of [E6] is within the budget and that of [E7] past it:
@@ -194,11 +178,11 @@ for limit in $limits; do
   # The subset candidate [usub] is on a cycle: its construction, its partial
   # application and its match all have its ordinary constructor, and its
   # structural axioms are emitted.
-  require_axiom on ubuild "\$_def_$m.ubuild" \
+  require_bundle_axiom on ubuild "\$_def_$m.ubuild" \
     "($m.ubuild = ($m.mku @ Corelib.Init.Datatypes.O))"
-  require_axiom on upart "\$_def_$m.upart" \
+  require_bundle_axiom on upart "\$_def_$m.upart" \
     "($m.upart = ($m.mku @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))"
-  require_axiom on ufield "\$_def_$m.ufield\$mku" \
+  require_bundle_axiom on ufield "\$_def_$m.ufield\$mku" \
     "![var_0_n_#1 : \$Any]: ((($m.ufield @ ($m.mku @ var_0_n_#1)) = var_0_n_#1))"
   bundle on usub
   require_line "$current inversion" "\$_inversion_$m.usub: "
@@ -206,7 +190,7 @@ for limit in $limits; do
 
   # The index pattern of [W] at [wtriv] is counted once simplified, as the
   # expansion emits it: the instance stays an enumeration.
-  require_axiom on wtriv "\$_typeof_$m.wtriv" \
+  require_bundle_axiom on wtriv "\$_typeof_$m.wtriv" \
     "((& @ ($m.wtriv = (($m.w @ \$_lam_#1) @ Corelib.Init.Datatypes.O))) @ ((& @ (Corelib.Init.Datatypes.O = Corelib.Init.Datatypes.O)) @ (Corelib.Init.Datatypes.O = Corelib.Init.Datatypes.O)))"
 
   # [IxT] is past the budget at its formal parameter and within it at
@@ -214,9 +198,9 @@ for limit in $limits; do
   # Its constructor stays applied in a term, its guard is the typing atom,
   # its match has the equation of the constructor, and the structural axioms
   # of the declaration are stated.
-  require_axiom on ix0 "\$_def_$m.ix0" \
+  require_bundle_axiom on ix0 "\$_def_$m.ix0" \
     "($m.ix0 = (((($m.ixc @ \$_lam_#1) @ Corelib.Init.Datatypes.O) @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)) @ $m.ix_lt))"
-  require_axiom on ixu "\$_typeof_$m.ixu" \
+  require_bundle_axiom on ixu "\$_typeof_$m.ixu" \
     "((\$HasType @ $m.ixu) @ ((($m.IxT @ \$_lam_#1) @ Corelib.Init.Datatypes.O) @ Corelib.Init.Datatypes.O))"
   require_axiom_text on ixget "\$_def_$m.ixget\$ixc" "(($m.ixget @ ((($m.ixc @ "
   bundle on IxT
@@ -245,7 +229,7 @@ for limit in $limits; do
   # The expansion of [F6] holds 63 lifted propositions, one per expansion
   # of the guards below it, and is within the budget; that of [F7] is past
   # it.
-  require_axiom on y6 "\$_typeof_$m.y6" \
+  require_bundle_axiom on y6 "\$_typeof_$m.y6" \
     "((| @ ((& @ ($m.y6 = $m.g6a)) @ \$True)) @ ((& @ ($m.y6 = $m.g6b)) @ ($m.holds @ \$_prop_#1)))"
   bundle on y6
   lifts=$(grep -c '^\$_prop_[0-9]*: ' "$out" || true)
@@ -375,7 +359,7 @@ for limit in $limits; do
   # The expansion of [Q3] holds 7 lifted cases over the erased proof, one per
   # expansion of the guards below it, and is within the budget; that of [Q4]
   # is past it.
-  require_axiom on xq3 "\$_typeof_$m.xq3" \
+  require_bundle_axiom on xq3 "\$_typeof_$m.xq3" \
     "((| @ ((& @ ($m.xq3 = $m.q3a)) @ \$True)) @ ((& @ ($m.xq3 = $m.q3b)) @ ((=> @ $m.pw) @ \$_case_$m.pw\$#1)))"
   bundle on xq3
   lifts=$(grep -c '^\$_case_.*\$link: ' "$out" || true)
@@ -384,7 +368,7 @@ for limit in $limits; do
 
   # The guard at [U], whose payload the translation cannot read, is its
   # typing atom inside the expansion of the guard at [T].
-  require_axiom on xt "\$_typeof_$m.xt" \
+  require_bundle_axiom on xt "\$_typeof_$m.xt" \
     "((| @ ((& @ ($m.xt = $m.t0)) @ \$True)) @ ((& @ ($m.xt = $m.t1)) @ ?[var_0_\$Anonymous_#1 : \$Any]: (((& @ ((\$HasType @ var_0_\$Anonymous_#1) @ $m.U)) @ \$True))))"
 
   # Each literal of a primitive integer has a constant of its own: the 32 of
@@ -424,7 +408,7 @@ for limit in $limits; do
   forbid_axiom_text on by0 "\$_typeof_$m.by0" '$HasType'
   require_axiom_text on sb0 "\$_typeof_$m.sb0" \
     "($m.sb0 = ((Corelib.Init.Specif.left @ "
-  require_axiom on sg0 "\$_typeof_$m.sg0" \
+  require_bundle_axiom on sg0 "\$_typeof_$m.sg0" \
     "((& @ ((\$HasType @ $m.sg0) @ Corelib.Init.Datatypes.nat)) @ ((Corelib.Init.Peano.lt @ Corelib.Init.Datatypes.O) @ $m.sg0))"
 
   # Both families of the cycle are regular, from either end.

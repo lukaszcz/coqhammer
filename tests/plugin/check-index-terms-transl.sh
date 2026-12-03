@@ -32,18 +32,10 @@ mm='var_1_m_#4'
 n1='var_0_n_#1'
 m2='var_1_m_#2'
 
-# Sets line to the one axiom <name> of the bundle of <part> <declaration>,
-# up to fresh identifiers.
-read_axiom() {
-  bundle "$1" "$2"
-  read_unique_line "$current axiom $3" "$3: "
-  line=$(printf '%s\n' "$unique_line" | canonical_ids line)
-}
-
 # The axiom <name> of the bundle of <part> <declaration> holds the text
 # <fragment>, up to fresh identifiers.
 require_fragment() {
-  read_axiom "$1" "$2" "$3"
+  read_bundle_axiom "$1" "$2" "$3"
   case "$line" in
     *"$4"*) ;;
     *) fail "$current (expected $3 to hold, up to fresh identifiers: $4; found: $line)" ;;

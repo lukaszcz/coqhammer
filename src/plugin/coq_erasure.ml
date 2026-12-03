@@ -2332,8 +2332,10 @@ let walk_expansion ~siblings ctx indname params cls =
    line is written in one call.  The log changes nothing that is translated:
    a line that cannot be written is dropped, with a warning on the first one
    of the process.  The fields are computed only when the log is written.
-   [without_decision_log f] is [f ()] with no line written, for the
-   translations that write no problem. *)
+   [log_optional_decision fields] writes the line of [fields ()] where it is
+   [Some] and none where it is [None], for a line whose very existence takes
+   a computation.  [without_decision_log f] is [f ()] with no line written,
+   for the translations that write no problem. *)
 let decision_log_warned = ref false
 
 let decision_log_muted = ref false
@@ -2343,23 +2345,30 @@ let without_decision_log f =
   decision_log_muted := true;
   Fun.protect ~finally:(fun () -> decision_log_muted := muted) f
 
-let log_decision fields =
+(* Appends the line of [fields] to the decision log [path]. *)
+let write_decision path fields =
+  let line = String.concat "\t" fields ^ "\n" in
+  try
+    let channel =
+      open_out_gen [Open_wronly; Open_append; Open_creat] 0o644 path
+    in
+    Fun.protect ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel line; close_out channel)
+  with Sys_error msg ->
+    if not !decision_log_warned then begin
+      decision_log_warned := true;
+      Msg.warning
+        ("the decision log COQHAMMER_STAGE_R_LOG=" ^ path ^
+         " cannot be written (" ^ msg ^ "); its lines are dropped")
+    end
+
+let log_optional_decision fields =
   match Sys.getenv_opt "COQHAMMER_STAGE_R_LOG" with
   | Some path when path <> "" && not !decision_log_muted ->
-      let line = String.concat "\t" (fields ()) ^ "\n" in
-      begin try
-        let channel = open_out_gen [Open_wronly; Open_append; Open_creat] 0o644 path in
-        Fun.protect ~finally:(fun () -> close_out_noerr channel)
-          (fun () -> output_string channel line; close_out channel)
-      with Sys_error msg ->
-        if not !decision_log_warned then begin
-          decision_log_warned := true;
-          Msg.warning
-            ("the decision log COQHAMMER_STAGE_R_LOG=" ^ path ^
-             " cannot be written (" ^ msg ^ "); its lines are dropped")
-        end
-      end
+      Option.iter (write_decision path) (fields ())
   | _ -> ()
+
+let log_decision fields = log_optional_decision (fun () -> Some (fields ()))
 
 (* The line [class<TAB>declaration<TAB>parameters<TAB>kind] of the decision
    log for every instance the bounds make regular, each time a walk decides

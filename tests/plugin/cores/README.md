@@ -23,7 +23,8 @@ The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_replay.v`, whose short name is also that of the hypothesis
 `owner-bare-hypothesis.out` names, and in `pinned.out` to the inductive
 `pinned` of `spec_replay.v`, and in `mutual-odd.out` to the fixpoint `odd`
-of `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
+and in `mutual-par.out` to the definition `par` and the fixpoint `od3` of
+`mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
 `index-good.out` to the constructor `good` of `index_terms_atp.v` (module
 `index_terms_atp`), and in `hinv-evn.out`, `hinv-odd.out` and `hinv-ta.out`
 to the families of `chain_defs.v` (module `chain_defs`), and in
@@ -239,6 +240,7 @@ included.
 | `unresolved-hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_hinv_h$no.such`, a local fact of `h` in a family that does not exist, only |
 | `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
 | `mutual-odd.out` | `odd 1 = true`, with `odd` of `mutual_fixpoints_transl.v`, declared with `even` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the successor equation `$_def_mutual_fixpoints_transl.odd$S` only |
+| `mutual-par.out` | `par 1 = true`, with `par n := od3 n` and `od3` of `mutual_fixpoints_transl.v`, declared with `ev3` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the definition `$_def_mutual_fixpoints_transl.par` and the successor equation `$_def_mutual_fixpoints_transl.od3$S` only |
 | `index-good.out` | `Good (1 + k)`, with `Good` of `index_terms_atp.v` (`k`) | `cvc4` | none, hand-written | — | **synthetic**: the constructor statement `index_terms_atp.good` only |
 
 The cores of `rule_invariance.v` are hand-written, **synthetic**, in the
