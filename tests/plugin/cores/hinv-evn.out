@@ -1,4 +1,5 @@
-% A hand-written core, labelled synthetic in README.md: a local fact of h
-% in evn of chain_defs.v, of the block of evn and odd, and nothing else.
-% SZS status Theorem
-'$_hinv_h$chain_defs.evn'
+% SZS status Theorem for hinv-evn
+% SZS output start Proof for hinv-evn
+  file('hinv-evn.p','$_hinv_h$chain_defs.evn')).
+  file('hinv-evn.p','_HAMMER_GOAL')).
+% SZS output end Proof for hinv-evn

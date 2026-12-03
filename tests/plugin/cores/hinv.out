@@ -1,4 +1,5 @@
-% A hand-written core, labelled synthetic in README.md: the local fact of h
-% inverted in packet, and nothing else.
 % SZS status Theorem
-'$_hinv_h$spec_defs.packet'
+% SZS output start CNFRefutation
+fof('_HAMMER_GOAL', conjecture, cspec__defs_2eP___24a1(cn), file('g01-fact.p', '_HAMMER_GOAL')).
+fof('$_hinv_h$spec_defs.packet', axiom, ?[X1]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X1)&?[X2]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X2)&(cspec__defs_2eP___24a1(cn)&ch=cspec__defs_2epack___24a3(cn,X1,X2)))))), file('g01-fact.p', '$_hinv_h$spec_defs.packet')).
+% SZS output end CNFRefutation

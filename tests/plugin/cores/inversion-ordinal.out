@@ -1,6 +1,0 @@
-% A hand-written core, labelled synthetic in README.md: the first split
-% inversion axiom of packet, a name no translation emits yet, and the
-% typing of h.
-% SZS status Theorem
-'$_inversion_spec_defs.packet$1'
-'$_typeof_h'

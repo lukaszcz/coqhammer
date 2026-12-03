@@ -14,9 +14,10 @@ lines.
 `atp/o/<prover>-<cell>/<lemma>.p` that the `reconstr` mode of
 `hammer_hook` replays in `hook_modes.v`.
 `rule_invariance.v` writes with `hammer_replay_min` the minimized
-problems of the cores `rule-*.out` and `hinv-*.out` described below, and
-of `hinv.out` for `packet`, in which `../check-rule-invariance.sh`
-requires the local fact of `h` that the problems of g01 state.
+problems of the cores `rule-*.out` and `hinv-{ev,fin,vec,allp,famc}.out`
+described below, and of `hinv.out` for `packet`, in which
+`../check-rule-invariance.sh` requires the local fact of `h` that the
+problems of g01 state.
 The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
@@ -26,6 +27,7 @@ of `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
 `index-good.out` to the constructor `good` of `index_terms_atp.v` (module
 `index_terms_atp`), and in `hinv-evn.out`, `hinv-odd.out` and `hinv-ta.out`
 to the families of `chain_defs.v` (module `chain_defs`), and in
+`evenish-vampire.out` to the predicate `evenish` of `spec_replay.v`, and in
 `rule-allp.out`, `hinv-allp.out`, `rule-famc.out` and `hinv-famc.out` to
 the families `allp` and `fam_c` of `rule_invariance.v` (module
 `rule_invariance`); renaming a
@@ -39,8 +41,9 @@ exactly.  A rename in the standard library, as on a migration to another
 Rocq version, therefore breaks the replays `g05_vampire_contradictory` and
 `g05_vampire_contradictory_unretained` of `spec_replay.v` and the fake case
 `contradictory`, and likewise any fixture whose real capture names a
-library object that is renamed; recapturing the file as described below is
-the remedy.
+library object that is renamed, as `nodup-fact-vampire.out` names
+`Stdlib.Lists.List.NoDup`; recapturing the file as described below is the
+remedy.
 The cores also name axioms as the translation emits them (`$_inversion_…`,
 `$_typeof_…`, `$_def_…` and the premise names), and the checkers compare the
 decoded record exactly, so a change of those names, or of the sections
@@ -109,6 +112,80 @@ at `Set Hammer Predictions 1024` with the E command line above.  g08 is
 proves both in under a second; on the dumps of the same goals with `Unset
 Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 
+### Cores of the rules at patterns and of the local facts
+
+The cores that cite a rule at a pattern, `$_inversion_<family>$<n>`, or a
+local fact, `$_hinv_<h>$<family>[$<e>]`, were captured at `1f7e431` with
+Rocq 9.2.0, E 3.5.11 and Vampire 5.0.1, from reduced problems.  Each goal
+of the table below was stated in a file that starts with
+`From Hammer Require Import Hammer.` and `Require Import spec_defs.`
+(with `Require chain_defs.` for the families of `chain_defs.v`, and
+`From Stdlib Require Import List.` for `NoDup`), introduced with the names
+given and dumped with `hammer_dump` under the switch that emits the
+record: `Hammer PredicatePatternRules`, `Hammer DataPatternRules` or
+`Hammer LocalFacts`, every other option at its default and
+`Set Hammer Predictions 128`, but 16 for the goal over `NoDup`, at which
+the inductive `NoDup` is not among the premises selected (no inverse of
+it, no rule of it at a pattern, no typing of it) while its constructors
+are.  The goal over `evenish` was dumped from a file named `spec_replay.v`,
+so that its records name `spec_replay.evenish`, that declares `evenish` as
+`../spec_replay.v` does and nothing else:
+
+```coq
+From Hammer Require Import Hammer.
+Require Import spec_defs.
+
+Inductive evenish : nat -> Prop :=
+| evenish_O : evenish 0
+| evenish_SS : forall n, evenish n -> evenish (S (S n)).
+
+Set Hammer LocalFacts.
+Set Hammer Predictions 128.
+Goal forall i k, i = S (S (S (S k))) -> evenish i -> evenish k.
+Proof. intros i k e h. hammer_dump "evenish.p". Abort.
+```
+
+Each dump was then cut down by hand to the records listed, each kept as
+the line of the dump that states it: the conjecture, the axioms of the
+hypotheses the proof needs, and the one rule or fact under test, written
+to the problem named in the table.  E and Vampire were run on that
+problem with the command lines of `../atp-lib.sh` (`run_eprover_on`,
+`run_vampire_on`, with their wall-clock bound) at 20 s, under a
+virtual-memory limit of 8 GB
+(`ulimit -v 8000000`), and their outputs filtered as the plugin filters
+them:
+
+```sh
+eprover -s --cpu-limit=20 --auto-schedule -R --print-statistics -p \
+  --tstp-format p01-rule.p 2>&1 |
+  grep "file[(]'\|[#%] SZS" > p01-rule-eprover.out
+vampire --mode casc -t 20 --proof tptp --output_axiom_names on \
+  g03-rule.p 2>&1 | grep "file[(]'\|% SZS" > g03-rule-vampire.out
+```
+
+Both provers prove every problem of the table, and both cite the same
+records, the typings no proof needs left out, but for `p01-rule.p`: on it
+Vampire answers `Timeout`, every strategy of its schedule that finds the
+refutation aborting with `SIGSEGV` (a single strategy, without
+`--mode casc`, proves it at once).  One output per problem is kept, that
+of the prover the table names; its premise count in the table of the files
+below is the number of records of the reduced problem, the conjecture
+included.
+
+| problem | goal (intros) | switch | records kept | core |
+|---|---|---|---|---|
+| `p01-rule.p` | p01 `forall n, ev (S (S n)) -> ev n` (`n h`) | `PredicatePatternRules` | `$_inversion_spec_defs.ev$3`, `$_typeof_n`, `h`, `_HAMMER_GOAL` | `p01-rule-eprover.out`, E |
+| `g03-rule.p` | g03 (`A n v`) | `DataPatternRules` | `$_inversion_spec_defs.vec$2`, `$_typeof_A`, `$_typeof_n`, `$_typeof_v`, `$tdef_A`, `_HAMMER_GOAL` | `g03-rule-vampire.out`, Vampire |
+| `g01-fact.p` | g01 `forall n (h : packet n), P n` (`n h`) | `LocalFacts` | `$_hinv_h$spec_defs.packet`, `_HAMMER_GOAL` | `hinv.out`, E |
+| `nodup.p` | `forall (x y : nat) l (h : NoDup (x :: y :: l)), ~ In x (y :: l)` (`x y l h`) | `LocalFacts` | `$_hinv_h$Stdlib.Lists.List.NoDup`, `_HAMMER_GOAL` | `nodup-fact-vampire.out`, Vampire |
+| `ev-eq.p` | `forall k m (e : k = S (S m)) (h : ev k) (u : bool), ev m` (`k m e h u`) | `LocalFacts` | `$_hinv_h$spec_defs.ev$e`, `_HAMMER_GOAL` | `hinv-equality.out`, E |
+| `evenish.p` | `forall i k, i = S (S (S (S k))) -> evenish i -> evenish k` (`i k e h`) | `LocalFacts` | `$_hinv_h$spec_replay.evenish$e`, `_HAMMER_GOAL` | `evenish-vampire.out`, Vampire |
+| `hinv-evn.p` | `forall n (h : evn (S (S (S n)))), odd n` (`n h`) | `LocalFacts` | `$_hinv_h$chain_defs.evn`, `_HAMMER_GOAL` | `hinv-evn.out`, Vampire |
+| `hinv-odd.p` | `forall n (h : odd (S (S n))), odd n` (`n h`) | `LocalFacts` | `$_hinv_h$chain_defs.odd`, `_HAMMER_GOAL` | `hinv-odd.out`, E |
+| `hinv-ta.p` | `forall n m (h : ta nat (S (S n)) (S m)), nd n` (`n m h`) | `LocalFacts` | `$_hinv_h$chain_defs.ta`, `_HAMMER_GOAL` | `hinv-ta.out`, Vampire |
+| `hinv-three.p` | `forall n m k (h1 : ev (S (S n))) (h2 : ev (S (S m))) (h3 : ev (S (S k))), ev n /\ ev m /\ ev k` (`n m k h1 h2 h3`) | `LocalFacts` | `$_hinv_h1$spec_defs.ev`, `$_hinv_h2$spec_defs.ev`, `$_hinv_h3$spec_defs.ev`, `_HAMMER_GOAL` | `hinv-three.out`, E |
+| `hinv-four.p` | the goal of `hinv-three.p` with `j` and `h4 : ev (S (S j))` added and `ev j` conjoined (`n m k j h1 h2 h3 h4`) | `LocalFacts` | the records of `hinv-three.p` and `$_hinv_h4$spec_defs.ev` | `hinv-four.out`, E |
+
 ## Files
 
 | file | goal (intros) | format | prover | premises | status |
@@ -141,15 +218,18 @@ Hammer InversionGuardOmission` it reports `GaveUp` at the limit of 20 s.
 | `owner-applied-typing.out` | `forall (f : nat -> nat) (u : bool), exists m : nat, m = m` (`f u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_typeof_f$applied`, the applied typing of `f` without its membership, only |
 | `owner-qualified-global.out` | `forall n (shadowed : bool), n + 0 = n` (`n shadowed`) | `cvc4` | none, hand-written | — | **synthetic**: the lemma `spec_replay.shadowed` only |
 | `owner-bare-hypothesis.out` | `forall n (shadowed : n + 0 = 1) (u : bool), n + 0 = 1` (`n shadowed u`) | `cvc4` | none, hand-written | — | **synthetic**: the bare proof hypothesis `shadowed`, named like the lemma `spec_replay.shadowed`, only |
-| `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet` and `$_typeof_h` |
-| `inversion-ordinal.out` | g01, in `spec_replay.v` with an unrelated local (`n h u`) and in `spec_minimize.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.packet$1`, a split inversion name no translation emits yet, and `$_typeof_h` |
-| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet`, the local fact of `h` in `packet`, which the translation emits with `Hammer LocalFacts` set, only; read by `spec_replay.v`, `spec_minimize.v` and `rule_invariance.v` |
-| `hinv-equality.out` | `forall n m (h : packet n) (e : m = n) (u : bool), P n` (`n m h e u`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$spec_defs.packet$e`, a local-fact name no translation emits yet, only |
-| `hinv-three.out` | `forall n (h1 h2 h3 h4 : packet n), n = n` (`n h1 h2 h3 h4`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h1$spec_defs.packet`, `$_hinv_h2$spec_defs.packet` and `$_hinv_h3$spec_defs.packet`, local-fact names no translation emits yet, only |
-| `hinv-four.out` | the goal of `hinv-three.out` | `cvc4` | none, hand-written | — | **synthetic**: the three local facts of `hinv-three.out` and `$_hinv_h4$spec_defs.packet`, only |
-| `hinv-evn.out` | `forall n (h : evn (S (S (S n)))), odd n`, with `evn` and `odd` of `chain_defs.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.evn`, a local fact in the first family of a mutual block of two, only |
-| `hinv-odd.out` | `forall n (h : odd (S (S n))), odd n`, with `odd` of `chain_defs.v` (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.odd`, a local fact in the second family of that block, only |
-| `hinv-ta.out` | `forall n m (h : ta nat (S (S n)) (S m)), nd n`, with `ta` and `nd` of `chain_defs.v` (`n m h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_hinv_h$chain_defs.ta`, a local fact in the first family of a mutual block of three, only |
+| `inversion-generic.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, the control of the generic inverse: `$_inversion_spec_defs.packet` and `$_typeof_h` |
+| `p01-rule-eprover.out` | p01 (`n h`) | `eprover` | E 3.5.11 | 4 | `Theorem`, real, from `p01-rule.p`: `$_inversion_spec_defs.ev$3`, the rule of `ev` at `S (S _)`, the proof hypothesis `h` and the conjecture |
+| `g03-rule-vampire.out` | g03 (`A n v`), and in `spec_replay.v` with an unrelated local (`A n v u`) | `vampire` | Vampire 5.0.1 | 6 | `Theorem`, real, from `g03-rule.p`: `$_inversion_spec_defs.vec$2`, the rule of `vec` at `S _`, `$tdef_A`, `$_typeof_v` and the conjecture |
+| `nodup-fact-vampire.out` | `forall (x y : nat) l (h : NoDup (x :: y :: l)), ~ In x (y :: l)` (`x y l h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `nodup.p`: `$_hinv_h$Stdlib.Lists.List.NoDup`, the local fact of `h` in `NoDup` of the standard library, and the conjecture |
+| `evenish-vampire.out` | `forall i k, i = S (S (S (S k))) -> evenish i -> evenish k`, with `evenish` of `spec_replay.v` (`i k e h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `evenish.p`: `$_hinv_h$spec_replay.evenish$e`, the local fact of `h` chained through `e`, and the conjecture |
+| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `g01-fact.p`: `$_hinv_h$spec_defs.packet`, the local fact of `h` in `packet`, and the conjecture; read by `spec_replay.v`, `spec_minimize.v` and `rule_invariance.v` |
+| `hinv-equality.out` | `forall k m (e : k = S (S m)) (h : ev k) (u : bool), ev m` (`k m e h u`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `ev-eq.p`: `$_hinv_h$spec_defs.ev$e`, the local fact of `h` with the local equality `e`, and the conjecture |
+| `hinv-three.out` | `forall n m k (h1 : ev (S (S n))) (h2 : ev (S (S m))) (h3 : ev (S (S k))), ev n /\ ev m /\ ev k` (`n m k h1 h2 h3`) | `eprover` | E 3.5.11 | 4 | `Theorem`, real, from `hinv-three.p`: `$_hinv_h1$spec_defs.ev`, `$_hinv_h2$spec_defs.ev`, `$_hinv_h3$spec_defs.ev` and the conjecture |
+| `hinv-four.out` | the goal of `hinv-three.out` with `j` and `h4 : ev (S (S j))` added and `ev j` conjoined (`n m k j h1 h2 h3 h4`) | `eprover` | E 3.5.11 | 5 | `Theorem`, real, from `hinv-four.p`: the three local facts of `hinv-three.out`, `$_hinv_h4$spec_defs.ev` and the conjecture |
+| `hinv-evn.out` | `forall n (h : evn (S (S (S n)))), odd n`, with `evn` and `odd` of `chain_defs.v` (`n h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `hinv-evn.p`: `$_hinv_h$chain_defs.evn`, a local fact in the first family of a mutual block of two, and the conjecture |
+| `hinv-odd.out` | `forall n (h : odd (S (S n))), odd n`, with `odd` of `chain_defs.v` (`n h`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `hinv-odd.p`: `$_hinv_h$chain_defs.odd`, a local fact in the second family of that block, and the conjecture |
+| `hinv-ta.out` | `forall n m (h : ta nat (S (S n)) (S m)), nd n`, with `ta` and `nd` of `chain_defs.v` (`n m h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `hinv-ta.p`: `$_hinv_h$chain_defs.ta`, a local fact in the first family of a mutual block of three, and the conjecture |
 | `ev-inverse.out` | `ev 16` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev` and the conjecture only |
 | `vec-inverse.out` | `forall n m : nat, Nat.eqb n m = true -> n = m` (`n m`), and g01 (`n h`) in the fake cases `retry` and `no_retry`, as a first proof that cannot reconstruct it | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.vec` and the conjecture only; no local of the goal is in `vec` |
 | `ev-hidden.out` | `forall n (h : ev_twice (S (S n))), ev n`, with `ev_twice` of `spec_replay.v`, which unfolds to `ev` through two definitions (`n h`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_defs.ev`, `$_typeof_h` and the conjecture |
@@ -166,7 +246,10 @@ The cores of `rule_invariance.v` are hand-written, **synthetic**, in the
 family at one pattern, `$_inversion_<family>$<n>`, or the local fact of the
 hypothesis `h` in it, `$_hinv_h$<family>`.  Each goal is introduced with
 `intros`, its hypothesis named `h`; `rule-packet.out` names the generic
-inverse of `packet`, which has no rule at a pattern.
+inverse of `packet`, which has no rule at a pattern.  They are written by
+hand although the translation emits the records they cite because
+`hammer_replay_min` reads them only for the choice of one record name, and
+no prover run or reconstruction rests on them.
 
 | file | goal | record |
 |---|---|---|

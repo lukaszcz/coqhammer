@@ -451,6 +451,32 @@ predictions whose inverses carry no outer typing guard, the default of
 of the `dep: on` tactics; on the problems of the same goals with the option
 unset E finds no proof within 20 s.
 
+It replays as well cores of E and Vampire captured on problems cut down to
+the conjecture, the axioms of the hypotheses and one rule at a pattern or
+local fact (`cores/README.md`): the rule of `ev` at `S (S _)` for `p01`
+(hint `ev`) and that of `vec` at `S _` for `g03` (hint `vec`), the local
+fact of `h : NoDup (x :: y :: l)` (hint `List.NoDup`), the fact of `h : ev
+k` through `e : k = S (S m)`, which prints the inversions `ev`, clears `u`
+alone and keeps the context `k m e h`, and the fact of `evenish`, a
+predicate of `spec_replay.v`, chained through
+`e : i = S (S (S (S k)))`. Each replay closes with `Qed`, and so does a
+copy of it, stating the same lemma with the same `intros`, whose proof is
+the tactic one replay printed; `check-spec-replay.sh` allows no axiom in
+`Print Assumptions` for the predicates and at most
+`Eqdep.Eq_rect_eq.eq_rect_eq`, by its printed name, for `vec` (`JMeq_eq`
+is a theorem proved from it, never listed), and prints the axioms of the
+`vec` replay and its copy. The fact of `evenish` is also replayed with
+`Hammer DirectedInversion`; the batch and the time of both replays are
+printed, with whether the directed one closes in an earlier batch, and
+nothing of them is asserted.
+`spec_minimize.v` requires the problem minimized to the core of `p01` to
+equal the one minimized to the generic inverse of `ev`, and, at 16
+predictions, the premises selected for the goal over `NoDup` to hold the
+fact of `h` and the statements of the constructors of `NoDup`, but not the
+inductive itself: no `$_inversion_` of it, with or without the suffix of a
+rule at a pattern, and no `$_typeof_` of it. The problem minimized to the
+fact holds `h` and the fact and no axiom of the declaration of `NoDup`.
+
 ### Documented deviations
 
 No probe goal is wrapped in `Fail`: all twenty-three lemmas close.
@@ -1816,9 +1842,10 @@ a prime.
   the local fact of `h`, are the same at 16, 128 and 1024 predictions,
   with an unrelated lemma declared, and in the problems `hammer_replay_min`
   writes from a core naming one rule alone (the cores `rule-*.out`) and the
-  fact alone (`hinv-*.out`, `hinv.out` for `packet`); each family but
-  `packet` has a rule at a pattern. The problem minimized to the rule of
-  `ev` holds no inverse of `nat`, which the one at 1024 holds.
+  fact alone (`hinv-{ev,fin,vec,allp,famc}.out`, `hinv.out` for `packet`);
+  each family but `packet` has a rule at a pattern. The problem minimized
+  to the rule of `ev` holds no inverse of `nat`, which the one at 1024
+  holds.
 - Each problem holds exactly one generic inverse of each family it states.
   With 2 and 16 inhabitants of `fin`, half of them variables of
   `fin (S n)` and half functions into it, each has one typing axiom

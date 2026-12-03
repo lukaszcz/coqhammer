@@ -149,6 +149,13 @@ require_inversions() {
     fail "$lemma (inversion hints: ${items[*]}; expected: $*)"
 }
 
+# Print Assumptions after Qed found the lemma whose output $out points at.
+require_print_assumptions() {
+  if ! grep -Eqx 'Axioms:|Closed under the global context' "$out"; then
+    fail "$1 (no Print Assumptions output after Qed)"
+  fi
+}
+
 # The replay closed the goal: it accepted the SZS status of its file, the
 # given one or else Theorem, it printed a winning batch and tactic, and Print
 # Assumptions after Qed found the lemma.
@@ -157,9 +164,7 @@ require_replay_closed() {
   require_value "$lemma" status "${2:-Theorem}"
   read_line "$lemma" batch
   read_line "$lemma" tactic
-  if ! grep -Eqx 'Axioms:|Closed under the global context' "$out"; then
-    fail "$lemma (no Print Assumptions output after Qed)"
-  fi
+  require_print_assumptions "$lemma"
 }
 
 # The lemma closed, with the given status or else Theorem, and the inverted
@@ -197,28 +202,47 @@ lemma_text() {
     inside && /^(Qed|Abort)\.$/ { exit }' "$(dirname "$0")/spec_replay.v"
 }
 
-# The statement of the lemma text on stdin, its lines up to Proof., without
-# "Lemma <lemma>".
+# The statement of the lemma in spec_replay.v, its lines up to Proof.,
+# without "Lemma <lemma>".
 lemma_statement() {
-  sed -n '1s/^Lemma [^ ]*//; 1,/^Proof\.$/p'
+  lemma_text "$1" | sed -n '1s/^Lemma [^ ]*//; 1,/^Proof\.$/p'
+}
+
+# The first intros line of the lemma in spec_replay.v.
+lemma_intros() {
+  lemma_text "$1" | grep -m1 '^  intros ' || true
+}
+
+# The pasted lemma of spec_replay.v states the lemma, with the same text up
+# to Proof., and introduces as it does, with the same intros line.
+require_states() {
+  local lemma=$1
+  local pasted=$2
+  local statement
+  statement=$(lemma_statement "$lemma")
+  [ -n "$statement" ] || fail "$lemma (not found in spec_replay.v)"
+  [ "$(lemma_statement "$pasted")" = "$statement" ] ||
+    fail "$lemma (pasted lemma $pasted does not state $lemma)"
+  [ "$(lemma_intros "$pasted")" = "$(lemma_intros "$lemma")" ] ||
+    fail "$lemma (pasted lemma $pasted does not introduce as $lemma)"
 }
 
 # The winning tactic of the lemma, pasted into a fresh proof, closed it: each
-# given pasted lemma of spec_replay.v states the lemma, with the same text up
-# to Proof., and introduces as it does, and the tactic is the proof of one of
-# them, which closed when the file compiled.
+# given pasted lemma of spec_replay.v states the lemma and introduces as it
+# does, and the tactic is the proof of one of them, which closed when the
+# file compiled.
 require_pasted() {
   local lemma=$1
   shift
-  local statement intros pasted text found=
-  statement=$(lemma_text "$lemma" | lemma_statement)
-  intros=$(lemma_text "$lemma" | grep -m1 '^  intros ' || true)
+  local statement intros pasted proof found=
+  statement=$(lemma_statement "$lemma")
+  intros=$(lemma_intros "$lemma")
   read_line "$lemma" tactic
   for pasted in "$@"; do
-    text=$(lemma_text "$pasted")
-    [ "$(lemma_statement <<< "$text")" = "$statement" ] ||
-      fail "$lemma (pasted lemma $pasted does not state $lemma)"
-    if [ "$text" = "$(printf 'Lemma %s%s\n%s\n  %s.\nQed.' "$pasted" "$statement" "$intros" "$line")" ]; then
+    require_states "$lemma" "$pasted"
+    proof=$(printf 'Lemma %s%s\n%s\n  %s.\nQed.' \
+              "$pasted" "$statement" "$intros" "$line")
+    if [ "$(lemma_text "$pasted")" = "$proof" ]; then
       found=$pasted
     fi
   done
@@ -226,17 +250,90 @@ require_pasted() {
     fail "$lemma (winning tactic $line is the proof of none of the pasted lemmas: $*)"
 }
 
+# The axioms Print Assumptions listed in the output $out points at, one name
+# per line; none when the lemma is closed under the global context.
+printed_axioms() {
+  awk '/^Axioms:$/ { inside = 1; next }
+       inside && /^[^ ]/ { print $1 }' "$out"
+}
+
+# The axioms printed_axioms lists, on one line, or none.
+axioms_line() {
+  local axioms
+  axioms=$(printed_axioms | paste -sd ' ' -)
+  echo "${axioms:-none}"
+}
+
+# The lemma closed with Qed, and Print Assumptions listed no axiom outside
+# the allowed set given: an axiom is allowed when its name, as Print
+# Assumptions prints it, is one given.  The winning tactic of a replay can
+# vary from run to run, and with it the axioms, so an allowed set is
+# asserted, not a list.
+require_assumptions_within() {
+  local lemma=$1
+  shift
+  local axiom
+  replay_section "$lemma"
+  require_print_assumptions "$lemma"
+  while IFS= read -r axiom; do
+    [[ " $* " == *" $axiom "* ]] ||
+      fail "$lemma (assumption $axiom outside the allowed set: ${*:-none})"
+  done < <(printed_axioms)
+}
+
 # Prints the lemma's winning batch and tactic and the axioms Print
 # Assumptions lists, for the comparison of the arms; nothing is asserted.
 report_arm() {
   local lemma=$1
-  local batch axioms
+  local batch
   read_line "$lemma" batch
   batch=$line
   read_line "$lemma" tactic
-  axioms=$(awk '/^Axioms:$/ { inside = 1; next }
-                inside && /^[^ ]/ { printf "%s%s", sep, $1; sep = " " }' "$out")
-  echo "spec_replay: recorded $lemma: batch $batch; tactic $line; axioms ${axioms:-none}"
+  echo "spec_replay: recorded $lemma: batch $batch; tactic $line;" \
+       "axioms $(axioms_line)"
+}
+
+# Prints the axioms Print Assumptions lists for each lemma given; nothing is
+# asserted.
+report_axioms() {
+  local lemma
+  for lemma in "$@"; do
+    replay_section "$lemma"
+    echo "spec_replay: recorded $lemma: axioms $(axioms_line)"
+  done
+}
+
+# Sets batch and time to the winning batch of the replay of the lemma and
+# the time Time printed for it, the one transaction of its output, and
+# prints both with the batch count.
+report_batch_time() {
+  local lemma=$1
+  local batches
+  read_line "$lemma" batches
+  batches=$line
+  read_line "$lemma" batch
+  batch=$line
+  read_unique_line "$lemma time" "Finished transaction in "
+  time=${unique_line#Finished transaction in }
+  time=${time%% secs*}
+  echo "spec_replay: recorded $lemma: batch $batch of $batches; time $time s"
+}
+
+# Prints, for the comparison of the arms, the winning batch and the time of
+# the replay of the lemma and of its replay with DirectedInversion, and
+# whether the directed arm closed the goal in an earlier batch.  The time of
+# one run is noise, so no verdict is given on it, and nothing is asserted.
+report_directed() {
+  local lemma=$1
+  local directed=$2
+  local plain_batch earlier=no
+  report_batch_time "$lemma"
+  plain_batch=$batch
+  report_batch_time "$directed"
+  if [ "$batch" -lt "$plain_batch" ]; then
+    earlier=yes
+  fi
+  echo "spec_replay: recorded $directed: earlier batch $earlier"
 }
 
 # The number of numbered batches with both options off: the eight batches
@@ -279,12 +376,49 @@ require_replay_closed owner_qualified_global
 require_context owner_qualified_global drops shadowed
 require_replay_closed owner_bare_hypothesis
 require_context owner_bare_hypothesis keeps shadowed drops u
+# Replays from cores of E and Vampire that cite a rule at a pattern or a
+# local fact.  A rule gives the hint of its family, the ordinal stripped,
+# and a local fact the hint of its family and the owners it names; each
+# replay closes, as does the copy of it whose proof is the tactic one replay
+# reported and which states the same lemma with the same intros, with no
+# axiom for a goal over a predicate and at most eq_rect_eq for a goal over
+# an indexed data family.  JMeq_eq is a theorem of the standard library
+# proved from eq_rect_eq, and Print Assumptions never lists it.
+require_replay_closed p01_rule
+require_inversions p01_rule ev
+require_context p01_rule keeps h
+require_replay_closed g03_rule
+require_inversions g03_rule vec
+require_context g03_rule keeps v
+require_replay_closed nodup_fact
+require_inversions nodup_fact List.NoDup
+require_context nodup_fact keeps h
+require_replay_closed evenish_chain
+require_inversions evenish_chain evenish
+require_context evenish_chain keeps e h
+for lemma in p01_rule p01_rule_pasted nodup_fact nodup_fact_pasted \
+             hinv_equality hinv_equality_pasted evenish_chain \
+             evenish_chain_pasted evenish_chain_directed; do
+  require_assumptions_within "$lemma"
+done
+for lemma in g03_rule g03_rule_pasted inversion_ordinal; do
+  require_assumptions_within "$lemma" Eqdep.Eq_rect_eq.eq_rect_eq
+done
+for lemma in p01_rule g03_rule nodup_fact hinv_equality evenish_chain; do
+  require_states "$lemma" "${lemma}_pasted"
+done
+report_axioms g03_rule g03_rule_pasted
+# The rule of g03's core with an unrelated local u added: v is kept, u
+# cleared.
 require_replay_closed inversion_ordinal
-require_inversions inversion_ordinal packet
-require_context inversion_ordinal keeps h drops u
+require_inversions inversion_ordinal vec
+require_context inversion_ordinal keeps v drops u
+# The fact of h consulted the equality e, which neither the goal nor the
+# type of h mentions: both owners are kept, and u alone is cleared.
 require_replay_closed hinv_equality
-require_inversions hinv_equality packet
-require_context hinv_equality keeps h e drops u
+require_value hinv_equality inversions ev
+require_value hinv_equality cleared u
+require_value hinv_equality context "k m e h"
 # A local fact in a mutual block hints its family, then the rest of the
 # block in the order of its declaration.
 require_replay_closed hinv_evn
@@ -300,8 +434,9 @@ for lemma in g01_vampire g01_eprover g01_typing_only g05_vampire \
              g07_eprover g03_eprover p01_eprover p01_vampire \
              p01_eprover_omission g08_eprover_omission owner_inverted \
              owner_unicode owner_local_def owner_applied_typing \
-             owner_qualified_global owner_bare_hypothesis inversion_ordinal \
-             hinv_equality hinv_evn hinv_odd hinv_ta eqb_vec \
+             owner_qualified_global owner_bare_hypothesis p01_rule g03_rule \
+             inversion_ordinal hinv_evn hinv_odd hinv_ta nodup_fact \
+             hinv_equality evenish_chain eqb_vec \
              g01_vampire_unretained g01_eprover_unretained \
              g05_vampire_unretained g05_vampire_contradictory_unretained \
              g05_eprover_contradictory_unretained g07_vampire_unretained \
@@ -357,6 +492,13 @@ for lemma in owner_qualified_global_directed g01_typing_only_directed \
 done
 require_replay_closed hinv_three_directed
 require_value hinv_three_directed batches $((control_batches + 1))
+
+# The chained fact of evenish with DirectedInversion: the batches and the
+# times of both arms are printed, and only the closing and the batch count
+# are asserted.
+require_replay_closed evenish_chain_directed
+require_value evenish_chain_directed batches $((control_batches + 1))
+report_directed evenish_chain evenish_chain_directed
 require_unretained g05_vampire_directed_unretained x
 require_value g05_vampire_directed_unretained batches "$control_batches"
 

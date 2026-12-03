@@ -1,6 +1,8 @@
 (* Prover-free replays of fixed ATP cores (cores/, see cores/README.md) with
    hammer_replay, against the probe definitions of spec_defs.v and, for
-   the local facts in a mutual block, the families of chain_defs.v.  Each
+   the local facts in a mutual block, the families of chain_defs.v, and,
+   for two local facts, NoDup of the standard library and the predicate
+   evenish declared below.  Each
    lemma prints a "spec_replay: begin <lemma>" marker; check-spec-replay.sh
    reads the output between one marker and the next.  The rule of
    spec_replay.vo compiles this file with -test-mode, under which each Fail
@@ -265,28 +267,81 @@ Proof.
 Qed.
 Print Assumptions owner_bare_hypothesis.
 
-(* The inversion hints and owners of rule names no translation emits yet.
-   An ordinal inversion name gives the hint packet, and h is kept as the
-   subject of its typing. *)
+(* Reconstruction from the cores E and Vampire found on the problems of
+   goals cut down to the conjecture, the axioms of the hypotheses and one
+   rule at a pattern or one local fact, each set under the switch the core
+   was captured with (cores/README.md).  Each replay closes with Qed, and so
+   does its copy below it, which states the same lemma with the same intros
+   and the proof of which is the tactic one replay reported; which tactic of
+   the winning batch wins can vary from run to run, so the checker asserts
+   that the replay and the copy close, not that their tactics agree.  The
+   assumptions of each are checked against an allowed set: none for a goal
+   over a predicate, and at most Eqdep.Eq_rect_eq.eq_rect_eq for a goal
+   over an indexed data family.  JMeq_eq is a theorem of the standard
+   library proved from eq_rect_eq, so a proof through it prints
+   eq_rect_eq. *)
+
+(* E's core cites the rule of ev at S (S _) and the hypothesis h alone: the
+   rule gives the hint ev, its suffix stripped, and h is kept as a
+   dependency. *)
+Set Hammer PredicatePatternRules.
+
+Lemma p01_rule : forall n, spec_defs.ev (S (S n)) -> ev n.
+Proof.
+  idtac "spec_replay: begin p01_rule".
+  intros n h.
+  hammer_replay "eprover" "cores/p01-rule-eprover.out".
+Qed.
+Print Assumptions p01_rule.
+
+Lemma p01_rule_pasted : forall n, spec_defs.ev (S (S n)) -> ev n.
+Proof.
+  idtac "spec_replay: begin p01_rule_pasted".
+  intros n h.
+  hauto inv: ev.
+Qed.
+Print Assumptions p01_rule_pasted.
+
+Unset Hammer PredicatePatternRules.
+
+(* Vampire's core cites the rule of vec at S _, the typing of v and the
+   definition of the type A: the rule gives the hint vec, and v is kept as
+   the subject of its typing.  The replay closes with a dep: on tactic, as
+   does its copy, and that tactic depends on Eqdep.Eq_rect_eq.eq_rect_eq;
+   the checker prints the assumptions of both. *)
+Set Hammer DataPatternRules.
+
+Lemma g03_rule :
+  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
+Proof.
+  idtac "spec_replay: begin g03_rule".
+  intros A n v.
+  hammer_replay "vampire" "cores/g03-rule-vampire.out".
+Qed.
+Print Assumptions g03_rule.
+
+Lemma g03_rule_pasted :
+  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
+Proof.
+  idtac "spec_replay: begin g03_rule_pasted".
+  intros A n v.
+  hauto lq: on dep: on inv: vec.
+Qed.
+Print Assumptions g03_rule_pasted.
+
+(* The same core, replayed with an unrelated local added: v is kept, and u
+   cleared. *)
 Lemma inversion_ordinal :
-  forall n (h : spec_defs.packet n) (u : bool), P n.
+  forall A n (v : spec_defs.vec A (S n)) (u : bool),
+    exists x t, v = vcons A n x t.
 Proof.
   idtac "spec_replay: begin inversion_ordinal".
-  intros n h u.
-  hammer_replay "cvc4" "cores/inversion-ordinal.out".
+  intros A n v u.
+  hammer_replay "vampire" "cores/g03-rule-vampire.out".
 Qed.
 Print Assumptions inversion_ordinal.
 
-(* A local fact gives the hint packet and keeps both h and the equality e,
-   which occurs neither in the goal nor in the type of h. *)
-Lemma hinv_equality :
-  forall n m (h : spec_defs.packet n) (e : m = n) (u : bool), P n.
-Proof.
-  idtac "spec_replay: begin hinv_equality".
-  intros n m h e u.
-  hammer_replay "cvc4" "cores/hinv-equality.out".
-Qed.
-Print Assumptions hinv_equality.
+Unset Hammer DataPatternRules.
 
 (* A local fact in a family of a mutual block hints its family first and
    then the other families of the block, in the order of the block, which
@@ -299,7 +354,7 @@ Lemma hinv_evn :
 Proof.
   idtac "spec_replay: begin hinv_evn".
   intros n h.
-  hammer_replay "cvc4" "cores/hinv-evn.out".
+  hammer_replay "vampire" "cores/hinv-evn.out".
 Qed.
 Print Assumptions hinv_evn.
 
@@ -307,7 +362,7 @@ Lemma hinv_odd : forall n (h : chain_defs.odd (S (S n))), chain_defs.odd n.
 Proof.
   idtac "spec_replay: begin hinv_odd".
   intros n h.
-  hammer_replay "cvc4" "cores/hinv-odd.out".
+  hammer_replay "eprover" "cores/hinv-odd.out".
 Qed.
 Print Assumptions hinv_odd.
 
@@ -316,9 +371,101 @@ Lemma hinv_ta :
 Proof.
   idtac "spec_replay: begin hinv_ta".
   intros n m h.
-  hammer_replay "cvc4" "cores/hinv-ta.out".
+  hammer_replay "vampire" "cores/hinv-ta.out".
 Qed.
 Print Assumptions hinv_ta.
+
+(* Vampire's core cites the local fact of h alone, the two layers of the
+   chain of NoDup at x :: y :: l.  At 16 predictions the inductive NoDup is
+   not among the premises selected for the goal, while its constructors are:
+   no inverse of NoDup, no rule of it at a pattern and no typing of it
+   (spec_minimize.v asserts it), so the fact's name is all that gives the
+   hint NoDup. *)
+From Stdlib Require List.
+
+Lemma nodup_fact :
+  forall (x y : nat) l (h : List.NoDup (x :: y :: l)), ~ List.In x (y :: l).
+Proof.
+  idtac "spec_replay: begin nodup_fact".
+  intros x y l h.
+  hammer_replay "vampire" "cores/nodup-fact-vampire.out".
+Qed.
+Print Assumptions nodup_fact.
+
+Lemma nodup_fact_pasted :
+  forall (x y : nat) l (h : List.NoDup (x :: y :: l)), ~ List.In x (y :: l).
+Proof.
+  idtac "spec_replay: begin nodup_fact_pasted".
+  intros x y l h.
+  hauto lq: on inv: List.NoDup.
+Qed.
+Print Assumptions nodup_fact_pasted.
+
+(* E's core cites the local fact of h alone, which consulted the equality e
+   to specialize ev at k to ev at S (S m): the fact gives the hint ev and
+   keeps both h and e, which occurs neither in the goal nor in the type of
+   h, and u is cleared. *)
+Lemma hinv_equality :
+  forall k m (e : k = S (S m)) (h : spec_defs.ev k) (u : bool), ev m.
+Proof.
+  idtac "spec_replay: begin hinv_equality".
+  intros k m e h u.
+  hammer_replay "eprover" "cores/hinv-equality.out".
+Qed.
+Print Assumptions hinv_equality.
+
+Lemma hinv_equality_pasted :
+  forall k m (e : k = S (S m)) (h : spec_defs.ev k) (u : bool), ev m.
+Proof.
+  idtac "spec_replay: begin hinv_equality_pasted".
+  intros k m e h u.
+  hauto inv: ev.
+Qed.
+Print Assumptions hinv_equality_pasted.
+
+(* A parity predicate, for a chained local fact: at i, with the equality
+   e : i = S (S (S (S k))), the fact of h has two layers, evenish (S (S k))
+   and evenish k, two successive inversions of h and an index equality. *)
+Inductive evenish : nat -> Prop :=
+| evenish_O : evenish 0
+| evenish_SS : forall n, evenish n -> evenish (S (S n)).
+
+(* Vampire's core cites the chained fact alone. *)
+Lemma evenish_chain :
+  forall i k, i = S (S (S (S k))) -> evenish i -> evenish k.
+Proof.
+  idtac "spec_replay: begin evenish_chain".
+  intros i k e h.
+  Time hammer_replay "vampire" "cores/evenish-vampire.out".
+Qed.
+Print Assumptions evenish_chain.
+
+Lemma evenish_chain_pasted :
+  forall i k, i = S (S (S (S k))) -> evenish i -> evenish k.
+Proof.
+  idtac "spec_replay: begin evenish_chain_pasted".
+  intros i k e h.
+  hauto lq: on inv: evenish.
+Qed.
+Print Assumptions evenish_chain_pasted.
+
+(* The same replay with Hammer DirectedInversion, h being the hypothesis the
+   fact names: the checker prints the winning batch and the time of both,
+   and whether the directed arm closes the goal in an earlier batch; it
+   asserts neither.  The plain replay closes the chain in its first batch,
+   so the directed batch, second, is not reached. *)
+Set Hammer DirectedInversion.
+
+Lemma evenish_chain_directed :
+  forall i k, i = S (S (S (S k))) -> evenish i -> evenish k.
+Proof.
+  idtac "spec_replay: begin evenish_chain_directed".
+  intros i k e h.
+  Time hammer_replay "vampire" "cores/evenish-vampire.out".
+Qed.
+Print Assumptions evenish_chain_directed.
+
+Unset Hammer DirectedInversion.
 
 Unset Hammer LocalFacts.
 
@@ -462,23 +609,28 @@ Proof.
 Qed.
 Print Assumptions g01_typing_only_directed.
 
-(* Three local facts give three directed hypotheses, four give none.  The
-   pretactics close the goal; the batches are fixed before they run. *)
+(* Three local facts give three directed hypotheses, four give none.  E's
+   cores cite the fact of each hypothesis, ev n, ev m, ... for ev at
+   S (S n), S (S m), ...; the first batch closes either goal, before the
+   directed batch, and the batches are fixed before any runs. *)
 Lemma hinv_three_directed :
-  forall n (h1 h2 h3 h4 : spec_defs.packet n), n = n.
+  forall n m k (h1 : spec_defs.ev (S (S n))) (h2 : spec_defs.ev (S (S m)))
+    (h3 : spec_defs.ev (S (S k))), ev n /\ ev m /\ ev k.
 Proof.
   idtac "spec_replay: begin hinv_three_directed".
-  intros n h1 h2 h3 h4.
-  hammer_replay "cvc4" "cores/hinv-three.out".
+  intros n m k h1 h2 h3.
+  hammer_replay "eprover" "cores/hinv-three.out".
 Qed.
 Print Assumptions hinv_three_directed.
 
 Lemma hinv_four_directed :
-  forall n (h1 h2 h3 h4 : spec_defs.packet n), n = n.
+  forall n m k j (h1 : spec_defs.ev (S (S n))) (h2 : spec_defs.ev (S (S m)))
+    (h3 : spec_defs.ev (S (S k))) (h4 : spec_defs.ev (S (S j))),
+    ev n /\ ev m /\ ev k /\ ev j.
 Proof.
   idtac "spec_replay: begin hinv_four_directed".
-  intros n h1 h2 h3 h4.
-  hammer_replay "cvc4" "cores/hinv-four.out".
+  intros n m k j h1 h2 h3 h4.
+  hammer_replay "eprover" "cores/hinv-four.out".
 Qed.
 Print Assumptions hinv_four_directed.
 
@@ -542,9 +694,10 @@ Qed.
 (* Both arms: the directed batch runs second and the batch of "dep: on"
    tactics, moved by a hint that needs dependent elimination, third.  g03
    still closes in the directed batch, after sdepinvert v.  The local fact
-   of hinv.out gives the hint packet and directs sdepinvert h, which does
-   not help with ev 16; that goal closes only in the batch of "dep: on"
-   tactics, as ev_sixteen does, here third. *)
+   of h in packet, which E's core of g01 in hinv.out cites, gives the hint
+   packet and directs sdepinvert h, which does not help with ev 16; that
+   goal closes only in the batch of "dep: on" tactics, as ev_sixteen does,
+   here third. *)
 Set Hammer DepRouting.
 Set Hammer DirectedInversion.
 
@@ -561,7 +714,7 @@ Lemma ev_sixteen_both : forall n (h : spec_defs.packet n), spec_defs.ev 16.
 Proof.
   idtac "spec_replay: begin ev_sixteen_both".
   intros n h.
-  hammer_replay "cvc4" "cores/hinv.out".
+  hammer_replay "eprover" "cores/hinv.out".
 Qed.
 Print Assumptions ev_sixteen_both.
 

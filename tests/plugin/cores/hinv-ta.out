@@ -1,4 +1,5 @@
-% A hand-written core, labelled synthetic in README.md: a local fact of h
-% in ta of chain_defs.v, of the block of ta, tb and tc, and nothing else.
-% SZS status Theorem
-'$_hinv_h$chain_defs.ta'
+% SZS status Theorem for hinv-ta
+% SZS output start Proof for hinv-ta
+  file('hinv-ta.p','$_hinv_h$chain_defs.ta')).
+  file('hinv-ta.p','_HAMMER_GOAL')).
+% SZS output end Proof for hinv-ta

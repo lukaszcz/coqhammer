@@ -1,8 +1,8 @@
-% A hand-written core, labelled synthetic in README.md: local facts of the
-% four hypotheses h1, h2, h3 and h4, each inverted in packet, names no
-% translation emits yet, and nothing else.
 % SZS status Theorem
-'$_hinv_h1$spec_defs.packet'
-'$_hinv_h2$spec_defs.packet'
-'$_hinv_h3$spec_defs.packet'
-'$_hinv_h4$spec_defs.packet'
+% SZS output start CNFRefutation
+fof('_HAMMER_GOAL', conjecture, (cspec__defs_2eev___24a1(cn)&(cspec__defs_2eev___24a1(cm)&(cspec__defs_2eev___24a1(ck)&cspec__defs_2eev___24a1(cj)))), file('hinv-four.p', '_HAMMER_GOAL')).
+fof('$_hinv_h1$spec_defs.ev', axiom, cspec__defs_2eev___24a1(cn), file('hinv-four.p', '$_hinv_h1$spec_defs.ev')).
+fof('$_hinv_h2$spec_defs.ev', axiom, cspec__defs_2eev___24a1(cm), file('hinv-four.p', '$_hinv_h2$spec_defs.ev')).
+fof('$_hinv_h3$spec_defs.ev', axiom, cspec__defs_2eev___24a1(ck), file('hinv-four.p', '$_hinv_h3$spec_defs.ev')).
+fof('$_hinv_h4$spec_defs.ev', axiom, cspec__defs_2eev___24a1(cj), file('hinv-four.p', '$_hinv_h4$spec_defs.ev')).
+% SZS output end CNFRefutation

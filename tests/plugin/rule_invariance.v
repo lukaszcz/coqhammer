@@ -90,7 +90,7 @@ Abort.
 Goal forall n (h : packet n), P n.
 Proof. intros. hammer_dump "ri-packet-1024.p".
   hammer_replay_min "cvc4" "cores/rule-packet.out" "ri-packet-rule.p".
-  hammer_replay_min "cvc4" "cores/hinv.out" "ri-packet-fact.p".
+  hammer_replay_min "eprover" "cores/hinv.out" "ri-packet-fact.p".
 Abort.
 Goal forall l (h : allp nat (fun k => 0 < k) (1 :: 2 :: l)), 0 < 2.
 Proof. intros. hammer_dump "ri-allp-1024.p".

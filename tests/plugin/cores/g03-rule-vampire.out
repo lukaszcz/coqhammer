@@ -1,0 +1,7 @@
+% SZS status Theorem for g03-rule
+% SZS output start Proof for g03-rule
+  file('g03-rule.p','$_inversion_spec_defs.vec$2')).
+  file('g03-rule.p','$_typeof_v')).
+  file('g03-rule.p','$tdef_A')).
+  file('g03-rule.p','_HAMMER_GOAL')).
+% SZS output end Proof for g03-rule

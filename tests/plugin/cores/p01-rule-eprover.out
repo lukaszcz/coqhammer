@@ -1,0 +1,6 @@
+% SZS status Theorem
+% SZS output start CNFRefutation
+fof('_HAMMER_GOAL', conjecture, cspec__defs_2eev___24a1(cn), file('p01-rule.p', '_HAMMER_GOAL')).
+fof('$_inversion_spec_defs.ev$3', axiom, ![X1]:((cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(X1)))=>(cCorelib_2eInit_2eDatatypes_2enat___24t(X1)&cspec__defs_2eev___24a1(X1)))), file('p01-rule.p', '$_inversion_spec_defs.ev$3')).
+fof('h', axiom, cspec__defs_2eev___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))), file('p01-rule.p', 'h')).
+% SZS output end CNFRefutation
