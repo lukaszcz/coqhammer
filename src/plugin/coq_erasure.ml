@@ -2331,12 +2331,21 @@ let walk_expansion ~siblings ctx indname params cls =
    file at once, so the file is opened in append mode for each line and the
    line is written in one call.  The log changes nothing that is translated:
    a line that cannot be written is dropped, with a warning on the first one
-   of the process.  The fields are computed only when the log is written. *)
+   of the process.  The fields are computed only when the log is written.
+   [without_decision_log f] is [f ()] with no line written, for the
+   translations that write no problem. *)
 let decision_log_warned = ref false
+
+let decision_log_muted = ref false
+
+let without_decision_log f =
+  let muted = !decision_log_muted in
+  decision_log_muted := true;
+  Fun.protect ~finally:(fun () -> decision_log_muted := muted) f
 
 let log_decision fields =
   match Sys.getenv_opt "COQHAMMER_STAGE_R_LOG" with
-  | Some path when path <> "" ->
+  | Some path when path <> "" && not !decision_log_muted ->
       let line = String.concat "\t" (fields ()) ^ "\n" in
       begin try
         let channel = open_out_gen [Open_wronly; Open_append; Open_creat] 0o644 path in

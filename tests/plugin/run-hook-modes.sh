@@ -5,7 +5,11 @@
 # placed for it under atp/o/, what the hook writes (atp/problems/, out/,
 # census/), rocq.log, the output of rocq c, and status, its exit status.  A
 # run fails only when it cannot be set up; what rocq c did is for
-# check-hook-modes.sh to judge.
+# check-hook-modes.sh to judge.  The lemmas trace_* call the hook in the
+# subdirectories trace/before, trace/census and trace/after of every run,
+# in this order; only the run census_trace gives them a coqhammer.opt, the
+# modes gen-atp, census and gen-atp, and the others warn there and do
+# nothing.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=run-cases-lib.sh
@@ -18,7 +22,10 @@ read -r -a coqc <<< "${COQC:-rocq c}"
 # sets up and compiles the run <run>, with no coqhammer.opt for the line "-",
 # an empty one for the line "", and COQHAMMER_HOOK_CELLS unset for "-".  Each <output> is
 # <prover>-<cell>/<lemma>=<file>, the file <file> of cores/ placed as the
-# output of <prover> on <lemma> at <cell>.
+# output of <prover> on <lemma> at <cell>.  With trace=1 the subdirectories
+# trace/* get their coqhammer.opt.  With log=1 the decision log is
+# decisions.log of the run's directory (COQHAMMER_STAGE_R_LOG), and
+# otherwise there is none.
 hook() {
   local run=$1
   local opt=$2
@@ -26,8 +33,15 @@ hook() {
   shift 3
   local run_dir=$dir/$run
   local output
-  local -a cells_env=(-u COQHAMMER_HOOK_CELLS)
+  local -a settings=()
   mkdir "$run_dir"
+  mkdir -p "$run_dir/trace/before" "$run_dir/trace/census" \
+    "$run_dir/trace/after"
+  if [ "${trace-}" = 1 ]; then
+    echo gen-atp > "$run_dir/trace/before/coqhammer.opt"
+    echo census > "$run_dir/trace/census/coqhammer.opt"
+    echo gen-atp > "$run_dir/trace/after/coqhammer.opt"
+  fi
   if [ -z "$opt" ]; then
     : > "$run_dir/coqhammer.opt"
   elif [ "$opt" != - ]; then
@@ -38,12 +52,16 @@ hook() {
     cp "$here/cores/${output#*=}" "$run_dir/atp/o/${output%%=*}.p"
   done
   if [ "$cells" != - ]; then
-    cells_env=("COQHAMMER_HOOK_CELLS=$cells")
+    settings+=("COQHAMMER_HOOK_CELLS=$cells")
+  fi
+  if [ "${log-}" = 1 ]; then
+    settings+=("COQHAMMER_STAGE_R_LOG=$run_dir/decisions.log")
   fi
   local status=0
   (cd "$run_dir" &&
-     env "${cells_env[@]}" "${coqc[@]}" -Q "$here" "" -o hook_modes.vo \
-       "$here/hook_modes.v" > rocq.log 2>&1) || status=$?
+     env -u COQHAMMER_HOOK_CELLS -u COQHAMMER_STAGE_R_LOG "${settings[@]}" \
+       "${coqc[@]}" -Q "$here" "" -o hook_modes.vo "$here/hook_modes.v" \
+       > rocq.log 2>&1) || status=$?
   echo "$status" > "$run_dir/status"
 }
 
@@ -67,8 +85,9 @@ run() {
     check_intros) hook check_intros "check intros" - ;;
     prove) hook prove prove - ;;
     prove_intros) hook prove_intros "prove intros" - ;;
-    census) hook census census - ;;
+    census) log=1 hook census census - ;;
     census_intros) hook census_intros "census intros" - ;;
+    census_trace) trace=1 log=1 hook census_trace - knn-32 ;;
     bad_cell) hook bad_cell gen-atp "knn-32 knn-33" ;;
     bad_line) hook bad_line "gen-atp intros now" - ;;
     empty_opt) hook empty_opt "" - ;;
@@ -78,4 +97,5 @@ run() {
 
 run_each_at_once "hook_modes run" run \
   none gen gen_intros gen_history reconstr reconstr_intros check check_intros \
-  prove prove_intros census census_intros bad_cell bad_line empty_opt
+  prove prove_intros census census_intros census_trace bad_cell bad_line \
+  empty_opt

@@ -1742,15 +1742,16 @@ let prepare_declarations env sigma name0 =
    leaf <n> [<target>; ...] <candidate> stop=<reason> emit=<emission>
 
    with the targets as [Spec_rules.string_of_pat] prints them and the
-   candidate "root" for the root, which has none, "unvisited" for a leaf
-   that the work stopped before its visit, which has none either, and
-   otherwise "survivors=<c>,... eliminated=<e> solved=<s>
-   dependent=<yes|no> size=<z> clauses=<c>", "-" for no survivor and
-   "unknown" for an unknown clause estimate, and the emission "yes" where
-   the switch of the family's kind, Hammer PredicatePatternRules for a
-   [Prop]-sorted family and Hammer DataPatternRules for a data family,
-   states the leaf's rule, whether or not it is set, or "no:<why>" with the
-   reason it does not ([Coq_transl.leaf_emission]), followed, for a
+   candidate "root" for the root ([Spec_rules.is_root]), which has none,
+   "unvisited" for the root where the work stopped before its visit, which
+   is then the only leaf, and otherwise "survivors=<c>,... eliminated=<e>
+   solved=<s> dependent=<yes|no> size=<z> clauses=<c>", "-" for no
+   survivor and "unknown" for an unknown clause estimate, and the emission
+   "yes" where the switch of the family's kind, Hammer
+   PredicatePatternRules for a [Prop]-sorted family and Hammer
+   DataPatternRules for a data family, states the leaf's rule, whether or
+   not it is set, or "no:<why>" with the reason it does not
+   ([Coq_transl.leaf_emission]), followed, for a
    leaf with a candidate, by the line "rule <formula>" with the
    candidate's rule, the formula that the axiom of an emitted rule states;
    then the line
@@ -1775,7 +1776,7 @@ let spec_cover_lines name =
   in
   let candidate lf =
     match lf.lf_visit with
-    | None -> if lf.lf_visited then "root" else "unvisited"
+    | None -> if is_root lf && lf.lf_visited then "root" else "unvisited"
     | Some v ->
        let c = v.vs_candidate in
        Printf.sprintf
@@ -2296,27 +2297,33 @@ let hook_prove name =
 
 (* The evaluation hook's action in the mode census on the goal [gl]: the
    file census/<name>.tsv, holding the header of [Goal_census] and the row of
-   the goal, with [Defhash] populated as for the problems of gen-atp but
-   nothing selected or translated.  The file replaces an earlier one of that
+   the goal, with [Defhash] populated as for the problems of gen-atp and
+   nothing selected.  The counts are read from the declarations as they
+   are; the second set from their translation with the pattern rules and
+   the local facts switched on ([Goal_census.census]), which leaves the
+   switches, the translation state and the decision log as a problem of
+   gen-atp after it expects them.  The file replaces an earlier one of that
    name, as a problem of gen-atp does.  A goal whose census cannot be
-   computed at all, because the goal or its context cannot be read, gets the
-   row of [Goal_census.failed]. *)
+   computed at all, because the goal or its context cannot be read, gets
+   the row of [Goal_census.failed] and [Goal_census.spec_failed]. *)
 let hook_census gl name =
-  let counts =
+  let (counts, spec) =
     try
       let (goal, hyps, defs) = hook_goal_context gl in
-      Coq_transl.cleanup ();
-      Coq_transl.reinit (goal :: hyps @ defs);
-      Goal_census.census (Hh_term.get_hhdef_name goal) (List.map Hh_term.get_hhdef_name hyps)
+      Goal_census.census (goal :: hyps @ defs) (Hh_term.get_hhdef_name goal)
+        (List.map Hh_term.get_hhdef_name hyps)
     with
     | Sys.Break as e -> raise e
-    | _ -> Goal_census.failed
+    | _ -> (Goal_census.failed, Goal_census.spec_failed ())
   in
   ignore (Sys.command "mkdir -p census");
   let fname = "census/" ^ name ^ ".tsv" in
   let tmp = fname ^ ".tmp" ^ string_of_int (Unix.getpid ()) in
   Out_channel.with_open_text tmp
-    (fun oc -> output_string oc (Goal_census.header ^ "\n" ^ Goal_census.row name counts ^ "\n"));
+    (fun oc ->
+       output_string oc
+         (Goal_census.header ^ "\n"
+          ^ Goal_census.row name counts spec ^ "\n"));
   Sys.rename tmp fname;
   Tacticals.tclIDTAC
 

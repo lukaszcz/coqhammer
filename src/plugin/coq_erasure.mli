@@ -436,6 +436,12 @@ val log_decision : (unit -> string list) -> unit
     with a warning on the first one of the process, and changes nothing that
     is translated. *)
 
+val without_decision_log : (unit -> 'a) -> 'a
+(** [without_decision_log f] is [f ()] with no line written to the decision
+    log, whether it returns or raises: for a translation that writes no
+    problem, whose decisions a log shared with written problems must not
+    hold. *)
+
 val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a
     particular parameter instance.  This is useful for optional declaration-level

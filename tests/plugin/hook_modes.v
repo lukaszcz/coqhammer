@@ -156,6 +156,139 @@ Set Hammer FilterProgram.
 Set Hammer FilterClasses.
 Set Hammer FilterHurkens.
 
+(* The second set of the census, which the translation gives with the
+   pattern rules and the local facts switched on.  The cover of ev has
+   three leaves below the root, at O, S O and S (S k), whose rules are
+   emitted but the one at O, which says nothing. *)
+Lemma cen_ev_rules : forall n, ev n -> True.
+Proof.
+  hammer_hook "hook_modes" "cen_ev_rules".
+  trivial.
+Qed.
+
+(* A data hypothesis with a full local fact when intros makes it one. *)
+Lemma cen_fin_fact : forall n (h : fin (S n)), True.
+Proof.
+  hammer_hook "hook_modes" "cen_fin_fact".
+  trivial.
+Qed.
+
+(* A fixpoint block of two components, each a constant of its own. *)
+Fixpoint even_b (n : nat) : bool :=
+  match n with
+  | 0 => true
+  | S k => odd_b k
+  end
+with odd_b (n : nat) : bool :=
+  match n with
+  | 0 => false
+  | S k => even_b k
+  end.
+
+Lemma cen_mutual : forall n, even_b n = even_b n.
+Proof.
+  hammer_hook "hook_modes" "cen_mutual".
+  reflexivity.
+Qed.
+
+(* A field whose type is a function applied to a solved field: at
+   S (S k) the rule of Kc solves n by S k and states the guard of x at
+   Tn (S k), which Tn computes no further there.  At S O the rule says
+   nothing, and the solution O of n there is not counted. *)
+Definition Tn (n : nat) : Type := match n with 0 => bool | S _ => nat end.
+
+Inductive Kc : nat -> Prop :=
+| kc : forall n (x : Tn n), Kc (S n)
+| kd : Kc 1.
+
+Lemma cen_computed (k : nat) (h : Kc k) : True.
+Proof.
+  hammer_hook "hook_modes" "cen_computed".
+  trivial.
+Qed.
+
+(* A cover whose work stops before its root is visited has the root alone,
+   which is no leaf below the root. *)
+Hammer_spec_limits "cover_work" 1.
+
+Lemma cen_work : forall n, ev n -> True.
+Proof.
+  hammer_hook "hook_modes" "cen_work".
+  trivial.
+Qed.
+
+Hammer_spec_limits "cover_work" 16384.
+
+(* A census changes no problem of gen-atp after it in the process: the
+   run census_trace writes each problem of the lemmas trace_* before and
+   after a census, in trace/before and trace/after, and
+   check-hook-modes.sh compares them.  The census sets Hammer
+   PredicatePatternRules, DataPatternRules and LocalFacts and the charging
+   mode of the covers for its own work, the emitted mode last.  At the
+   size allowance of once the inverse, the cover of Side differs between
+   the two charging modes.  So the problems of trace_default, where the
+   file left the switches unset, show that the census restores the
+   switches; those of trace_conservative, where the file set the switches
+   and the conservative mode, that it restores the charging mode; and
+   those of trace_switched, with the switches and the emitted mode, hold
+   the rule of Side that only the emitted mode admits and the local facts.
+   Setting a bound prints them all, the charging mode among them, which
+   check-hook-modes.sh reads after each of the last two lemmas. *)
+Inductive Up : nat -> nat -> Prop :=
+| upz : forall y, Up O y
+| upc : forall x y, Side x (S (S y)) -> Up (S x) y
+with Side : nat -> nat -> Prop :=
+| sidec : forall x y, Up (S (S x)) y -> Side x (S y).
+
+Local Set Warnings "-change-dir-deprecated".
+
+Lemma trace_default (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
+Proof.
+  Cd "trace/before". hammer_hook "hook_modes" "trace_default".
+  Cd "../census". hammer_hook "hook_modes" "trace_default".
+  Cd "../after". hammer_hook "hook_modes" "trace_default".
+  Cd "../..".
+  trivial.
+Qed.
+
+Set Hammer PredicatePatternRules.
+Set Hammer DataPatternRules.
+Set Hammer LocalFacts.
+Hammer_spec_limits "family_size_factor" 1.
+Hammer_spec_limits "charge_skipped" 0.
+
+Lemma trace_switched (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
+Proof.
+  Cd "trace/before". hammer_hook "hook_modes" "trace_switched".
+  Cd "../census". hammer_hook "hook_modes" "trace_switched".
+  Cd "../after". hammer_hook "hook_modes" "trace_switched".
+  Cd "../..".
+  trivial.
+Qed.
+
+Test Hammer PredicatePatternRules.
+Test Hammer DataPatternRules.
+Test Hammer LocalFacts.
+Hammer_spec_limits "family_size_factor" 1.
+Hammer_spec_limits "charge_skipped" 1.
+
+Lemma trace_conservative (x y n : nat) (s : Side x y) (h : fin (S n)) :
+  True.
+Proof.
+  Cd "trace/before". hammer_hook "hook_modes" "trace_conservative".
+  Cd "../census". hammer_hook "hook_modes" "trace_conservative".
+  Cd "../after". hammer_hook "hook_modes" "trace_conservative".
+  Cd "../..".
+  trivial.
+Qed.
+
+Hammer_spec_limits "family_size_factor" 4.
+
+(* The defaults again, for the goals below. *)
+Unset Hammer PredicatePatternRules.
+Unset Hammer DataPatternRules.
+Unset Hammer LocalFacts.
+
 (* A context the hook cannot read: the local definition of x is an
    existential variable.  The hook comes after the tactic that makes it. *)
 Goal True.
@@ -185,4 +318,3 @@ Proof.
   hammer_hook "hook_modes" "cen_unread_ctors".
   trivial.
 Qed.
-

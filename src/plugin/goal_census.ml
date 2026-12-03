@@ -76,7 +76,42 @@
      therefore a lower bound, relative to the verdict of [classify]: a data
      hypothesis counts when [classify] reports [CRegular], which is also its
      answer when the classification itself fails, the translator's own
-     fallback. *)
+     fallback.
+
+   The second set of fields is read from the translation, with Hammer
+   PredicatePatternRules, DataPatternRules and LocalFacts set for its own
+   work and then restored ([census_scope]); it reads what the translation
+   computes, through the functions that its diagnostics print
+   ([Hammer_spec_cover], the decision log):
+   * [family_covers]: for each family of [families], in its order, the
+     cover of [Coq_transl.declaration_cover], eligible or not with the
+     reason it gives; of an eligible one, whether it is a [Prop]-sorted or
+     a data family ([Coq_transl.family_cover]), and at the charging mode
+     set, the number of its leaves below the root ([Spec_rules.is_root]),
+     the survivors of each, the number of rules emitted and the reasons of
+     the others ([Coq_transl.leaf_emission]), the reasons of the leaves not
+     split for a bound ([Spec_rules.stop], all but "no demand"), and the
+     fields that the survivors of the emitted leaves solve, all of them and
+     those whose guard is stated uncomputed at a solution that is not a
+     variable ([Spec_rules.solved_fields]); and, in both charging modes,
+     conservative (1) and emitted (0), whether the leaves differ, up to the
+     names of their variables, the rules emitted and their total size, and
+     the leaves of the one at which a split was refused for its size or its
+     clauses and the other split further.  The local facts of the
+     hypotheses are instances of the same branches; their fields are not
+     counted apart.
+   * [local_facts]: for each hypothesis of the goal, innermost first, the
+     decision of [Coq_transl.add_local_fact] ([Coq_transl.local_fact_decision])
+     with the hypotheses registered as for a problem.
+   * [mutual_blocks]: the fixpoint blocks of the constants that the
+     statement and the context mention directly
+     ([Coq_transl.fixpoint_siblings]), with their numbers of components
+     with and without a constant of their own; a block that only the body
+     of another definition reaches is not among them.
+   * [spec_errors]: the items of the second set that could not be read: a
+     cover in a charging mode, a block, a hypothesis whose translation
+     fails or makes no decision, and the whole set, once, when it cannot be
+     read at all. *)
 
 open Hammer_lib
 open Coqterms
@@ -114,24 +149,347 @@ type declaration = {
 type state = {
   hyp_names : string list;
   declarations : (string, declaration option) Hashtbl.t;
+  mentioned : (string, unit) Hashtbl.t;
   mutable counts : counts;
 }
+
+(******************************************************************************)
+(* The second set of fields *)
+
+(* A family's cover as the census reads it in one charging mode: the
+   targets of its leaves, by ordinal, with the reason each was not split
+   ([stop]), and, of its leaves below the root, the survivors of each, the
+   number of those whose rule is emitted, the total size of those rules,
+   the reasons of the others ([Coq_transl.leaf_emission]), and the fields
+   that the survivors of the emitted leaves solve, summed over the leaves
+   ([Spec_rules.solved_fields]). *)
+type mode_cover = {
+  mc_leaves : (Spec_rules.pat list * Spec_rules.stop) list;
+  mc_survivors : int list;
+  mc_emitted : int;
+  mc_size : int;
+  mc_omitted : string list;
+  mc_fields : Spec_rules.solved_fields;
+}
+
+(* The cover of an eligible family in the two charging modes,
+   conservative (1) and emitted (0), and whether the family is a data
+   family as the translation classifies it ([Coq_transl.family_cover]). *)
+type modes = {
+  md_data : bool;
+  md_conservative : mode_cover;
+  md_emitted : mode_cover;
+}
+
+(* A family of [families] that has a cover or the reason it has none. *)
+type family = {
+  fm_name : string;
+  fm_cover : (modes, string) result;
+}
+
+type hypothesis = {
+  hp_name : string;
+  hp_decision : Coq_transl.local_fact_decision option;
+}
+
+(* A fixpoint block of a mentioned constant: the constants defined as its
+   components, sorted, and its number of components. *)
+type block = {
+  bk_constants : string list;
+  bk_components : int;
+}
+
+(* The second set of fields of a goal: its families, its hypotheses and its
+   blocks, the charging mode its fields read the cover at, the one set, and
+   the items that could not be read. *)
+type spec = {
+  sp_families : family list;
+  sp_hypotheses : hypothesis list;
+  sp_blocks : block list;
+  sp_charging : int;
+  sp_errors : int;
+}
+
+let spec_failed () =
+  { sp_families = []; sp_hypotheses = []; sp_blocks = [];
+    sp_charging = !Coq_transl_opts.opt_spec_charge_skipped; sp_errors = 1 }
+
+let mode_cover cv =
+  let open Spec_rules in
+  let below =
+    List.filter_map
+      (fun lf ->
+         if is_root lf then None
+         else
+           match lf.lf_visit with
+           | Some v -> Some (v, Coq_transl.leaf_emission lf)
+           | None -> invalid_arg "a leaf below the root with no visit")
+      cv.cv_leaves
+  in
+  let emitted =
+    List.filter_map
+      (fun (v, emission) -> if emission = Ok () then Some v else None)
+      below
+  in
+  let sum f = List.fold_left (fun n v -> n + f v) 0 emitted in
+  { mc_leaves = List.map (fun lf -> (lf.lf_targets, lf.lf_stop)) cv.cv_leaves;
+    mc_survivors =
+      List.map (fun (v, _) -> List.length v.vs_candidate.cd_survivors) below;
+    mc_emitted = List.length emitted;
+    mc_size = sum (fun v -> v.vs_size);
+    mc_omitted =
+      List.filter_map
+        (function (_, Error reason) -> Some reason | (_, Ok ()) -> None)
+        below;
+    mc_fields =
+      { sf_solved = sum (fun v -> v.vs_candidate.cd_fields.sf_solved);
+        sf_weaker = sum (fun v -> v.vs_candidate.cd_fields.sf_weaker) } }
+
+(* Whether the leaves of the two covers are the same, up to the names of
+   their variables. *)
+let leaves_differ a b =
+  let same (x, _) (y, _) =
+    Spec_rules.instance_targets x y && Spec_rules.instance_targets y x
+  in
+  not (List.equal same a.mc_leaves b.mc_leaves)
+
+(* The leaves of [a] that a split refused for its size or its clauses left
+   at which [b] split further: [b] has a leaf that is a strict instance of
+   the targets. *)
+let refused a b =
+  let open Spec_rules in
+  List.length
+    (List.filter
+       (fun (targets, stop) ->
+          (stop = Size || stop = Clauses) &&
+          List.exists
+            (fun (targets', _) ->
+               instance_targets targets targets' &&
+               not (instance_targets targets' targets))
+            b.mc_leaves)
+       a.mc_leaves)
+
+let spec_switches =
+  Coq_transl_opts.[opt_predicate_pattern_rules; opt_data_pattern_rules;
+                   opt_local_facts]
+
+(* [census_scope f] is [f ()] with nothing written to the decision log
+   ([Coq_erasure.without_decision_log]), and then the switches
+   [spec_switches], the charging mode of the covers and the counts of
+   [Hammer_spec_stats] again as they were before it, and the translation
+   state cleared, whether it returns or raises.  [f] sets the switches and
+   the charging mode for its own work, and this is their one restore.
+   Nothing is logged because a log shared with the problems of gen-atp
+   would otherwise hold the decisions of translations that write no
+   problem. *)
+let census_scope f =
+  let open Coq_transl_opts in
+  let saved = List.map ( ! ) spec_switches in
+  let charging = !opt_spec_charge_skipped in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter2 ( := ) spec_switches saved;
+      opt_spec_charge_skipped := charging;
+      Coq_transl.cleanup ())
+    (fun () ->
+      Coq_erasure.without_decision_log (fun () ->
+        Coq_transl.keeping_counts f))
+
+(* The translation state of a problem's translation, with the declarations
+   [defs], as [Provers.prepare_atp] begins it. *)
+let fresh_state defs =
+  Coq_transl.cleanup ();
+  Coq_transl.reinit defs
+
+(* The second set of fields, read with the switches [spec_switches] set,
+   in the scope of [census_scope]. *)
+let spec_census defs hyps families mentioned =
+  let errors = ref 0 in
+  let guarded f =
+    try Some (f ()) with
+    | Sys.Break as e -> raise e
+    | _ -> incr errors; None
+  in
+  let charging = !Coq_transl_opts.opt_spec_charge_skipped in
+  let covers mode =
+    Coq_transl_opts.opt_spec_charge_skipped := mode;
+    fresh_state defs;
+    List.map
+      (fun name ->
+         guarded (fun () ->
+           Result.map
+             (fun fc ->
+                (fc.Coq_transl.fc_data, mode_cover fc.Coq_transl.fc_cover))
+             (fst (Coq_transl.as_translation name (fun () ->
+                Coq_transl.declaration_cover name)))))
+      families
+  in
+  let blocks () =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun name ->
+            Option.flatten
+              (guarded (fun () ->
+                 match Coq_transl.fixpoint_siblings name with
+                 | [] -> None
+                 | siblings ->
+                    Some
+                      { bk_constants =
+                          List.sort String.compare
+                            (name :: List.filter_map Fun.id siblings);
+                        bk_components = List.length siblings })))
+         mentioned)
+  in
+  let census () =
+    List.iter (fun switch -> switch := true) spec_switches;
+    let conservative = covers 1 in
+    let blocks = blocks () in
+    let emitted = covers 0 in
+    let families =
+      List.filter_map
+        (fun (name, (conservative, emitted)) ->
+           Option.map
+             (fun cover -> { fm_name = name; fm_cover = cover })
+             (match conservative, emitted with
+              | Some (Ok (data, c)), Some (Ok (_, e)) ->
+                  Some
+                    (Ok { md_data = data; md_conservative = c;
+                          md_emitted = e })
+              | Some (Error reason), _ | _, Some (Error reason) ->
+                  Some (Error reason)
+              | _ -> None))
+        (List.combine families (List.combine conservative emitted))
+    in
+    fresh_state defs;
+    Coq_transl.register_hypotheses (List.rev hyps);
+    (* Each hypothesis is translated on its own, so that one whose
+       translation raises is counted in [spec_errors] and the later ones are
+       still decided.  They are decided in a state that a written problem
+       would not reach: the translation of the problem would have stopped at
+       the error. *)
+    let hypotheses =
+      List.map
+        (fun name ->
+           let decision =
+             match
+               guarded (fun () ->
+                 Coq_transl.retranslate [name];
+                 Coq_transl.local_fact_decision name)
+             with
+             | Some None -> incr errors; None
+             | Some decision -> decision
+             | None -> None
+           in
+           { hp_name = name; hp_decision = decision })
+        hyps
+    in
+    { sp_families = families; sp_hypotheses = hypotheses; sp_blocks = blocks;
+      sp_charging = charging; sp_errors = !errors }
+  in
+  match guarded census with
+  | Some spec -> spec
+  | None ->
+      { (spec_failed ()) with sp_charging = charging; sp_errors = !errors }
+
+(* An entry of a list field: its name, then each field as "|<key>=<value>". *)
+let entry name fields =
+  String.concat "|"
+    (name :: List.map (fun (key, value) -> key ^ "=" ^ value) fields)
+
+(* A list of values, separated by "/", "-" for none. *)
+let listed = function
+  | [] -> "-"
+  | values -> String.concat "/" values
+
+(* The reasons [reasons] with the number of each, "<reason>:<n>", in byte
+   order. *)
+let tally reasons =
+  listed
+    (List.map
+       (fun reason ->
+          reason ^ ":"
+          ^ string_of_int (List.length (List.filter (( = ) reason) reasons)))
+       (List.sort_uniq String.compare reasons))
+
+let family_entry charging fm =
+  entry fm.fm_name
+    (match fm.fm_cover with
+     | Error reason -> [("eligible", "no"); ("reason", reason)]
+     | Ok md ->
+         let (conservative, emitted) = (md.md_conservative, md.md_emitted) in
+         let mc = if charging = 1 then conservative else emitted in
+         let stops =
+           List.filter_map
+             (fun (_, stop) ->
+                if stop = Spec_rules.No_demand then None
+                else Some (Spec_rules.string_of_stop stop))
+             mc.mc_leaves
+         in
+         [("eligible", "yes");
+          ("sort", if md.md_data then "data" else "prop");
+          ("leaves", string_of_int (List.length mc.mc_survivors));
+          ("survivors", listed (List.map string_of_int mc.mc_survivors));
+          ("emitted", string_of_int mc.mc_emitted);
+          ("omitted", tally mc.mc_omitted);
+          ("stops", tally stops);
+          ("weaker", string_of_int mc.mc_fields.Spec_rules.sf_weaker);
+          ("solved", string_of_int mc.mc_fields.Spec_rules.sf_solved);
+          ("differ",
+           if leaves_differ conservative emitted then "yes" else "no");
+          ("emitted1", string_of_int conservative.mc_emitted);
+          ("size1", string_of_int conservative.mc_size);
+          ("emitted0", string_of_int emitted.mc_emitted);
+          ("size0", string_of_int emitted.mc_size);
+          ("refused1", string_of_int (refused conservative emitted));
+          ("refused0", string_of_int (refused emitted conservative))])
+
+let hypothesis_entry hp =
+  entry hp.hp_name
+    (match hp.hp_decision with
+     | None -> [("record", "-")]
+     | Some d ->
+         [("family", Option.default "-" d.Coq_transl.hd_family);
+          ("record", d.hd_record);
+          ("reason", d.hd_reason);
+          ("layers",
+           match d.hd_fact with
+           | Some (_, layers) -> string_of_int layers
+           | None -> "-");
+          ("equalities", listed d.hd_equalities)])
+
+let block_entry bk =
+  let named = List.length bk.bk_constants in
+  entry (String.concat "/" bk.bk_constants)
+    [("components", string_of_int bk.bk_components);
+     ("with", string_of_int named);
+     ("without", string_of_int (bk.bk_components - named))]
 
 let header =
   String.concat "\t"
     ["goal"; "families"; "ctor_headed_families"; "hyp_pred"; "hyp_data";
      "hyp_pred_at_ctor"; "hyp_data_at_ctor"; "hyp_single_ctor"; "compound_params";
      "expanded_in_term_position"; "poly_pred_tyvar"; "prop_as_type_param"; "errors"]
+  ^ "\t"
+  ^ String.concat "\t"
+      ["family_covers"; "local_facts"; "mutual_blocks"; "spec_errors"]
 
 (* The names of a family list are inductive names, which hold no blank, TAB
    or comma. *)
-let row name c =
+let row name c spec =
   String.concat "\t"
     ([name; String.concat "," c.families; String.concat "," c.ctor_headed_families] @
      List.map string_of_int
        [c.hyp_pred; c.hyp_data; c.hyp_pred_at_ctor; c.hyp_data_at_ctor; c.hyp_single_ctor;
         c.compound_params; c.expanded_in_term_position; c.poly_pred_tyvar;
-        c.prop_as_type_param; c.errors])
+        c.prop_as_type_param; c.errors] @
+     List.map (String.concat ",")
+       [List.map (family_entry spec.sp_charging) spec.sp_families;
+        List.map hypothesis_entry spec.sp_hypotheses;
+        List.map block_entry spec.sp_blocks] @
+     [string_of_int spec.sp_errors])
+
+(******************************************************************************)
+(* The counts *)
 
 let empty = {
   families = []; ctor_headed_families = [];
@@ -295,7 +653,9 @@ let term_position st ctx arg =
 let rec scan st ctx tm =
   let (head, args) = flatten_app tm in
   begin match head with
-  | Const name -> occurrence st ctx name args
+  | Const name ->
+      Hashtbl.replace st.mentioned name ();
+      occurrence st ctx name args
   | _ -> ()
   end;
   if args <> [] then
@@ -381,8 +741,13 @@ let rec prefix st ctx = function
       prefix st ((name, ty) :: ctx) body
   | _ -> ()
 
-let census goal hyps =
-  let st = { hyp_names = hyps; declarations = Hashtbl.create 64; counts = empty } in
+(* The first set of fields of the goal [goal] in the context [hyps], and
+   the constants that its statement and its context mention, sorted. *)
+let count goal hyps =
+  let st =
+    { hyp_names = hyps; declarations = Hashtbl.create 64;
+      mentioned = Hashtbl.create 64; counts = empty }
+  in
   let lookup name f =
     let def = ref None in
     guarded st (fun () -> def := Some (Defhash.find name));
@@ -401,5 +766,13 @@ let census goal hyps =
        prefix st [] ty;
        guarded st (fun () -> scan st [] ty));
   let c = st.counts in
-  { c with families = List.sort String.compare c.families;
-           ctor_headed_families = List.sort String.compare c.ctor_headed_families }
+  let sorted = List.sort String.compare in
+  ({ c with families = sorted c.families;
+            ctor_headed_families = sorted c.ctor_headed_families },
+   sorted (Hashtbl.fold (fun name () acc -> name :: acc) st.mentioned []))
+
+let census defs goal hyps =
+  census_scope (fun () ->
+    fresh_state defs;
+    let (counts, mentioned) = count goal hyps in
+    (counts, spec_census defs hyps counts.families mentioned))

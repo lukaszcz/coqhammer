@@ -948,6 +948,13 @@ type 'c cover = {
   cv_work : int;
 }
 
+(* Whether the leaf [lf] is the root of its cover: whether every one of its
+   targets is a variable.  The targets of the root are its variables, and
+   a split puts a constructor pattern in those of each child.  The root has
+   no visit, also where the work stopped before visiting it, and every
+   other leaf has one ([walk_cover]). *)
+val is_root : 'c leaf -> bool
+
 (* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
    of [tm] at [targets] with the local equalities [local_eqs]
    ([match_indices]) and assembling its alternative, in visited term nodes:
@@ -971,6 +978,19 @@ val visit_work :
    once: the variables of a node, in the order in which a split is chosen
    among them. *)
 val pat_variables : pat list -> string list
+
+(* [instance_targets general specific] is whether the tuple [specific] is
+   an instance of the tuple [general]: whether a substitution of patterns
+   for the variables of [general] ([pat_variables]) makes it [specific],
+   the translated terms of the two compared after it.  The variables of
+   the two tuples are renamed apart first, so that two tuples of different
+   covers that share a name compare as tuples of their own.  Only those
+   pattern variables are renamed: the parameters of the family inside the
+   patterns, in the parameters of a constructor pattern and in translated
+   terms, are compared by their names.  That is sound for the tuples of
+   two covers of one declaration, each built from a fresh translation
+   state, in which the parameters get the same names. *)
+val instance_targets : pat list -> pat list -> bool
 
 (* [walk_cover limits ~charged oracle root] is the cover grown from the node
    [root], walked breadth-first.  Each node is visited once, after its work
@@ -1016,11 +1036,24 @@ val walk_cover :
   limits -> charged:(pat list -> 'c -> bool) -> ('n, 'c) cover_oracle ->
   'n -> 'c cover
 
+(* The fields that the matches of the survivors of a candidate solve at
+   its targets, summed over the survivors: [sf_solved], every solved field,
+   whatever its solution; [sf_weaker], the fields of [weaker_guards] at the
+   solved fields whose solution is not a bare variable, the guards that the
+   rule states at a type that might compute at a constructor or another
+   term put for a field.  A field solved by a variable has its type at that
+   variable, at which it computes no further than at the field itself. *)
+type solved_fields = {
+  sf_solved : int;
+  sf_weaker : int;
+}
+
 (* The candidate rule of a leaf, as the translation keeps it: the leaf's
    variables, with what the rule's antecedent states of them; the
    constructors that survive at its targets, in constructor order; the
    number of constructors eliminated, and of fields solved beyond those
-   that the simplified generic inverse solves; whether a survivor's match
+   that the simplified generic inverse solves; the fields that its
+   survivors solve ([solved_fields]); whether a survivor's match
    decomposed a constructor by dependent injectivity ([used]), which the
    rule then rests on; the occurrences of the mutual block in the
    alternatives of the survivors, in order ([alt_recursive]); whether the
@@ -1035,6 +1068,7 @@ type candidate = {
   cd_survivors : string list;
   cd_eliminated : int;
   cd_solved : int;
+  cd_fields : solved_fields;
   cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;

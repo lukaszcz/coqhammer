@@ -1854,6 +1854,7 @@ let () =
         [Informative ("var_0_x_3", Some (t_guard "var_0_x_3"));
          Proof ("var_1_h_4", gt "var_0_x_3")];
       cd_survivors = ["pg1"]; cd_eliminated = 1; cd_solved = 0;
+      cd_fields = { sf_solved = 0; sf_weaker = 0 };
       cd_dependent = false; cd_recursive = []; cd_states_nothing = false;
       cd_side = false;
       cd_rule =
@@ -2178,11 +2179,16 @@ let () =
   let visit targets = ev_visit targets in
   let (cover, visits) = mock_walk ~work ~work_limit:35 ~visit [PVar "n"] in
   check_cover "work cutoff" ["1 O no demand"; "2 Sn' work"] cover;
+  check_bool "work cutoff: leaves below the root" false
+    (List.exists is_root cover.cv_leaves);
   check_int "work cutoff: visits" 3 visits;
   check_int "work cutoff: work" 30 cover.cv_work;
   check_int "work cutoff: charge" 2 cover.cv_size;
   let (cover, visits) = mock_walk ~work ~work_limit:9 ~visit [PVar "n"] in
   check_cover "work cutoff at the root" ["1 n work"] cover;
+  check_bool "work cutoff at the root: the root, not visited" true
+    (List.for_all (fun lf -> is_root lf && not lf.lf_visited)
+       cover.cv_leaves);
   check_int "work cutoff at the root: visits" 0 visits;
   let visit targets =
     match targets with
@@ -2396,6 +2402,7 @@ let () =
     { cd_variables = [Informative ("var_0_n_3", Some (has_type "var_0_n_3"
                                                          (c "nat")))];
       cd_survivors = ["S"]; cd_eliminated = 1; cd_solved = 0;
+      cd_fields = { sf_solved = 0; sf_weaker = 0 };
       cd_dependent = false;
       cd_recursive =
         [{ re_family = "ev"; re_subject = Some "var_0_n_3";
@@ -2510,7 +2517,8 @@ let () =
 let () =
   let candidate = {
     cd_variables = []; cd_survivors = ["evSS"]; cd_eliminated = 1;
-    cd_solved = 1; cd_dependent = false;
+    cd_solved = 1; cd_fields = { sf_solved = 1; sf_weaker = 0 };
+    cd_dependent = false;
     cd_recursive = [entry "ev" (Some [PVar "k"])];
     cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
   let targets = [succ (succ (PVar "k"))] in
@@ -2586,7 +2594,8 @@ let () =
     alt;
   let candidate = {
     cd_variables = []; cd_survivors = ["vcons"]; cd_eliminated = 1;
-    cd_solved = 1; cd_dependent = false;
+    cd_solved = 1; cd_fields = { sf_solved = 1; sf_weaker = 0 };
+    cd_dependent = false;
     cd_recursive = alt.alt_recursive;
     cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
   check_bool "vcons at S(k): emitted" true
@@ -2638,7 +2647,8 @@ let () =
     let alt = alternative ~subject:(Some "X") br ["n", PVar "k"] [] in
     let candidate = {
       cd_variables = []; cd_survivors = ["node"]; cd_eliminated = 1;
-      cd_solved = 1; cd_dependent = false;
+      cd_solved = 1; cd_fields = { sf_solved = 1; sf_weaker = 0 };
+      cd_dependent = false;
       cd_recursive = alt.alt_recursive;
       cd_states_nothing = false; cd_side = false; cd_rule = c "$True" } in
     (alt.alt_recursive,

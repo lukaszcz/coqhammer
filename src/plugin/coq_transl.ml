@@ -96,6 +96,7 @@ let declaration_templates :
 type index_position = Data_position | Type_index | Not_stable
 
 type family_cover = {
+  fc_data : bool;
   fc_positions : index_position list;
   fc_cover : Spec_rules.candidate Spec_rules.cover;
 }
@@ -117,6 +118,19 @@ let covers_computed = ref 0
    ([register_hypotheses]), each with its position in the order of
    registration, the order of the context. *)
 let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
+
+type local_fact_decision = {
+  hd_family : string option;
+  hd_record : string;
+  hd_reason : string;
+  hd_fact : (coqterm * int) option;
+  hd_equalities : string list;
+}
+
+(* The decisions of [add_local_fact] on the registered hypotheses, by name,
+   cleared with them by [reinit] and [cleanup]. *)
+let local_fact_decisions : (string, local_fact_decision) Hashtbl.t =
+  Hashtbl.create 16
 
 (* The unconditional equalities among the registered hypotheses
    ([context_equalities]), collected on the first demand: a value derived
@@ -201,6 +215,7 @@ let reinit (lst : hhdef list) =
   in
   log 1 "Reinitializing...";
   Hashtbl.clear local_hypotheses;
+  Hashtbl.clear local_fact_decisions;
   local_equalities := None;
   (* The declaration caches are keyed on names and occurrences, not on the
      [Defhash] entries they were read through, so they are valid for one
@@ -4898,7 +4913,10 @@ let cover_split ~guards ~delivered node k =
    candidate is the axiom that the family states at the leaf, where the
    rule is emitted ([add_pattern_rules]).  A survivor demands a split of
    [k] where it leaves the residual [k = d(...)] of a variable [k] of the
-   targets and a constructor. *)
+   targets and a constructor.  The fields that the survivors solve, and
+   those whose guards stay uncomputed at a solution, are counted at the
+   matches themselves ([Spec_rules.solved_fields]), since the guards of a
+   rule are stated at these solutions and nowhere else. *)
 let cover_visit tm root_solved node =
   let open Spec_rules in
   let at =
@@ -4952,6 +4970,19 @@ let cover_visit tm root_solved node =
             (fun n (_, solved, _, solved_at_root, _) ->
                n + List.length solved - solved_at_root)
             0 survivors;
+        cd_fields =
+          List.fold_left
+            (fun fields (br, solved, _, _, _) ->
+               let computing =
+                 List.filter
+                   (function (_, PVar _) -> false | _ -> true)
+                   solved
+               in
+               { sf_solved = fields.sf_solved + List.length solved;
+                 sf_weaker =
+                   fields.sf_weaker
+                   + List.length (weaker_guards br computing) })
+            { sf_solved = 0; sf_weaker = 0 } survivors;
         cd_dependent =
           List.exists
             (fun (_, _, _, _, used) -> used.dependent_injectivity)
@@ -4975,12 +5006,13 @@ let pattern_rule_emission ~targets candidate =
   Spec_rules.emission ~finite:Coq_erasure.finite_inductive
     ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
 
-(* The cover of the family [indname], whose arity telescope is [args],
-   parameters first, and whose informative index positions are
-   [positions]: the template of the declaration ([declaration_template]) at
-   the root, the informative index formals, walked ([Spec_rules.walk_cover])
-   under the limits of [Coq_transl_opts]: the allowances are the factors
-   times the size and the clause estimate of the generic inverse
+(* The cover of the family [indname], a data family with [data], whose
+   arity telescope is [args], parameters first, and whose informative index
+   positions are [positions]: the template of the declaration
+   ([declaration_template]) at the root, the informative index formals,
+   walked ([Spec_rules.walk_cover]) under the limits of [Coq_transl_opts]:
+   the allowances are the factors times the size and the clause estimate
+   of the generic inverse
    ([generic_inverse], measured with its identifiers given back), no clause
    allowance where that estimate is unknown.  The context of the root is
    [args] renamed to the formals of the template.  With
@@ -4994,7 +5026,7 @@ let pattern_rule_emission ~targets candidate =
    are those of its entry in [declaration_templates], which the template
    has once [declaration_template] returns.  What the cover adds to the
    translation is the template's ([declaration_cover]). *)
-let make_cover indname args positions =
+let make_cover indname ~data args positions =
   let open Spec_rules in
   declaration_template indname >>= function
   | None -> internal_error ("no template of " ^ indname)
@@ -5068,7 +5100,7 @@ let make_cover indname args positions =
          root
      in
      incr covers_computed;
-     return { fc_positions = positions; fc_cover = cover }
+     return { fc_data = data; fc_positions = positions; fc_cover = cover }
 
 (* The positions of the informative indices of a family whose arity
    telescope is [args], its [params_num] parameters first, at the
@@ -5102,7 +5134,11 @@ let declaration_cover indname =
           cached declaration_covers
             (fun fc ->
                { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
-            indname (fun () -> make_cover indname args positions)
+            indname
+            (fun () ->
+               make_cover indname
+                 ~data:(not (Coq_typing.check_type_target_is_prop arity))
+                 args positions)
           >>= fun fc -> return (Ok fc)
 
 let leaf_emission lf =
@@ -5215,6 +5251,16 @@ let take_hyp_template_count () =
   let count = !hyp_templates_started in
   hyp_templates_started := 0;
   count
+
+let keeping_counts f =
+  let covers = !covers_computed in
+  let templates = !hyp_templates_started in
+  Fun.protect f
+    ~finally:(fun () ->
+      covers_computed := covers;
+      hyp_templates_started := templates)
+
+let local_fact_decision name = Hashtbl.find_opt local_fact_decisions name
 
 (* Whether [name] is a local assumption of the goal's context: a registered
    hypothesis ([register_hypotheses]) whose raw definition [Hammer_main]
@@ -5659,28 +5705,33 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    the reason, for a full fact whose chain a bound stopped "chain <bound>",
    the bound "layers", "work", "size" or "clauses", and for a fact its
    size, its clause estimate and its layers ("size=<n>", "clauses=<k>",
-   "layers=<l>"). *)
+   "layers=<l>"), the fields of its decision ([local_fact_decision]). *)
 let add_local_fact name ty =
+  let decide d =
+    Hashtbl.replace local_fact_decisions name d;
+    Coq_erasure.log_decision (fun () ->
+      ["local_fact"; name; Option.default "-" d.hd_family;
+       d.hd_record; d.hd_reason]
+      @ match d.hd_fact with
+        | Some (fm, layers) ->
+           ["size=" ^ string_of_int (Spec_rules.size fm);
+            "clauses="
+            ^ (match Spec_rules.clause_estimate Positive fm with
+               | Some (clauses, _) -> string_of_int clauses
+               | None -> "-");
+            "layers=" ^ string_of_int layers]
+        | None -> [])
+  in
+  let none family why =
+    decide { hd_family = family; hd_record = "none"; hd_reason = why;
+             hd_fact = None; hd_equalities = [] }
+  in
   match local_fact_family name ty with
   | Error why ->
      if !opt_local_facts && Hashtbl.mem local_hypotheses name then
-       Coq_erasure.log_decision (fun () ->
-         ["local_fact"; name; "-"; "none"; why]);
+       none None why;
      return ()
   | Ok (indname, constrs, params_num, arity, data) ->
-     let decided ?fact record why =
-       Coq_erasure.log_decision (fun () ->
-         ["local_fact"; name; indname; record; why]
-         @ match fact with
-           | Some (fm, layers) ->
-              ["size=" ^ string_of_int (Spec_rules.size fm);
-               "clauses="
-               ^ (match Spec_rules.clause_estimate Positive fm with
-                  | Some (clauses, _) -> string_of_int clauses
-                  | None -> "-");
-               "layers=" ^ string_of_int layers]
-           | None -> [])
-     in
      let (params, indices) =
        match Coq_erasure.saturated_occurrence ty with
        | Some (_, params, indices) -> (params, indices)
@@ -5698,7 +5749,7 @@ let add_local_fact name ty =
           @ List.concat_map (fun (_, s, t) -> [s; t]) equalities)
      in
      if not (charge declarations) then begin
-       decided "none" "work";
+       none (Some indname) "work";
        return ()
      end else begin
        incr hyp_templates_started;
@@ -5709,7 +5760,10 @@ let add_local_fact name ty =
                params_num params indices))
        in
        let layers = List.length chain.Spec_rules.lc_layers in
-       let emit fm =
+       let emit record why fm =
+         decide { hd_family = Some indname; hd_record = record;
+                  hd_reason = why; hd_fact = Some (fm, layers);
+                  hd_equalities = chain.lc_equalities };
          if get_free_varnames fm <> [] then
            internal_error ("a free variable in the local fact of " ^ name);
          commit_speculation speculation;
@@ -5723,16 +5777,15 @@ let add_local_fact name ty =
        in
        match chain.lc_fact with
        | Spec_rules.Full_fact fm ->
-          decided ~fact:(fm, layers) "full"
+          emit "full"
             (match chain.lc_cut with
              | Some bound -> "chain " ^ bound
-             | None -> "");
-          emit fm
+             | None -> "")
+            fm
        | Spec_rules.Common_fact (why, fm) ->
-          decided ~fact:(fm, layers) "common" why;
-          emit fm
+          emit "common" why fm
        | Spec_rules.No_fact why ->
-          decided "none" why;
+          none (Some indname) why;
           discard_speculation speculation;
           retract ();
           return ()
@@ -5971,6 +6024,7 @@ let cleanup () =
   Defhash.clear ();
   Hashtbl.clear raw_defs;
   Hashtbl.clear local_hypotheses;
+  Hashtbl.clear local_fact_decisions;
   local_equalities := None;
   clear_declaration_caches ();
   Axhash.clear ();

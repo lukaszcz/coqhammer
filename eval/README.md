@@ -164,7 +164,7 @@ the file. The line names the mode:
   name, to `out/<name>.out` unless that file exists;
 - `census` writes `census/<name>.tsv`, the header line and the goal's row of
   counts (see "The goal census" below), replacing an earlier file of that
-  name; it selects no premise and translates no problem.
+  name; it selects no premise and writes no problem.
 
 Each replay and each proof attempt runs in a child process. A replay that
 stops on an error writes no `.out` file; `prove` writes `Failure` before it
@@ -279,6 +279,105 @@ translator's own fallback. A goal whose context cannot be read at all gets
 a row with nothing counted and one error. The mode never fails the
 compilation.
 
+The second set of fields is read from the translation of the goal's
+declarations, with `Hammer PredicatePatternRules`, `Hammer
+DataPatternRules` and `Hammer LocalFacts` set for the census's own work,
+through the functions whose results `Hammer_spec_cover` and the decision
+log print. Each part is read from a translation state of its own, begun as
+a problem's is; then the three switches, the charging mode of the covers
+(`Hammer_spec_limits "charge_skipped"`) and the counts of
+`Hammer_spec_stats` are again as they were before the call, and the
+translation state is cleared, so that a problem of `gen-atp` after a census
+in one process is the problem it is without the census. The other limits
+of `Hammer_spec_limits` are read as the file set them. A census writes
+nothing to the decision log (`COQHAMMER_STAGE_R_LOG`), which it empties
+while it runs and then restores.
+
+The fields of the second set follow `errors`:
+
+- `family_covers`, for each family of `families`, an entry: its cover,
+  eligible or not, with the reason, and at the charging mode the file set,
+  the leaves below the root and the rules of their candidates;
+- `local_facts`, for each hypothesis of the goal, innermost first, an
+  entry: the decision on its local fact, with the hypotheses registered as
+  for a problem;
+- `mutual_blocks`, for each fixpoint block of a constant that the
+  statement or the context mentions directly, an entry: its components; a
+  block that only the body of another definition reaches is not reported;
+- `spec_errors`, the items of the second set that could not be read: a
+  cover in one charging mode, a block, a hypothesis whose translation
+  raises or makes no decision, and the whole set, once, when it cannot be
+  read at all. The hypotheses are translated one by one, so the ones after
+  a hypothesis that raises are still decided, in a state that a written
+  problem, whose translation stops at the error, does not reach.
+
+An entry is a name, then its fields `|<key>=<value>`; the entries of a field
+are separated by commas. A list in a value is separated by `/`, `-` for
+none; a list of reasons gives each reason with its number,
+`<reason>:<n>`, in byte order.
+
+The entry of a family is `eligible=no` and `reason=` the reason the cover
+gives (`not an inductive`, `no inversion`, `empty`, `subset`, `enum`,
+`singleton`, `no index`, `no stable index`), and nothing else; or
+`eligible=yes` and:
+
+- `sort`, `prop` for a `Prop`-sorted family and `data` for a data family,
+  as the translation classifies the declaration for its inverse and its
+  rules (`Hammer PredicatePatternRules` against `Hammer
+  DataPatternRules`);
+- `leaves`, the leaves below the root: a leaf is the root when each of its
+  targets is a variable; where the work stopped before the root was
+  visited, the root is the only leaf and `leaves` is 0, with the stop
+  `work` in `stops`; and `survivors`, the constructors surviving at each
+  leaf below the root;
+- `emitted`, the rules emitted, and `omitted`, the reasons of the others:
+  `side axiom`, `no simplification`, `says nothing`, `recursion` (the
+  emission conditions of `Hammer_spec_cover`);
+- `stops`, the reasons of the leaves not split for a bound: `depth`,
+  `size`, `clauses`, `work`;
+- `solved` and `weaker`, summed over the emitted leaves and, at each, over
+  its survivors: `solved`, the fields of the survivor that its match at
+  the leaf's targets solves, whatever the solution; `weaker`, of those
+  whose solution is not a bare variable, the fields whose guard the rule
+  states at a type that mentions such a solved field and that a
+  computation at the solution might strengthen, as `T n` might at `n :=
+  S k` (`weaker guards` of `Hammer_spec_template`, at the leaf instead of
+  at the informative index formals). A field solved by a variable has its
+  type at that variable, which computes no further than at the field. The
+  local facts of the hypotheses are instances of the same branches and are
+  not counted here, nor apart;
+- `differ`, whether the leaves differ between the conservative (1) and the
+  emitted (0) charging mode, up to the names of their variables;
+  `emitted1`, `size1`, `emitted0` and `size0`, the rules emitted in each
+  mode and their total size; and `refused1` and `refused0`, the leaves at
+  which the one mode refused a split for its size or its clauses and the
+  other split further.
+
+The entry of a hypothesis is `record=-` when it could not be read, and
+nothing else, and otherwise the fields of its line `local_fact` in the
+decision log:
+
+- `family`, the family of its type, `-` where the type is not admitted;
+- `record`, `full`, `common` or `none`;
+- `reason`: for `common`, why there is no full record (`survivors`, `no
+  simplification`, `size`, `clauses`, `estimate`); for `none`, why the
+  type is not admitted (`not a local assumption`, `not a family`, `no
+  inversion`, `empty`, `subset`, `enum`, `singleton`, `arity`, `states
+  nothing`, `type index`, `no index`), `work`, or why the first layer has
+  no fact: `says nothing`, `layers`, or `<reason>; no common conjunct`,
+  `<reason>; common size`, `<reason>; common clauses` or `<reason>; common
+  estimate`, where `<reason>` is a reason of `common`; for `full`, empty, or
+  `chain <bound>` where the bound `layers`, `work`, `size`, `clauses` or
+  `estimate` stopped its chain;
+- `layers`, the layers of its chain, `-` without a fact;
+- `equalities`, the local equalities its layers consulted.
+
+With `intros`, the binders the hook introduces are hypotheses too.
+
+The entry of a block is its constants, sorted and separated by `/`, with
+`components`, its components, `with`, those that are constants, and
+`without`, the others.
+
 A goal gets no row when it is not a proposition, on which the hook reports
 `Goal not a proposition.` and does nothing, as in every mode, or when the
 hook did not run on it, because its file failed to compile or was not
@@ -288,10 +387,11 @@ the goal's file `problems/<file>.v`, which the recipe below writes to
 `Processing theorem <goal>...` there, and a goal the hook did not reach has
 no `Processing theorem` line.
 
-The row is one line of TAB-separated fields, in the order of the table and
+The row is one line of TAB-separated fields, in the order of the tables and
 of the header line. A list of families is their names, sorted in byte order
 and separated by commas, and empty when there is none; a name holds no
-blank, TAB or comma. The counts are natural numbers.
+blank, TAB or comma. The counts are natural numbers. A row of the first set
+alone, the counts, has a header line of the first thirteen names.
 
 `tools/goal-census.py` reads the rows. The rows of a list are those of a
 result directory named as the list, without `.txt`: the directory the
@@ -323,10 +423,32 @@ of goals with each count above 0; the populations `N_pred`
 (`hyp_pred_at_ctor + hyp_data_at_ctor + hyp_single_ctor > 0`); and the
 listed goals without a row, with the two causes above, and the rows with
 errors, which still count. A row of a goal the list does not name is
-ignored and counted apart.
+ignored and counted apart. Beside each population it gives how many of its
+goals get what the population is for: of `N_pred`, a rule of a family with
+`sort=prop`, of `N_data`, a rule of a family with `sort=data`, each at the
+charging mode of the census, and of `N_local`, a local fact, full or
+common; and how many have the first set alone. One more line gives the
+goals that get any rule or local fact. From the rows with the second set
+it gives the families with a cover, those not eligible by reason, those
+with a leaf below the root, the leaves, the survivors and the rules
+emitted, the rules omitted and the leaves not split by reason, the rules
+and their size in each charging mode, the splits one mode refuses and the
+other admits, the families whose cover differs between the modes and the
+goals with one, the totals of `weaker` and `solved` over the families with
+a cover, the hypotheses with a full, a common or no local fact, by reason,
+the blocks and their components, and the rows with errors in the second
+set. A family is known by its name, with the fields of its first row in
+the byte order of the goals and then of the lists, and counts once in a
+list or a group; a goal in two lists of a group counts once in each, with
+its row of that list. A row with the first set alone counts in none of
+these measures, as absent, not as zero, and the number of such rows is
+given. The script rejects a row whose entries lack a field or hold a value
+outside its words: `eligible` `yes` or `no`, `sort` `prop` or `data`,
+`differ` `yes` or `no`, `record` `full`, `common`, `none` or `-`.
 `--collect` prints the rows of one directory as one TSV, the header first
-and the rows in the byte order of the goals. The script's header gives the
-failures.
+and the rows in the byte order of the goals; the rows must all have the
+second set or all lack it, and a refusal names a few goals of each kind.
+The script's header gives the failures.
 
 ## The paired runner
 

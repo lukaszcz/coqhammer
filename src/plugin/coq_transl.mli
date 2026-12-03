@@ -126,6 +126,26 @@ val reinit : hhdef list -> unit
    premises, and leaves no line in the decision log, which a problem
    composed twice, for itself and for its provenance, would repeat. *)
 val register_hypotheses : string list -> unit
+
+(* The decision on the local fact of a registered hypothesis that Hammer
+   LocalFacts reads, the fields of its line in the decision log: the
+   family of its type, where its type is admitted; the record of the first
+   layer of its chain, "full", "common" or "none"; the reason, empty for a
+   full fact whose chain no bound stopped; for a fact, the fact and the
+   number of layers of its chain; and the local equalities that the trials
+   of its layers consulted, by the names of their hypotheses, sorted. *)
+type local_fact_decision = {
+  hd_family : string option;
+  hd_record : string;
+  hd_reason : string;
+  hd_fact : (Coqterms.coqterm * int) option;
+  hd_equalities : string list;
+}
+
+(* The decision of the last translation of the registered hypothesis
+   [name], [None] where none was made since the hypotheses were last
+   registered anew ([reinit], [cleanup]). *)
+val local_fact_decision : string -> local_fact_decision option
 val translate : string (* name *) -> fol_axioms (* axioms *)
 
 (* [as_translation name make] is [make ()] run as [translate name] runs the
@@ -138,6 +158,13 @@ val get_axioms : string list (* definition names *) -> fol_axioms
 val remove_def : string (* name *) -> unit
 val cleanup : unit -> unit
 val speculation_stats : unit -> int * int
+(* [fixpoint_siblings c] are the constants defined as the other components
+   of the fixpoint block that the raw value of [c] is, by component, [None]
+   at the component of [c] and at a component that no constant is defined
+   as; [[]] where the value of [c] is no block of at least two components.
+   It does not read Hammer MutualFixpoints. *)
+val fixpoint_siblings : string -> string option list
+
 (* The siblings that [Coq_erasure.read_constructor] binds the other
    components of a fixpoint block to: those the translation names the
    components by with Hammer MutualFixpoints set, none with it unset. *)
@@ -299,9 +326,13 @@ val optional_scope :
    whose constructors are all among the declarations is split. *)
 type index_position = Data_position | Type_index | Not_stable
 
-(* The cover of a family: the positions of its informative index positions,
-   in order, and its leaves. *)
+(* The cover of a family: whether it is a data family, not [Prop]-sorted,
+   as the translation classifies the declaration for its inverse and its
+   rules (Hammer DataPatternRules against PredicatePatternRules); the
+   positions of its informative index positions, in order; and its
+   leaves. *)
 type family_cover = {
+  fc_data : bool;
   fc_positions : index_position list;
   fc_cover : Spec_rules.candidate Spec_rules.cover;
 }
@@ -427,6 +458,10 @@ val take_cover_count : unit -> int
    blocks included; taking it sets it to zero.  With Hammer
    LocalFacts unset no template is started. *)
 val take_hyp_template_count : unit -> int
+
+(* [keeping_counts f] is [f ()], with the two counts above as they were
+   before it, whether it returns or raises. *)
+val keeping_counts : (unit -> 'a) -> 'a
 
 (* The owners of every axiom of the problem [write_problem] writes for the
    same names, the conjecture included: the declarations (the conjecture,

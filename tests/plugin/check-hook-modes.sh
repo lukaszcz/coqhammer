@@ -82,8 +82,13 @@ sh_name='sh$HOME`id`"q\c'
 # constructor of the family of the hypothesis of cen_unread_ctors.
 goals=(p01 g05 cen_vec cen_bool cen_forall cen_forall_compound cen_proplist
        cen_eq cen_ev_var cen_two cen_ev_add cen_noninformative "$sh_name" opts_kept
-       cen_evar cen_array cen_unread_ctors)
-translated=("${goals[@]:0:14}")
+       cen_ev_rules cen_fin_fact cen_mutual cen_computed cen_work cen_evar
+       cen_array cen_unread_ctors)
+translated=("${goals[@]:0:19}")
+
+# The calls of the hook of the lemmas trace_* (see run-hook-modes.sh).
+trace_goals=(trace_default trace_switched trace_conservative)
+trace_calls=$((3 * ${#trace_goals[@]}))
 
 # The entries under atp/problems of a gen-atp run at the cells <cell>...
 problem_entries() {
@@ -97,6 +102,7 @@ problem_entries() {
 }
 
 census_header=$'goal\tfamilies\tctor_headed_families\thyp_pred\thyp_data\thyp_pred_at_ctor\thyp_data_at_ctor\thyp_single_ctor\tcompound_params\texpanded_in_term_position\tpoly_pred_tyvar\tprop_as_type_param\terrors'
+census_header+=$'\tfamily_covers\tlocal_facts\tmutual_blocks\tspec_errors'
 
 # The file census/<goal>.tsv of the run <run> is the census header and one
 # row for <goal>, whose fields are as given by each <field>=<value>.
@@ -143,8 +149,10 @@ atom_over_n='^fof\('"'"'_HAMMER_GOAL'"'"', conjecture, c[[:alnum:]_]*\(cn\)\)\.$
 
 # With no coqhammer.opt each call warns and does nothing.
 require_status none 0
-[ "$(grep -cxF 'Warning: coqhammer.opt: No such file or directory' "$dir/none/rocq.log")" = "${#goals[@]}" ] ||
-  fail "none (expected a warning about the missing coqhammer.opt for each goal)"
+warning='Warning: coqhammer.opt: No such file or directory'
+[ "$(grep -cxF "$warning" "$dir/none/rocq.log")" = \
+  $((${#goals[@]} + trace_calls)) ] ||
+  fail "none (expected a warning about the missing coqhammer.opt for each call)"
 require_entries none atp
 require_entries none out
 
@@ -288,13 +296,53 @@ for run in census census_intros; do
   # family, with no count that needs its constructors.
   require_census "$run" cen_unread_ctors families=hook_modes.arrfam ctor_headed_families= \
     "${zero_hyps[@]}" errors=1
+  # The second set.  The cover of ev has three leaves below the root, two
+  # rules emitted and the one at O omitted, which says nothing; it is the
+  # same in both charging modes.  Of the emitted rules, the one at
+  # S (S k) solves the field n of evSS by k.  A block of two fixpoints,
+  # each a constant.
+  ev_cover='spec_defs.ev|eligible=yes|sort=prop|leaves=3|survivors=1/0/1'
+  ev_cover+='|emitted=2|omitted=says nothing:1|stops=-|weaker=0|solved=1'
+  ev_cover+='|differ=no|emitted1=2|size1=30|emitted0=2|size0=30|refused1=0'
+  ev_cover+='|refused0=0'
+  require_census "$run" cen_ev_rules families=spec_defs.ev \
+    "family_covers=$ev_cover" mutual_blocks= spec_errors=0
+  # The rule of Kc at S (S k) solves n by S k and states the guard of x at
+  # Tn (S k): a guard that a computation at the solution might strengthen.
+  # The rule at S O, which would solve n by O, says nothing.
+  kc_cover='hook_modes.Kc|eligible=yes|sort=prop|leaves=3|survivors=0/2/1'
+  kc_cover+='|emitted=2|omitted=says nothing:1|stops=-|weaker=1|solved=1'
+  kc_cover+='|differ=no|emitted1=2|size1=38|emitted0=2|size0=38|refused1=0'
+  kc_cover+='|refused0=0'
+  require_census "$run" cen_computed families=hook_modes.Kc \
+    "family_covers=$kc_cover" spec_errors=0
+  # The work stopped before the root of ev was visited: the root is the
+  # only leaf, no leaf is below it, and the stop is reported.
+  work_cover='spec_defs.ev|eligible=yes|sort=prop|leaves=0|survivors=-'
+  work_cover+='|emitted=0|omitted=-|stops=work:1|weaker=0|solved=0'
+  work_cover+='|differ=no|emitted1=0|size1=0|emitted0=0|size0=0|refused1=0'
+  work_cover+='|refused0=0'
+  require_census "$run" cen_work "family_covers=$work_cover" spec_errors=0
+  block='hook_modes.even_b/hook_modes.odd_b|components=2|with=2|without=0'
+  require_census "$run" cen_mutual family_covers= "mutual_blocks=$block" \
+    spec_errors=0
+  require_census "$run" cen_evar family_covers= local_facts= mutual_blocks= \
+    spec_errors=1
 done
+# A hypothesis of the context has a local fact; a binder of the statement
+# is a hypothesis only once intros makes it one.
+fin_fact='family=spec_defs.fin|record=full|reason=|layers=1|equalities=-'
+no_index='family=-|record=none|reason=no index|layers=-|equalities=-'
+require_census census g05 "local_facts=x|$fin_fact"
+require_census census cen_fin_fact local_facts= spec_errors=0
+require_census census_intros cen_fin_fact \
+  "local_facts=h|$fin_fact,n|$no_index" spec_errors=0
 
 # In every run that compiles the file, the options the hook fixes for its
 # own work have after the hook the values the file set before it: the first
 # value Test prints for each, in the proof after the hook, is that value.
 for run in none gen gen_intros gen_history reconstr reconstr_intros check check_intros \
-           prove prove_intros census census_intros; do
+           prove prove_intros census census_intros census_trace; do
   select_section "$dir/$run/rocq.log" "Processing theorem " "opts_kept..."
   for line in "Current value of Hammer Predictions is 64" \
               'Current value of Hammer PredictMethod is "nbayes"' \
@@ -304,6 +352,100 @@ for run in none gen gen_intros gen_history reconstr reconstr_intros check check_
     [ "$value" = "$line" ] ||
       fail "$run (after the hook of opts_kept: ${value:-no value}; expected: $line)"
   done
+done
+
+# A census changes no problem of gen-atp after it in the process: each
+# problem of the lemmas trace_* and its companions are the same, byte for
+# byte, before and after the census: with the switches of the pattern rules
+# and the local facts unset, with the file setting them and the emitted
+# charging mode, and with the file setting them and the conservative mode.
+# The problem of trace_switched has the rule of Side that only the emitted
+# mode admits and the local facts of its hypotheses; that of
+# trace_conservative has the local facts and not that rule, which a census
+# that left the emitted mode it reads last would add; that of trace_default
+# has neither.  The file's values hold after the hook.
+require_status census_trace 0
+require_entries census_trace atp
+require_entries census_trace census
+for goal in "${trace_goals[@]}"; do
+  for ext in p prov meta; do
+    file=atp/problems/knn-32/$goal.$ext
+    in_file census_trace "trace/before/$file"
+    before=$out
+    in_file census_trace "trace/after/$file"
+    cmp -s "$before" "$out" ||
+      fail "census_trace ($file differs before and after the census)"
+  done
+  in_file census_trace "trace/census/census/$goal.tsv"
+done
+side_rule="fof('\$_inversion_hook_modes.Side\$"
+for goal in trace_switched trace_conservative; do
+  in_file census_trace "trace/before/atp/problems/knn-32/$goal.p"
+  require_line "census_trace $goal: the fact of h" \
+    "fof('\$_hinv_h\$spec_defs.fin', axiom, "
+  require_line "census_trace $goal: the fact of s" \
+    "fof('\$_hinv_s\$hook_modes.Side', axiom, "
+done
+in_file census_trace trace/before/atp/problems/knn-32/trace_switched.p
+require_line "census_trace: the rule of Side" "${side_rule}1', axiom, "
+in_file census_trace trace/before/atp/problems/knn-32/trace_conservative.p
+forbid_line "census_trace: no rule of Side, conservative" "${side_rule}1'"
+in_file census_trace trace/before/atp/problems/knn-32/trace_default.p
+forbid_line "census_trace: no rule of Side" "$side_rule"
+forbid_line "census_trace: no local fact" "fof('\$_hinv_"
+# The census of trace_switched reads the cover of Side at the emitted
+# mode the file set, and that of trace_conservative at the conservative
+# one, which refuses the split that the emitted one admits.  The rules of
+# fin solve the field n of each constructor at S k.
+side_cover='hook_modes.Side|eligible=yes|sort=prop|leaves=2|survivors=0/1'
+side_cover+='|emitted=1|omitted=recursion:1|stops=-|weaker=0|solved=0'
+side_cover+='|differ=yes|emitted1=0|size1=0|emitted0=1|size0=9|refused1=1'
+side_cover+='|refused0=0'
+fin_cover='spec_defs.fin|eligible=yes|sort=data|leaves=2|survivors=0/2'
+fin_cover+='|emitted=2|omitted=-|stops=-|weaker=0|solved=2|differ=no'
+fin_cover+='|emitted1=2|size1=62|emitted0=2|size0=62|refused1=0|refused0=0'
+require_census census_trace/trace/census trace_switched \
+  "family_covers=$side_cover,$fin_cover" spec_errors=0
+side_cover='hook_modes.Side|eligible=yes|sort=prop|leaves=0|survivors=-'
+side_cover+='|emitted=0|omitted=-|stops=size:1|weaker=0|solved=0'
+side_cover+='|differ=yes|emitted1=0|size1=0|emitted0=1|size0=9|refused1=1'
+side_cover+='|refused0=0'
+require_census census_trace/trace/census trace_conservative \
+  "family_covers=$side_cover,$fin_cover" spec_errors=0
+out=$dir/census_trace/rocq.log
+# The lines of the log after the hook of the lemma <goal>.
+after_hook() {
+  awk -v goal="$1" '$0 ~ "^Processing theorem " goal "[.]" { seen = 1 } seen' \
+    "$out"
+}
+switched=$(after_hook trace_switched)
+for line in "Hammer PredicatePatternRules is on" \
+            "Hammer DataPatternRules is on" "Hammer LocalFacts is on"; do
+  grep -qxF "$line" <<< "$switched" ||
+    fail "census_trace (after the hook: no line $line)"
+done
+for pair in trace_switched=0 trace_conservative=1; do
+  limits=$(after_hook "${pair%=*}" | grep -m 1 '^spec limits: ' || true)
+  [[ $limits == *" charge_skipped=${pair#*=} "* ]] ||
+    fail "census_trace (after the hook of ${pair%=*}: ${limits:-no limits}; \
+expected charge_skipped=${pair#*=})"
+done
+
+# A census writes nothing to the decision log: the run census, all of whose
+# calls are censuses, leaves none, although the census decides the local
+# facts of g05 and others; in the run census_trace, the line of each
+# hypothesis of the lemmas trace_* with the local facts switched on is
+# written once by each gen-atp, before and after the census, and not by
+# the census.
+[ ! -s "$dir/census/decisions.log" ] ||
+  fail "census (the decision log has $(wc -l < "$dir/census/decisions.log") \
+lines; expected none)"
+for hyp in h n s x y; do
+  count=$(grep -c "^local_fact"$'\t'"$hyp"$'\t' \
+            "$dir/census_trace/decisions.log" || true)
+  [ "$count" = 4 ] ||
+    fail "census_trace (the decision log has $count lines of $hyp; \
+expected 4)"
 done
 
 # A configuration the hook rejects fails the first call, which writes

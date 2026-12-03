@@ -1026,6 +1026,9 @@ type 'c cover = {
   cv_work : int;
 }
 
+let is_root lf =
+  List.for_all (function PVar _ -> true | _ -> false) lf.lf_targets
+
 let visit_work tm ~local_eqs ~targets =
   let targets_size =
     List.fold_left
@@ -1054,6 +1057,35 @@ let pat_variables targets =
     | PStuck _ -> acc
   in
   List.rev (List.fold_left walk [] targets)
+
+let instance_targets general specific =
+  let rename prefix targets =
+    List.fold_left
+      (fun targets (i, x) ->
+         List.map (subst_pat x (PVar (prefix ^ string_of_int i))) targets)
+      targets
+      (List.mapi (fun i x -> (i, x)) (pat_variables targets))
+  in
+  let general = rename "#g" general in
+  let specific = rename "#s" specific in
+  let solution = Hashtbl.create 8 in
+  let rec solve p q =
+    match p, q with
+    | PVar x, _ ->
+       if not (Hashtbl.mem solution x) then Hashtbl.add solution x q
+    | PCtor (_, _, fs), PCtor (_, _, fs')
+      when List.compare_lengths fs fs' = 0 ->
+       List.iter2 solve fs fs'
+    | _ -> ()
+  in
+  List.compare_lengths general specific = 0
+  && begin
+    List.iter2 solve general specific;
+    let instance =
+      Hashtbl.fold (fun x q -> List.map (subst_pat x q)) solution general
+    in
+    List.equal same_pat instance specific
+  end
 
 (* A node of the walk: the oracle's node, the variables its survivors
    demand a split of, its visit ([None] at the root, which has no
@@ -1203,11 +1235,17 @@ let walk_cover limits ~charged oracle root =
   { cv_leaves = List.rev !leaves; cv_limits = limits; cv_size = size;
     cv_clauses = clauses; cv_work = !work }
 
+type solved_fields = {
+  sf_solved : int;
+  sf_weaker : int;
+}
+
 type candidate = {
   cd_variables : formal list;
   cd_survivors : string list;
   cd_eliminated : int;
   cd_solved : int;
+  cd_fields : solved_fields;
   cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;
