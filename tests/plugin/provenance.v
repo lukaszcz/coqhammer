@@ -8,12 +8,11 @@
    globals of that type, and a function [f] the hypotheses [e] and [q] apply
    to one and to two arguments, so that the TPTP writer defines two arity
    variants of [f], and a hypothesis [l : list bool], whose type has [bool]
-   as a term, so that the problem has the membership bridge of [bool]: the
-   file sets Hammer MembershipBridge, which is unset by default. *)
+   as a term.  The problem is dumped twice: as provenance.p, and as
+   provenance-bridge.p with Hammer MembershipBridge set, which is unset by
+   default, so that the problem has the membership bridge of [bool]. *)
 
 From Hammer Require Import Hammer.
-
-Set Hammer MembershipBridge.
 
 Inductive packet : nat -> Set := pack : forall n, packet n.
 
@@ -34,5 +33,8 @@ Proof.
   intros n h p g f e q l.
   pose (d := S n).
   hammer_dump "provenance.p".
+  Set Hammer MembershipBridge.
+  hammer_dump "provenance-bridge.p".
+  Unset Hammer MembershipBridge.
   exact (packet_step n h p).
 Qed.
