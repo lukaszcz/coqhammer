@@ -20,11 +20,11 @@
    under the other. *)
 
 From Hammer Require Import Hammer.
-
-Set Hammer MembershipBridge.
 From Corelib Require Import PrimInt63 PrimString.
 From Stdlib Require Strings.Byte.
 From Stdlib Require Import Strings.Ascii.
+
+Set Hammer MembershipBridge.
 
 (* A cycle through a proof payload: the guard of [rollE]'s field mentions
    [loopE] itself. *)
