@@ -1058,35 +1058,6 @@ let pat_variables targets =
   in
   List.rev (List.fold_left walk [] targets)
 
-let instance_targets general specific =
-  let rename prefix targets =
-    List.fold_left
-      (fun targets (i, x) ->
-         List.map (subst_pat x (PVar (prefix ^ string_of_int i))) targets)
-      targets
-      (List.mapi (fun i x -> (i, x)) (pat_variables targets))
-  in
-  let general = rename "#g" general in
-  let specific = rename "#s" specific in
-  let solution = Hashtbl.create 8 in
-  let rec solve p q =
-    match p, q with
-    | PVar x, _ ->
-       if not (Hashtbl.mem solution x) then Hashtbl.add solution x q
-    | PCtor (_, _, fs), PCtor (_, _, fs')
-      when List.compare_lengths fs fs' = 0 ->
-       List.iter2 solve fs fs'
-    | _ -> ()
-  in
-  List.compare_lengths general specific = 0
-  && begin
-    List.iter2 solve general specific;
-    let instance =
-      Hashtbl.fold (fun x q -> List.map (subst_pat x q)) solution general
-    in
-    List.equal same_pat instance specific
-  end
-
 (* A node of the walk: the oracle's node, the variables its survivors
    demand a split of, its visit ([None] at the root, which has no
    candidate), the layer of each variable of its targets, and its charge in

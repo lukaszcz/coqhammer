@@ -979,19 +979,6 @@ val visit_work :
    among them. *)
 val pat_variables : pat list -> string list
 
-(* [instance_targets general specific] is whether the tuple [specific] is
-   an instance of the tuple [general]: whether a substitution of patterns
-   for the variables of [general] ([pat_variables]) makes it [specific],
-   the translated terms of the two compared after it.  The variables of
-   the two tuples are renamed apart first, so that two tuples of different
-   covers that share a name compare as tuples of their own.  Only those
-   pattern variables are renamed: the parameters of the family inside the
-   patterns, in the parameters of a constructor pattern and in translated
-   terms, are compared by their names.  That is sound for the tuples of
-   two covers of one declaration, each built from a fresh translation
-   state, in which the parameters get the same names. *)
-val instance_targets : pat list -> pat list -> bool
-
 (* [walk_cover limits oracle root] is the cover grown from the node
    [root], walked breadth-first.  Each node is visited once, after its work
    is charged: the root first, and the children of a split each in turn.  A

@@ -3147,30 +3147,6 @@ let () =
      ^ " layers=r,a eqs= cut=size offered=a,s,b")
     (chain ~limits:{ unbounded with ll_size = size fact - 1 } layers root)
 
-(* Instances of a tuple of targets: a substitution for the variables of the
-   general tuple makes the specific one; a repeated variable binds once; a
-   variable of the specific tuple is no pattern to substitute, and the
-   variables of the two tuples are apart whatever their names. *)
-let () =
-  check_bool "instance: a variable at a constructor" true
-    (instance_targets [PVar "n"] [succ (PVar "k")]);
-  check_bool "instance: a constructor at a variable" false
-    (instance_targets [succ (PVar "k")] [PVar "n"]);
-  check_bool "instance: a repeated variable at two equal patterns" true
-    (instance_targets [PVar "x"; PVar "x"] [succ (PVar "y"); succ (PVar "y")]);
-  check_bool "instance: a repeated variable at two different patterns" false
-    (instance_targets [PVar "x"; PVar "x"] [succ (PVar "y"); zero]);
-  check_bool "instance: a name in both tuples" true
-    (instance_targets [PVar "x"; PVar "y"] [succ (PVar "y"); zero]);
-  check_bool "instance: a name in both tuples, bound inside the other" true
-    (instance_targets [succ (PVar "x"); PVar "y"]
-       [succ (succ (PVar "y")); PVar "x"]);
-  check_bool "instance: a name in both tuples, repeated in the specific one"
-    false
-    (instance_targets [PVar "x"; PVar "x"] [PVar "y"; PVar "x"]);
-  check_bool "instance: tuples of different lengths" false
-    (instance_targets [PVar "x"] [PVar "x"; PVar "y"])
-
 let () =
   if !failures > 0 then
     begin
