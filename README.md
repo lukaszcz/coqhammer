@@ -22,6 +22,66 @@ Since version 1.3, the CoqHammer system consists of two major separate component
 See the [CoqHammer webpage](https://coqhammer.github.io) for
 documentation and installation instructions.
 
+Translation and reconstruction options
+--------------------------------------
+Each option below is set with `Set Hammer <Option>.` and unset with
+`Unset Hammer <Option>.`; the effect described is that of the option set.
+The translation options change the problem given to the provers:
+
+- `InversionGuardOmission` (default: on): the inversion axiom of an
+  inductive family, which says by which constructor an object of the family
+  is built, has no typing condition on the parameters and indices of the
+  family; the family itself is its only typing premise.
+- `MembershipBridge` (default: off): every enumeration, subset or empty type
+  that occurs as a term, such as `bool` in `list bool`, gets an axiom that
+  relates membership in the type to its constructors (`x : bool` iff
+  `x = true` or `x = false`), so that a statement instantiated at the type
+  applies to its elements.
+- `AppliedTyping` (default: on): a constant of a function type whose target
+  is not a proposition also gets its typing in applied form,
+  `forall args, c args : R` under conditions on the arguments, which spares
+  the provers a step at each application of the constant.
+- `MutualFixpoints` (default: on): the equations of a function of a mutual
+  `Fixpoint ... with ...` block name the other functions of the block by
+  their own constants, as in `even (S x) = odd x`, and the problem holds
+  their definitions too; unset, each of them is an anonymous symbol.
+- `IndexTerms` (default: on): the indices in the result type of a
+  constructor are read as written, with their constructor heads exposed
+  (`S n + m` as `S (n + m)`) and a function call kept by its name; unset,
+  the result type is evaluated to normal form.
+- `InversionSimplification` (default: on): the inversion axiom states a
+  field of a constructor that is an index of its result by that index,
+  with no existential witness and equation for it; the two forms are
+  equivalent.
+- `PredicatePatternRules` (default: off): an inductive predicate also gets
+  its inversion at constructor patterns of its indices, such as
+  `ev (S (S k)) -> ev k` and `~ ev 1`.
+- `DataPatternRules` (default: off): the same for an indexed data type,
+  such as `v : vec A (S k)` being some `vcons a w`, and `fin 0` being empty.
+- `LocalFacts` (default: off): a hypothesis `h : I u` of the goal, for an
+  inductive family `I`, also gets the inversion of its type at its indices
+  `u`, which uses the equalities among the hypotheses: for
+  `h : fin (S n)`, `h = F1` or `h = FS y` for some `y`.
+
+The reconstruction option:
+
+- `OwnerRetention` (default: on): when `hammer` clears the context before
+  reconstruction, it also keeps the hypotheses that the axioms used by the
+  provers come from, besides those the provers name.
+
+The inversion axioms without their typing conditions are a heuristic: they
+do not follow from the inductive definition in every case, so the provers
+may find a proof that cannot be reconstructed. Rocq checks every
+reconstructed proof, so this never yields an unsound result. When the
+provers succeed and reconstruction fails, try again after
+`Unset Hammer InversionGuardOmission.`. Two such cases are known, both with
+an equality between functions among the premises: one proved by functional
+and propositional extensionality, such as `marked = fun _ => True`, and one
+that Rocq proves by conversion, without axioms, at a primitive record type
+whose only field is a proof, hidden behind a module signature. With either,
+the axioms without the typing conditions can be contradictory, and the
+provers then prove any goal.
+
 Requirements
 ------------
 - [Rocq 9.2](https://rocq-prover.org/)
