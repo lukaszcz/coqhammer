@@ -57,12 +57,12 @@ done
 # tg1 n (S k); Itb at its three leaves; pq at tq1 n p e O and
 # tq1 n p e (S k); lb at cons true l and cons false l, ob at Some false, nb
 # at (O, true), (S n, false) and (S n, true), lu at cons tt l; and Ptl at
-# tl1 d O and tl1 d (S k).  With the guards stated
-# the proofs of n > 0 and of Q are premises: pg and pq have no rule at the
-# leaf where their first constructor survives, which says nothing, and Itb
-# none at tyb2 Q q O; Ptl has none, its leaves below a side node.  With
-# ClosureGuards set the premise is the guard of the proof, and the leaves
-# have the rules of the guards omitted.
+# tl1 d O and tl1 d (S k).  With the guards stated the proofs of n > 0 and
+# of Q are premises: pg and pq have no rule at the leaf where their first
+# constructor survives, which says nothing, and Itb none at tyb2 Q q O; Ptl
+# has none, its leaves below a side node.  With ClosureGuards set the
+# premise is the guard of the proof, and the leaves have the rules of the
+# guards omitted.
 # The rules of <family> in the part <part> are <rules>, n for the rule at
 # the leaf n.
 require_rule_names() {
@@ -271,10 +271,10 @@ for problem in 16 256; do
 done
 
 # The problem of a goal over pg, Itb, pq, Ptl, lb, ob, nb, lu and ond,
-# with Hammer MembershipBridge set, with the switch set differs from the one
-# with it unset by the rules alone, with the guards omitted and stated:
-# their records have the same names up to fresh numbers, the rules left
-# out.
+# translated with Hammer MembershipBridge set, differs with Hammer
+# PredicatePatternRules set from the one with it unset by the rules alone,
+# with the guards omitted and stated: their records have the same names up
+# to fresh numbers, the rules left out.
 current="whole problems"
 for setting in "" guarded-; do
   off=$dump/pattern-rules-goal-${setting}off.p

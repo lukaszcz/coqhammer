@@ -101,14 +101,13 @@ the conjecture by `$false` checks the emitted theory rather than merely deleting
 the exercised shape.
 
 Membership bridges have canaries of both kinds in `consistency_canaries.v`,
-which sets `Hammer MembershipBridge` (unset by default) for each goal whose
-problem must hold a bridge: every canary listed below but
-`consistency-inverse-bool-index.p` and `consistency-inverse-singleton.p`, and
-the applied typing canary that ends the file. The statement
-`q_all : forall A (a : A), Q A a` is a hypothesis of each positive one, so it
-is in the problem whatever the premises selected, and the checker requires it,
-and the bridge of the type concerned, in the problem before it asks the
-provers:
+which sets `Hammer MembershipBridge` (unset by default) for each goal about a
+bridge: every canary listed below but `consistency-inverse-bool-index.p` and
+`consistency-inverse-singleton.p`, and the applied typing canary that ends the
+file. The statement `q_all : forall A (a : A), Q A a` is a hypothesis of each
+positive one, so it is in the problem whatever the premises selected, and the
+checker requires it, and the bridge of the type concerned, in the problem before
+it asks the provers:
 
 - `bridge-bool-true.p`, `bridge-bool-var.p` and `bridge-bool-var-1024.p`:
   `Q bool true` and `b : bool ⊢ Q bool b` from `q_all` at 16 premises, and the

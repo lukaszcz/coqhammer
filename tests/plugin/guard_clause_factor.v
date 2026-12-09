@@ -11,12 +11,11 @@
    the membership bridge of T among the axioms; a guard whose type gets no
    bridge keeps its expansion, and so do the guards of the conjecture.  The
    atoms need the bridges, so the file sets Hammer MembershipBridge first;
-   the part "on" is translated with it set and every other option at
-   its default.  Hammer_transl keeps its caches across calls, so every
-   change of a switch between translations is followed by Hammer_cleanup,
-   or by hammer_dump, which cleans the translation itself: the lifted
-   axioms cached under one setting would otherwise be emitted under the
-   other.
+   the part "on" is translated with it set and every other option at its
+   default.  Hammer_transl keeps its caches across calls, so every change of a
+   switch between translations is followed by Hammer_cleanup, or by
+   hammer_dump, which cleans the translation itself: the lifted axioms cached
+   under one setting would otherwise be emitted under the other.
 
    The part "pinned" is the translation of a_list, dep, three_all and andb
    with Hammer MembershipBridge set and every other option at its default,

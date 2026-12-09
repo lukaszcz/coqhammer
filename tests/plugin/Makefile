@@ -22,7 +22,7 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # spec_replay.vo reconstructs goals from fixed ATP outputs in cores/ with
 # hammer_replay, which runs no prover; spec_minimize.vo writes the minimized
 # problems of such outputs with hammer_replay_min, which runs none either;
-# provenance.vo dumps a problem and checks its provenance sidecar;
+# provenance.vo dumps two problems and checks their provenance sidecars;
 # spec_template.vo prints the templates of inverses and translates
 # declarations; spec_cover.vo prints the covers of families and dumps a
 # problem; pattern_rules_pred.vo and pattern_rules_data.vo translate
