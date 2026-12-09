@@ -983,8 +983,8 @@ are then skipped, and the shapes mode does not compile them.
 
 `guard_expansion_bounds.v` sets `Hammer MembershipBridge` (unset by default)
 and prints the bundles of declarations whose guards are at enumerations and
-subsets on a cycle, past the budget and within it, and two bundles with the
-switch unset. The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384`
+subsets on a cycle, past the budget and within it, and, with the switch
+unset, the bundles of the parts `off`, `ab-off` and `ba-off`. The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384`
 and `l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its own,
 and twice more, the standard output and error apart, with the variable unset
 and naming a file in a directory that does not exist;
@@ -996,24 +996,27 @@ fresh identifiers. No prover runs.
 - The standard output with the unwritable log is the one with the variable
   unset, byte for byte, and the standard error holds one warning naming the
   file.
-- `loopE`, whose constructor `rollE` has a payload over `loopE`, is regular:
-  the typing of `le0` and of `lrolled` is the atom `$HasType(_, loopE)`, the
-  definition of `lrolled` keeps `rollE` applied to its proof, `lbase` has an
-  equation for each constructor, and the inversion axiom of `loopE` guards
-  its subject and the payload variable by that atom.
+- `loopE`, whose constructor `rollE` has a payload over `loopE`, is regular,
+  with the bridge and, in the part `off`, without it: the typing of `le0`
+  and of `lrolled` is the atom `$HasType(_, loopE)`, the definition of
+  `lrolled` keeps `rollE` applied to its proof, `lbase` has an equation for
+  each constructor, and the inversion axiom of `loopE` guards its subject
+  and the payload variable by that atom.
 - `cycA` and `cycB`, one cycle through the payloads of `a1` and `b1`, are
-  both regular whichever family the translation meets first: the typings of
-  `ca1` and `cb1` are atoms, `isa0` and `isb0` have an equation for `a1` and
-  `b1`, both families have an inversion axiom, and the bundles of `cycA`,
-  `cycB`, `ca1`, `cb1`, `isa0` and `isb0` are the same in both orders.
+  both regular whichever family the translation meets first, with the bridge
+  (the parts `ab` and `ba`) and without it (`ab-off` and `ba-off`): the
+  typings of `ca1` and `cb1` are atoms, `isa0` and `isb0` have an equation
+  for `a1` and `b1`, both families have an inversion axiom, and the bundles
+  of `cycA`, `cycB`, `ca1`, `cb1`, `isa0` and `isb0` are the same in both
+  orders.
 - `pbox`, whose payload is its predicate parameter, stays a subset when the
   predicate is a refinement (`pnest`: the typing holds the expansion of
   `{m : nat | m < n}` inside the payload) and is regular when the predicate
   holds two guards at `E6` (`pheavy`: the typing is the atom at
   `pbox($_lam)`).
 - In the chain `E0`, ..., `E7`, each with two payloads over the one below,
-  `E6` stays an enumeration and `E7` is regular: the typing of `x7` is the
-  atom and shorter than that of `x6`.
+  `E6` stays an enumeration and `E7` is regular, with the bridge and in the
+  part `off`: the typing of `x7` is the atom and shorter than that of `x6`.
 - The subset candidate `usub`, with a payload over `usub`, is regular: its
   construction `mku 0 p`, its partial application `mku 1` and its match all
   have the constructor `mku`, and the bundle of `usub` has its inversion and
@@ -1031,7 +1034,8 @@ fresh identifiers. No prover runs.
 - `L`, whose payload `inhabited L` holds `L` as a term, is on a cycle
   through its bridge, which the payload asks for and which holds the
   expansion of the guard at `L`: `L` is regular, the typing of `xl` is the
-  atom, and `L` has no bridge.
+  atom, and `L` has no bridge. In the part `off` no bridge is asked for,
+  `L` is on no cycle, and the typing of `xl` is the expansion of its guard.
 - Each lift that the translation mints at every conversion is an edge of
   the walk, which a fixture of its own exercises. `Lp`, whose payload
   `holds (exists _ : Lp, True)` is a proposition in term position, lifted to

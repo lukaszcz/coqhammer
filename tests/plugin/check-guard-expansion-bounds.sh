@@ -10,8 +10,9 @@
 # file prints: the part "on" is translated with Hammer MembershipBridge set
 # and every other option at its default, the parts "ab" and "ba" translate
 # the two families of one cycle, each starting from a different family, the
-# part "prim" translates literals of primitive integers, and the part "off"
-# translates with Hammer MembershipBridge unset.
+# part "prim" translates literals of primitive integers, and the parts
+# "off", "ab-off" and "ba-off" translate with Hammer MembershipBridge unset,
+# the last two as "ab" and "ba".
 set -euo pipefail
 
 dir=$1
@@ -138,22 +139,25 @@ for limit in $limits; do
   all=$dir/out-$limit
   log=$(decisions "$limit")
 
-  # [loopE] is on a cycle: its guard is the typing atom, its constructor
-  # stays applied to its field in a term, its match has an equation per
-  # constructor, and its structural axioms are emitted.
-  require_atom_typing on le0 le0 loopE
-  require_bundle_axiom on lrolled "\$_def_$m.lrolled" \
-    "($m.lrolled = ($m.rollE @ ((((Corelib.Init.Logic.ex_intro @ $m.loopE) @ \$_lam_#1) @ $m.baseE) @ Corelib.Init.Logic.I)))"
-  require_atom_typing on lrolled lrolled loopE
-  bundle on lbase
-  require_line "$current baseE equation" "\$_def_$m.lbase\$baseE: "
-  require_line "$current rollE equation" "\$_def_$m.lbase\$rollE: "
-  require_axiom_text on loopE "\$_inversion_$m.loopE" \
-    "((\$HasType @ X#1) @ $m.loopE)"
-  require_axiom_text on loopE "\$_inversion_$m.loopE" \
-    "((\$HasType @ var_0_\$Anonymous_#2) @ $m.loopE)"
-  require_line "$current discrimination" \
-    "\$_discrim_$m.baseE\$$m.rollE: "
+  # [loopE] is on a cycle, with and without the membership bridge: its
+  # guard is the typing atom, its constructor stays applied to its field in
+  # a term, its match has an equation per constructor, and its structural
+  # axioms are emitted.
+  for part in on off; do
+    require_atom_typing "$part" le0 le0 loopE
+    require_bundle_axiom "$part" lrolled "\$_def_$m.lrolled" \
+      "($m.lrolled = ($m.rollE @ ((((Corelib.Init.Logic.ex_intro @ $m.loopE) @ \$_lam_#1) @ $m.baseE) @ Corelib.Init.Logic.I)))"
+    require_atom_typing "$part" lrolled lrolled loopE
+    bundle "$part" lbase
+    require_line "$current baseE equation" "\$_def_$m.lbase\$baseE: "
+    require_line "$current rollE equation" "\$_def_$m.lbase\$rollE: "
+    require_axiom_text "$part" loopE "\$_inversion_$m.loopE" \
+      "((\$HasType @ X#1) @ $m.loopE)"
+    require_axiom_text "$part" loopE "\$_inversion_$m.loopE" \
+      "((\$HasType @ var_0_\$Anonymous_#2) @ $m.loopE)"
+    require_line "$current discrimination" \
+      "\$_discrim_$m.baseE\$$m.rollE: "
+  done
 
   # The payload of [pnest] holds the expansion of the refinement its
   # predicate is instantiated with: the instance stays a subset.
@@ -166,14 +170,17 @@ for limit in $limits; do
   require_bundle_axiom on pheavy "\$_typeof_$m.pheavy" \
     "((\$HasType @ $m.pheavy) @ ($m.pbox @ \$_lam_#1))"
 
-  # The expansion of [E6] is within the budget and that of [E7] past it:
-  # [E6] stays an enumeration, [E7] is regular, and the typing of [x7] is
-  # smaller than that of [x6] instead of twice its size.
-  require_axiom_text on x6 "\$_typeof_$m.x6" " = $m.c5)"
-  six=${#line}
-  require_atom_typing on x7 x7 E7
-  [ "${#line}" -lt "$six" ] ||
-    fail "on:x7 (the typing of x7 is not smaller than that of x6)"
+  # The expansion of [E6] is within the budget and that of [E7] past it,
+  # with and without the membership bridge: [E6] stays an enumeration, [E7]
+  # is regular, and the typing of [x7] is smaller than that of [x6] instead
+  # of twice its size.
+  for part in on off; do
+    require_axiom_text "$part" x6 "\$_typeof_$m.x6" " = $m.c5)"
+    six=${#line}
+    require_atom_typing "$part" x7 x7 E7
+    [ "${#line}" -lt "$six" ] ||
+      fail "$part:x7 (the typing of x7 is not smaller than that of x6)"
+  done
 
   # The subset candidate [usub] is on a cycle: its construction, its partial
   # application and its match all have its ordinary constructor, and its
@@ -208,10 +215,13 @@ for limit in $limits; do
   require_line "$current injectivity" "\$_inj_$m.ixc: "
 
   # [L] occurs as a term in its own payload and is on a cycle through its
-  # bridge: its guard is the typing atom, and it has no bridge.
+  # bridge: its guard is the typing atom, and it has no bridge.  Without the
+  # membership bridge it is on no cycle, and its guard is expanded.
   require_atom_typing on xl xl L
   bundle on xl
   forbid_line "$current bridge" '$_member_'
+  require_bundle_axiom off xl "\$_typeof_$m.xl" \
+    "((| @ ((& @ ($m.xl = $m.l0)) @ \$True)) @ ((& @ ($m.xl = $m.l1)) @ (Corelib.Init.Logic.inhabited @ $m.L)))"
 
   # [Lp] is on a cycle through the lifted proposition of its payload: its
   # guard is the typing atom, its constructor stays applied to its field in
@@ -411,8 +421,9 @@ for limit in $limits; do
   require_bundle_axiom on sg0 "\$_typeof_$m.sg0" \
     "((& @ ((\$HasType @ $m.sg0) @ Corelib.Init.Datatypes.nat)) @ ((Corelib.Init.Peano.lt @ Corelib.Init.Datatypes.O) @ $m.sg0))"
 
-  # Both families of the cycle are regular, from either end.
-  for part in ab ba; do
+  # Both families of the cycle are regular, from either end, with and
+  # without the membership bridge.
+  for part in ab ba ab-off ba-off; do
     require_atom_typing "$part" ca1 ca1 cycA
     require_atom_typing "$part" cb1 cb1 cycB
     bundle "$part" isa0
@@ -425,11 +436,13 @@ for limit in $limits; do
     require_line "$current inversion" "\$_inversion_$m.cycB: "
   done
   # The order of discovery does not change any axiom.
-  for decl in cycA cycB ca1 cb1 isa0 isb0; do
-    canonical_bundle ab "$decl" "$scratch/ab"
-    canonical_bundle ba "$decl" "$scratch/ba"
-    cmp -s "$scratch/ab" "$scratch/ba" ||
-      fail "$decl (the bundles of the parts ab and ba differ beyond fresh identifiers)"
+  for suffix in '' -off; do
+    for decl in cycA cycB ca1 cb1 isa0 isb0; do
+      canonical_bundle "ab$suffix" "$decl" "$scratch/ab"
+      canonical_bundle "ba$suffix" "$decl" "$scratch/ba"
+      cmp -s "$scratch/ab" "$scratch/ba" ||
+        fail "$decl (the bundles of the parts ab$suffix and ba$suffix differ beyond fresh identifiers)"
+    done
   done
 
   # The log holds one kind of line per demoted instance, and none for an

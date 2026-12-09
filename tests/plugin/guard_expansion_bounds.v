@@ -13,11 +13,12 @@
    The part "on" is translated with every other option at its default; the
    parts "ab" and "ba" translate the two families of one cycle, each part
    starting from a different family; the part "prim" translates literals of
-   primitive integers; the part "off" translates with Hammer MembershipBridge
-   unset.  Hammer_transl keeps its caches across calls, so the parts are
-   separated by Hammer_cleanup, which also follows every change of a switch:
-   the lifted axioms cached under one setting would otherwise be emitted
-   under the other. *)
+   primitive integers; the parts "off", "ab-off" and "ba-off" translate with
+   Hammer MembershipBridge unset, the last two as "ab" and "ba".
+   Hammer_transl keeps its caches across calls, so the parts are separated
+   by Hammer_cleanup, which also follows every change of a switch: the
+   lifted axioms cached under one setting would otherwise be emitted under
+   the other. *)
 
 From Hammer Require Import Hammer.
 From Corelib Require Import PrimInt63 PrimString.
@@ -626,12 +627,47 @@ Goal True.
   exact I.
 Qed.
 
-(* The cycle through the variable of a let, and the guard at [Hb1], with no
-   membership bridge. *)
+(* With no membership bridge: the cycle through the variable of a let, the
+   guard at [Hb1], the cycle through the proof payload of [loopE], [E6]
+   within the budget and [E7] past it, and [L], whose payload asks for no
+   bridge and which is on no cycle. *)
 Unset Hammer MembershipBridge.
 Hammer_cleanup.
 Goal True.
   idtac "guard_bounds: off xlt". Hammer_transl "xlt".
   idtac "guard_bounds: off xhb1". Hammer_transl "xhb1".
+  idtac "guard_bounds: off loopE". Hammer_transl "loopE".
+  idtac "guard_bounds: off le0". Hammer_transl "le0".
+  idtac "guard_bounds: off lrolled". Hammer_transl "lrolled".
+  idtac "guard_bounds: off lbase". Hammer_transl "lbase".
+  idtac "guard_bounds: off x6". Hammer_transl "x6".
+  idtac "guard_bounds: off x7". Hammer_transl "x7".
+  idtac "guard_bounds: off xl". Hammer_transl "xl".
+  exact I.
+Qed.
+
+(* The two families of one cycle, with no membership bridge, each part
+   starting from a different family. *)
+Hammer_cleanup.
+Goal True.
+  idtac "guard_bounds: ab-off ab". Hammer_transl "ab".
+  idtac "guard_bounds: ab-off cycA". Hammer_transl "cycA".
+  idtac "guard_bounds: ab-off cycB". Hammer_transl "cycB".
+  idtac "guard_bounds: ab-off ca1". Hammer_transl "ca1".
+  idtac "guard_bounds: ab-off isa0". Hammer_transl "isa0".
+  idtac "guard_bounds: ab-off cb1". Hammer_transl "cb1".
+  idtac "guard_bounds: ab-off isb0". Hammer_transl "isb0".
+  exact I.
+Qed.
+
+Hammer_cleanup.
+Goal True.
+  idtac "guard_bounds: ba-off ba". Hammer_transl "ba".
+  idtac "guard_bounds: ba-off cycB". Hammer_transl "cycB".
+  idtac "guard_bounds: ba-off cycA". Hammer_transl "cycA".
+  idtac "guard_bounds: ba-off cb1". Hammer_transl "cb1".
+  idtac "guard_bounds: ba-off isb0". Hammer_transl "isb0".
+  idtac "guard_bounds: ba-off ca1". Hammer_transl "ca1".
+  idtac "guard_bounds: ba-off isa0". Hammer_transl "isa0".
   exact I.
 Qed.
