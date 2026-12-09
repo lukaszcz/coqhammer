@@ -408,6 +408,16 @@ def extra_goals(run: PairedRun) -> list[tuple[str, list[str], list[str]]]:
     ]
 
 
+def tied(run: PairedRun, first: str, second: str, cell: str, goal: str) -> bool | None:
+    """Whether the problems of GOAL at CELL of the arms FIRST and SECOND are
+    byte-identical, by sha256; None when one of the arms has no such
+    problem."""
+    problems = [run.problems[arm].get((cell, goal)) for arm in (first, second)]
+    if None in problems:
+        return None
+    return problems[0]["sha256"] == problems[1]["sha256"]
+
+
 @dataclass
 class Affected:
     """The affected subset of a pair, in the order of the list, and the
@@ -427,14 +437,12 @@ def affected(run: PairedRun, control: str, candidate: str, cells: list[str] | No
     for goal in paired_goals(run, control, candidate):
         differs = False
         for cell in cells if cells is not None else run.cells:
-            before = run.problems[control].get((cell, goal))
-            after = run.problems[candidate].get((cell, goal))
-            if before is not None and after is not None:
+            same = tied(run, control, candidate, cell, goal)
+            if same is not None:
                 shared += 1
-                same = before["sha256"] == after["sha256"]
                 identical += same
                 differs = differs or not same
-            elif before is not None or after is not None:
+            elif any((cell, goal) in run.problems[arm] for arm in (control, candidate)):
                 differs = True
         if differs:
             goals.append(goal)

@@ -109,13 +109,6 @@ def patterns(run: summary.PairedRun, cells: list[str] | None) -> Patterns:
     return {arm: summary.round_patterns(run, arm, run.goals, cells) for arm in run.arms}
 
 
-def tied(run: summary.PairedRun, first: str, second: str, cell: str, goal: str) -> bool:
-    """Whether the problems of GOAL at CELL of the arms FIRST and SECOND are
-    byte-identical: both present, with the same sha256."""
-    problems = [run.problems[arm].get((cell, goal)) for arm in (first, second)]
-    return None not in problems and problems[0]["sha256"] == problems[1]["sha256"]
-
-
 def common(run: summary.PairedRun, first: str, second: str, cells: list[str] | None) -> Patterns:
     """The rounds of the arms FIRST and SECOND compared in the scope CELLS
     (None: every cell): for every goal of the list, whether each arm
@@ -132,7 +125,7 @@ def common(run: summary.PairedRun, first: str, second: str, cells: list[str] | N
                for cell in (cells if cells is not None else run.cells)}
     found: Patterns = {arm: {} for arm in arms}
     for goal in run.goals:
-        same = {cell for cell in by_cell if tied(run, first, second, cell, goal)}
+        same = {cell for cell in by_cell if summary.tied(run, first, second, cell, goal)}
         for arm in arms:
             found[arm][goal] = tuple(
                 any(by[arm][goal][i] or (cell in same and any(by[other][goal][i] for other in arms))
@@ -248,12 +241,14 @@ class Attribution:
         such problem."""
         key = (frozenset((first, second)), cell, goal)
         if key not in self._differing:
-            arms = (first, second)
-            if all((cell, goal) in self.run.problems[arm] for arm in arms):
-                comparison = inversions.compare(*(self.axioms(arm, cell, goal) for arm in arms))
-                self._differing[key] = {difference.name for difference in comparison.differences}
-            else:
+            same = summary.tied(self.run, first, second, cell, goal)
+            if same is None:
                 self._differing[key] = None
+            elif same:
+                self._differing[key] = set()
+            else:
+                comparison = inversions.compare(*(self.axioms(arm, cell, goal) for arm in (first, second)))
+                self._differing[key] = {difference.name for difference in comparison.differences}
         return self._differing[key]
 
     def outputs(self, goal: str, winner: str, loser: str, cells: list[str] | None) -> tuple[int, int]:
