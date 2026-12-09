@@ -592,14 +592,12 @@ type reconstruction_args = {
 }
 
 (* The reconstruction tactics, each with its name as it is written in a proof
-   script, without its arguments: the pretactics, the first batch, the
-   general batches, the batch of the "dep: on" tactics last among them, and
-   the legacy batches. *)
+   script, without its arguments: the pretactics and the numbered batches,
+   in order the first batch, the general batches, the batch of the
+   "dep: on" tactics last among them, and the legacy batches. *)
 type reconstruction_tactics = {
   rt_pretactics : (unit Proofview.tactic * string) list;
-  rt_first : (unit Proofview.tactic * string) list;
-  rt_general : (unit Proofview.tactic * string) list list;
-  rt_legacy : (unit Proofview.tactic * string) list list;
+  rt_batches : (unit Proofview.tactic * string) list list;
 }
 
 (* The reconstruction tactics for [args]: each uses the dependencies and is
@@ -900,8 +898,8 @@ let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = invert
       end
       (fun _ -> [])
   in
-  { rt_pretactics = pretactics; rt_first = first;
-    rt_general = general @ [dep_batch]; rt_legacy = legacy }
+  { rt_pretactics = pretactics;
+    rt_batches = first :: general @ [dep_batch] @ legacy }
 
 (* Runs the reconstruction tactics for [args] on the goal after clearing
    [args.ra_clear]: the pretactics, then the numbered batches, the first,
@@ -910,7 +908,6 @@ let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = invert
    except that [on_success] receives the winning tactic only. *)
 let run_tactics args ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
   let table = reconstruction_tactics args in
-  let tactics = table.rt_first :: table.rt_general @ table.rt_legacy in
   let run limit tacs f_success f_failure =
     Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
@@ -950,10 +947,10 @@ let run_tactics args ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
          begin fun gl ->
            on_cleared
              (List.rev_map Named.Declaration.get_id (Proofview.Goal.hyps gl));
-           on_batches (List.length tactics);
+           on_batches (List.length table.rt_batches);
            run 1 table.rt_pretactics on_success
              begin fun () ->
-               hlp 1 tactics
+               hlp 1 table.rt_batches
              end
          end)
     (fun _ -> try_tactic on_failure)
