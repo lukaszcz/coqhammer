@@ -334,12 +334,12 @@ for run in census census_intros; do
     hyp_pred_at_ctor=2 errors=1 "family_covers=$ev_cover" \
     "local_facts=g|record=-,e|record=-,$unread_a,h|record=-" mutual_blocks= \
     spec_errors=3
-  # The cover of arrfam cannot be read.
+  # The cover of arrfam cannot be read: one error.
   require_census "$run" cen_unread_ctors family_covers= mutual_blocks=
 done
-require_census census cen_unread_ctors local_facts= spec_errors=2
+require_census census cen_unread_ctors local_facts= spec_errors=1
 require_census census_intros cen_unread_ctors "local_facts=H|record=-" \
-  spec_errors=3
+  spec_errors=2
 # A hypothesis of the context has a local fact; a binder of the statement
 # is a hypothesis only once intros makes it one.
 fin_fact='family=spec_defs.fin|record=full|reason=|layers=1|equalities=-'
