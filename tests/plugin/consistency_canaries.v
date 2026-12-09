@@ -188,8 +188,9 @@ Abort.
    each problem holds q_all and the bridge of the type, asserts that E or
    Vampire proves the goals at bool, only Vampire being asked at 1024
    premises, and reports, without asserting, whether they prove the one at
-   the subset type.  Hammer MembershipBridge is set from here to the end of
-   the file, so that the problems below hold the bridges of their types. *)
+   the subset type.  Hammer MembershipBridge, which is unset by default, is
+   set for the goals below that concern a bridge, so that their problems
+   hold the bridges of their types. *)
 Parameter Q : forall A : Type, A -> Prop.
 
 Set Hammer MembershipBridge.
@@ -276,6 +277,8 @@ Inductive canary_void : Set := .
 
 Parameter canary_x : canary_t3.
 
+Unset Hammer MembershipBridge.
+
 Goal forall b (y : canary_tagged b), y = y -> canary_x = canary_ta.
   hammer_dump "consistency-inverse-bool-index.p".
 Abort.
@@ -287,6 +290,8 @@ Abort.
 
 (* The family as a term of Q: the problem holds its membership bridge, whose
    right side is the expanded guard, beside the inverse. *)
+Set Hammer MembershipBridge.
+
 Goal forall b (y : canary_tagged b),
     Q (canary_tagged b) y -> canary_x = canary_ta.
   hammer_dump "consistency-inverse-bridge.p".
@@ -304,3 +309,5 @@ Goal (forall (A : Type) (a : A), Q A a) ->
   intros q_all b l.
   hammer_dump "applied-typing-list-bool.p".
 Abort.
+
+Unset Hammer MembershipBridge.
