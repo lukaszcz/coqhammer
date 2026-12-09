@@ -981,8 +981,8 @@ are then skipped, and the shapes mode does not compile them.
 and prints the bundles of declarations whose guards are at enumerations and
 subsets on a cycle, past the budget and within it, and two bundles with the
 switch unset. The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384`
-and `l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its
-own, and twice more, the standard output and error apart, with the variable unset
+and `l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its own,
+and twice more, the standard output and error apart, with the variable unset
 and naming a file in a directory that does not exist;
 `check-guard-expansion-bounds.sh` asserts on the outputs and the logs, up to
 fresh identifiers. No prover runs.
