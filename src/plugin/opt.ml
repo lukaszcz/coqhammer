@@ -617,10 +617,10 @@ let _ =
 (* When the context is cleared before reconstruction, also keep the
    hypotheses that own an axiom of the ATP core: the subjects of its typing
    and definition axioms and the hypotheses and equalities of its local
-   facts (Atp_names.get_owners).  Unset, the hypotheses kept are those the
-   core names as premises and those they and the goal depend on; a bare
-   premise name that is a hypothesis is still treated as local (kept, never
-   resolved as a global). *)
+   facts (Atp_names.get_owners).  Unset, the hypotheses kept are the
+   dependencies of the core that are hypotheses (Atp_names.get_deps) and
+   those they and the goal depend on; a bare premise name that is a
+   hypothesis is still treated as local (kept, never resolved as a global). *)
 let owner_retention = ref true
 
 let _ =
