@@ -85,8 +85,8 @@ reconstructed proof, so this never yields an unsound result. When the
 provers succeed and reconstruction fails, try again after
 `Unset Hammer InversionGuardOmission.`; with it unset, the typing conditions
 at an element of an enumeration such as `bool`, as in a family indexed by
-`true :: l`, are provable only with `MembershipBridge` set, so set both. Two
-cases are known in which the axioms without the typing conditions are
+`true :: l`, are provable only with `MembershipBridge` set, so set it as well.
+Two cases are known in which the axioms without the typing conditions are
 contradictory, so that the provers prove any goal; both have an equality
 between functions among the premises: one proved by functional and
 propositional extensionality, such as `marked = fun _ => True`, and one that
