@@ -34,13 +34,16 @@ The translation options change the problem given to the provers:
   parameters and indices of the family; the membership of the object in
   the family is their only typing premise, except for an index that
   determines a constructor argument of an enumeration or subset instance.
-  `Set Hammer ClosureGuards` overrides it.
 - `MembershipBridge` (default: off): an enumeration, subset or empty type
   that occurs as a term with no type variable in it, such as `bool` in
   `list bool`, gets an axiom that states membership in the type by its
   definition (`x : bool` iff `x = true` or `x = false`; `x` in
   `{n : nat | P n}` iff `x` is a `nat` with `P x`), so that a statement
-  instantiated at the type applies to its elements.
+  instantiated at the type applies to its elements. Without it the provers
+  cannot apply a polymorphic statement instantiated at such a type to an
+  element written with a constructor of the type, such as `true`, or held
+  by a variable of the type: `forall A (a : A), Q A a` does not give
+  `Q bool true`. Set it when a goal needs such an instance.
 - `AppliedTyping` (default: on): a constant of a function type whose target
   is not a proposition also gets its typing in applied form,
   `forall args, c args : R` under conditions on the arguments, which spares
@@ -80,13 +83,15 @@ do not follow from the inductive definition in every case, so the provers
 may find a proof that cannot be reconstructed. Rocq checks every
 reconstructed proof, so this never yields an unsound result. When the
 provers succeed and reconstruction fails, try again after
-`Unset Hammer InversionGuardOmission.`. Two cases are known in which the
-axioms without the typing conditions are contradictory, so that the provers
-prove any goal; both have an equality between functions among the premises:
-one proved by functional and propositional extensionality, such as
-`marked = fun _ => True`, and one that Rocq proves by conversion, without
-axioms, at a primitive record type whose only field is a proof, hidden
-behind a module signature.
+`Unset Hammer InversionGuardOmission.`; with it unset, the typing conditions
+at an element of an enumeration such as `bool`, as in a family indexed by
+`true :: l`, are provable only with `MembershipBridge` set, so set both. Two
+cases are known in which the axioms without the typing conditions are
+contradictory, so that the provers prove any goal; both have an equality
+between functions among the premises: one proved by functional and
+propositional extensionality, such as `marked = fun _ => True`, and one that
+Rocq proves by conversion, without axioms, at a primitive record type whose
+only field is a proof, hidden behind a module signature.
 
 Requirements
 ------------
