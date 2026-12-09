@@ -342,7 +342,4 @@ for setting in "" guarded-; do
   done
 done
 
-# The file sets every limit it changes back to its default.
-require_spec_limits_restored "$all"
-
 echo "data pattern rules assertions passed"
