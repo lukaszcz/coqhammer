@@ -11,7 +11,7 @@
    the membership bridge of T among the axioms; a guard whose type gets no
    bridge keeps its expansion, and so do the guards of the conjecture.  The
    atoms need the bridges, so the file sets Hammer MembershipBridge first;
-   the part "default" is translated with it set and every other option at
+   the part "on" is translated with it set and every other option at
    its default.  Hammer_transl keeps its caches across calls, so every
    change of a switch between translations is followed by Hammer_cleanup,
    or by hammer_dump, which cleans the translation itself: the lifted
@@ -124,27 +124,27 @@ Parameter Pn : An -> Type.
 Parameter dep : forall x : An, Pn x.
 
 Goal True.
-  idtac "guard_clause_factor: default Ascii". Hammer_transl "Stdlib.Strings.Ascii.Ascii".
-  idtac "guard_clause_factor: default Quad". Hammer_transl "Quad".
-  idtac "guard_clause_factor: default negb". Hammer_transl "Corelib.Init.Datatypes.negb".
-  idtac "guard_clause_factor: default andb". Hammer_transl "Corelib.Init.Datatypes.andb".
-  idtac "guard_clause_factor: default three_all". Hammer_transl "three_all".
-  idtac "guard_clause_factor: default five_all". Hammer_transl "five_all".
-  idtac "guard_clause_factor: default pw_all". Hammer_transl "pw_all".
-  idtac "guard_clause_factor: default pw_mixed". Hammer_transl "pw_mixed".
-  idtac "guard_clause_factor: default sb_all". Hammer_transl "sb_all".
-  idtac "guard_clause_factor: default cast_all". Hammer_transl "cast_all".
-  idtac "guard_clause_factor: default let_all". Hammer_transl "let_all".
-  idtac "guard_clause_factor: default case_all". Hammer_transl "case_all".
-  idtac "guard_clause_factor: default flag_all". Hammer_transl "flag_all".
-  idtac "guard_clause_factor: default l_all". Hammer_transl "l_all".
-  idtac "guard_clause_factor: default after_premise". Hammer_transl "after_premise".
-  idtac "guard_clause_factor: default subset_mixed". Hammer_transl "subset_mixed".
-  idtac "guard_clause_factor: default inside_premise". Hammer_transl "inside_premise".
-  idtac "guard_clause_factor: default under_exists". Hammer_transl "under_exists".
-  idtac "guard_clause_factor: default ie_all". Hammer_transl "ie_all".
-  idtac "guard_clause_factor: default all_five". Hammer_transl "all_five".
-  idtac "guard_clause_factor: default five_def". Hammer_transl "five_def".
+  idtac "guard_clause_factor: on Ascii". Hammer_transl "Stdlib.Strings.Ascii.Ascii".
+  idtac "guard_clause_factor: on Quad". Hammer_transl "Quad".
+  idtac "guard_clause_factor: on negb". Hammer_transl "Corelib.Init.Datatypes.negb".
+  idtac "guard_clause_factor: on andb". Hammer_transl "Corelib.Init.Datatypes.andb".
+  idtac "guard_clause_factor: on three_all". Hammer_transl "three_all".
+  idtac "guard_clause_factor: on five_all". Hammer_transl "five_all".
+  idtac "guard_clause_factor: on pw_all". Hammer_transl "pw_all".
+  idtac "guard_clause_factor: on pw_mixed". Hammer_transl "pw_mixed".
+  idtac "guard_clause_factor: on sb_all". Hammer_transl "sb_all".
+  idtac "guard_clause_factor: on cast_all". Hammer_transl "cast_all".
+  idtac "guard_clause_factor: on let_all". Hammer_transl "let_all".
+  idtac "guard_clause_factor: on case_all". Hammer_transl "case_all".
+  idtac "guard_clause_factor: on flag_all". Hammer_transl "flag_all".
+  idtac "guard_clause_factor: on l_all". Hammer_transl "l_all".
+  idtac "guard_clause_factor: on after_premise". Hammer_transl "after_premise".
+  idtac "guard_clause_factor: on subset_mixed". Hammer_transl "subset_mixed".
+  idtac "guard_clause_factor: on inside_premise". Hammer_transl "inside_premise".
+  idtac "guard_clause_factor: on under_exists". Hammer_transl "under_exists".
+  idtac "guard_clause_factor: on ie_all". Hammer_transl "ie_all".
+  idtac "guard_clause_factor: on all_five". Hammer_transl "all_five".
+  idtac "guard_clause_factor: on five_def". Hammer_transl "five_def".
   exact I.
 Qed.
 

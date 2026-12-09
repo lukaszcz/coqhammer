@@ -5,12 +5,12 @@
 # which it compiles in the directory $1 with COQHAMMER_DUMP_DIR and
 # COQHAMMER_STAGE_R_LOG set, and again with the dumps in $1/unwritable and
 # the log in a directory that does not exist.  Its output is split at the
-# lines "guard_clause_factor: <part> <declaration>": the part "default" is
+# lines "guard_clause_factor: <part> <declaration>": the part "on" is
 # translated with Hammer MembershipBridge set, as the file sets it, and every
 # other option at its default, the part "xlfirst" with the guard of xl
 # translated first, the part "off" with Hammer MembershipBridge unset, and
 # the part "pinned", which is compared with guard_clause_factor.expected,
-# after a Hammer_cleanup at the settings of the part "default".
+# after a Hammer_cleanup at the settings of the part "on".
 #
 # The shape assertions need no prover.  Then E counts the clauses of the
 # applied typing of Ascii with the bridge on and off, and E and Vampire run
@@ -113,11 +113,11 @@ require_atoms() {
   read_bundle_axiom off "$declaration" "$name"
   off=$line
   require_text_count_exact "off:$declaration $name" "$off" "$bool_atom_text" 0
-  read_bundle_axiom default "$declaration" "$name"
+  read_bundle_axiom on "$declaration" "$name"
   require_text_count_exact "$current $name" "$line" "$bool_atom_text" "$n"
   [ "$line" = "$(printf '%s\n' "$off" | atomize "$dt.bool" "$bool_expansion")" ] ||
     fail "$current $name (expected the translation with the bridge off with its bool guards as atoms; found: $line; off: $off)"
-  require_bool_bridge default "$declaration"
+  require_bool_bridge on "$declaration"
 }
 
 # The axiom <name> of <declaration> is in <part> its translation with the
@@ -141,17 +141,17 @@ require_atoms Ascii "$ascii_applied" 8
 require_atoms Quad "\$_typeof_$m.Quad\$applied" 4
 require_atoms five_all "$m.five_all" 5
 require_atoms pw_mixed "$m.pw_mixed" 2
-require_text "default:pw_mixed $m.pw_mixed" "$line" "= ($m.pw3 @ 0_A))) @ \$True)"
-require_expansions default negb "\$_typeof_$dt.negb\$applied"
-require_expansions default andb "\$_typeof_$dt.andb\$applied"
-require_expansions default three_all "$m.three_all"
+require_text "on:pw_mixed $m.pw_mixed" "$line" "= ($m.pw3 @ 0_A))) @ \$True)"
+require_expansions on negb "\$_typeof_$dt.negb\$applied"
+require_expansions on andb "\$_typeof_$dt.andb\$applied"
+require_expansions on three_all "$m.three_all"
 
 # The prefix runs through the premise of after_premise: its four bool
 # binders (16) take atoms.  The subset binder of subset_mixed, which does not
 # count, keeps its expansion while its four bool binders (16) take atoms.
 require_atoms after_premise "$m.after_premise" 4
 require_atoms subset_mixed "$m.subset_mixed" 4
-require_text "default:subset_mixed $m.subset_mixed" "$line" \
+require_text "on:subset_mixed $m.subset_mixed" "$line" \
   "((& @ ((\$HasType @ 0_s) @ $dt.nat)) @ ((Corelib.Init.Peano.lt @ 0_s) @"
 
 # The binders inside a premise and under an existential are not in the
@@ -159,17 +159,17 @@ require_text "default:subset_mixed $m.subset_mixed" "$line" \
 # axiom five_def is the constant all_five, whose definition keeps the five
 # expansions of its binders.
 for declaration in inside_premise under_exists five_def; do
-  require_expansions default "$declaration" "$m.$declaration"
+  require_expansions on "$declaration" "$m.$declaration"
 done
-require_expansions default all_five "\$_def_$m.all_five"
-read_bundle_axiom default inside_premise "$m.inside_premise"
+require_expansions on all_five "\$_def_$m.all_five"
+read_bundle_axiom on inside_premise "$m.inside_premise"
 require_text_count_exact "$current $m.inside_premise" "$line" "= $dt.true)) @ \$True)" 5
-read_bundle_axiom default under_exists "$m.under_exists"
+read_bundle_axiom on under_exists "$m.under_exists"
 require_text_count_exact "$current $m.under_exists" "$line" "= $dt.true)) @ \$True)" 4
-read_bundle_axiom default five_def "$m.five_def"
+read_bundle_axiom on five_def "$m.five_def"
 [ "$line" = "$m.five_def: $m.all_five" ] ||
   fail "$current $m.five_def (expected the constant $m.all_five: $line)"
-read_bundle_axiom default all_five "\$_def_$m.all_five"
+read_bundle_axiom on all_five "\$_def_$m.all_five"
 require_text_count_exact "$current \$_def_$m.all_five" "$line" "= $dt.true)) @ \$True)" 5
 
 # The guard at ie true is a disjunction over the three constructors of ie,
@@ -180,7 +180,7 @@ for constructor in ie1 ie2 ie3; do
   require_text_count_exact "$current $m.ie_all" "$line" "= $m.$constructor))" 2
 done
 require_text_count_exact "$current $m.ie_all" "$line" "($dt.true = $dt.false)" 2
-read_bundle_axiom default ie_all "$m.ie_all"
+read_bundle_axiom on ie_all "$m.ie_all"
 require_text_count_exact "$current $m.ie_all" "$line" "@ ($m.ie @ $dt.true))" 2
 require_text_count_exact "$current $m.ie_all" "$line" "= $m.ie1))" 0
 read_unique_line "$current bridge of ie true" '$_member_'
@@ -197,7 +197,7 @@ require_text_count_exact "$current $ascii_applied" "$line" "= $dt.true)) @ \$Tru
 # instance whose parameter holds a cast, a let or a match on a proof, and a
 # type definition.
 for declaration in pw_all sb_all cast_all let_all case_all flag_all; do
-  require_expansions default "$declaration" "$m.$declaration"
+  require_expansions on "$declaration" "$m.$declaration"
 done
 
 # L, a type that occurs as a term in its own payload, is on a cycle through
@@ -208,7 +208,7 @@ done
 read_bundle_axiom off l_all "$m.l_all"
 off=$line
 require_text_count_exact "$current $m.l_all" "$off" '$HasType' 0
-for part in default xlfirst; do
+for part in on xlfirst; do
   read_bundle_axiom "$part" l_all "$m.l_all"
   [ "$line" = "$(printf '%s\n' "$off" | atomize "$m.L" "$l_expansion")" ] ||
     fail "$current $m.l_all (expected the translation with the bridge off with its L guards as atoms; found: $line; off: $off)"
