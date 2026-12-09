@@ -3,10 +3,11 @@
 # shellcheck disable=SC2016
 # Checks the output of rule_invariance.v ($1) and the problems ri-*.p it
 # dumps into the directory $2, those of ri-bridge-*.p with Hammer
-# MembershipBridge set and the others at its default.  The rules of a family I are its generic
-# inverse $_inversion_<I> and its rules $_inversion_<I>$<n>; the local fact
-# of the hypothesis h is $_hinv_h$<I>.  Records are compared as
-# canon-rules.py prints them, up to the numbers the translation mints.
+# MembershipBridge set and the others at its default.  The rules of a family
+# I are its generic inverse $_inversion_<I> and its rules
+# $_inversion_<I>$<n>; the local fact of the hypothesis h is $_hinv_h$<I>.
+# Records are compared as canon-rules.py prints them, up to the numbers the
+# translation mints.
 #
 # Usage: check-rule-invariance.sh <output> <dump directory>
 set -euo pipefail
@@ -238,8 +239,9 @@ for file in "$dump"/ri-bridge-vec-*.p "$dump"/ri-vec-*.p \
     *) count=0 ;;
   esac
   canon_rules "$file" '$_member_' > "$scratch/members"
-  [ "$(selected_lines -cF ": $bool_typing" "$scratch/members")" -eq "$count" ] ||
-    fail "$(basename "$file") (expected $count bridges of bool)"
+  found=$(selected_lines -cF ": $bool_typing" "$scratch/members")
+  [ "$found" -eq "$count" ] ||
+    fail "$(basename "$file") (expected $count bridges of bool; found $found)"
 done
 
 # The fact of h in allp, that of every dump of its goal, mentions the lift
