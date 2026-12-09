@@ -1247,8 +1247,21 @@ that *hold* the guards of a kind are `sound`,
 `null`, `keep-K` and, for the four kinds above, `visible`; the others *lack*
 them. A goal is reconstructed in an arm and a round as in the endpoint of
 `summarize-paired.py`: at least one `Success` among the outputs of the
-allowed cells of that round. A goal counts for a reading only when it is
-*paired* in the arms that reading compares, as the comparison of a pair of
+allowed cells of that round. Two arms compared in a scope take the replay
+outcome of a round at a cell where their problems of the goal are
+byte-identical (*tied*) as common to both: a success when either arm's
+replay of that round at that cell reconstructs it. By the tie rule the
+outputs of the provers at a tied cell in one arm are copies of those in the
+other, but the replays are compiled in each arm, and a replay can time out
+in one arm and not in the other; so the rounds of the two arms differ only
+through the cells whose problems differ. The pairs so compared are `all`
+and `keep-K` (gained, on the side of keeping, intermittent toward a gain,
+and the columns of those two arms in following and in intermittent toward
+following), `sound` and `core` (their columns in following and in
+intermittent toward following) and `sound` and `null` (`Null against
+sound`); the other arms of a follower's condition keep their own rounds.
+A goal counts for a reading only when it is *paired* in the arms that
+reading compares, as the comparison of a pair of
 `summarize-paired.py` counts its paired goals: with a problem, in some cell,
 in every one of those arms, or in none. The report counts, per kind `K`,
 over all cells and with the outputs of each premise count alone:
@@ -1291,22 +1304,24 @@ over all cells and with the outputs of each premise count alone:
   the rounds under `all` and in fewer than half under `keep-K`.
 
 A goal is gained, or on the side of keeping, only within the affected
-subset of its kind and scope. Outside it, the problems of the goal in `all`
-and `keep-K` are byte-identical, or absent in both, at every cell of the
-scope, so by the tie rule the outputs of the provers in one arm are copies
-of those in the other; its replays, though, are compiled in each arm, and a
-replay can time out in one arm and not in the other. A goal outside the
-subset whose rounds differ between `all` and `keep-K` differs by
-reconstruction alone: `Reconstruction alone` lists it in the scope, with
-its rounds in the two arms, and it is counted neither as gained by omitting
-the kind, nor as on the side of keeping it, nor as intermittent toward a
-gain.
+subset of its kind and scope: outside it every cell of the scope is tied in
+`all` and `keep-K`, or has no problem in either, and the rounds of the two
+are the same. A goal whose own rounds differ between `all` and `keep-K`,
+and agree with the replays at tied cells common to both, differs by
+reconstruction alone, inside the affected subset or outside it: a goal
+reconstructed under `all` at a tied cell and at a cell whose problems
+differ, and in no round under `keep-K`, is one. `Reconstruction alone`
+lists it in the scope, with each arm's own rounds, and it is counted
+neither as gained by omitting the kind, nor as on the side of keeping it,
+nor as intermittent toward a gain.
 
 Beside them, `Null against sound` gives the goals paired in the two arms
 that are reconstructed in every round of one of the two and in none of the
 other, each way: the count an edit without meaning makes. `Goals` lists
 every goal counted with its round pattern in every arm (`101`: in rounds 1
-and 3). The section `Run` holds the lines that open that of
+and 3), as its reading takes them: for a kind, with the tied cells of the
+pairs above common, and for `Null against sound`, with those of `sound`
+and `null` common. The section `Run` holds the lines that open that of
 `summarize-paired.py` (the directory, the list, the cells and provers, the
 rounds, the frozen configuration and the libraries), with its caveats: what
 a stable difference is, and that with a number of rounds other than three

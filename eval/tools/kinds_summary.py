@@ -9,9 +9,11 @@ keep-K for each kind K, with every outer guard omitted but those of kind K;
 and, optionally, core, the plugin's own omission.  A goal is reconstructed
 in an arm and a round as in the endpoint of summarize-paired.py
 (paired_summary.reconstructed): at least one output of an allowed cell
-reconstructs it.  A goal counts for a reading only when it is paired in the
-arms the reading compares (paired_summary.paired_goals).  eval/README.md
-("Reading a run by kind of guard") defines the terms."""
+reconstructs it.  Two arms compared in a scope take the replay outcome of a
+round at a cell where their problems of the goal are byte-identical as
+common to both (common).  A goal counts for a reading only when it is
+paired in the arms the reading compares (paired_summary.paired_goals).
+eval/README.md ("Reading a run by kind of guard") defines the terms."""
 
 from __future__ import annotations
 
@@ -107,6 +109,59 @@ def patterns(run: summary.PairedRun, cells: list[str] | None) -> Patterns:
     return {arm: summary.round_patterns(run, arm, run.goals, cells) for arm in run.arms}
 
 
+def tied(run: summary.PairedRun, first: str, second: str, cell: str, goal: str) -> bool:
+    """Whether the problems of GOAL at CELL of the arms FIRST and SECOND are
+    byte-identical: both present, with the same sha256."""
+    problems = [run.problems[arm].get((cell, goal)) for arm in (first, second)]
+    return None not in problems and problems[0]["sha256"] == problems[1]["sha256"]
+
+
+def common(run: summary.PairedRun, first: str, second: str, cells: list[str] | None) -> Patterns:
+    """The rounds of the arms FIRST and SECOND compared in the scope CELLS
+    (None: every cell): for every goal of the list, whether each arm
+    reconstructs it in each round at some cell of the scope, where at a cell
+    whose problems of the goal are tied in the two arms the replay outcome
+    of a round is common to both, a success when either arm reconstructs it
+    there.  A prover output at a tied cell is a copy of the other arm's
+    (paired_eval.Run.tie), but its replays are compiled in each arm
+    (paired_layout.expected_replays), and a replay can time out in one arm
+    and not in the other; so the rounds of the two arms differ only through
+    the cells whose problems differ."""
+    arms = (first, second)
+    by_cell = {cell: {arm: summary.round_patterns(run, arm, run.goals, [cell]) for arm in arms}
+               for cell in (cells if cells is not None else run.cells)}
+    found: Patterns = {arm: {} for arm in arms}
+    for goal in run.goals:
+        same = {cell for cell in by_cell if tied(run, first, second, cell, goal)}
+        for arm in arms:
+            found[arm][goal] = tuple(
+                any(by[arm][goal][i] or (cell in same and any(by[other][goal][i] for other in arms))
+                    for cell, by in by_cell.items())
+                for i in range(len(run.rounds)))
+    return found
+
+
+def reading(run: summary.PairedRun, found: Patterns, kind: str, cells: list[str] | None) -> Patterns:
+    """The rounds in which the terms of KIND are read in the scope CELLS:
+    those of FOUND (patterns), but for all and keep-KIND compared as a pair
+    (common), and sound and core when RUN has core."""
+    read = dict(found)
+    if CORE in run.arms:
+        read.update(common(run, SOUND, CORE, cells))
+    read.update(common(run, ALL, keep(kind), cells))
+    return read
+
+
+def null_against_sound(run: summary.PairedRun, cells: list[str] | None) -> tuple[summary.Comparison, Patterns]:
+    """null against sound in the scope CELLS (None: every cell), among the
+    goals paired in the two arms, with their rounds compared as a pair
+    (common); and those rounds."""
+    paired = paired_in(run, [SOUND, NULL])
+    rounds = common(run, SOUND, NULL, cells)
+    goals = [goal for goal in run.goals if goal in paired]
+    return summary.compare_patterns(rounds[SOUND], rounds[NULL], goals), rounds
+
+
 def gained(found: Patterns, kind: str, goal: str) -> bool:
     """GOAL is gained by omitting KIND: a stable gain of all against
     keep-KIND (paired_summary.stable_difference), reconstructed in every
@@ -123,7 +178,8 @@ def kept(found: Patterns, kind: str, goal: str) -> bool:
 
 def follows(run: summary.PairedRun, found: Patterns, kind: str, goal: str) -> bool:
     """GOAL is reconstructed in every round of every arm that holds the
-    guards of KIND and in no round of any arm that lacks them."""
+    guards of KIND and in no round of any arm that lacks them, in the rounds
+    FOUND (reading)."""
     return (all(every(found[arm][goal]) for arm in holding(kind))
             and all(never(found[arm][goal]) for arm in lacking(run, kind)))
 
@@ -131,7 +187,7 @@ def follows(run: summary.PairedRun, found: Patterns, kind: str, goal: str) -> bo
 def toward_following(run: summary.PairedRun, found: Patterns, kind: str, goal: str) -> bool:
     """GOAL does not follow KIND, and is reconstructed in a majority of the
     rounds of every arm that holds its guards and in a minority of the rounds
-    of every arm that lacks them."""
+    of every arm that lacks them, in the rounds FOUND (reading)."""
     return (not follows(run, found, kind, goal)
             and all(majority(found[arm][goal]) for arm in holding(kind))
             and all(minority(found[arm][goal]) for arm in lacking(run, kind)))
@@ -228,9 +284,9 @@ class KindTerms:
     in all and keep-K, those that follow it and the intermittent toward
     following among the goals paired in every arm of the reading; the
     outputs (K, N) of Attribution.outputs of each gained and kept goal; the
-    size of the affected subset of keep-K against all in the scope; and the
-    goals paired in all and keep-K, outside that subset, whose rounds differ
-    between the two (kind_terms)."""
+    size of the affected subset of keep-K against all in the scope; the
+    goals paired in all and keep-K that differ by reconstruction alone; and
+    the rounds the terms are read in (kind_terms)."""
 
     gained: list[str]
     kept: list[str]
@@ -240,6 +296,7 @@ class KindTerms:
     outputs: dict[str, tuple[int, int]]
     affected: int
     reconstruction_only: list[str]
+    rounds: Patterns
 
     @property
     def gained_attributed(self) -> list[str]:
@@ -252,33 +309,33 @@ class KindTerms:
 
 def kind_terms(run: summary.PairedRun, found: Patterns, attribution: Attribution, kind: str,
                cells: list[str] | None) -> KindTerms:
-    """The terms of KIND in the scope CELLS (None: every cell).  A goal is
-    gained, kept or intermittent toward a gain only within the affected
-    subset of keep-KIND against all in the scope.  Outside it the problems of the goal are byte-identical in
-    the two arms, or absent in both, at every cell of the scope, so a prover
-    output of one arm is a copy of the other's (paired_eval.Run.tie); its
-    replays are compiled in each arm all the same
-    (paired_layout.expected_replays), and a replay can time out in one arm
-    and not in the other.  A goal outside the subset whose rounds differ
-    between all and keep-KIND differs by reconstruction alone: it is listed
-    in reconstruction_only and counted as neither gained, kept nor
-    intermittent toward a gain."""
+    """The terms of KIND in the scope CELLS (None: every cell), FOUND the
+    rounds of every arm in the scope (patterns), read with the rounds of
+    reading.  Outside the affected subset of keep-KIND against all in the
+    scope every cell is tied or has no problem in either arm, so the two
+    arms' rounds read are the same and the goal is neither gained, kept nor
+    intermittent toward a gain.  A goal whose rounds in FOUND differ between
+    all and keep-KIND, and whose rounds read do not, differs by
+    reconstruction alone: it is listed in reconstruction_only.  Rounds
+    that are the same in FOUND are the same read."""
+    read = reading(run, found, kind, cells)
     by_kind = paired_in(run, [ALL, keep(kind)])
     by_every = paired_in(run, reading_arms(run))
     pair = [goal for goal in run.goals if goal in by_kind]
     every_arm = [goal for goal in run.goals if goal in by_every]
-    subset = set(summary.affected(run, ALL, keep(kind), cells).goals)
-    won = [goal for goal in pair if goal in subset and gained(found, kind, goal)]
-    lost = [goal for goal in pair if goal in subset and kept(found, kind, goal)]
+    won = [goal for goal in pair if gained(read, kind, goal)]
+    lost = [goal for goal in pair if kept(read, kind, goal)]
     return KindTerms(
         won, lost,
-        [goal for goal in lost if goal in by_every and follows(run, found, kind, goal)],
-        [goal for goal in every_arm if toward_following(run, found, kind, goal)],
-        [goal for goal in pair if goal in subset and toward_gain(found, kind, goal)],
+        [goal for goal in lost if goal in by_every and follows(run, read, kind, goal)],
+        [goal for goal in every_arm if toward_following(run, read, kind, goal)],
+        [goal for goal in pair if toward_gain(read, kind, goal)],
         {**{goal: attribution.outputs(goal, ALL, keep(kind), cells) for goal in won},
          **{goal: attribution.outputs(goal, keep(kind), ALL, cells) for goal in lost}},
-        len(subset),
-        [goal for goal in pair if goal not in subset and found[ALL][goal] != found[keep(kind)][goal]],
+        len(summary.affected(run, ALL, keep(kind), cells).goals),
+        [goal for goal in pair if found[ALL][goal] != found[keep(kind)][goal]
+         and read[ALL][goal] == read[keep(kind)][goal]],
+        read,
     )
 
 

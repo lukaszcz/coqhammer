@@ -526,11 +526,11 @@ class KindsTest(unittest.TestCase):
             self.assertIn(f"| `sort` | {count} | 0 |", by_kind, title)
             self.assertIn("| `product` | 0 | 0 |", by_kind, title)
 
-    def test_a_difference_outside_the_affected_subset_is_one_of_reconstruction(self):
+    def test_a_difference_at_a_tied_cell_is_one_of_reconstruction(self):
         # g_a is reconstructed by all at knn-32, where its problem is the same
         # in keep-sort, which states it otherwise at knn-128 only: at knn-32
         # the outputs of the two arms are tied, and the difference is one of
-        # their replays.
+        # their replays, at that premise count and over all cells.
         tree = Tree(self.base / "tied-gain", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
         tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
         own_problems(tree, "g_a", [arm for arm in kinds.KIND_ARMS if arm not in ("all", "keep-sort")])
@@ -539,19 +539,25 @@ class KindsTest(unittest.TestCase):
         out = tree.build()
         run = summary.read_run(out)
         over_all = self.terms(run, "sort")
-        self.assertEqual((over_all.gained, over_all.reconstruction_only), (["g_a"], []))
+        self.assertEqual((over_all.affected, over_all.gained, over_all.reconstruction_only), (1, [], ["g_a"]))
+        self.assertEqual((over_all.rounds["all"]["g_a"], over_all.rounds["keep-sort"]["g_a"]),
+                         ((True,) * 3, (True,) * 3))
         at_32 = self.terms(run, "sort", ["knn-32"])
         self.assertEqual((at_32.affected, at_32.gained, at_32.kept, at_32.reconstruction_only),
                          (0, [], [], ["g_a"]))
+        # The other keep-K state it otherwise at every cell.
+        self.assertEqual(self.terms(run, "product").gained, ["g_a"])
         output = summarize(out)
         self.assertEqual(output.returncode, 0, output.stderr)
-        at_32_text = section(output.stdout, "## Premise count `knn-32`")
-        self.assertIn("| `sort` | 0 | 0 | 0 | 0 | 0 |", section(at_32_text, "### By kind"))
-        self.assertIn("| `sort` | `g_a` | 111 | 000 |", section(at_32_text, "### Reconstruction alone"))
-        self.assertNotIn("| `sort` | `g_a` |", section(at_32_text, "### Goals"))
-        self.assertIn("None.", section(section(output.stdout, "## Over all cells"), "### Reconstruction alone"))
+        for title, affected in (("## Over all cells", 1), ("## Premise count `knn-32`", 0)):
+            scope = section(output.stdout, title)
+            self.assertIn(f"| `sort` | {affected} | 0 | 0 | 0 | 0 |", section(scope, "### By kind"), title)
+            self.assertIn("| `sort` | `g_a` | 111 | 000 |", section(scope, "### Reconstruction alone"), title)
+            self.assertNotIn("| `sort` | `g_a` |", section(scope, "### Goals"), title)
+        self.assertIn("None.", section(section(output.stdout, "## Premise count `knn-128`"),
+                                       "### Reconstruction alone"))
 
-    def test_an_intermittent_difference_outside_the_affected_subset_is_one_of_reconstruction(self):
+    def test_an_intermittent_difference_at_a_tied_cell_is_one_of_reconstruction(self):
         # As above, with all reconstructing g_a in two rounds of three.
         tree = Tree(self.base / "tied-toward", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
         tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
@@ -559,9 +565,46 @@ class KindsTest(unittest.TestCase):
         own_problems(tree, "g_a", ["keep-sort"], cells=("knn-128",))
         tree.win("all", "g_a", (1, 2), core=core_of("g_a", "$_def_x"))
         run = summary.read_run(tree.build())
-        self.assertEqual(self.terms(run, "sort").toward_gain, ["g_a"])
-        at_32 = self.terms(run, "sort", ["knn-32"])
-        self.assertEqual((at_32.toward_gain, at_32.reconstruction_only), ([], ["g_a"]))
+        for cells in (None, ["knn-32"]):
+            terms = self.terms(run, "sort", cells)
+            self.assertEqual((terms.toward_gain, terms.reconstruction_only), ([], ["g_a"]), cells)
+
+    def test_a_difference_at_a_cell_whose_problems_differ_is_counted(self):
+        # g_a: all reconstructs it at knn-128, where keep-sort states it
+        # otherwise, and not at knn-32, where the two are tied.
+        tree = Tree(self.base / "differing-gain", ["g_a"], [Arm(name) for name in kinds.KIND_ARMS])
+        tree.problem("g_a", text=problem_text("g_a", UNGUARDED))
+        own_problems(tree, "g_a", [arm for arm in kinds.KIND_ARMS if arm not in ("all", "keep-sort")])
+        own_problems(tree, "g_a", ["keep-sort"], cells=("knn-128",))
+        tree.win("all", "g_a", ALL_ROUNDS, cell="knn-128", core=core_of("g_a", "$_def_x"))
+        terms = self.terms(summary.read_run(tree.build()), "sort")
+        self.assertEqual((terms.gained, terms.reconstruction_only), (["g_a"], []))
+
+    def test_the_replays_at_a_tied_cell_are_common_to_sound_and_core_and_to_null(self):
+        # g_data follows data but for its problem of core at knn-32, the same
+        # as sound's, which reconstructs it there; g_same, reconstructed by
+        # sound alone, has the problem of sound under null at knn-32.
+        tree = kind_tree(self.base / "tied-core", core=True)
+        for arm, goal in (("core", "g_data"), ("null", "g_same")):
+            tree.problem(goal, [arm], cells=("knn-32",), text=problem_text(goal, UNGUARDED, "sound"))
+        tree.win("sound", "g_same", ALL_ROUNDS, core=core_of("g_same", "$_def_x"))
+        out = tree.build()
+        run = summary.read_run(out)
+        terms = self.terms(run, "data")
+        self.assertEqual((terms.kept, terms.follows), (["g_data", "g_data_visible"], []))
+        self.assertEqual(terms.rounds["core"]["g_data"], (True,) * 3)
+        noise, rounds = kinds.null_against_sound(run, None)
+        self.assertEqual((noise.gains, noise.losses, rounds["null"]["g_same"]), ([], [], (True,) * 3))
+        output = summarize(out)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertIn("in none under `sound`: 0 (none); the reverse: 0 (none).",
+                      section(section(output.stdout, "## Over all cells"), "### Null against sound"))
+        row = next(line for line in section(output.stdout, "## Over all cells").splitlines()
+                   if line.startswith("| `data` | `g_data` |"))
+        # The rounds of sound and core read as a pair: sound, null, all,
+        # visible, the six keep-K, core.
+        self.assertEqual(row, "| `data` | `g_data` | kept | no (0 of 3) | 111 | 111 | 000 | 000 | 000 | 000 | 000 "
+                              "| 111 | 000 | 000 | 111 |")
 
     def test_the_run_names_the_rounds_and_the_invocations(self):
         run = section(self.output.stdout, "## Run")

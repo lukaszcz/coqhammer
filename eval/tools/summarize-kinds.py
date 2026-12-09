@@ -87,8 +87,7 @@ class Report:
         rows = [[f"`{kind}`", t.affected, len(t.gained), len(t.gained_attributed), len(t.kept),
                  len(t.kept_attributed), len(t.follows), len(t.toward_following), len(t.toward_gain)]
                 for kind, t in terms.items()]
-        noise = summary.compare(run, kinds.SOUND, kinds.NULL, [
-            goal for goal in run.goals if goal in kinds.paired_in(run, [kinds.SOUND, kinds.NULL])], cells)
+        noise, noise_rounds = kinds.null_against_sound(run, cells)
         self.parts += [
             title, "### By kind",
             table(["kind", "affected", "gained by omitting it", "attributed", "on the side of keeping it",
@@ -100,21 +99,23 @@ class Report:
             "holds the guards and in none of any arm that lacks them. `attributed`: some output that "
             "reconstructs the goal in the winning arm, in some round and cell of the scope, cites an "
             "inversion axiom that `all` and `keep-K` state differently at its cell; `Goals` gives how many "
-            "of those outputs do (`yes (K of N)`). The intermittent goals are counted apart from these. A "
-            "goal not paired is left out (see Run).",
+            "of those outputs do (`yes (K of N)`). The intermittent goals are counted apart from these. Two "
+            "arms compared take a round's replay at a cell where their problems of the goal are "
+            "byte-identical as common to both, a success when either reconstructs it there. A goal not "
+            "paired is left out (see Run).",
             "### Reconstruction alone",
-            "Goals paired in `all` and `keep-K`, outside the affected subset of the kind, whose rounds differ "
-            "between the two arms. Every problem of theirs in the scope is byte-identical in the two arms, or "
-            "absent in both, so the outputs of the provers in one arm are copies of those in the other, but "
-            "their replays are compiled in each arm: the rounds differ by reconstruction alone. They are "
-            "counted neither as gained by omitting the kind, nor as on the side of keeping it, nor as "
-            "intermittent toward a gain.",
+            "Goals paired in `all` and `keep-K` whose rounds differ between the two arms, and agree when the "
+            "replays at the cells where their problems are byte-identical are common to both. The outputs "
+            "of the provers at such a cell in one arm are copies of those in the other, but their replays "
+            "are compiled in each arm: the rounds differ by reconstruction alone. They are counted neither "
+            "as gained by omitting the kind, nor as on the side of keeping it, nor as intermittent toward a "
+            "gain. Their rounds below are each arm's own.",
             self.reconstruction_only(found, terms),
             "### Null against sound",
             f"Reconstructed in every round under `null` and in none under `sound`: {len(noise.gains)} "
             f"({goal_list(noise.gains)}); the reverse: {len(noise.losses)} ({goal_list(noise.losses)}).",
             "### Goals",
-            self.goals(found, terms, noise),
+            self.goals(found, terms, noise, noise_rounds),
         ]
 
     def reconstruction_only(self, found: kinds.Patterns, terms: dict[str, kinds.KindTerms]) -> str:
@@ -126,8 +127,11 @@ class Report:
         return table(["kind", "goal", "all", "keep-K"], rows, align="llll") if rows else "None."
 
     def goals(self, found: kinds.Patterns, terms: dict[str, kinds.KindTerms],
-              noise: summary.Comparison) -> str:
-        """The table of every goal counted, with its rounds in every arm."""
+              noise: summary.Comparison, noise_rounds: kinds.Patterns) -> str:
+        """The table of every goal counted, with its rounds in every arm as
+        its reading takes them: those of KindTerms.rounds for a kind, and
+        for null against sound those of FOUND with NOISE_ROUNDS for the two
+        arms."""
         rows = []
         for kind, t in terms.items():
             for goal in self.run.goals:
@@ -141,9 +145,10 @@ class Report:
                     cites, outputs = t.outputs[goal]
                     attributed = f"{'yes' if cites else 'no'} ({cites} of {outputs})"
                 rows.append([f"`{kind}`", f"`{goal}`", ", ".join(readings), attributed,
-                             *(summary.pattern_text(found[arm][goal]) for arm in self.arms)])
+                             *(summary.pattern_text(t.rounds[arm][goal]) for arm in self.arms)])
+        read = {**found, **noise_rounds}
         for label, goals in (("null only", noise.gains), ("sound only", noise.losses)):
-            rows += [["—", f"`{goal}`", label, "—", *(summary.pattern_text(found[arm][goal]) for arm in self.arms)]
+            rows += [["—", f"`{goal}`", label, "—", *(summary.pattern_text(read[arm][goal]) for arm in self.arms)]
                      for goal in goals]
         if not rows:
             return "No goal is counted."

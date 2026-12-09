@@ -345,8 +345,14 @@ def compare(run: PairedRun, control: str, candidate: str, goals, cells: list[str
             provers: list[str] | None = None) -> Comparison:
     """CANDIDATE against CONTROL on GOALS: the stable gains and losses
     (stable_difference) and the other goals whose rounds differ."""
-    by_control = round_patterns(run, control, goals, cells, provers)
-    by_candidate = round_patterns(run, candidate, goals, cells, provers)
+    return compare_patterns(round_patterns(run, control, goals, cells, provers),
+                            round_patterns(run, candidate, goals, cells, provers), goals)
+
+
+def compare_patterns(by_control: dict[str, tuple[bool, ...]], by_candidate: dict[str, tuple[bool, ...]],
+                     goals) -> Comparison:
+    """compare on the rounds of GOALS already taken, BY_CONTROL in the
+    control and BY_CANDIDATE in the candidate."""
     result = Comparison([], [], [])
     for goal in sorted(goals):
         before, after = by_control[goal], by_candidate[goal]
