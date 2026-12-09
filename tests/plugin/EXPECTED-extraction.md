@@ -1847,12 +1847,13 @@ problem of `fin 0`.
 ### Enforced now
 
 `rule_invariance.v` sets `Hammer PredicatePatternRules`,
-`Hammer DataPatternRules`, `Hammer LocalFacts` and
-`Hammer MembershipBridge` and dumps the problems of
+`Hammer DataPatternRules` and `Hammer LocalFacts` and dumps the problems of
 goals over a hypothesis `h` of `ev` at `S (S (S (S n)))`, `fin` at `S n`,
 `vec bool` at `S (S n)`, `packet`, the polymorphic predicate `allp` at a
-lambda and `fam_c`, indexed by a block of three mutual fixpoints;
-`check-rule-invariance.sh` asserts on the output and the dumps. Records are
+lambda and `fam_c`, indexed by a block of three mutual fixpoints, with
+`Hammer MembershipBridge` at its default, unset, and those of the goal over
+`vec bool` again with it set; `check-rule-invariance.sh` asserts on the
+output and the dumps. Records are
 compared as `canon-rules.py` prints them: the names of records read back
 from the writer's escapes, the defining axioms of each lifted symbol a
 record mentions appended to it, the variables of each formula renamed in
@@ -1896,13 +1897,17 @@ a prime.
   generic inverse and the rules of `ev`, or of `evl`, are those of the
   goal with no limit lowered. Each dump of a cutoff holds one generic
   inverse of the family cut.
+- With `Hammer MembershipBridge` set, the goal over `vec bool` at 16, 128
+  and 1024 predictions states the rules of `vec` and the fact of `h` of the
+  goal at the default.
 - In every dump the lifted symbols of the rules and facts are defined, a
-  bridge is present wherever a type with a bridge in some dump is a term of
-  them, each applied arity of a constant has its arity axiom, no predicate
-  is a term and no name is that of two records. The goals over `vec bool`
-  hold one bridge of `bool`, and the fact of `h` over `allp` carries the
-  defining axiom of the lift of its lambda. E's clausifier accepts every
-  dump.
+  bridge is present wherever a type with a bridge in some dump of the same
+  setting of the bridge is a term of them, each applied arity of a constant
+  has its arity axiom, no predicate is a term and no name is that of two
+  records. The goals over `vec bool` hold one bridge of `bool` with
+  `Hammer MembershipBridge` set and none at the default, and the fact of
+  `h` over `allp` carries the defining axiom of the lift of its lambda. E's
+  clausifier accepts every dump.
 - The file ends with every limit of `Hammer_spec_limits` at its default.
 
 ### Documented deviations

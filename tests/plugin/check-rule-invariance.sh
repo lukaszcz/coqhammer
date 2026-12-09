@@ -2,7 +2,8 @@
 # The axiom names, with their dollar signs, are literal.
 # shellcheck disable=SC2016
 # Checks the output of rule_invariance.v ($1) and the problems ri-*.p it
-# dumps into the directory $2.  The rules of a family I are its generic
+# dumps into the directory $2, those of ri-bridge-*.p with Hammer
+# MembershipBridge set and the others at its default.  The rules of a family I are its generic
 # inverse $_inversion_<I> and its rules $_inversion_<I>$<n>; the local fact
 # of the hypothesis h is $_hinv_h$<I>.  Records are compared as
 # canon-rules.py prints them, up to the numbers the translation mints.
@@ -215,15 +216,30 @@ facts_of "$dump/ri-cut-evl-full.p" h > "$scratch/fact-evl"
 ! cmp -s "$scratch/fact-evl-layer" "$scratch/fact-evl" ||
   fail "evl cut by the work (the fact is not cut)"
 
+# The goal over vec bool with Hammer MembershipBridge set states the rules
+# and the fact of h of the goal at the default.
+for d in 16 128 1024; do
+  file=$dump/ri-bridge-vec-$d.p
+  require_same rules-vec "vec rules with the bridge at $d" \
+    family_rules "$file" spec_defs.vec
+  require_same fact-vec "vec fact with the bridge at $d" facts_of "$file" h
+done
+
 # The problems of the goals over vec bool, which mention bool as a term,
-# carry one bridge of bool: it anchors the bridges --resolve requires of
-# every dump whose rules or facts mention a bridged type as a term.
+# carry one bridge of bool with Hammer MembershipBridge set, and none at
+# the default: it anchors the bridges --resolve requires of every dump of
+# the goal with the bridge whose rules or facts mention a bridged type as a
+# term.
 bool_typing='![V1]:(t(V1,cCorelib_2eInit_2eDatatypes_2ebool) <=> '
-for file in "$dump"/ri-vec-*.p "$dump"/ri-order-ev-vec.p \
-            "$dump"/ri-order-vec-ev.p; do
+for file in "$dump"/ri-bridge-vec-*.p "$dump"/ri-vec-*.p \
+            "$dump"/ri-order-ev-vec.p "$dump"/ri-order-vec-ev.p; do
+  case $(basename "$file") in
+    ri-bridge-*) count=1 ;;
+    *) count=0 ;;
+  esac
   canon_rules "$file" '$_member_' > "$scratch/members"
-  [ "$(selected_lines -cF ": $bool_typing" "$scratch/members")" -eq 1 ] ||
-    fail "$(basename "$file") (expected one bridge of bool)"
+  [ "$(selected_lines -cF ": $bool_typing" "$scratch/members")" -eq "$count" ] ||
+    fail "$(basename "$file") (expected $count bridges of bool)"
 done
 
 # The fact of h in allp, that of every dump of its goal, mentions the lift
@@ -232,12 +248,28 @@ done
 grep -qF ' ;; *: ' "$scratch/fact-allp" ||
   fail "allp (the fact of h carries no defining axiom of a lift)"
 
+# The dumps <file>..., described as <label>, resolve their rules and facts.
+resolve_dumps() {
+  local label=$1
+  shift
+  canon_rules --resolve '$_inversion_' '$_hinv_' -- "$@" >&2 ||
+    fail "resolution (a dump $label lacks what a rule or a fact mentions)"
+}
+
 # Every dump resolves its rules and facts, names no record twice, and E's
-# clausifier accepts it.  Definitions are introduced at a fudge factor of
-# 4: the default leaves the induction principle of Hexadecimal.uint,
-# selected at 1024 predictions, exponential to clausify.
-canon_rules --resolve '$_inversion_' '$_hinv_' -- "$dump"/ri-*.p >&2 ||
-  fail "resolution (a dump lacks what a rule or a fact mentions)"
+# clausifier accepts it.  The dumps with the bridge are resolved apart from
+# those at the default, which state no bridge.  Definitions are introduced
+# at a fudge factor of 4: the default leaves the induction principle of
+# Hexadecimal.uint, selected at 1024 predictions, exponential to clausify.
+default_dumps=()
+for file in "$dump"/ri-*.p; do
+  case $(basename "$file") in
+    ri-bridge-*) ;;
+    *) default_dumps+=("$file") ;;
+  esac
+done
+resolve_dumps "at the default" "${default_dumps[@]}"
+resolve_dumps "with the bridge" "$dump"/ri-bridge-*.p
 for file in "$dump"/ri-*.p; do
   timeout -k 5 60 eprover --cnf --no-preprocessing --definitional-cnf=4 \
     "$file" > /dev/null 2> "$scratch/e.err" ||

@@ -3,16 +3,17 @@
    declaration of an index type or without it, whatever else the
    environment holds, whichever family is translated first and with the
    caches cold or warm, and when a limit cuts a cover or a fact short.
-   With Hammer PredicatePatternRules, DataPatternRules, LocalFacts and
-   MembershipBridge set on top of the defaults, the file dumps one goal of
-   each family below at 16, 128 and 1024 predictions, after an unrelated
-   lemma is declared at 128, and as the problems hammer_replay_min writes
-   from a core naming one rule of the family alone and from one naming the
-   local fact of its hypothesis alone; it dumps goals with 2 and 16
-   inhabitants of fin, the bundles of the families with the rules and
-   without them, goals with a cover and a local fact cut off by a lowered
-   limit, and the bundles of ev and vec translated in both orders and
-   again.
+   With Hammer PredicatePatternRules, DataPatternRules and LocalFacts set
+   on top of the defaults, the file dumps one goal of each family below at
+   16, 128 and 1024 predictions, after an unrelated lemma is declared at
+   128, and as the problems hammer_replay_min writes from a core naming one
+   rule of the family alone and from one naming the local fact of its
+   hypothesis alone; it dumps goals with 2 and 16 inhabitants of fin, the
+   bundles of the families with the rules and without them, goals with a
+   cover and a local fact cut off by a lowered limit, the bundles of ev and
+   vec translated in both orders and again, and the goal over vec bool at
+   16, 128 and 1024 predictions with Hammer MembershipBridge set, which is
+   unset by default.
    check-rule-invariance.sh compares the dumps with canon-rules.py.  A dump
    of a goal starts from a fresh translation state, so no Hammer_cleanup is
    needed between them. *)
@@ -38,7 +39,6 @@ Inductive fam_c : nat -> Set := mkc : forall n, fam_c (c0 (S (S n))).
 Set Hammer PredicatePatternRules.
 Set Hammer DataPatternRules.
 Set Hammer LocalFacts.
-Set Hammer MembershipBridge.
 
 (* One goal of each family, its hypothesis h, at 16, 128 and 1024
    predictions; at 1024 the minimized problems too. *)
@@ -169,6 +169,23 @@ Goal forall n (h : ev (S (S (S (S n))))) (v : vec bool (S (S n))), True.
 Proof. intros. hammer_dump "ri-order-ev-vec.p". Abort.
 Goal forall n (v : vec bool (S (S n))) (h : ev (S (S (S (S n))))), True.
 Proof. intros. hammer_dump "ri-order-vec-ev.p". Abort.
+
+(* The goal over vec bool with Hammer MembershipBridge set, at 16, 128 and
+   1024 predictions. *)
+Set Hammer MembershipBridge.
+Set Hammer Predictions 16.
+Goal forall n (h : vec bool (S (S n))),
+    exists x y t, h = vcons bool _ x (vcons bool _ y t).
+Proof. intros. hammer_dump "ri-bridge-vec-16.p". Abort.
+Set Hammer Predictions 128.
+Goal forall n (h : vec bool (S (S n))),
+    exists x y t, h = vcons bool _ x (vcons bool _ y t).
+Proof. intros. hammer_dump "ri-bridge-vec-128.p". Abort.
+Set Hammer Predictions 1024.
+Goal forall n (h : vec bool (S (S n))),
+    exists x y t, h = vcons bool _ x (vcons bool _ y t).
+Proof. intros. hammer_dump "ri-bridge-vec-1024.p". Abort.
+Unset Hammer MembershipBridge.
 
 (* Cutoffs.  The cover of ev at cover_work 60 refuses the split of its
    leaf S _ after the branch S O, and that of fin at 100 the split of its
