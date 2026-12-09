@@ -287,8 +287,7 @@ log print. Each part is read from a translation state of its own, begun as
 a problem's is; then the three switches and the counts of
 `Hammer_spec_stats` are again as they were before the call, and the
 translation state is cleared, so that a problem of `gen-atp` after a census
-in one process is the problem it is without the census. The limits of
-`Hammer_spec_limits` are read as the file set them. A census writes
+in one process is the problem it is without the census. A census writes
 nothing to the decision log (`COQHAMMER_STAGE_R_LOG`), which it empties
 while it runs and then restores.
 
