@@ -56,33 +56,33 @@ leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=pattern_rules_data.leaf e
 rule ![var_0_A_#1 : $Any]: (![var_X5_61 : $Any]: (((=> @ (($HasType @ var_X5_61) @ ((pattern_rules_data.tree @ var_0_A_#1) @ Corelib.Init.Datatypes.O))) @ (var_X5_61 = (pattern_rules_data.leaf @ var_0_A_#1)))))
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=pattern_rules_data.node eliminated=1 solved=1 dependent=no size=53 clauses=3 stop=no demand emit=no:recursion
 rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X5_68 : $Any]: (((=> @ (($HasType @ var_X5_68) @ ((pattern_rules_data.tree @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ ((& @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_2_$Anonymous_11_70 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_11_70) @ (Corelib.Init.Datatypes.list @ ((pattern_rules_data.tree @ var_0_A_#1) @ var_0_$Anonymous_#2)))) @ (var_X5_68 = (((pattern_rules_data.node @ var_0_A_#1) @ var_0_$Anonymous_#2) @ var_var_2_$Anonymous_11_70)))))))))
-family size=74/300 clauses=4/32 work=126/16384 depth=2 charging=conservative
+family size=74/300 clauses=4/32 work=126/16384 depth=2
 spec_cover pattern_rules_data.fan
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=pattern_rules_data.fan0 eliminated=1 solved=0 dependent=no size=33 clauses=2 stop=no demand emit=yes
 rule ![var_0_A_#1 : $Any]: (![var_X75_159 : $Any]: (((=> @ (($HasType @ var_X75_159) @ ((pattern_rules_data.fan @ var_0_A_#1) @ Corelib.Init.Datatypes.O))) @ ?[var_var_1_$Anonymous_77_160 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_77_160) @ var_0_A_#1)) @ (var_X75_159 = ((pattern_rules_data.fan0 @ var_0_A_#1) @ var_var_1_$Anonymous_77_160)))))))
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=pattern_rules_data.fanS eliminated=1 solved=1 dependent=no size=55 clauses=3 stop=no demand emit=no:recursion
 rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X75_167 : $Any]: (((=> @ (($HasType @ var_X75_167) @ ((pattern_rules_data.fan @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ ((& @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_2_$Anonymous_83_170 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_83_170) @ (($_arrow @ Corelib.Init.Datatypes.nat) @ ((pattern_rules_data.fan @ var_0_A_#1) @ var_0_$Anonymous_#2)))) @ (var_X75_167 = (((pattern_rules_data.fanS @ var_0_A_#1) @ var_0_$Anonymous_#2) @ var_var_2_$Anonymous_83_170)))))))))
-family size=88/356 clauses=5/48 work=153/16384 depth=2 charging=conservative
+family size=88/356 clauses=5/48 work=153/16384 depth=2
 spec_cover pattern_rules_data.fan_all
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=pattern_rules_data.fan_all0 eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand emit=yes
 rule ![var_0_A_#1 : $Any]: (![var_X175_248 : $Any]: (((=> @ (($HasType @ var_X175_248) @ ((pattern_rules_data.fan_all @ var_0_A_#1) @ Corelib.Init.Datatypes.O))) @ (var_X175_248 = (pattern_rules_data.fan_all0 @ var_0_A_#1)))))
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=pattern_rules_data.fan_allS eliminated=1 solved=1 dependent=no size=53 clauses=3 stop=no demand emit=no:recursion
 rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X175_255 : $Any]: (((=> @ (($HasType @ var_X175_255) @ ((pattern_rules_data.fan_all @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ ((& @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_2_$Anonymous_182_257 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_182_257) @ (($_type_#3 @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ (var_X175_255 = (((pattern_rules_data.fan_allS @ var_0_A_#1) @ var_0_$Anonymous_#2) @ var_var_2_$Anonymous_182_257)))))))))
-family size=74/292 clauses=4/32 work=120/16384 depth=2 charging=conservative
+family size=74/292 clauses=4/32 work=120/16384 depth=2
 spec_cover pattern_rules_data.grow
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=pattern_rules_data.g0 eliminated=1 solved=0 dependent=no size=15 clauses=1 stop=no demand emit=yes
 rule ![var_X260_280 : $Any]: (((=> @ (($HasType @ var_X260_280) @ (pattern_rules_data.grow @ Corelib.Init.Datatypes.O))) @ (var_X260_280 = pattern_rules_data.g0)))
 leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=pattern_rules_data.gS eliminated=1 solved=1 dependent=no size=47 clauses=3 stop=no demand emit=no:recursion
 rule ![var_0_$Anonymous_#1 : $Any]: (![var_X260_286 : $Any]: (((=> @ (($HasType @ var_X260_286) @ (pattern_rules_data.grow @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)))) @ ((& @ (($HasType @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_1_$Anonymous_263_288 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_263_288) @ (pattern_rules_data.grow @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1))))) @ (var_X260_286 = ((pattern_rules_data.gS @ var_0_$Anonymous_#1) @ var_var_1_$Anonymous_263_288))))))))
-family size=62/268 clauses=4/32 work=108/16384 depth=2 charging=conservative
+family size=62/268 clauses=4/32 work=108/16384 depth=2
 spec_cover pattern_rules_data.dnd
 positions: data
 leaf 1 [PCtor(spec_defs.dp; Corelib.Init.Datatypes.nat, ($_lam_#1 @ var_2_a_#2); PVar var_2_a_#2, PVar var_3_$Anonymous_#3)] survivors=pattern_rules_data.dod eliminated=0 solved=0 dependent=no size=89 clauses=4 stop=no demand emit=no:side axiom
 rule ![var_2_a_#1 : $Any]: (![var_3_$Anonymous_#2 : $Any]: (![var_X293_403 : $Any]: (((=> @ (($HasType @ var_X293_403) @ (pattern_rules_data.dnd @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2)))) @ ?[var_var_0_n_295_404 : $Any]: (((& @ (($HasType @ var_var_0_n_295_404) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_1_$Anonymous_296_405 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_296_405) @ Corelib.Init.Datatypes.nat)) @ ((& @ (((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2) = ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#4 @ ((((spec_defs.dp @ Corelib.Init.Datatypes.nat) @ ($_lam_#3 @ var_2_a_#1)) @ var_2_a_#1) @ var_3_$Anonymous_#2))) @ Corelib.Init.Datatypes.O) @ var_var_0_n_295_404))) @ (var_X293_403 = ((pattern_rules_data.dod @ var_var_0_n_295_404) @ var_var_1_$Anonymous_296_405)))))))))))
-family size=89/228 clauses=4/16 work=87/16384 depth=2 charging=conservative
+family size=89/228 clauses=4/16 work=87/16384 depth=2
 spec_cover pattern_rules_data.D
 positions: data
 leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=- eliminated=1 solved=0 dependent=no size=15 clauses=1 stop=no demand emit=yes
@@ -91,68 +91,38 @@ leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.O; ; ))] 
 rule ![var_0_A_#1 : $Any]: (![var_X410_458 : $Any]: (((=> @ (($HasType @ var_X410_458) @ ((pattern_rules_data.D @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))) @ ?[var_var_1_$Anonymous_413_459 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_413_459) @ var_0_A_#1)) @ ?[var_var_2_$Anonymous_412_460 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_412_460) @ Corelib.Init.Datatypes.nat)) @ (var_X410_458 = (((pattern_rules_data.ds @ var_0_A_#1) @ var_var_1_$Anonymous_413_459) @ var_var_2_$Anonymous_412_460)))))))))
 leaf 3 [PCtor(Corelib.Init.Datatypes.S; ; PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1))] survivors=- eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand emit=yes
 rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X410_465 : $Any]: ((~ @ (($HasType @ var_X410_465) @ ((pattern_rules_data.D @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2))))))))
-family size=83/220 clauses=5/16 work=157/16384 depth=2 charging=conservative
+family size=83/220 clauses=5/16 work=157/16384 depth=2
 spec_cover pattern_rules_data.W
 positions: type index, data
 leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/404 clauses=0/192 work=58/16384 depth=2 charging=conservative
+family size=0/404 clauses=0/192 work=58/16384 depth=2
 spec_cover pattern_rules_data.Wf
 positions: type index, data
 leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/460 clauses=0/192 work=74/16384 depth=2 charging=conservative
+family size=0/460 clauses=0/192 work=74/16384 depth=2
 spec_cover pattern_rules_data.Wi
 positions: type index, data
 leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/404 clauses=0/192 work=63/16384 depth=2 charging=conservative
+family size=0/404 clauses=0/192 work=63/16384 depth=2
 spec_cover pattern_rules_data.Wd
 positions: type index, data
 leaf 1 [PVar var_0_A_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/404 clauses=0/192 work=61/16384 depth=2 charging=conservative
+family size=0/404 clauses=0/192 work=61/16384 depth=2
 spec_cover pattern_rules_data.Wp
 positions: not stable, data
 leaf 1 [PVar var_0_P_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/364 clauses=0/48 work=73/16384 depth=2 charging=conservative
+family size=0/364 clauses=0/48 work=73/16384 depth=2
 spec_cover pattern_rules_data.Wm
 positions: data, data
 leaf 1 [PVar var_0_b_#1; PVar var_1_$Anonymous_#2] root stop=no demand emit=no:root
-family size=0/428 clauses=0/168 work=92/16384 depth=2 charging=conservative
+family size=0/428 clauses=0/168 work=92/16384 depth=2
 spec_cover pattern_rules_data.tyd
 positions: type index
 leaf 1 [PVar var_0_$Anonymous_#1] root stop=no demand emit=no:root
-family size=0/284 clauses=0/72 work=39/16384 depth=2 charging=conservative
+family size=0/284 clauses=0/72 work=39/16384 depth=2
 spec_cover pattern_rules_data.pos
 not eligible: subset
 spec_cover pattern_rules_data.col
 not eligible: enum
 spec_cover pattern_rules_data.indexed
 not eligible: enum
-pattern_rules: conservative
-spec_cover spec_defs.vec
-positions: data
-leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.vnil eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand emit=yes
-rule ![var_0_A_#1 : $Any]: (![var_X5_63 : $Any]: (((=> @ (($HasType @ var_X5_63) @ ((spec_defs.vec @ var_0_A_#1) @ Corelib.Init.Datatypes.O))) @ (var_X5_63 = (spec_defs.vnil @ var_0_A_#1)))))
-leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=spec_defs.vcons eliminated=1 solved=1 dependent=no size=63 clauses=4 stop=no demand emit=yes
-rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X5_71 : $Any]: (((=> @ (($HasType @ var_X5_71) @ ((spec_defs.vec @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ ((& @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_2_$Anonymous_12_73 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_12_73) @ var_0_A_#1)) @ ?[var_var_3_$Anonymous_11_74 : $Any]: (((& @ (($HasType @ var_var_3_$Anonymous_11_74) @ ((spec_defs.vec @ var_0_A_#1) @ var_0_$Anonymous_#2))) @ (var_X5_71 = ((((spec_defs.vcons @ var_0_A_#1) @ var_0_$Anonymous_#2) @ var_var_2_$Anonymous_12_73) @ var_var_3_$Anonymous_11_74)))))))))))
-family size=84/340 clauses=5/40 work=141/16384 depth=2 charging=conservative
-spec_cover spec_defs.fin
-positions: data
-leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=- eliminated=2 solved=0 dependent=no size=11 clauses=1 stop=no demand emit=yes
-rule ![var_X77_100 : $Any]: ((~ @ (($HasType @ var_X77_100) @ (spec_defs.fin @ Corelib.Init.Datatypes.O))))
-leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=spec_defs.F1,spec_defs.FS eliminated=0 solved=2 dependent=no size=51 clauses=3 stop=no demand emit=yes
-rule ![var_0_$Anonymous_#1 : $Any]: (![var_X77_107 : $Any]: (((=> @ (($HasType @ var_X77_107) @ (spec_defs.fin @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)))) @ ((& @ (($HasType @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ ((| @ (var_X77_107 = (spec_defs.F1 @ var_0_$Anonymous_#1))) @ ?[var_var_1_$Anonymous_82_110 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_82_110) @ (spec_defs.fin @ var_0_$Anonymous_#1))) @ (var_X77_107 = ((spec_defs.FS @ var_0_$Anonymous_#1) @ var_var_1_$Anonymous_82_110)))))))))
-family size=62/308 clauses=4/48 work=120/16384 depth=2 charging=conservative
-pattern_rules: emitted
-spec_cover spec_defs.vec
-positions: data
-leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=spec_defs.vnil eliminated=1 solved=0 dependent=no size=21 clauses=1 stop=no demand emit=yes
-rule ![var_0_A_#1 : $Any]: (![var_X5_63 : $Any]: (((=> @ (($HasType @ var_X5_63) @ ((spec_defs.vec @ var_0_A_#1) @ Corelib.Init.Datatypes.O))) @ (var_X5_63 = (spec_defs.vnil @ var_0_A_#1)))))
-leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=spec_defs.vcons eliminated=1 solved=1 dependent=no size=63 clauses=4 stop=no demand emit=yes
-rule ![var_0_A_#1 : $Any]: (![var_0_$Anonymous_#2 : $Any]: (![var_X5_71 : $Any]: (((=> @ (($HasType @ var_X5_71) @ ((spec_defs.vec @ var_0_A_#1) @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#2)))) @ ((& @ (($HasType @ var_0_$Anonymous_#2) @ Corelib.Init.Datatypes.nat)) @ ?[var_var_2_$Anonymous_12_73 : $Any]: (((& @ (($HasType @ var_var_2_$Anonymous_12_73) @ var_0_A_#1)) @ ?[var_var_3_$Anonymous_11_74 : $Any]: (((& @ (($HasType @ var_var_3_$Anonymous_11_74) @ ((spec_defs.vec @ var_0_A_#1) @ var_0_$Anonymous_#2))) @ (var_X5_71 = ((((spec_defs.vcons @ var_0_A_#1) @ var_0_$Anonymous_#2) @ var_var_2_$Anonymous_12_73) @ var_var_3_$Anonymous_11_74)))))))))))
-family size=84/340 clauses=5/40 work=141/16384 depth=2 charging=emitted
-spec_cover spec_defs.fin
-positions: data
-leaf 1 [PCtor(Corelib.Init.Datatypes.O; ; )] survivors=- eliminated=2 solved=0 dependent=no size=11 clauses=1 stop=no demand emit=yes
-rule ![var_X77_100 : $Any]: ((~ @ (($HasType @ var_X77_100) @ (spec_defs.fin @ Corelib.Init.Datatypes.O))))
-leaf 2 [PCtor(Corelib.Init.Datatypes.S; ; PVar var_0_$Anonymous_#1)] survivors=spec_defs.F1,spec_defs.FS eliminated=0 solved=2 dependent=no size=51 clauses=3 stop=no demand emit=yes
-rule ![var_0_$Anonymous_#1 : $Any]: (![var_X77_107 : $Any]: (((=> @ (($HasType @ var_X77_107) @ (spec_defs.fin @ (Corelib.Init.Datatypes.S @ var_0_$Anonymous_#1)))) @ ((& @ (($HasType @ var_0_$Anonymous_#1) @ Corelib.Init.Datatypes.nat)) @ ((| @ (var_X77_107 = (spec_defs.F1 @ var_0_$Anonymous_#1))) @ ?[var_var_1_$Anonymous_82_110 : $Any]: (((& @ (($HasType @ var_var_1_$Anonymous_82_110) @ (spec_defs.fin @ var_0_$Anonymous_#1))) @ (var_X77_107 = ((spec_defs.FS @ var_0_$Anonymous_#1) @ var_var_1_$Anonymous_82_110)))))))))
-family size=62/308 clauses=4/48 work=120/16384 depth=2 charging=emitted

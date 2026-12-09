@@ -7,7 +7,7 @@
    emitted under Hammer PredicatePatternRules, "emit=yes" or
    "emit=no:<reason>", followed by the rule of the candidate, and last
    the charge of the family against its
-   allowances, the work and the charging mode; or "not eligible:
+   allowances, the work and the depth limit; or "not eligible:
    <reason>".  Hammer_spec_limits sets a bound of the cover
    and prints them all; Hammer_spec_stats prints the number of covers
    computed since it was last called.  check-spec-cover.sh reads the
@@ -162,7 +162,6 @@ Hammer_cleanup.
 Goal True. idtac "spec_cover: limits". exact I. Qed.
 Hammer_spec_limits "bogus" 1.
 Hammer_spec_limits "depth" -1.
-Hammer_spec_limits "charge_skipped" 2.
 Hammer_spec_limits "depth" 1.
 Hammer_cleanup.
 Hammer_spec_cover "ev".
@@ -187,10 +186,6 @@ Hammer_spec_limits "cover_work" 5.
 Hammer_cleanup.
 Hammer_spec_cover "ev".
 Hammer_spec_limits "cover_work" 16384.
-Hammer_spec_limits "charge_skipped" 0.
-Hammer_cleanup.
-Hammer_spec_cover "ev".
-Hammer_spec_limits "charge_skipped" 1.
 
 Goal True. idtac "spec_cover: refused split". exact I. Qed.
 Hammer_cleanup.
@@ -221,4 +216,4 @@ Hammer_spec_cover "fin".
 Hammer_spec_cover "tri".
 Hammer_spec_cover "ev".
 Hammer_spec_stats.
-Hammer_spec_limits "charge_skipped" 1.
+Hammer_spec_limits "depth" 2.

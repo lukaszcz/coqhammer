@@ -1965,7 +1965,7 @@ let mock_visit ?(size = 1) ?(clauses = Some 1) demands targets =
 let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
       ?(work_limit = 1000) ?(splittable = fun _ -> true)
       ?(represented = fun _ -> true) ?(work = fun _ -> 1) ?(child_work = 0)
-      ?(charged = fun _ _ -> true) ?(splits = ref 0) ?(builds = ref 0)
+      ?(splits = ref 0) ?(builds = ref 0)
       ~visit root =
   let visits = ref 0 in
   let child n k p =
@@ -1993,7 +1993,7 @@ let mock_walk ?(depth = 2) ?(size = 1000) ?(clauses = Some 1000)
     { lm_depth = depth; lm_size = size; lm_clauses = clauses;
       lm_work = work_limit }
   in
-  let cover = walk_cover limits ~charged oracle root in
+  let cover = walk_cover limits oracle root in
   (cover, !visits)
 
 (* Each leaf as "<ordinal> <targets> <stop>", its candidate checked to be
@@ -2155,19 +2155,12 @@ let () =
   in
   check_cover "over both allowances" ["1 O no demand"; "2 Sn' size"] cover
 
-(* The charging mode: conservatively the candidate with no survivor, at
-   [S(O)], is charged, and with a predicate that skips it, not. *)
+(* Every candidate is charged, also the one with no survivor, at
+   [S(O)]. *)
 let () =
   let visit targets = ev_visit ~size:2 targets in
   let (cover, _) = mock_walk ~visit [PVar "n"] in
-  check_int "conservative charge" 6 cover.cv_size;
-  let (cover, _) =
-    mock_walk ~charged:(fun _ candidate -> candidate <> "SO") ~visit
-      [PVar "n"]
-  in
-  check_int "charge without a skipped candidate" 4 cover.cv_size;
-  check_cover "charge without a skipped candidate: cover"
-    ["1 O no demand"; "2 SO no demand"; "3 SSn'' no demand"] cover
+  check_int "charge of every candidate" 6 cover.cv_size
 
 (* Work: each node costs 10.  Within 35 the root and its two children are
    visited, and the first child of [S(n')] is not: [S(n')] and the queue
@@ -2370,7 +2363,7 @@ let () =
     { lm_depth = 2; lm_size = 100; lm_clauses = Some 100; lm_work = 100 }
   in
   let cover =
-    walk_cover limits ~charged:(fun _ _ -> true) oracle
+    walk_cover limits oracle
       ([PVar "l"], [guard "l" list_b])
   in
   check_names "parameterized cover"

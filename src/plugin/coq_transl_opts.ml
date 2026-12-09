@@ -230,16 +230,12 @@ let opt_guard_clause_factor = 8
    candidate rules of a family's leaves are charged against
    [opt_spec_family_size_factor] times the size of its generic inverse and
    [opt_spec_family_clause_factor] times its clause estimate.  The walk
-   visits at most [opt_spec_cover_work] term nodes.
-   [opt_spec_charge_skipped] is the charging mode: at 1, the conservative
-   one, every candidate is charged, also one that no rule is emitted for;
-   at 0 only the candidates whose rules the conditions of emission admit
-   (Spec_rules.emission). *)
+   visits at most [opt_spec_cover_work] term nodes.  Every candidate is
+   charged, also one that no rule is emitted for. *)
 let opt_spec_depth = ref 2
 let opt_spec_family_size_factor = ref 4
 let opt_spec_family_clause_factor = ref 4
 let opt_spec_cover_work = ref 16384
-let opt_spec_charge_skipped = ref 1
 
 (* The bounds of the local fact of a hypothesis (Coq_transl.add_local_fact,
    Spec_rules.local_fact), set as those of the cover are, and read by each
@@ -263,19 +259,18 @@ let opt_spec_hyp_clause_factor = ref 4
 let opt_spec_hyp_clause_cap = ref 256
 
 (* The bounds above by their names in Hammer_spec_limits, in the order it
-   prints them, each with its largest value. *)
+   prints them. *)
 let spec_limits = [
-  ("depth", (opt_spec_depth, max_int));
-  ("family_size_factor", (opt_spec_family_size_factor, max_int));
-  ("family_clause_factor", (opt_spec_family_clause_factor, max_int));
-  ("cover_work", (opt_spec_cover_work, max_int));
-  ("charge_skipped", (opt_spec_charge_skipped, 1));
-  ("hyp_survivors", (opt_spec_hyp_survivors, max_int));
-  ("hyp_layers", (opt_spec_hyp_layers, max_int));
-  ("hyp_work", (opt_spec_hyp_work, max_int));
-  ("hyp_size", (opt_spec_hyp_size, max_int));
-  ("hyp_clause_factor", (opt_spec_hyp_clause_factor, max_int));
-  ("hyp_clause_cap", (opt_spec_hyp_clause_cap, max_int));
+  ("depth", opt_spec_depth);
+  ("family_size_factor", opt_spec_family_size_factor);
+  ("family_clause_factor", opt_spec_family_clause_factor);
+  ("cover_work", opt_spec_cover_work);
+  ("hyp_survivors", opt_spec_hyp_survivors);
+  ("hyp_layers", opt_spec_hyp_layers);
+  ("hyp_work", opt_spec_hyp_work);
+  ("hyp_size", opt_spec_hyp_size);
+  ("hyp_clause_factor", opt_spec_hyp_clause_factor);
+  ("hyp_clause_cap", opt_spec_hyp_clause_cap);
 ]
 
 (***************************************************************************************)

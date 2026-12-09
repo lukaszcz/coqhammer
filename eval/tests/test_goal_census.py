@@ -56,19 +56,12 @@ def spec_fields(spec: tuple[list[str], list[str], list[str], int] | None
 
 def cover(name: str, leaves: int, survivors: str, emitted: int,
           omitted: str = "-", stops: str = "-", weaker: int = 0,
-          solved: int = 0, differ: str = "no", sort: str = "prop",
-          modes: tuple[int, int, int, int, int, int] = (0, 0, 0, 0, 0, 0)
-          ) -> str:
-    """The entry of the eligible family NAME; MODES are the rules emitted
-    and their size, conservative and emitted, and the splits each refuses
-    and the other admits."""
-    keys = ("emitted1", "size1", "emitted0", "size0", "refused1", "refused0")
+          solved: int = 0, sort: str = "prop") -> str:
+    """The entry of the eligible family NAME."""
     return "|".join(
         [name, "eligible=yes", f"sort={sort}", f"leaves={leaves}",
          f"survivors={survivors}", f"emitted={emitted}", f"omitted={omitted}",
-         f"stops={stops}", f"weaker={weaker}", f"solved={solved}",
-         f"differ={differ}"]
-        + [f"{key}={value}" for key, value in zip(keys, modes)])
+         f"stops={stops}", f"weaker={weaker}", f"solved={solved}"])
 
 
 def fact(name: str, record: str, reason: str = "") -> str:
@@ -94,9 +87,8 @@ LISTS = {
 #
 # The rows of a3 and c1 have the first set alone.  M.ev and M.vec are in
 # two rows each, and only the first in the byte order of the goals counts
-# in a list or a group: those of a1.  The cover of M.ev differs between
-# the two charging modes, which a1 and b1 mention; the work on that of
-# M.vec stopped at its root.  a1 gets rules of M.ev, a Prop-sorted family,
+# in a list or a group: those of a1.  The work on the cover of M.vec
+# stopped at its root.  a1 gets rules of M.ev, a Prop-sorted family,
 # and no local fact; a1' rules of M.vec, a data family, and a common local
 # fact; b1 a rule and a full local fact; b2 has a family that is not
 # eligible, a hypothesis not read and the block of b1.
@@ -119,18 +111,16 @@ ROWS = {
 # The second sets of the rows that have one, by goal.
 SPECS = {
     "a1": ([cover("M.ev", 3, "1/0/1", 2, omitted="says nothing:1",
-                  weaker=1, solved=2, differ="yes",
-                  modes=(2, 30, 3, 42, 1, 0)),
+                  weaker=1, solved=2),
             cover("M.vec", 0, "-", 0, stops="work:1", sort="data")],
            [fact("H", "none", "no simplification; no common conjunct"),
             fact("n", "none", "no index")], [], 0),
     "a1'": ([cover("M.vec", 5, "1/1/1/1/1", 2, omitted="says nothing:3",
-                   sort="data", modes=(2, 16, 2, 16, 0, 0))],
+                   sort="data")],
             [fact("v", "common", "size")], [], 1),
     "B1": ([cover("M.zzz", 9, "-", 9)], [], [], 0),
     "b1": ([cover("M.ev", 2, "1/1", 1, omitted="recursion:1",
-                  stops="size:1", weaker=1, solved=1,
-                  modes=(1, 7, 1, 7, 0, 0))],
+                  stops="size:1", weaker=1, solved=1)],
            [fact("h", "full")], [BLOCK], 0),
     "b2": (["N.other|eligible=no|reason=enum"], ["x|record=-"], [BLOCK], 1),
 }
@@ -261,17 +251,6 @@ class GoalCensusTest(unittest.TestCase):
             "rules omitted: says nothing": ["1", "0", "0", "1", "0"],
             "leaves not split: size": ["0", "1", "0", "0", "0"],
             "leaves not split: work": ["1", "0", "0", "1", "0"],
-            "rules emitted, conservative mode": ["2", "1", "0", "2", "0"],
-            "their size, conservative mode": ["30", "7", "0", "30", "0"],
-            "rules emitted, emitted mode": ["3", "1", "0", "3", "0"],
-            "their size, emitted mode": ["42", "7", "0", "42", "0"],
-            "splits refused conservative, admitted emitted":
-                ["1", "0", "0", "1", "0"],
-            "splits refused emitted, admitted conservative":
-                ["0", "0", "0", "0", "0"],
-            "families whose cover differs between the modes":
-                ["1", "0", "0", "1", "0"],
-            "goals with such a family": ["1", "0", "0", "2", "0"],
             # Per distinct family: M.ev counts once in the group, with the
             # fields of a1.
             "fields with a weaker guard, emitted rules":
@@ -462,8 +441,6 @@ class GoalCensusTest(unittest.TestCase):
                 ("M.x|eligible=maybe", "eligible of 'M.x' is 'maybe'"),
                 (cover("M.x", 1, "1", 1, sort="type"),
                  "sort of 'M.x' is 'type'"),
-                (cover("M.x", 1, "1", 1, differ="maybe"),
-                 "differ of 'M.x' is 'maybe'"),
                 (cover("M.x", 1, "1", 1).replace("|sort=prop", ""),
                  "family_covers entry 'M.x' has no sort"),
                 (cover("M.x", 2, "1/x", 1), "survivors of 'M.x' is 'x'")):

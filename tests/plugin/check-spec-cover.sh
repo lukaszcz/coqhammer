@@ -101,9 +101,8 @@ open=$(open_rules < "$all")
 [ -z "$open" ] || fail "rules with a free variable: $open"
 
 # Every cover printed in every part: the charge on the totals line is the
-# sum over the leaves that are visited and are not the root, those whose
-# rules are emitted in the emitted charging mode, and is within the
-# allowances; the root, alone, and an unvisited leaf have no rule and no
+# sum over the leaves that are visited and are not the root, and is within
+# the allowances; the root, alone, and an unvisited leaf have no rule and no
 # charge; every other leaf has a rule.  The root's emission is "no:root".
 mkdir "$scratch/printed"
 awk -v dir="$scratch/printed" -v line="$cover_line" '
@@ -119,8 +118,6 @@ for printed in "$scratch"/printed/*; do
   fi
   read_unique_line "totals of $current" "family "
   totals=$unique_line
-  emitted_only=no
-  [[ $totals != *" charging=emitted" ]] || emitted_only=yes
   size=0
   clauses=0
   roots=0
@@ -129,7 +126,7 @@ for printed in "$scratch"/printed/*; do
     then
       roots=$((roots + 1))
       [[ $line == *" emit=no:root" ]] || fail "$current (emits a root)"
-    elif [ "$emitted_only" = no ] || [[ $line == *" emit=yes" ]]; then
+    else
       size=$((size + $(field "$line" size)))
       clauses=$((clauses + $(field "$line" clauses)))
     fi
@@ -187,7 +184,7 @@ require_emits "no:says nothing" yes yes
 # The leaf at O is charged: the totals are the three leaves'.
 [ "$(field "$(leaf 1)" size)" -eq 7 ] || fail "$current (charge at O)"
 require_exact_line "totals of $current" "family " \
-  "family size=37/148 clauses=4/12 work=101/16384 depth=2 charging=conservative"
+  "family size=37/148 clauses=4/12 work=101/16384 depth=2"
 
 # fin: no survivor at O; at S(k) both, the predecessor field of each solved.
 cover families spec_defs.fin
@@ -333,7 +330,7 @@ source_v=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/spec_cover.v
   fail "$current (the last command of $source_v prints no limits)"
 out=$scratch/limits
 mapfile -t errors < <(lines_with_prefix "Hammer error: ")
-[ "${#errors[@]}" -eq 3 ] || fail "$current (${#errors[@]} errors)"
+[ "${#errors[@]}" -eq 2 ] || fail "$current (${#errors[@]} errors)"
 # Depth 1: the leaf at S(n) is not split again.
 cover limits spec_defs.ev 1
 require_leaves "leaf 1 $z .*" "leaf 2 \\[$succ_re\\] .* stop=depth"
@@ -344,7 +341,7 @@ at_succ=$(field "$(leaf 2)" clauses)
 cover limits spec_defs.ev 2
 require_leaves "leaf 1 .*" "leaf 2 .*" "leaf 3 .* stop=no demand"
 require_exact_line "totals of $current" "family " \
-  "family size=37/148 clauses=4/6 work=101/16384 depth=2 charging=conservative"
+  "family size=37/148 clauses=4/6 work=101/16384 depth=2"
 [ $((4 + at_succ)) -gt 6 ] ||
   fail "$current (fits with the charge of S(n) left in)"
 # The size allowance: at once the size of the inverse, the root of ev and
@@ -372,13 +369,6 @@ require_line_matching "work of $current" "family " " work=58/60 "
 cover limits spec_defs.ev 5
 require_leaves "leaf 1 \\[PVar $v\\] unvisited stop=work"
 require_line_matching "work of $current" "family " " work=0/5 "
-# The emitted mode makes the same cover and charges only the rules that
-# are emitted, those at S(O) and S(S(k)), not the one at O.
-cover limits spec_defs.ev 6
-require_leaves "leaf 1 $z .* $done_" "leaf 2 .* $done_" "leaf 3 .* $done_"
-require_emits "no:says nothing" yes yes
-require_line_matching "mode of $current" "family " \
-  "^family size=30/148 clauses=3/12 .* charging=emitted$"
 
 # The children of the split of ond translate the lift of a function: the
 # leaf below the split is side, and its rule is not emitted; where the size

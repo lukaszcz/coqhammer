@@ -284,20 +284,19 @@ declarations, with `Hammer PredicatePatternRules`, `Hammer
 DataPatternRules` and `Hammer LocalFacts` set for the census's own work,
 through the functions whose results `Hammer_spec_cover` and the decision
 log print. Each part is read from a translation state of its own, begun as
-a problem's is; then the three switches, the charging mode of the covers
-(`Hammer_spec_limits "charge_skipped"`) and the counts of
+a problem's is; then the three switches and the counts of
 `Hammer_spec_stats` are again as they were before the call, and the
 translation state is cleared, so that a problem of `gen-atp` after a census
-in one process is the problem it is without the census. The other limits
-of `Hammer_spec_limits` are read as the file set them. A census writes
+in one process is the problem it is without the census. The limits of
+`Hammer_spec_limits` are read as the file set them. A census writes
 nothing to the decision log (`COQHAMMER_STAGE_R_LOG`), which it empties
 while it runs and then restores.
 
 The fields of the second set follow `errors`:
 
 - `family_covers`, for each family of `families`, an entry: its cover,
-  eligible or not, with the reason, and at the charging mode the file set,
-  the leaves below the root and the rules of their candidates;
+  eligible or not, with the reason, and the leaves below the root and the
+  rules of their candidates;
 - `local_facts`, for each hypothesis of the goal, innermost first, an
   entry: the decision on its local fact, with the hypotheses registered as
   for a problem. `record=full` or `record=common` is that decision for the
@@ -309,7 +308,7 @@ The fields of the second set follow `errors`:
   statement or the context mentions directly, an entry: its components; a
   block that only the body of another definition reaches is not reported;
 - `spec_errors`, the items of the second set that could not be read: a
-  cover in one charging mode, a block, a hypothesis whose translation
+  cover, a block, a hypothesis whose translation
   raises or makes no decision, and the whole set, once, when it cannot be
   read at all. The hypotheses are translated one by one, with all of them
   registered as for a problem. One whose own translation raises, such as a
@@ -358,13 +357,7 @@ gives (`not an inductive`, `no inversion`, `empty`, `subset`, `enum`,
   at the informative index formals). A field solved by a variable has its
   type at that variable, which computes no further than at the field. The
   local facts of the hypotheses are instances of the same branches and are
-  not counted here, nor apart;
-- `differ`, whether the leaves differ between the conservative (1) and the
-  emitted (0) charging mode, up to the names of their variables;
-  `emitted1`, `size1`, `emitted0` and `size0`, the rules emitted in each
-  mode and their total size; and `refused1` and `refused0`, the leaves at
-  which the one mode refused a split for its size or its clauses and the
-  other split further.
+  not counted here, nor apart.
 
 The entry of a hypothesis is `record=-` when it could not be read, and
 nothing else, and otherwise the fields of its line `local_fact` in the
@@ -438,17 +431,14 @@ listed goals without a row, with the two causes above, and the rows with
 errors, which still count. A row of a goal the list does not name is
 ignored and counted apart. Beside each population it gives how many of its
 goals get what the population is for: of `N_pred`, a rule of a family with
-`sort=prop`, of `N_data`, a rule of a family with `sort=data`, each at the
-charging mode of the census, and of `N_local`, a local fact, full or
-common; and how many have the first set alone. One more line gives the
-goals that get any rule or local fact. From the rows with the second set
-it gives the families with a cover, those not eligible by reason, those
-with a leaf below the root, the leaves, the survivors and the rules
-emitted, the rules omitted and the leaves not split by reason, the rules
-and their size in each charging mode, the splits one mode refuses and the
-other admits, the families whose cover differs between the modes and the
-goals with one, the totals of `weaker` and `solved` over the families with
-a cover, the hypotheses with a full, a common or no local fact, by reason,
+`sort=prop`, of `N_data`, a rule of a family with `sort=data`, and of
+`N_local`, a local fact, full or common; and how many have the first set
+alone. One more line gives the goals that get any rule or local fact. From
+the rows with the second set it gives the families with a cover, those not
+eligible by reason, those with a leaf below the root, the leaves, the
+survivors and the rules emitted, the rules omitted and the leaves not split
+by reason, the totals of `weaker` and `solved` over the families with a
+cover, the hypotheses with a full, a common or no local fact, by reason,
 the blocks and their components, and the rows with errors in the second
 set. A family is known by its name, with the fields of its first row in
 the byte order of the goals and then of the lists, and counts once in a
@@ -457,7 +447,7 @@ its row of that list. A row with the first set alone counts in none of
 these measures, as absent, not as zero, and the number of such rows is
 given. The script rejects a row whose entries lack a field or hold a value
 outside its words: `eligible` `yes` or `no`, `sort` `prop` or `data`,
-`differ` `yes` or `no`, `record` `full`, `common`, `none` or `-`.
+`record` `full`, `common`, `none` or `-`.
 `--collect` prints the rows of one directory as one TSV, the header first
 and the rows in the byte order of the goals; the rows must all have the
 second set or all lack it, and a refusal names a few goals of each kind.

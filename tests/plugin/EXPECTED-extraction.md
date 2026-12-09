@@ -1360,7 +1360,7 @@ stated, the cover of `lb` computed first and after `ob`, `nb` and `lu`, the
 covers of the families whose leaves have no rule, the coinductive `cev`
 among them, the cover of `pd`, the
 covers and the rules of `Side` and `Up` at a size allowance of once the
-inverse in both charging modes, counts the covers that dumps compute, dumps
+inverse, counts the covers that dumps compute, dumps
 a goal over `ev` and the closure of `ev`, and dumps a goal over `pg`, `Itb`,
 `pq`, `Ptl`, `lb`, `ob`, `nb`, `lu` and `ond` with the switch unset and set,
 with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
@@ -1404,10 +1404,8 @@ with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
   included, is the one with it unset, rules left out, up to fresh
   identifiers: no lift axiom is added. Set, unset and set again in one
   process gives the first translation of the process.
-- The cover of `ev` is the same in both charging modes. At the size
-  allowance of once the inverse `Side` is not split in the conservative
-  mode, and is split, its rule at `O` emitted, when only the emitted rules
-  are charged.
+- At the size allowance of once the inverse `Side` is not split and has
+  no rule, and `Up` has its rule at `O`.
 - A dump with the switch off computes no cover; with it on the closures of
   `vec` and of `noidx`, which has no index, compute none, and that of `ev`
   one.
@@ -1468,8 +1466,8 @@ box whose field is of type `id64 A`: set, as the first
 translation of the process; unset; set again; with
 `Hammer InversionGuardOmission` unset; and with `Hammer ClosureGuards` set. It prints the covers of the families whose
 leaves have no rule or that are not split, `Wf` among them, over a box
-whose field is of type `nat -> A`, and those of `vec` and `fin` in both
-charging modes, counts the covers that dumps compute, dumps a goal over
+whose field is of type `nat -> A`, counts the covers that dumps compute,
+dumps a goal over
 `vec` with and without an unrelated hypothesis at 16 and at 256
 predictions and the closure of `vec`, and dumps a goal over `vec`, `W`,
 `Wf` and `Wi` at a proposition, one over `D` and `indexed` each at
@@ -1505,7 +1503,6 @@ unset and set, the last with the guards omitted and stated.
   included, is the one with it unset, rules left out, up to fresh
   identifiers: no lift or side axiom is added. Set, unset and set again in
   one process gives the first translation of the process.
-- The covers of `vec` and `fin` are the same in both charging modes.
 - A dump of a goal over `vec` with the switch off computes no cover; with
   it set alone the closure of `ev` computes none and that of `vec` one; with
   `Hammer PredicatePatternRules` set alone the closure of `vec` computes

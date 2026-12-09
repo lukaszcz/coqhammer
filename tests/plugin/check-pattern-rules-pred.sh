@@ -20,7 +20,7 @@ marker="pattern_rules: "
 c=pattern_rules_pred
 ev=spec_defs.ev
 dt=Corelib.Init.Datatypes
-transl_parts=(fresh off on guarded closure conservative emitted)
+transl_parts=(fresh off on guarded closure allowance)
 
 for part in "${transl_parts[@]}" inherited cold warm skipped dependent \
             stats; do
@@ -30,7 +30,7 @@ done
 # The rules, the covers and the markers of the parts that print them, up to
 # fresh identifiers, are pattern_rules_pred.expected.
 pinned_rules "$marker" fresh guarded inherited closure skipped dependent \
-  conservative emitted > "$scratch/pinned"
+  allowance > "$scratch/pinned"
 diff -u "$expected" "$scratch/pinned" >&2 ||
   fail "rules (differ from $expected up to fresh identifiers)"
 
@@ -185,27 +185,15 @@ require_only_rules_added off on
 # first use of the process.
 require_first_translation fresh on
 
-# The charging modes: ev has the same cover in both; at the size allowance
-# of once the inverse Side has no split in the conservative mode and two
-# leaves when only what is emitted is charged, its rule at O emitted; Up
-# has the same cover and rules in both.
-for family in "$ev" $c.Up; do
-  current="charging modes"
-  [ "$(cover_of conservative "$family")" = "$(cover_of emitted "$family")" ] ||
-    fail "$current (the cover of $family differs)"
-done
-current="charging modes"
-[ "$(rule_names conservative "$c.Up")" = "\$_inversion_$c.Up\$1" ] &&
-  [ "$(rule_names emitted "$c.Up")" = "\$_inversion_$c.Up\$1" ] ||
+# At the size allowance of once the inverse Side has no split and no rule,
+# and Up has its rule at O.
+current=allowance
+[ "$(rule_names allowance "$c.Up")" = "\$_inversion_$c.Up\$1" ] ||
   fail "$current (the rules of Up)"
-[[ $(cover_of conservative $c.Side) == *"root stop=size emit=no:root" ]] ||
-  fail "$current (Side split in the conservative mode)"
-[ -z "$(rule_names conservative $c.Side)" ] ||
-  fail "$current (a rule of Side in the conservative mode)"
-[ "$(cover_of emitted $c.Side | grep -c '^leaf ')" -eq 2 ] ||
-  fail "$current (Side not split when only the emitted rules are charged)"
-[ "$(rule_names emitted $c.Side)" = "\$_inversion_$c.Side\$1" ] ||
-  fail "$current (the rules of Side when only the emitted rules are charged)"
+[[ $(cover_of allowance $c.Side) == *"root stop=size emit=no:root" ]] ||
+  fail "$current (Side split)"
+[ -z "$(rule_names allowance $c.Side)" ] ||
+  fail "$current (a rule of Side)"
 
 # The leaves of Ptl below the split of the number, whose own translation
 # states nothing that the translation of Ptl does not, are side as the

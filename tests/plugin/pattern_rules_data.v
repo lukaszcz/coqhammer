@@ -5,19 +5,18 @@
    declarations with it set, as the first translation of the process; with
    it unset; set again; with Hammer InversionGuardOmission unset; and with
    Hammer ClosureGuards set.  It prints the covers of the families whose
-   leaves are skipped or not split, with the reasons, and of vec and fin in
-   both charging modes; it counts the covers that dumps compute
-   (Hammer_spec_stats) under each switch alone; it dumps a goal over vec
-   with and without an unrelated hypothesis at two numbers of predictions,
-   and the closure of vec; and it dumps goals over families at proposition
-   instances of their parameters, with the switch unset and set, and a goal
-   over the families with proof fields and dnd, with the switch unset and
-   set, in both guard settings.  The output is split at the lines
-   "pattern_rules: <part>" the file prints; check-pattern-rules-data.sh
-   compares the rules with pattern_rules_data.expected and asserts on the
-   output and on the dumped problems.  The translation keeps its caches
-   across commands, so each change of a setting is followed by
-   Hammer_cleanup. *)
+   leaves are skipped or not split, with the reasons; it counts the covers
+   that dumps compute (Hammer_spec_stats) under each switch alone; it dumps
+   a goal over vec with and without an unrelated hypothesis at two numbers
+   of predictions, and the closure of vec; and it dumps goals over families
+   at proposition instances of their parameters, with the switch unset and
+   set, and a goal over the families with proof fields and dnd, with the
+   switch unset and set, in both guard settings.  The output is split at
+   the lines "pattern_rules: <part>" the file prints;
+   check-pattern-rules-data.sh compares the rules with
+   pattern_rules_data.expected and asserts on the output and on the dumped
+   problems.  The translation keeps its caches across commands, so each
+   change of a setting is followed by Hammer_cleanup. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -294,18 +293,6 @@ Hammer_spec_cover "tyd".
 Hammer_spec_cover "pos".
 Hammer_spec_cover "col".
 Hammer_spec_cover "indexed".
-
-(* The covers of vec and fin in both charging modes. *)
-Hammer_cleanup.
-Goal True. idtac "pattern_rules: conservative". exact I. Qed.
-Hammer_spec_cover "vec".
-Hammer_spec_cover "fin".
-Hammer_spec_limits "charge_skipped" 0.
-Hammer_cleanup.
-Goal True. idtac "pattern_rules: emitted". exact I. Qed.
-Hammer_spec_cover "vec".
-Hammer_spec_cover "fin".
-Hammer_spec_limits "charge_skipped" 1.
 
 (* The covers that the translation of a problem computes: none for a goal
    over vec with the switch unset; none for the closure of ev with it set

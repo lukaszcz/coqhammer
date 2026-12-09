@@ -23,14 +23,13 @@ fin=spec_defs.fin
 dt=Corelib.Init.Datatypes
 transl_parts=(fresh off on guarded closure)
 
-for part in "${transl_parts[@]}" skipped conservative emitted stats; do
+for part in "${transl_parts[@]}" skipped stats; do
   save_rule_part "$all" "$marker" "$part"
 done
 
 # The rules, the covers and the markers of the parts that print them, up to
 # fresh identifiers, are pattern_rules_data.expected.
-pinned_rules "$marker" fresh guarded closure skipped conservative emitted \
-  > "$scratch/pinned"
+pinned_rules "$marker" fresh guarded closure skipped > "$scratch/pinned"
 diff -u "$expected" "$scratch/pinned" >&2 ||
   fail "rules (differ from $expected up to fresh identifiers)"
 
@@ -194,13 +193,6 @@ require_only_rules_added off on
 # Set, unset and set again in one process gives the translation of the
 # first use of the process.
 require_first_translation fresh on
-
-# The charging modes give vec and fin the same cover.
-current="charging modes"
-for family in "$vec" "$fin"; do
-  [ "$(cover_of conservative "$family")" = "$(cover_of emitted "$family")" ] ||
-    fail "$current (the cover of $family differs)"
-done
 
 # Why the leaves are skipped or not split: the occurrences of tree, fan
 # and fan_all at S(k) are in a field's type that their guard is no typing

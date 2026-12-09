@@ -30,11 +30,9 @@ type spec
    [Provers.prepare_atp] begins a problem's.  The counts are read from
    [Defhash] as [Coq_transl.reinit] leaves it.  The second set is read from
    the translation of [defs] with Hammer PredicatePatternRules,
-   DataPatternRules and LocalFacts set: the covers in both charging modes,
-   each from a translation state of its own and each at its mode, the
-   charging mode set again as it was after each, and the local facts from
-   another state, with the hypotheses registered, at the charging mode
-   set.  A mutual fixpoint block is reported where the statement or the
+   DataPatternRules and LocalFacts set: the covers from a translation
+   state of their own, and the local facts from another state, with the
+   hypotheses registered.  A mutual fixpoint block is reported where the statement or the
    context mentions one of its components directly; a block that only the
    body of another definition reaches is not.  It writes nothing to the
    decision log ([Coq_erasure.without_decision_log]).  Then the switches
@@ -65,7 +63,7 @@ val failed : counts
 
 (* The second set of a goal whose census could not be computed at all:
    nothing read, one error. *)
-val spec_failed : unit -> spec
+val spec_failed : spec
 
 (* The header line of a file of rows: the names of the fields, separated by
    TABs, with no line end. *)

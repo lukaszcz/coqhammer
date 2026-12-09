@@ -8,11 +8,10 @@
    stated, whose leaves are side; the cover of lb computed first and after
    other families; the covers of the families whose leaves are skipped,
    with the reasons, and of pd, whose rules rest on dependent injectivity;
-   the covers of Side, and the rules of Side and Up, at a lowered size
-   allowance in both charging modes, and the covers of ev in both; it
-   counts the covers that dumps compute (Hammer_spec_stats); it dumps the
-   problems of a goal over ev with and without an unrelated hypothesis at
-   two numbers of predictions, and the closure of ev alone; and it dumps
+   the covers of Side and Up, and their rules, at a lowered size allowance;
+   it counts the covers that dumps compute (Hammer_spec_stats); it dumps
+   the problems of a goal over ev with and without an unrelated hypothesis
+   at two numbers of predictions, and the closure of ev alone; and it dumps
    the problems of a goal over the families with proof fields, membership
    bridges and side leaves with the switch unset and set, in both guard
    settings.  The output is split at the lines "pattern_rules: <part>" the
@@ -259,12 +258,9 @@ Goal True. idtac "pattern_rules: dependent". exact I. Qed.
 Hammer_spec_cover "pd".
 
 (* At the size allowance of once the inverse, the split of Side, charged
-   with both its leaves, is refused in the conservative mode and admitted
-   when only the rule at O, the one emitted, is charged; the cover of ev is
-   the same in both modes at the default allowance. *)
+   with both its leaves, is refused; Up is split. *)
 Hammer_cleanup.
-Goal True. idtac "pattern_rules: conservative". exact I. Qed.
-Hammer_spec_cover "ev".
+Goal True. idtac "pattern_rules: allowance". exact I. Qed.
 Hammer_spec_limits "family_size_factor" 1.
 Hammer_cleanup.
 Hammer_spec_cover "Side".
@@ -273,19 +269,6 @@ Hammer_cleanup.
 Hammer_transl "Side".
 Hammer_transl "Up".
 Hammer_spec_limits "family_size_factor" 4.
-Hammer_spec_limits "charge_skipped" 0.
-Hammer_cleanup.
-Goal True. idtac "pattern_rules: emitted". exact I. Qed.
-Hammer_spec_cover "ev".
-Hammer_spec_limits "family_size_factor" 1.
-Hammer_cleanup.
-Hammer_spec_cover "Side".
-Hammer_spec_cover "Up".
-Hammer_cleanup.
-Hammer_transl "Side".
-Hammer_transl "Up".
-Hammer_spec_limits "family_size_factor" 4.
-Hammer_spec_limits "charge_skipped" 1.
 
 (* The covers that the translation of a problem computes: none with the
    switch unset; with it set, none for the closure of a data family or of

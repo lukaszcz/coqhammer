@@ -992,7 +992,7 @@ val pat_variables : pat list -> string list
    state, in which the parameters get the same names. *)
 val instance_targets : pat list -> pat list -> bool
 
-(* [walk_cover limits ~charged oracle root] is the cover grown from the node
+(* [walk_cover limits oracle root] is the cover grown from the node
    [root], walked breadth-first.  Each node is visited once, after its work
    is charged: the root first, and the children of a split each in turn.  A
    node taken from the queue is split at the leftmost of its variables
@@ -1014,9 +1014,7 @@ val instance_targets : pat list -> pat list -> bool
    children at the end of the queue; otherwise the node is a leaf, and so
    is a node with nothing to split ([stop]), and the children built are
    dropped.  The charge of a node is the size and the clause estimate of
-   its candidate where [charged targets candidate] holds of its targets and
-   its candidate, and nothing otherwise; the root has no candidate and no
-   charge.
+   its candidate; the root has no candidate and no charge.
 
    Where the work of a child or of a visit does not fit in what is left of
    [lm_work], or no work is left when a variable is to be offered to
@@ -1032,9 +1030,7 @@ val instance_targets : pat list -> pat list -> bool
    given as the nodes become leaves, in breadth-first order.  Without
    [lm_clauses] no split is made, and a node with a demanded variable
    above the depth limit is a leaf with the reason [Clauses]. *)
-val walk_cover :
-  limits -> charged:(pat list -> 'c -> bool) -> ('n, 'c) cover_oracle ->
-  'n -> 'c cover
+val walk_cover : limits -> ('n, 'c) cover_oracle -> 'n -> 'c cover
 
 (* The fields that the matches of the survivors of a candidate solve at
    its targets, summed over the survivors: [sf_solved], every solved field,

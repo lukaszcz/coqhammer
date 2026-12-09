@@ -394,10 +394,8 @@ type family_cover = {
    Its consequent is that of a rule at a pattern
    ([Spec_rules.pattern_consequent]), with the premises of that antecedent.
    Only the constructor terms of the children and what their variables
-   state are translated.  Every candidate is charged, or, with
-   [Coq_transl_opts.opt_spec_charge_skipped] at 0, each one whose rule is
-   emitted ([Spec_rules.emission]), which reads no switch of the pattern
-   rules, so the cover is the same whichever of them is set.
+   state are translated.  Every candidate is charged, so the cover is the
+   same whichever switch of the pattern rules is set.
 
    A cover delivers nothing beyond its template.  Every child of a split is
    built on trial, and what its translation adds, axioms, structural

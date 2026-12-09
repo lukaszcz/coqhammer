@@ -1756,12 +1756,11 @@ let prepare_declarations env sigma name0 =
    candidate's rule, the formula that the axiom of an emitted rule states;
    then the line
 
-   family size=<s>/<a> clauses=<c>/<b> work=<w>/<l> depth=<d> charging=<m>
+   family size=<s>/<a> clauses=<c>/<b> work=<w>/<l> depth=<d>
 
    with the charge of the family against its allowances, "unknown" for an
-   unknown clause allowance, the work spent against its limit, the depth
-   limit and the charging mode, "conservative" or "emitted".  The cover is
-   computed as part of the translation of [name], as [spec_template_lines]
+   unknown clause allowance, the work spent against its limit and the
+   depth limit.  The cover is computed as part of the translation of [name], as [spec_template_lines]
    computes the template. *)
 let spec_cover_lines name =
   let open Spec_rules in
@@ -1813,16 +1812,12 @@ let spec_cover_lines name =
          ^ String.concat ", " (List.map position fc.Coq_transl.fc_positions))
         :: List.concat_map leaf cv.cv_leaves
         @ [Printf.sprintf
-             "family size=%d/%d clauses=%d/%s work=%d/%d depth=%d \
-              charging=%s"
+             "family size=%d/%d clauses=%d/%s work=%d/%d depth=%d"
              cv.cv_size lm.lm_size cv.cv_clauses
              (match lm.lm_clauses with
               | Some n -> string_of_int n
               | None -> "unknown")
-             cv.cv_work lm.lm_work lm.lm_depth
-             (if !Coq_transl_opts.opt_spec_charge_skipped = 1 then
-                "conservative"
-              else "emitted")]
+             cv.cv_work lm.lm_work lm.lm_depth]
 
 (* Print the cover of the family [name0] (see [spec_cover_lines]), with the
    declarations prepared by [prepare_declarations], which keeps a cover
@@ -1846,9 +1841,8 @@ let hammer_spec_cover name0 =
    computed under, so the setting takes effect for its family once they
    are cleared, by [Hammer_cleanup] or by the translation of a goal.
    [Hammer_cleanup] leaves the bounds as they are.  An unknown name and a
-   value out of the bound's range are errors, printed as
-   [Hammer_errors.try_cmd] prints them, which leave the bounds as they
-   are. *)
+   negative value are errors, printed as [Hammer_errors.try_cmd] prints
+   them, which leave the bounds as they are. *)
 let hammer_spec_limits name value =
   let limits = Coq_transl_opts.spec_limits in
   try_cmd (fun () ->
@@ -1857,24 +1851,18 @@ let hammer_spec_limits name value =
        raise (HammerError
                 ("Hammer_spec_limits: unknown limit " ^ name ^ " (one of "
                  ^ String.concat ", " (List.map fst limits) ^ ")"))
-    | Some (bound, largest) ->
+    | Some bound ->
        if value < 0 then
          raise (HammerError
                   (Printf.sprintf
                      "Hammer_spec_limits: the limit %s takes no negative \
                       value, not %d" name value));
-       if value > largest then
-         raise (HammerError
-                  (Printf.sprintf
-                     "Hammer_spec_limits: the limit %s is at most %d, not %d"
-                     name largest value));
        bound := value;
        Msg.notice
          ("spec limits: "
           ^ String.concat " "
               (List.map
-                 (fun (name, (bound, _)) ->
-                    name ^ "=" ^ string_of_int !bound)
+                 (fun (name, bound) -> name ^ "=" ^ string_of_int !bound)
                  limits)))
 
 (* Print "covers=<n> hyp_templates=<m>", the numbers of covers computed and
@@ -2312,7 +2300,7 @@ let hook_census gl name =
       Goal_census.census (goal :: hyps @ defs) (Hh_term.get_hhdef_name goal)
         (List.map Hh_term.get_hhdef_name hyps)
     with e when not (Goal_census.critical e) ->
-      (Goal_census.failed, Goal_census.spec_failed ())
+      (Goal_census.failed, Goal_census.spec_failed)
   in
   ignore (Sys.command "mkdir -p census");
   let fname = "census/" ^ name ^ ".tsv" in

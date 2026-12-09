@@ -1108,7 +1108,7 @@ type ('n, 'c) split =
   | Unknown_estimate
   | Out_of_work
 
-let walk_cover limits ~charged oracle root =
+let walk_cover limits oracle root =
   let work = ref 0 in
   (* [cost] charged, if it fits in what is left; nothing that it pays for
      is built before *)
@@ -1160,11 +1160,7 @@ let walk_cover limits ~charged oracle root =
                next
                  ({ en_node = node; en_demands = v.vs_demands;
                     en_visit = Some v; en_layers = layers;
-                    en_charge =
-                      if charged targets v.vs_candidate then
-                        (v.vs_size, clauses)
-                      else
-                        (0, 0) } :: acc)
+                    en_charge = (v.vs_size, clauses) } :: acc)
                  rest
     in
     next [] children

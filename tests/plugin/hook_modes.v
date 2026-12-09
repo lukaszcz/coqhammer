@@ -223,17 +223,13 @@ Hammer_spec_limits "cover_work" 16384.
    run census_trace writes each problem of the lemmas trace_* before and
    after a census, in trace/before and trace/after, and
    check-hook-modes.sh compares them.  The census sets Hammer
-   PredicatePatternRules, DataPatternRules and LocalFacts and the charging
-   mode of the covers for its own work, the emitted mode last.  At the
-   size allowance of once the inverse, the cover of Side differs between
-   the two charging modes.  So the problems of trace_default, where the
-   file left the switches unset, show that the census restores the
-   switches; those of trace_conservative, where the file set the switches
-   and the conservative mode, that it restores the charging mode; and
-   those of trace_switched, with the switches and the emitted mode, hold
-   the rule of Side that only the emitted mode admits and the local facts.
-   Setting a bound prints them all, the charging mode among them, which
-   check-hook-modes.sh reads after each of the last two lemmas.  A census
+   PredicatePatternRules, DataPatternRules and LocalFacts for its own
+   work.  So the problems of trace_default, where the file left the
+   switches unset, show that the census restores the switches; and those
+   of trace_switched, where the file set them, hold the local facts.  At
+   the size allowance of once the inverse, which the file sets for
+   trace_switched, the split of Side is refused, in its problems and in
+   its census, which reads the bounds as the file set them.  A census
    leaves the counts of Hammer_spec_stats too as they were: trace_switched
    prints them, and so takes them, before its first hook, after it and
    after its last, and the counts of the problem after the census are those
@@ -259,7 +255,6 @@ Set Hammer PredicatePatternRules.
 Set Hammer DataPatternRules.
 Set Hammer LocalFacts.
 Hammer_spec_limits "family_size_factor" 1.
-Hammer_spec_limits "charge_skipped" 0.
 
 Lemma trace_switched (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
 Proof.
@@ -276,19 +271,6 @@ Qed.
 Test Hammer PredicatePatternRules.
 Test Hammer DataPatternRules.
 Test Hammer LocalFacts.
-Hammer_spec_limits "family_size_factor" 1.
-Hammer_spec_limits "charge_skipped" 1.
-
-Lemma trace_conservative (x y n : nat) (s : Side x y) (h : fin (S n)) :
-  True.
-Proof.
-  Cd "trace/before". hammer_hook "hook_modes" "trace_conservative".
-  Cd "../census". hammer_hook "hook_modes" "trace_conservative".
-  Cd "../after". hammer_hook "hook_modes" "trace_conservative".
-  Cd "../..".
-  trivial.
-Qed.
-
 Hammer_spec_limits "family_size_factor" 4.
 
 (* The defaults again, for the goals below. *)

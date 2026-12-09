@@ -80,10 +80,9 @@ SPEC_LISTS = ("family_covers", "local_facts", "mutual_blocks")
 SPEC_HEADER = "\t".join((HEADER,) + SPEC_LISTS + ("spec_errors",))
 # The fields of the entries: those that are natural numbers, and those
 # that are one of a few words.
-COVER_COUNTS = ("leaves", "emitted", "weaker", "solved", "emitted1", "size1",
-                "emitted0", "size0", "refused1", "refused0")
+COVER_COUNTS = ("leaves", "emitted", "weaker", "solved")
 BLOCK_COUNTS = ("components", "with", "without")
-COVER_WORDS = {"sort": ("prop", "data"), "differ": ("yes", "no")}
+COVER_WORDS = {"sort": ("prop", "data")}
 # The record of a hypothesis, "-" for one that could not be read.
 RECORDS = ("full", "common", "none", "-")
 # How many goals a refusal of --collect names.
@@ -259,8 +258,6 @@ class Census:
         specs = self.specs()
         families = self.families()
         eligible = [v for v in families.values() if v["eligible"] == "yes"]
-        differ = {name for name, v in families.items()
-                  if v["eligible"] == "yes" and v["differ"] == "yes"}
         hypotheses = [v for _, spec in specs
                       for _, v in spec.entries["local_facts"]]
         blocks = {name: v for _, spec in specs
@@ -302,19 +299,6 @@ class Census:
         measures += [(f"leaves not split: {reason}", stops.get(reason, 0))
                      for reason in reasons["stops"]]
         measures += [
-            ("rules emitted, conservative mode", total(eligible, "emitted1")),
-            ("their size, conservative mode", total(eligible, "size1")),
-            ("rules emitted, emitted mode", total(eligible, "emitted0")),
-            ("their size, emitted mode", total(eligible, "size0")),
-            ("splits refused conservative, admitted emitted",
-             total(eligible, "refused1")),
-            ("splits refused emitted, admitted conservative",
-             total(eligible, "refused0")),
-            ("families whose cover differs between the modes", len(differ)),
-            ("goals with such a family",
-             sum(any(name in differ
-                     for name, _ in spec.entries["family_covers"])
-                 for _, spec in specs)),
             ("fields with a weaker guard, emitted rules",
              total(eligible, "weaker")),
             ("fields solved, emitted rules", total(eligible, "solved")),
@@ -370,7 +354,7 @@ def reason_counts(value: str) -> list[tuple[str, int]]:
 
 def gets_rule(spec: Spec, sort: str) -> bool:
     """Whether a goal gets a rule of one of its families of the sort SORT,
-    "prop" or "data", at the charging mode of its census."""
+    "prop" or "data"."""
     return any(v["eligible"] == "yes" and v["sort"] == sort
                and int(v["emitted"]) > 0
                for _, v in spec.entries["family_covers"])

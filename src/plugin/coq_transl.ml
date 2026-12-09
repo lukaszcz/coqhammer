@@ -5039,9 +5039,8 @@ let cover_visit tm root_solved node =
    and the constructors' inductives that the kernel records, the same for a
    [Prop]-sorted family and for a data family.  They do not read the
    switches of the pattern rules, which select only the families whose
-   rules the translation states ([pattern_rules_switched_on]), so a cover,
-   charged by them ([make_cover]), is the same whichever switch is set.  A
-   family has a cover only where it states the generic inverse
+   rules the translation states ([pattern_rules_switched_on]).  A family
+   has a cover only where it states the generic inverse
    ([optional_scope]). *)
 let pattern_rule_emission ~targets candidate =
   Spec_rules.emission ~finite:Coq_erasure.finite_inductive
@@ -5056,10 +5055,9 @@ let pattern_rule_emission ~targets candidate =
    of the generic inverse
    ([generic_inverse], measured with its identifiers given back), no clause
    allowance where that estimate is unknown.  The context of the root is
-   [args] renamed to the formals of the template.  With
-   [opt_spec_charge_skipped] at 1 every candidate is charged, and at 0 the
-   candidates whose rules are emitted ([pattern_rule_emission]).  A split
-   translates the constructor terms of its children and what their
+   [args] renamed to the formals of the template.  Every candidate is
+   charged, so the cover is the same whichever switch of the pattern rules
+   is set.  A split translates the constructor terms of its children and what their
    variables state ([cover_child]): the variables are stated as the
    generic inverse states its formals, the guards omitted where Hammer
    InversionGuardOmission omits them, and the visits translate nothing.
@@ -5125,12 +5123,8 @@ let make_cover indname ~data args positions =
           Hashtbl.mem names
        | None -> internal_error ("no cached template of " ^ indname)
      in
-     let charged targets candidate =
-       !opt_spec_charge_skipped = 1 ||
-         pattern_rule_emission ~targets candidate = Ok ()
-     in
      let cover =
-       walk_cover limits ~charged
+       walk_cover limits
          { co_targets = (fun node -> node.nd_targets);
            co_work =
              (fun node ->
