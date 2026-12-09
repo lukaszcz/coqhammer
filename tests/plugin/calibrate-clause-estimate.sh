@@ -19,10 +19,11 @@
 #     line "estimate:" of Hammer_spec_template;
 #   - the constructor Ascii, whose typing axioms it reads, and the estimate
 #     of each from Hammer_estimate_transl: by default, $_typeof_<Ascii> and
-#     $_typeof_<Ascii>$applied ("default"); with Hammer AppliedTyping unset,
-#     the two joined in $_typeof_<Ascii> ("joined"); and with Hammer
-#     MembershipBridge unset as well, the joined axiom with the guards of its
-#     eight bool arguments expanded ("expanded").
+#     $_typeof_<Ascii>$applied ("default"); with Hammer AppliedTyping unset
+#     and Hammer MembershipBridge set, the two joined in $_typeof_<Ascii>,
+#     the guards of its eight bool arguments stated by their typing atoms
+#     ("joined"); and with Hammer MembershipBridge unset again, the joined
+#     axiom with those guards expanded ("expanded").
 #
 # For each axiom it prints a line of tab-separated fields: the axiom, the
 # setting, the estimate (clauses, literals), and the clauses and literal
@@ -80,6 +81,7 @@ cp "$here/spec_defs.v" "$here/spec_template.v" "$dir/"
   echo 'Hammer_estimate_transl "Ascii".'
   echo 'Hammer_dump_transl "Ascii" "default-Ascii.p".'
   echo 'Unset Hammer AppliedTyping.'
+  echo 'Set Hammer MembershipBridge.'
   echo 'Hammer_cleanup.'
   echo 'Goal True. idtac "calibrate: joined". exact I. Qed.'
   echo 'Hammer_estimate_transl "Ascii".'
