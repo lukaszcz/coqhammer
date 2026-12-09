@@ -614,11 +614,13 @@ let _ =
   in
   declare_bool_option gdopt
 
-(* Keep the hypotheses that the ATP core names as owners of its axioms when
-   clearing before reconstruction.  Off, the owners of the core's axioms are
-   not added to the hypotheses kept; a bare premise name that is a hypothesis
-   is still treated as local (kept, never resolved as a global).  The switch
-   exists for measurement. *)
+(* When the context is cleared before reconstruction, also keep the
+   hypotheses that own an axiom of the ATP core: the subjects of its typing
+   and definition axioms and the hypotheses and equalities of its local
+   facts (Atp_names.get_owners).  Unset, the hypotheses kept are those the
+   core names as premises and those they and the goal depend on; a bare
+   premise name that is a hypothesis is still treated as local (kept, never
+   resolved as a global). *)
 let owner_retention = ref true
 
 let _ =
