@@ -1,7 +1,17 @@
 (* ATP-level consistency canaries for the extraction-factored translation plan.
    Each goal is dumped with Hammer_dump; check-consistency.sh replaces the
    conjecture by $false and asks ATPs to ensure the selected axiom set is not
-   already inconsistent. *)
+   already inconsistent.  With Hammer MembershipBridge unset, its default,
+   the problems so checked are consistency-prop-or-match.p,
+   consistency-false-case-prop.p, consistency-idiv.p, consistency-idiv2.p,
+   consistency-idiv3.p, consistency-h.p, consistency-indexed-poly-subset.p,
+   consistency-dsize.p, consistency-dheight.p, consistency-eq-rect.p,
+   consistency-nat-add.p, consistency-inverse-bool-index.p and
+   consistency-inverse-singleton.p; with it set, consistency-empty-codomain.p,
+   consistency-wrap-prop-variable.p and consistency-inverse-bridge.p.  The
+   problems bridge-*.p and applied-typing-list-bool.p, dumped with it set,
+   and transport-tr-refl.p, dumped at the default, are posed for a proof
+   and not refuted. *)
 
 From Hammer Require Import Hammer.
 
