@@ -236,7 +236,7 @@ InversionGuardOmission`, `Hammer MembershipBridge`, `Hammer AppliedTyping`,
 `Hammer MutualFixpoints`, `Hammer IndexTerms` and `Hammer
 InversionSimplification` unset, which the arm `baseline` above generates.
 The arm of an empty preamble generates the default translation, in which
-the six are set.
+every one of the six but `Hammer MembershipBridge` is set.
 
 | List | Source | Entries |
 |---|---|---|

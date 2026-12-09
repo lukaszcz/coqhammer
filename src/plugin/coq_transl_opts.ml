@@ -28,13 +28,13 @@ let opt_inversion_guard_omission = ref true
    expanded guard; it is shared by every declaration that mentions the type
    instance.  A type whose bridge lifts a subterm to a symbol of its own at
    each conversion gets none: [T] or [G] would hold a symbol that no other
-   formula mentions.  Unsetting Hammer MembershipBridge emits none.  A bridge
-   holds the expansion of the guard at its type, so the switch can change
-   the verdict of [opt_guard_expansion_bounds]: [L] of
+   formula mentions.  With Hammer MembershipBridge unset no bridge is
+   emitted.  A bridge holds the expansion of the guard at its type, so the
+   switch can change the verdict of [opt_guard_expansion_bounds]: [L] of
    [Inductive L := l0 | l1 : inhabited L -> L], whose payload asks for its
    bridge, is on a cycle and regular with the switch set, and an enumeration
    with it unset. *)
-let opt_membership_bridge = ref true
+let opt_membership_bridge = ref false
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied?  Its typing axiom
    $_typeof_<c> is the membership [$HasType(c, T)] in the lifted type [T],

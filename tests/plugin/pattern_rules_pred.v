@@ -18,10 +18,14 @@
    file prints; check-pattern-rules-pred.sh compares the rules with
    pattern_rules_pred.expected and asserts on the output and on the dumped
    problems.  The translation keeps its caches across commands, so each
-   change of a setting is followed by Hammer_cleanup. *)
+   change of a setting is followed by Hammer_cleanup.  The file sets Hammer
+   MembershipBridge, which is unset by default, for the families at indices
+   whose types have a membership bridge. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
+
+Set Hammer MembershipBridge.
 
 (* A predicate at a type parameter and a predicate parameter, with an index
    at the type parameter and one at lists of it: no rule at nil states an

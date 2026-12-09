@@ -100,8 +100,9 @@ Each group keeps its relevant definition/typing formulas as axioms, so replacing
 the conjecture by `$false` checks the emitted theory rather than merely deleting
 the exercised shape.
 
-Membership bridges have canaries of both kinds in `consistency_canaries.v`.
-The statement `q_all : forall A (a : A), Q A a` is a hypothesis of each
+Membership bridges have canaries of both kinds in `consistency_canaries.v`,
+which sets `Hammer MembershipBridge` (unset by default) from its first bridge
+canary to its end. The statement `q_all : forall A (a : A), Q A a` is a hypothesis of each
 positive one, so it is in the problem whatever the premises selected, and the
 checker requires it, and the bridge of the type concerned, in the problem
 before it asks the provers:
@@ -532,11 +533,12 @@ output and the dumps:
 
 ### Enforced now
 
-`membership_bridge_transl.v` prints the bundles of its fixtures with
-`Hammer_transl` by default, after `Hammer_cleanup`, with
-`Hammer MembershipBridge` unset and under `Set Hammer ClosureGuards`, and
-dumps two goals; `check-membership-bridge-transl.sh` asserts on the output and
-the dumps. A bridge is the axiom `$_member_<n>: forall fv x. $HasType(x, T) <=>
+`membership_bridge_transl.v` sets `Hammer MembershipBridge`, which is unset
+by default, and prints the bundles of its fixtures with `Hammer_transl` with
+the switch set (the part `on`), after `Hammer_cleanup`, with the switch unset
+and under `Set Hammer ClosureGuards`, and dumps two goals;
+`check-membership-bridge-transl.sh` asserts on the output and the dumps. A
+bridge is the axiom `$_member_<n>: forall fv x. $HasType(x, T) <=>
 G(x, T)`, with `G` the expanded guard at `T`; the shapes are compared up to
 fresh identifiers.
 
@@ -559,11 +561,11 @@ fresh identifiers.
   `{x : A | x = a}` with `A : Type`, `{x : F 0 | True}` with
   `F : nat -> Type` and `{m : nat | p m}` with `p : nat -> Prop`. A variable
   that is a term does not stop it: `{m : nat | m < n}` with `n : nat` has one
-  bridge, quantified over `n`, whose formula is pinned, by default and under
+  bridge, quantified over `n`, whose formula is pinned, without and under
   ClosureGuards, where `n` is guarded by `nat`. The bridge of `bool` is the
   same under ClosureGuards, and `wrap R` and `{x : A | x = a}` have none.
-- `q_self`, a variable of `{b : bool | if b then True else False}`: by
-  default the subset type has one bridge; by default and with the switch
+- `q_self`, a variable of `{b : bool | if b then True else False}`: with
+  the switch set the subset type has one bridge; with the switch set and
   unset, the lifted match of its predicate guards the variable it closes over
   by the typing atom, the guard being expanded once on each path.
 - The proof `wrapT : wrap True` carries no bridge: `wrap True` is a
@@ -578,15 +580,15 @@ fresh identifiers.
   lifted in the expansion only, `tag (match p with conj _ _ => 0 end)` with
   `p : True /\ True`, whose match on a proof is a counted proof case, and
   `tag (0 <: nat)`, whose cast is lifted.
-- In every default bundle, each lifted symbol that the bundle defines is
-  mentioned by an axiom other than its definitions, its link equations and
-  the bridges.
-- With the switch unset, every bundle has no bridge and is the default one
-  without its bridges.
+- In every bundle with the switch set, each lifted symbol that the bundle
+  defines is mentioned by an axiom other than its definitions, its link
+  equations and the bridges.
+- With the switch unset, every bundle has no bridge and is the one with the
+  switch set without its bridges.
 - `bridge-both.p`, the problem of a goal about `bools0` and `bools1`, holds
   both declarations and one bridge of `bool`.
 - The problem of `b : bool ⊢ Q bool b` dumped with the switch on, off and on
-  again, by default and under ClosureGuards: the two problems with the switch
+  again, without and under ClosureGuards: the two problems with the switch
   on are identical, each has one bridge of `bool`, whose dumped formula is
   pinned, and the problem with the switch off has none.
 
@@ -666,8 +668,9 @@ output:
 
 - The inverse of `list` has the typing guard `$HasType(A, Type)` of its
   parameter with the switches unset, and not by default.
-- By default the bundle of `andb` has the bridge of `bool`; with the switches
-  unset no bundle has a bridge.
+- No bundle has a bridge, by default, where `Hammer MembershipBridge` is
+  unset, nor with the switches unset, although `andb` mentions `bool` as a
+  term.
 - With the switches unset, the typing axiom of `andb`, whose type has
   erasable content, is the conjunction of its two default typing axioms, and
   `S` has its membership alone; neither has an `$applied` axiom.
@@ -971,11 +974,12 @@ are then skipped, and the shapes mode does not compile them.
 
 ### Enforced now
 
-`guard_expansion_bounds.v` prints the bundles of declarations whose guards
-are at enumerations and subsets on a cycle, past the budget and within it.
-The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384` and
-`l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its own,
-and twice more, the standard output and error apart, with the variable unset
+`guard_expansion_bounds.v` sets `Hammer MembershipBridge` (unset by default)
+and prints the bundles of declarations whose guards are at enumerations and
+subsets on a cycle, past the budget and within it, and two bundles with the
+switch unset. The Makefile compiles it twice, under `OCAMLRUNPARAM=l=16384`
+and `l=32768`, each time with `COQHAMMER_STAGE_R_LOG` naming a log of its
+own, and twice more, the standard output and error apart, with the variable unset
 and naming a file in a directory that does not exist;
 `check-guard-expansion-bounds.sh` asserts on the outputs and the logs, up to
 fresh identifiers. No prover runs.
@@ -1230,9 +1234,10 @@ problem or bundle with no such axiom is byte for byte the one without the
 rule; one with such an axiom differs in that axiom, in the bridges it brings
 and in the fresh identifiers that follow them.
 
-`check-guard-clause-factor.sh` compiles `guard_clause_factor.v` in a
-temporary directory with `COQHAMMER_DUMP_DIR` and `COQHAMMER_STAGE_R_LOG`
-set and asserts on its output, its decision log and the problems it dumps.
+`check-guard-clause-factor.sh` compiles `guard_clause_factor.v`, which sets
+`Hammer MembershipBridge` (unset by default), in a temporary directory with
+`COQHAMMER_DUMP_DIR` and `COQHAMMER_STAGE_R_LOG` set and asserts on its
+output, its decision log and the problems it dumps.
 A bundle is compared with its translation with the bridge off up to fresh
 identifiers, which the bridges shift, and the part `pinned` byte for byte.
 
@@ -1335,9 +1340,10 @@ the proofs; where they are omitted, a proof field states nothing of its
 own. With the switch off no cover is
 computed and every problem is the one the translation writes without it.
 
-`pattern_rules_pred.v` prints the switch before anything is translated, then
-the bundles of `ev` and of its families `lastp`, at a type and a predicate
-parameter with indices at the type and at lists of it, the mutual block
+`pattern_rules_pred.v` sets `Hammer MembershipBridge` (unset by default) and
+prints the switch before anything is translated, then the bundles of `ev`
+and of its families `lastp`, at a type and a predicate parameter with
+indices at the type and at lists of it, the mutual block
 `Up`/`Side`, whose rules at successors grow the indices, `fw`, whose rule at
 a successor states a fresh witness, `stepv` and `stk`, at indices that are
 not constructor terms, `ond`, whose leaf states a lift, `pd`, at an index
@@ -1829,7 +1835,8 @@ problem of `fin 0`.
 ### Enforced now
 
 `rule_invariance.v` sets `Hammer PredicatePatternRules`,
-`Hammer DataPatternRules` and `Hammer LocalFacts` and dumps the problems of
+`Hammer DataPatternRules`, `Hammer LocalFacts` and
+`Hammer MembershipBridge` and dumps the problems of
 goals over a hypothesis `h` of `ev` at `S (S (S (S n)))`, `fin` at `S n`,
 `vec bool` at `S (S n)`, `packet`, the polymorphic predicate `allp` at a
 lambda and `fam_c`, indexed by a block of three mutual fixpoints;

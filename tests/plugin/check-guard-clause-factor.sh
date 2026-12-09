@@ -6,11 +6,11 @@
 # COQHAMMER_STAGE_R_LOG set, and again with the dumps in $1/unwritable and
 # the log in a directory that does not exist.  Its output is split at the
 # lines "guard_clause_factor: <part> <declaration>": the part "default" is
-# translated with every option at its default, the part "xlfirst" with the
-# guard of xl translated first, the part "off" with Hammer MembershipBridge
-# unset, and the part "pinned", which is compared with
-# guard_clause_factor.expected, after a Hammer_cleanup with every option at
-# its default.
+# translated with Hammer MembershipBridge set, as the file sets it, and every
+# other option at its default, the part "xlfirst" with the guard of xl
+# translated first, the part "off" with Hammer MembershipBridge unset, and
+# the part "pinned", which is compared with guard_clause_factor.expected,
+# after a Hammer_cleanup at the settings of the part "default".
 #
 # The shape assertions need no prover.  Then E counts the clauses of the
 # applied typing of Ascii with the bridge on and off, and E and Vampire run

@@ -38,13 +38,13 @@ for part in default off; do
   fi
 done
 
-# andb mentions bool as a term: by default its bundle has the bridge of bool,
-# with the switches unset none.
-bundle default andb
-require_line "bridge of bool in $current" "$member"
-for decl in list andb S; do
-  bundle off "$decl"
-  forbid_line "bridge in $current" "$member"
+# andb mentions bool as a term, and its bundle has no bridge of bool: Hammer
+# MembershipBridge is unset by default.  No bundle has a bridge.
+for part in default off; do
+  for decl in list andb S; do
+    bundle "$part" "$decl"
+    forbid_line "bridge in $current" "$member"
+  done
 done
 
 # The type of andb has erasable content: with the switches unset, its typing

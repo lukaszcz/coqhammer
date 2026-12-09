@@ -4,16 +4,20 @@
    both.
 
    A guard at an enumeration, subset or empty type is stated by its
-   expansion.  Every such type that occurs as a term gets the bridge
-   [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the expansion, under
-   the name $_member_<n>, shared by every declaration that mentions the type
-   instance.  The bundle of each declaration is printed after a line
-   "membership_bridge: <part> <declaration>", which the checker splits the
-   output at.  Hammer_transl keeps its caches across calls, so every flip of
-   an option is followed by Hammer_cleanup; hammer_dump cleans the translation
+   expansion.  With Hammer MembershipBridge set, which the file sets first
+   (it is unset by default), every such type that occurs as a term gets the
+   bridge [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the expansion,
+   under the name $_member_<n>, shared by every declaration that mentions
+   the type instance.  The bundle of each declaration is printed after a
+   line "membership_bridge: <part> <declaration>", which the checker splits
+   the output at; the part "off" is translated with the switch unset.
+   Hammer_transl keeps its caches across calls, so every flip of an option
+   is followed by Hammer_cleanup; hammer_dump cleans the translation
    itself. *)
 
 From Hammer Require Import Hammer.
+
+Set Hammer MembershipBridge.
 
 Parameter Q : forall A : Type, A -> Prop.
 Axiom q_all : forall (A : Type) (a : A), Q A a.
@@ -119,28 +123,28 @@ Lemma q_cast : forall y : tag (0 <: nat), Q _ y.
 Proof. intro y. apply q_all. Qed.
 
 Goal True.
-  idtac "membership_bridge: default q_bool". Hammer_transl "q_bool".
-  idtac "membership_bridge: default q_zero". Hammer_transl "q_zero".
-  idtac "membership_bridge: default q_empty". Hammer_transl "q_empty".
-  idtac "membership_bridge: default q_flag". Hammer_transl "q_flag".
-  idtac "membership_bridge: default flag". Hammer_transl "flag".
-  idtac "membership_bridge: default bools0". Hammer_transl "bools0".
-  idtac "membership_bridge: default bools1". Hammer_transl "bools1".
-  idtac "membership_bridge: default guard_only". Hammer_transl "guard_only".
-  idtac "membership_bridge: default q_wrap_nat". Hammer_transl "q_wrap_nat".
-  idtac "membership_bridge: default q_wrap_prop". Hammer_transl "q_wrap_prop".
-  idtac "membership_bridge: default wrapT". Hammer_transl "wrapT".
-  idtac "membership_bridge: default q_wrap_true". Hammer_transl "q_wrap_true".
-  idtac "membership_bridge: default q_sig_type". Hammer_transl "q_sig_type".
-  idtac "membership_bridge: default q_family". Hammer_transl "q_family".
-  idtac "membership_bridge: default q_pred". Hammer_transl "q_pred".
-  idtac "membership_bridge: default q_below". Hammer_transl "q_below".
-  idtac "membership_bridge: default q_self". Hammer_transl "q_self".
-  idtac "membership_bridge: default q_sumbool". Hammer_transl "q_sumbool".
-  idtac "membership_bridge: default q_let". Hammer_transl "q_let".
-  idtac "membership_bridge: default q_fp". Hammer_transl "q_fp".
-  idtac "membership_bridge: default q_proof_case". Hammer_transl "q_proof_case".
-  idtac "membership_bridge: default q_cast". Hammer_transl "q_cast".
+  idtac "membership_bridge: on q_bool". Hammer_transl "q_bool".
+  idtac "membership_bridge: on q_zero". Hammer_transl "q_zero".
+  idtac "membership_bridge: on q_empty". Hammer_transl "q_empty".
+  idtac "membership_bridge: on q_flag". Hammer_transl "q_flag".
+  idtac "membership_bridge: on flag". Hammer_transl "flag".
+  idtac "membership_bridge: on bools0". Hammer_transl "bools0".
+  idtac "membership_bridge: on bools1". Hammer_transl "bools1".
+  idtac "membership_bridge: on guard_only". Hammer_transl "guard_only".
+  idtac "membership_bridge: on q_wrap_nat". Hammer_transl "q_wrap_nat".
+  idtac "membership_bridge: on q_wrap_prop". Hammer_transl "q_wrap_prop".
+  idtac "membership_bridge: on wrapT". Hammer_transl "wrapT".
+  idtac "membership_bridge: on q_wrap_true". Hammer_transl "q_wrap_true".
+  idtac "membership_bridge: on q_sig_type". Hammer_transl "q_sig_type".
+  idtac "membership_bridge: on q_family". Hammer_transl "q_family".
+  idtac "membership_bridge: on q_pred". Hammer_transl "q_pred".
+  idtac "membership_bridge: on q_below". Hammer_transl "q_below".
+  idtac "membership_bridge: on q_self". Hammer_transl "q_self".
+  idtac "membership_bridge: on q_sumbool". Hammer_transl "q_sumbool".
+  idtac "membership_bridge: on q_let". Hammer_transl "q_let".
+  idtac "membership_bridge: on q_fp". Hammer_transl "q_fp".
+  idtac "membership_bridge: on q_proof_case". Hammer_transl "q_proof_case".
+  idtac "membership_bridge: on q_cast". Hammer_transl "q_cast".
   exact I.
 Qed.
 
@@ -206,8 +210,8 @@ Proof.
   hammer_dump "bridge-both.p".
 Abort.
 
-(* On, off and on again in one process, through the problem of one goal, by
-   default and under ClosureGuards. *)
+(* On, off and on again in one process, through the problem of one goal,
+   without and under ClosureGuards. *)
 Goal forall b : bool, Q bool b.
 Proof.
   intro b.

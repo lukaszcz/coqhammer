@@ -7,11 +7,11 @@
 # and err-<run> of the runs "unset", with no decision log, and "unwritable",
 # with the decision log $1/missing/log in a directory that does not exist.
 # Each output is split at the lines "guard_bounds: <part> <declaration>" the
-# file prints: the part "on" is translated with every option at its default,
-# the parts "ab" and "ba" translate the two families of one cycle, each
-# starting from a different family, the part "prim" translates literals of
-# primitive integers, and the part "off" translates with Hammer
-# MembershipBridge unset.
+# file prints: the part "on" is translated with Hammer MembershipBridge set
+# and every other option at its default, the parts "ab" and "ba" translate
+# the two families of one cycle, each starting from a different family, the
+# part "prim" translates literals of primitive integers, and the part "off"
+# translates with Hammer MembershipBridge unset.
 set -euo pipefail
 
 dir=$1

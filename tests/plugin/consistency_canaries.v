@@ -188,9 +188,11 @@ Abort.
    each problem holds q_all and the bridge of the type, asserts that E or
    Vampire proves the goals at bool, only Vampire being asked at 1024
    premises, and reports, without asserting, whether they prove the one at
-   the subset type. *)
+   the subset type.  Hammer MembershipBridge is set from here to the end of
+   the file, so that the problems below hold the bridges of their types. *)
 Parameter Q : forall A : Type, A -> Prop.
 
+Set Hammer MembershipBridge.
 Set Hammer Predictions 16.
 
 Goal (forall (A : Type) (a : A), Q A a) -> Q bool true.

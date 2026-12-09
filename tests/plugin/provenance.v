@@ -8,9 +8,12 @@
    globals of that type, and a function [f] the hypotheses [e] and [q] apply
    to one and to two arguments, so that the TPTP writer defines two arity
    variants of [f], and a hypothesis [l : list bool], whose type has [bool]
-   as a term, so that the problem has the membership bridge of [bool]. *)
+   as a term, so that the problem has the membership bridge of [bool]: the
+   file sets Hammer MembershipBridge, which is unset by default. *)
 
 From Hammer Require Import Hammer.
+
+Set Hammer MembershipBridge.
 
 Inductive packet : nat -> Set := pack : forall n, packet n.
 

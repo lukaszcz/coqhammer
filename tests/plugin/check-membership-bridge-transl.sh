@@ -46,11 +46,11 @@ require_bridge() {
     fail "bridge in $current ($bridge; expected up to fresh identifiers: $expected)"
 }
 
-bundle default q_bool
+bundle on q_bool
 require_bridge "$(closed_bridge "$bool" "$bool_guard")"
 bool_bridge=$bridge_name
 
-bundle default q_zero
+bundle on q_zero
 require_bridge "$(closed_bridge \
   "((Corelib.Init.Specif.sig @ $dt.nat) @ \$_lam_#3)" \
   '((& @ (($HasType @ var_#2) @ '$dt'.nat)) @ (var_#2 = '$dt'.O))')"
@@ -58,13 +58,13 @@ lam=$(printf '%s\n' "$bridge" | grep -Eo '\$_lam_[0-9]+')
 require_line "q_zero states the subset with the predicate of its bridge" \
   "$m.q_zero: (($m.Q @ ((Corelib.Init.Specif.sig @ $dt.nat) @ $lam)) @ "
 
-bundle default q_empty
+bundle on q_empty
 require_bridge "$(closed_bridge "$dt.Empty_set" '$False')"
 
 # A type definition gets no bridge, and its unfolding axiom is the
 # equivalence of its membership and the guard at its body.
 for decl in q_flag flag; do
-  bundle default "$decl"
+  bundle on "$decl"
   forbid_line "bridge in $current" "$member"
 done
 read_unique_line "unfolding axiom of flag" "\$_def_$m.flag: "
@@ -74,7 +74,7 @@ flag_def="\$_def_$m.flag: ![var_#1 : \$Any]: (((<=> @ ((\$HasType @ var_#1) @ $m
 
 # One bool bridge for both declarations of list bool.
 for decl in bools0 bools1; do
-  bundle default "$decl"
+  bundle on "$decl"
   require_bridge "$(closed_bridge "$bool" "$bool_guard")"
   [ "$bridge_name" = "$bool_bridge" ] ||
     fail "bridge in $current ($bridge_name; expected the bridge of q_bool: $bool_bridge)"
@@ -84,16 +84,16 @@ done
 # at which its family is regular, or for an instance over a variable that is
 # a proposition, a type, a type family or a predicate.
 for decl in guard_only q_wrap_nat q_wrap_prop q_sig_type q_family q_pred; do
-  bundle default "$decl"
+  bundle on "$decl"
   forbid_line "bridge in $current" "$member"
 done
 
 # The proof wrapT states the formula wrap True, a proposition by template
 # polymorphism, which gets no bridge; as a term, in q_wrap_true, wrap True is
 # an enumeration, and has its bridge.
-bundle default wrapT
+bundle on wrapT
 forbid_line "bridge in $current" "$member"
-bundle default q_wrap_true
+bundle on q_wrap_true
 require_bridge "$(closed_bridge "($m.wrap @ \$True)" "((& @ (var_#2 = ($m.Wrap @ \$True))) @ \$True)")"
 
 # No bridge for a type whose bridge lifts a subterm to a symbol of its own
@@ -102,23 +102,23 @@ require_bridge "$(closed_bridge "($m.wrap @ \$True)" "((& @ (var_#2 = ($m.Wrap @
 # position, which the expansion of the guard lifts, and an enumeration whose
 # parameter holds a match on a proof or a cast.
 for decl in q_sumbool q_let q_fp q_proof_case q_cast; do
-  bundle default "$decl"
+  bundle on "$decl"
   forbid_line "bridge in $current" "$member"
 done
 
-# Every lifted symbol a default bundle defines is mentioned by an axiom other
-# than its definitions, its links and the bridges: no bridge is left whose
-# type holds a symbol of its own, and no definition of a symbol it alone
-# mentioned.
+# Every lifted symbol a bundle with the switch on defines is mentioned by an
+# axiom other than its definitions, its links and the bridges: no bridge is
+# left whose type holds a symbol of its own, and no definition of a symbol it
+# alone mentioned.
 for decl in "${declarations[@]}"; do
-  bundle default "$decl"
+  bundle on "$decl"
   require_lifts_used "lifts in $current"
 done
 
 # The bridge of an instance over a term variable is closed over it.
 below_type='((Corelib.Init.Specif.sig @ '$dt'.nat) @ ($_lam_#3 @ v_CANONICAL_0))'
 below_guard='((& @ (($HasType @ var_#2) @ '$dt'.nat)) @ ((Corelib.Init.Peano.lt @ var_#2) @ v_CANONICAL_0))'
-bundle default q_below
+bundle on q_below
 require_bridge '$_member_#1: ![v_CANONICAL_0 : $Any]: (![var_#2 : $Any]: (((<=> @ (($HasType @ var_#2) @ '"$below_type"')) @ '"$below_guard"')))'
 
 # The subset type of q_self has its bridge, and the lifted match of its
@@ -131,7 +131,7 @@ require_self_atom() {
   [ "$count" -ge 1 ] ||
     fail "lifted match in $current (expected the typing atom: $self_atom)"
 }
-bundle default q_self
+bundle on q_self
 count=$(lines_with_prefix "$member" | grep -cF -- ") @ ((Corelib.Init.Specif.sig @ $bool) @ " || true)
 [ "$count" -eq 1 ] ||
   fail "bridge of the subset type in $current (expected one; found $count)"
@@ -148,15 +148,16 @@ read_unique_line "bridge in bridge-hit.p" "fof('$member"
 [[ $unique_line == "fof('$bridge_name', axiom, "* ]] ||
   fail "bridge in bridge-hit.p ($unique_line; expected the bridge of bools0: $bridge_name)"
 
-# With the switch off, every bundle is the default one without its bridge.
+# With the switch off, every bundle is the one with the switch on without its
+# bridge.
 for decl in "${declarations[@]}"; do
   bundle off "$decl"
   forbid_line "bridge in $current" "$member"
   off_text=$(canonical_ids file < "$out")
-  bundle default "$decl"
-  default_text=$(grep -Fv -- "$member" "$out" | canonical_ids file || true)
-  [ "$off_text" = "$default_text" ] ||
-    fail "$decl off (differs from the default bundle without its bridge)"
+  bundle on "$decl"
+  on_text=$(grep -Fv -- "$member" "$out" | canonical_ids file || true)
+  [ "$off_text" = "$on_text" ] ||
+    fail "$decl off (differs from the bundle with the switch on without its bridge)"
 done
 
 # Under ClosureGuards the bridge of bool is the same, the instances over a
@@ -181,7 +182,7 @@ read_unique_line "bridge in bridge-both.p" "fof('$member"
   fail "bridge in bridge-both.p ($unique_line; expected the bridge of bool)"
 
 # The dumped bridge of bool after its name and role, up to fresh
-# identifiers: the same by default and under ClosureGuards.
+# identifiers: the same without and under ClosureGuards.
 tptp_bridge="![Vvar__#1]:($tptp_bool(Vvar__#1) <=> (((Vvar__#1 = cCorelib_2eInit_2eDatatypes_2etrue) & p(c_24True)) | ((Vvar__#1 = cCorelib_2eInit_2eDatatypes_2efalse) & p(c_24True)))))."
 
 # On, off and on again: the problem with the bridge on is the same each time,

@@ -9,7 +9,8 @@
    atom at its guards, its constructors in terms, its matches and its
    structural axioms.  The bundle of each declaration is printed after a line
    "guard_bounds: <part> <declaration>", which the checker splits the output
-   at.  The part "on" is translated with every option at its default; the
+   at.  The file sets Hammer MembershipBridge, which is unset by default.
+   The part "on" is translated with every other option at its default; the
    parts "ab" and "ba" translate the two families of one cycle, each part
    starting from a different family; the part "prim" translates literals of
    primitive integers; the part "off" translates with Hammer MembershipBridge
@@ -19,6 +20,8 @@
    under the other. *)
 
 From Hammer Require Import Hammer.
+
+Set Hammer MembershipBridge.
 From Corelib Require Import PrimInt63 PrimString.
 From Stdlib Require Strings.Byte.
 From Stdlib Require Import Strings.Ascii.
