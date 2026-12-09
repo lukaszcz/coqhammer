@@ -1187,8 +1187,8 @@ goals of the endpoint whose every `Success` of that round has a tactic with a
 marker of dependent elimination: `dep: on` among its options. Such a proof
 may rest on `eq_rect_eq` or `JMeq_eq`. The column records the tactic text,
 not the axioms a proof uses: a marked proof may use no axiom, and an axiom
-that comes in through a cited lemma carries no marker. `Print Assumptions` on a closed
-proof is the check.
+that comes in through a cited lemma carries no marker. `Print Assumptions` on
+a closed proof is the check.
 
 Checking that a directory is consistent and complete hashes every problem,
 sidecar and hooked source, and every stored output, result and replay

@@ -299,8 +299,8 @@ for run in census census_intros; do
     "${zero_hyps[@]}" errors=1
   # The second set.  The cover of ev has three leaves below the root, two
   # rules emitted and the one at O omitted, which says nothing.  Of the
-  # emitted rules, the one at S (S k) solves the field n of evSS by k.  A block of two fixpoints,
-  # each a constant.
+  # emitted rules, the one at S (S k) solves the field n of evSS by k.  A
+  # block of two fixpoints, each a constant.
   ev_cover='spec_defs.ev|eligible=yes|sort=prop|leaves=3|survivors=1/0/1'
   ev_cover+='|emitted=2|omitted=says nothing:1|stops=-|weaker=0|solved=1'
   require_census "$run" cen_ev_rules families=spec_defs.ev \

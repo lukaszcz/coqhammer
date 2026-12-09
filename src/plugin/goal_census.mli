@@ -30,13 +30,13 @@ type spec
    [Provers.prepare_atp] begins a problem's.  The counts are read from
    [Defhash] as [Coq_transl.reinit] leaves it.  The second set is read from
    the translation of [defs] with Hammer PredicatePatternRules,
-   DataPatternRules and LocalFacts set: the covers from a translation
-   state of their own, and the local facts from another state, with the
-   hypotheses registered.  A mutual fixpoint block is reported where the statement or the
-   context mentions one of its components directly; a block that only the
-   body of another definition reaches is not.  It writes nothing to the
-   decision log ([Coq_erasure.without_decision_log]).  Then the switches
-   and the counts of [Coq_transl.take_cover_count] and
+   DataPatternRules and LocalFacts set: the covers from a translation state
+   of their own, and the local facts from another state, with the
+   hypotheses registered.  A mutual fixpoint block is reported where the
+   statement or the context mentions one of its components directly; a
+   block that only the body of another definition reaches is not.  It
+   writes nothing to the decision log ([Coq_erasure.without_decision_log]).
+   Then the switches and the counts of [Coq_transl.take_cover_count] and
    [Coq_transl.take_hyp_template_count] are again as they were before it,
    and the translation state is cleared ([Coq_transl.cleanup]), so that no
    later problem depends on it, whether it returns or raises.  It raises

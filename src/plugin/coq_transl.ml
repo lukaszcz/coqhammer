@@ -5057,9 +5057,9 @@ let pattern_rule_emission ~targets candidate =
    allowance where that estimate is unknown.  The context of the root is
    [args] renamed to the formals of the template.  Every candidate is
    charged, so the cover is the same whichever switch of the pattern rules
-   is set.  A split translates the constructor terms of its children and what their
-   variables state ([cover_child]): the variables are stated as the
-   generic inverse states its formals, the guards omitted where Hammer
+   is set.  A split translates the constructor terms of its children and
+   what their variables state ([cover_child]): the variables are stated as
+   the generic inverse states its formals, the guards omitted where Hammer
    InversionGuardOmission omits them, and the visits translate nothing.
    The axioms that the template delivers, against which a child is side,
    are those of its entry in [declaration_templates], which the template

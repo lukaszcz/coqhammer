@@ -1627,8 +1627,8 @@ let prepare_declarations env sigma name0 =
 
    with the charge of the family against its allowances, "unknown" for an
    unknown clause allowance, the work spent against its limit and the
-   depth limit.  The cover is computed as part of the translation of [name], as [spec_template_lines]
-   computes the template. *)
+   depth limit.  The cover is computed as part of the translation of
+   [name], as [spec_template_lines] computes the template. *)
 let spec_cover_lines name =
   let open Spec_rules in
   let (result, _) =
