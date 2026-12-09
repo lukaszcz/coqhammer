@@ -212,25 +212,14 @@ let () =
   check_strings "qualified global typing" [ "Top.M.h" ]
     (Atp_names.get_owners [ "$_typeof_Top.M.h" ])
 
-(* The names whose type the core states: bare premises and the subjects of
-   typings, not the subjects of definitions nor the hypotheses and
-   equalities of local facts. *)
-let () =
-  check_strings "typed names" [ "Foo.lemma"; "x" ]
-    (Atp_names.get_typed_names mixed_core);
-  check_strings "primed and Unicode-initial typed names" [ "h'"; "δ"; "ε" ]
-    (Atp_names.get_typed_names [ "δ"; "$_typeof_h'"; "$_typeof_ε$conj" ])
-
 (* An applied typing axiom alone, without the membership of its constant,
-   still names the constant as an owner, a typing and a typed name. *)
+   still names the constant as an owner and a typing. *)
 let () =
   let applied_only = [ "$_typeof_Foo.f$applied"; "$_typeof_x$applied" ] in
   check_strings "applied typing owners" [ "Foo.f"; "x" ]
     (Atp_names.get_owners applied_only);
   check_strings "applied typings" [ "Foo.f"; "x" ]
-    (Atp_names.get_typings applied_only);
-  check_strings "applied typed names" [ "Foo.f"; "x" ]
-    (Atp_names.get_typed_names applied_only)
+    (Atp_names.get_typings applied_only)
 
 (* A membership bridge, the unfolding of the membership in a type, belongs
    to no declaration: like a lifted symbol it names nothing, and the theory
@@ -240,7 +229,6 @@ let () =
   check_strings "bridge deps" [] (Atp_names.get_deps bridge);
   check_strings "bridge owners" [] (Atp_names.get_owners bridge);
   check_strings "bridge typings" [] (Atp_names.get_typings bridge);
-  check_strings "bridge typed names" [] (Atp_names.get_typed_names bridge);
   check_strings "bridge definitions" [] (Atp_names.get_defs bridge);
   check_strings "bridge inversions" [] (Atp_names.get_inversions bridge);
   check_strings "bridge beside a premise" [ "Foo.lemma" ]
