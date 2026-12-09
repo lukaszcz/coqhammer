@@ -56,9 +56,8 @@ done
 # guards omitted, pg at tg1 n O, where it states n > 0, and at
 # tg1 n (S k); Itb at its three leaves; pq at tq1 n p e O and
 # tq1 n p e (S k); lb at cons true l and cons false l, ob at Some false, nb
-# at (O, true), (S n, false) and (S n, true), lu at cons tt l, the
-# membership bridges of their index types stated by the translation of the
-# family too; and Ptl at tl1 d O and tl1 d (S k).  With the guards stated
+# at (O, true), (S n, false) and (S n, true), lu at cons tt l; and Ptl at
+# tl1 d O and tl1 d (S k).  With the guards stated
 # the proofs of n > 0 and of Q are premises: pg and pq have no rule at the
 # leaf where their first constructor survives, which says nothing, and Itb
 # none at tyb2 Q q O; Ptl has none, its leaves below a side node.  With
@@ -205,7 +204,8 @@ grep -q '^leaf 1 .* emit=no:says nothing$' "$scratch/inherited-cover" &&
   [ "$(grep -c "$side" "$scratch/inherited-cover")" -eq 2 ] ||
   fail "$current (the leaves of Ptl)"
 
-# The cover of lb does not depend on what was translated before it.
+# With Hammer MembershipBridge set, the cover of lb does not depend on what
+# was translated before it.
 current=order
 [ "$(cover_of cold "$c.lb")" = "$(cover_of warm "$c.lb")" ] ||
   fail "$current (the cover of lb differs after other families)"
@@ -270,10 +270,11 @@ for problem in 16 256; do
     fail "$current (the unrelated hypothesis e at $problem)"
 done
 
-# The problem of a goal over pg, Itb, pq, Ptl, lb, ob, nb, lu and ond
-# with the switch set differs from the one with it unset by the rules
-# alone, with the guards omitted and stated: their records have the same
-# names up to fresh numbers, the rules left out.
+# The problem of a goal over pg, Itb, pq, Ptl, lb, ob, nb, lu and ond,
+# with Hammer MembershipBridge set, with the switch set differs from the one
+# with it unset by the rules alone, with the guards omitted and stated:
+# their records have the same names up to fresh numbers, the rules left
+# out.
 current="whole problems"
 for setting in "" guarded-; do
   off=$dump/pattern-rules-goal-${setting}off.p

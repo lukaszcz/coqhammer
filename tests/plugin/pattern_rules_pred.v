@@ -18,14 +18,13 @@
    file prints; check-pattern-rules-pred.sh compares the rules with
    pattern_rules_pred.expected and asserts on the output and on the dumped
    problems.  The translation keeps its caches across commands, so each
-   change of a setting is followed by Hammer_cleanup.  The file sets Hammer
-   MembershipBridge, which is unset by default, for the families at indices
-   whose types have a membership bridge. *)
+   change of a setting is followed by Hammer_cleanup.  Hammer
+   MembershipBridge, which is unset by default, is set for the covers of lb
+   and for the problems of the goal over the families, and unset after
+   each. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
-
-Set Hammer MembershipBridge.
 
 (* A predicate at a type parameter and a predicate parameter, with an index
    at the type parameter and one at lists of it: no rule at nil states an
@@ -101,8 +100,9 @@ Inductive pq : tq -> Prop :=
 | pq1 : forall n p e, pq (tq1 n p e 0)
 | pq2 : pq tq2.
 
-(* Indices of types whose translation states a membership bridge, which
-   the translation of the family states too: their leaves have rules. *)
+(* Indices of types that have a membership bridge: their leaves have rules,
+   and with Hammer MembershipBridge set the translation of the family states
+   the bridges that those of the leaves state. *)
 Inductive lb : list bool -> Prop :=
 | lb1 : lb nil
 | lb2 : forall l, lb l -> lb (cons true l).
@@ -246,6 +246,7 @@ Hammer_spec_cover "cev".
 
 (* The cover of lb computed first and after the families over other types
    with a membership bridge. *)
+Set Hammer MembershipBridge.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: cold". exact I. Qed.
 Hammer_spec_cover "lb".
@@ -255,6 +256,7 @@ Hammer_transl "ob".
 Hammer_transl "nb".
 Hammer_transl "lu".
 Hammer_spec_cover "lb".
+Unset Hammer MembershipBridge.
 
 (* The rules of pd rest on dependent injectivity, and are emitted. *)
 Hammer_cleanup.
@@ -318,6 +320,7 @@ Notation over_families :=
   (forall t y q z l o p u d,
      pg t -> Itb y -> pq q -> Ptl z -> lb l -> ob o -> nb p -> lu u ->
      ond d -> False).
+Set Hammer MembershipBridge.
 Hammer_cleanup.
 Goal over_families.
 Proof. intros. hammer_dump "pattern-rules-goal-off.p". Abort.
@@ -336,3 +339,4 @@ Goal over_families.
 Proof. intros. hammer_dump "pattern-rules-goal-guarded-on.p". Abort.
 Set Hammer InversionGuardOmission.
 Unset Hammer PredicatePatternRules.
+Unset Hammer MembershipBridge.

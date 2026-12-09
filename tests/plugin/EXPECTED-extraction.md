@@ -1340,33 +1340,32 @@ the proofs; where they are omitted, a proof field states nothing of its
 own. With the switch off no cover is
 computed and every problem is the one the translation writes without it.
 
-`pattern_rules_pred.v` sets `Hammer MembershipBridge` (unset by default) and
-prints the switch before anything is translated, then the bundles of `ev`
-and of its families `lastp`, at a type and a predicate parameter with
-indices at the type and at lists of it, the mutual block
-`Up`/`Side`, whose rules at successors grow the indices, `fw`, whose rule at
-a successor states a fresh witness, `stepv` and `stk`, at indices that are
-not constructor terms, `ond`, whose leaf states a lift, `pd`, at an index
-whose constructor `ds` has a dependent field, `noidx`, with no index, the
-data family `vec`, `pg`, `Itb` and `pq`, at indices whose constructors have
-a proof field (`tg1 : forall n, n > 0 -> nat -> tg`), a Prop-sorted field
-followed by a proof of it, and a field typed over an earlier proof field,
-`lb`, `ob`, `nb` and `lu`, at `list bool`, `option bool`, `nat * bool` and
-`list unit`, whose translation states a membership bridge, and `Ptl`, at a
-type whose constructor `tl1` has a field of type
-`dpair nat (fun _ => nat)`, and, with the guards stated, `Gv`, whose second
-index has the type `wrapn n` of the first: set, as the first translation of
-the process;
-unset; set again; with `Hammer InversionGuardOmission` unset; and with
-`Hammer ClosureGuards` set. It prints the cover of `Ptl` with the guards
-stated, the cover of `lb` computed first and after `ob`, `nb` and `lu`, the
-covers of the families whose leaves have no rule, the coinductive `cev`
-among them, the cover of `pd`, the
-covers and the rules of `Side` and `Up` at a size allowance of once the
-inverse, counts the covers that dumps compute, dumps
-a goal over `ev` and the closure of `ev`, and dumps a goal over `pg`, `Itb`,
-`pq`, `Ptl`, `lb`, `ob`, `nb`, `lu` and `ond` with the switch unset and set,
-with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
+`pattern_rules_pred.v` prints the switch before anything is translated, then
+the bundles of `ev` and of its families `lastp`, at a type and a predicate
+parameter with indices at the type and at lists of it, the mutual block
+`Up`/`Side`, whose rules at successors grow the indices, `fw`, whose rule at a
+successor states a fresh witness, `stepv` and `stk`, at indices that are not
+constructor terms, `ond`, whose leaf states a lift, `pd`, at an index whose
+constructor `ds` has a dependent field, `noidx`, with no index, the data
+family `vec`, `pg`, `Itb` and `pq`, at indices whose constructors have a proof
+field (`tg1 : forall n, n > 0 -> nat -> tg`), a Prop-sorted field followed by
+a proof of it, and a field typed over an earlier proof field, `lb`, `ob`, `nb`
+and `lu`, at `list bool`, `option bool`, `nat * bool` and `list unit`, types
+that have membership bridges, and `Ptl`, at a type whose constructor `tl1` has
+a field of type `dpair nat (fun _ => nat)`, and, with the guards stated, `Gv`,
+whose second index has the type `wrapn n` of the first: set, as the first
+translation of the process; unset; set again; with
+`Hammer InversionGuardOmission` unset; and with `Hammer ClosureGuards` set. It
+prints the cover of `Ptl` with the guards stated, the cover of `lb` computed
+first and after `ob`, `nb` and `lu`, the covers of the families whose leaves
+have no rule, the coinductive `cev` among them, the cover of `pd`, the covers
+and the rules of `Side` and `Up` at a size allowance of once the inverse,
+counts the covers that dumps compute, dumps a goal over `ev` and the closure
+of `ev`, and dumps a goal over `pg`, `Itb`, `pq`, `Ptl`, `lb`, `ob`, `nb`,
+`lu` and `ond` with the switch unset and set, with the guards omitted and
+stated. `Hammer MembershipBridge`, unset by default, is set for the covers of
+`lb` and for the dumps of the goal over `pg`, ..., `ond` alone.
+`check-pattern-rules-pred.sh` asserts:
 
 - The rules, the covers and the reasons are `pattern_rules_pred.expected`
   up to fresh identifiers.
@@ -1395,14 +1394,16 @@ with the guards omitted and stated. `check-pattern-rules-pred.sh` asserts:
 - With the guards stated `Gv` has its rules at `S(k)` and at `(O, wn O x)`,
   and the first states the guard of the second index `w` at
   `wrapn (S k)`, the type of `w` with the split of `n` substituted.
-- `lb`, `ob`, `nb` and `lu` have rules by default: the membership bridges
-  that their leaves' translations state are stated by the translation of
-  the family too. `Ptl` has its rules at `tl1 d O` and `tl1 d (S k)` by
-  default; with the guards stated the guard of the field of `tl1` states a
-  lift that the translation of `Ptl` does not, and the leaves below that
-  node, whose own translations state only what that of `Ptl` states, are
-  skipped for `side axiom`, as `ond`'s leaf is by default. The cover of `lb` is the
-  same computed first and after `ob`, `nb` and `lu`.
+- `lb`, `ob`, `nb` and `lu` have rules by default. With
+  `Hammer MembershipBridge` set they have rules in the problem of the goal
+  over them, the membership bridges that their leaves' translations state
+  being stated by the translation of the family too, and the cover of `lb`
+  is the same computed first and after `ob`, `nb` and `lu`. `Ptl` has its
+  rules at `tl1 d O` and `tl1 d (S k)` by default; with the guards stated
+  the guard of the field of `tl1` states a lift that the translation of
+  `Ptl` does not, and the leaves below that node, whose own translations
+  state only what that of `Ptl` states, are skipped for `side axiom`, as
+  `ond`'s leaf is by default.
 - With the switch set the bundle of every family translated, `ond`'s
   included, is the one with it unset, rules left out, up to fresh
   identifiers: no lift axiom is added. Set, unset and set again in one
