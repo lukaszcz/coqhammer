@@ -436,7 +436,7 @@ Lemma evenish_chain :
 Proof.
   idtac "spec_replay: begin evenish_chain".
   intros i k e h.
-  Time hammer_replay "vampire" "cores/evenish-vampire.out".
+  hammer_replay "vampire" "cores/evenish-vampire.out".
 Qed.
 Print Assumptions evenish_chain.
 
@@ -449,39 +449,12 @@ Proof.
 Qed.
 Print Assumptions evenish_chain_pasted.
 
-(* The same replay with Hammer DirectedInversion, h being the hypothesis the
-   fact names: the checker prints the winning batch and the time of both,
-   and whether the directed arm closes the goal in an earlier batch; it
-   asserts neither.  The plain replay closes the chain in its first batch,
-   so the directed batch, second, is not reached. *)
-Set Hammer DirectedInversion.
-
-Lemma evenish_chain_directed :
-  forall i k, i = S (S (S (S k))) -> evenish i -> evenish k.
-Proof.
-  idtac "spec_replay: begin evenish_chain_directed".
-  intros i k e h.
-  Time hammer_replay "vampire" "cores/evenish-vampire.out".
-Qed.
-Print Assumptions evenish_chain_directed.
-
-Unset Hammer DirectedInversion.
-
 Unset Hammer LocalFacts.
 
-(* The experimental reconstruction arms, Hammer DepRouting and Hammer
-   DirectedInversion, each set for its own lemmas only.  With both off, as
-   above, every attempt has the eight batches of the reconstruction, the
-   legacy Reconstr batches being absent because Reconstr is not loaded. *)
+(* Every attempt has the eight batches of the reconstruction, the legacy
+   Reconstr batches being absent because Reconstr is not loaded.
 
-(* DepRouting: the batch of "dep: on" tactics runs second when an inversion
-   hint needs dependent elimination, and the batches keep their order
-   otherwise.  g03 and eqb_vec have such a hint (vec); p01 (ev, and nat for
-   E), g01_typing_only (no hint) and ev_sixteen (ev) have none.
-
-   ev_sixteen closes only in the batch of "dep: on" tactics, last with the
-   option off, as here, and still last with it on, ev being a Prop family
-   whose index needs no dependent elimination. *)
+   ev_sixteen closes only in the batch of "dep: on" tactics, the last. *)
 Lemma ev_sixteen : spec_defs.ev 16.
 Proof.
   idtac "spec_replay: begin ev_sixteen".
@@ -489,12 +462,10 @@ Proof.
 Qed.
 Print Assumptions ev_sixteen.
 
-(* The hint vec, an indexed data family, moves the batch of "dep: on"
-   tactics, and the goal, which has no vec, closes only in a general batch:
-   in the second batch, the first general one, with the option off, as
-   here, and in the third with it on, the first general batch following the
-   moved one.  The equation stays in the goal: introduced, it would be
-   cleared, the core not naming it. *)
+(* The goal, which has no vec, closes in the second batch, the first
+   general one, though the hint vec is an indexed data family.  The
+   equation stays in the goal: introduced, it would be cleared, the core
+   not naming it. *)
 Lemma eqb_vec : forall n m : nat, Nat.eqb n m = true -> n = m.
 Proof.
   idtac "spec_replay: begin eqb_vec".
@@ -503,148 +474,10 @@ Proof.
 Qed.
 Print Assumptions eqb_vec.
 
-Set Hammer DepRouting.
-
-Lemma g03_eprover_dep_routing :
-  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
-Proof.
-  idtac "spec_replay: begin g03_eprover_dep_routing".
-  intros A n v.
-  hammer_replay "eprover" "cores/g03-eprover.out".
-Qed.
-Print Assumptions g03_eprover_dep_routing.
-
-Lemma p01_eprover_dep_routing : forall n, spec_defs.ev (S (S n)) -> ev n.
-Proof.
-  idtac "spec_replay: begin p01_eprover_dep_routing".
-  intros n h.
-  hammer_replay "eprover" "cores/p01-eprover.out".
-Qed.
-Print Assumptions p01_eprover_dep_routing.
-
-Lemma p01_vampire_dep_routing : forall n, spec_defs.ev (S (S n)) -> ev n.
-Proof.
-  idtac "spec_replay: begin p01_vampire_dep_routing".
-  intros n h.
-  hammer_replay "vampire" "cores/p01-vampire.out".
-Qed.
-Print Assumptions p01_vampire_dep_routing.
-
-(* Closed in the third batch, which routing would shift. *)
-Lemma g01_typing_only_dep_routing : forall n, spec_defs.packet n -> P n.
-Proof.
-  idtac "spec_replay: begin g01_typing_only_dep_routing".
-  intros n h.
-  hammer_replay "cvc4" "cores/g01-typing-only.out".
-Qed.
-Print Assumptions g01_typing_only_dep_routing.
-
-Lemma ev_sixteen_dep_routing : spec_defs.ev 16.
-Proof.
-  idtac "spec_replay: begin ev_sixteen_dep_routing".
-  hammer_replay "cvc4" "cores/ev-inverse.out".
-Qed.
-Print Assumptions ev_sixteen_dep_routing.
-
-Lemma eqb_vec_dep_routing : forall n m : nat, Nat.eqb n m = true -> n = m.
-Proof.
-  idtac "spec_replay: begin eqb_vec_dep_routing".
-  intros n m.
-  hammer_replay "cvc4" "cores/vec-inverse.out".
-Qed.
-Print Assumptions eqb_vec_dep_routing.
-
-Unset Hammer DepRouting.
-
-(* DirectedInversion: one more batch, right after the first, when the core
-   says which hypotheses, one to three, the prover inverted. *)
-Set Hammer DirectedInversion.
-
-(* x, in the empty fiber fin 0, is named by its typing next to the inverse
-   of fin, so the directed batch is added, its directed step being
-   sdepinvert x, fin being an indexed data family.  That step alone closes
-   an empty fiber, leaving no goal for the tactic of the batch, as
-   g05_directed_step shows.  The directed batch is not reached, however: the
-   first batch, whose inversion hints include fin, closes g05 before it
-   runs, which is why only the batch count and the kept owner are asserted
-   for g05_vampire_directed. *)
-Lemma g05_vampire_directed : forall (x : spec_defs.fin 0), False.
-Proof.
-  idtac "spec_replay: begin g05_vampire_directed".
-  intros x.
-  hammer_replay "vampire" "cores/g05-vampire.out".
-Qed.
-Print Assumptions g05_vampire_directed.
-
-Lemma g05_directed_step : forall (x : spec_defs.fin 0), False.
-Proof.
-  intros x.
-  sdepinvert x.
-Qed.
-
-Lemma g03_eprover_directed :
-  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
-Proof.
-  idtac "spec_replay: begin g03_eprover_directed".
-  intros A n v.
-  hammer_replay "eprover" "cores/g03-eprover.out".
-Qed.
-Print Assumptions g03_eprover_directed.
-
-(* No directed hypothesis: a core naming no hypothesis, and one naming the
-   typing of h but no inverse. *)
-Lemma owner_qualified_global_directed : forall n (shadowed : bool), n + 0 = n.
-Proof.
-  idtac "spec_replay: begin owner_qualified_global_directed".
-  intros n shadowed.
-  hammer_replay "cvc4" "cores/owner-qualified-global.out".
-Qed.
-Print Assumptions owner_qualified_global_directed.
-
-Lemma g01_typing_only_directed : forall n, spec_defs.packet n -> P n.
-Proof.
-  idtac "spec_replay: begin g01_typing_only_directed".
-  intros n h.
-  hammer_replay "cvc4" "cores/g01-typing-only.out".
-Qed.
-Print Assumptions g01_typing_only_directed.
-
-(* Three local facts give three directed hypotheses, four give none.  E's
-   cores cite the fact of each hypothesis, ev n, ev m, ... for ev at
-   S (S n), S (S m), ...; the first batch closes either goal, before the
-   directed batch, and the batches are fixed before any runs. *)
-Lemma hinv_three_directed :
-  forall n m k (h1 : spec_defs.ev (S (S n))) (h2 : spec_defs.ev (S (S m)))
-    (h3 : spec_defs.ev (S (S k))), ev n /\ ev m /\ ev k.
-Proof.
-  idtac "spec_replay: begin hinv_three_directed".
-  intros n m k h1 h2 h3.
-  hammer_replay "eprover" "cores/hinv-three.out".
-Qed.
-Print Assumptions hinv_three_directed.
-
-Lemma hinv_four_directed :
-  forall n m k j (h1 : spec_defs.ev (S (S n))) (h2 : spec_defs.ev (S (S m)))
-    (h3 : spec_defs.ev (S (S k))) (h4 : spec_defs.ev (S (S j))),
-    ev n /\ ev m /\ ev k /\ ev j.
-Proof.
-  idtac "spec_replay: begin hinv_four_directed".
-  intros n m k j h1 h2 h3 h4.
-  hammer_replay "eprover" "cores/hinv-four.out".
-Qed.
-Print Assumptions hinv_four_directed.
-
-Unset Hammer DirectedInversion.
-
 (* The family ev of h hidden behind two definitions.  When the tactics of
    sauto look for a hypothesis to invert, they unfold one definition at the
-   head of its type, so none of them inverts h, and no batch closes the goal
-   (ev_hidden).  The directed step reduces the type of h fully, and with
-   DirectedInversion the directed batch, second, closes it after sinvert h,
-   ev being a Prop family whose index needs no dependent elimination
-   (ev_hidden_directed).  The reported tactic is the proof of one of the
-   fresh copies of ev_hidden_directed pasted below, which closed when the
-   file compiled. *)
+   head of its type, so none of them inverts h, and no batch closes the
+   goal. *)
 Definition ev_once (n : nat) := spec_defs.ev n.
 Definition ev_twice (n : nat) := ev_once n.
 
@@ -654,148 +487,6 @@ Proof.
   intros n h.
   Fail hammer_replay "cvc4" "cores/ev-hidden.out".
 Abort.
-
-Set Hammer DirectedInversion.
-
-Lemma ev_hidden_directed : forall n (h : ev_twice (S (S n))), ev n.
-Proof.
-  idtac "spec_replay: begin ev_hidden_directed".
-  intros n h.
-  hammer_replay "cvc4" "cores/ev-hidden.out".
-Qed.
-Print Assumptions ev_hidden_directed.
-
-Unset Hammer DirectedInversion.
-
-Lemma ev_hidden_pasted_hauto : forall n (h : ev_twice (S (S n))), ev n.
-Proof.
-  intros n h.
-  sinvert h; hauto inv: ev.
-Qed.
-
-Lemma ev_hidden_pasted_qauto : forall n (h : ev_twice (S (S n))), ev n.
-Proof.
-  intros n h.
-  sinvert h; qauto inv: ev.
-Qed.
-
-Lemma ev_hidden_pasted_hfcrush : forall n (h : ev_twice (S (S n))), ev n.
-Proof.
-  intros n h.
-  sinvert h; hfcrush inv: ev.
-Qed.
-
-Lemma ev_hidden_pasted_hauto_lq : forall n (h : ev_twice (S (S n))), ev n.
-Proof.
-  intros n h.
-  sinvert h; hauto lq: on inv: ev.
-Qed.
-
-(* Both arms: the directed batch runs second and the batch of "dep: on"
-   tactics, moved by a hint that needs dependent elimination, third.  g03
-   still closes in the directed batch, after sdepinvert v.  The local fact
-   of h in packet, which E's core of g01 in hinv.out cites, gives the hint
-   packet and directs sdepinvert h, which does not help with ev 16; that
-   goal closes only in the batch of "dep: on" tactics, as ev_sixteen does,
-   here third. *)
-Set Hammer DepRouting.
-Set Hammer DirectedInversion.
-
-Lemma g03_eprover_both :
-  forall A n (v : spec_defs.vec A (S n)), exists x t, v = vcons A n x t.
-Proof.
-  idtac "spec_replay: begin g03_eprover_both".
-  intros A n v.
-  hammer_replay "eprover" "cores/g03-eprover.out".
-Qed.
-Print Assumptions g03_eprover_both.
-
-Lemma ev_sixteen_both : forall n (h : spec_defs.packet n), spec_defs.ev 16.
-Proof.
-  idtac "spec_replay: begin ev_sixteen_both".
-  intros n h.
-  hammer_replay "eprover" "cores/hinv.out".
-Qed.
-Print Assumptions ev_sixteen_both.
-
-Unset Hammer DirectedInversion.
-Unset Hammer DepRouting.
-
-(* A predicate whose index type, {n : nat & fin n}, has a constructor,
-   existT, with a field whose type depends on an earlier field, so that its
-   inversion needs dependent elimination.  Inverting x below needs the
-   dependent injectivity of existT: the tactics of the first batch do not
-   terminate on the goal, and "sinvert x" followed by them does not close it
-   either.  The section lowers the time limit of a batch to 1 s, the winning
-   tactics taking a few milliseconds. *)
-Inductive pinned : {n : nat & spec_defs.fin n} -> Prop :=
-| pin : pinned (existT _ 2 (spec_defs.F1 1)).
-
-Section Pinned.
-
-Local Set Hammer ReconstrLimit 1.
-
-(* The batch of "dep: on" tactics, second, closes the goal. *)
-Set Hammer DepRouting.
-
-Lemma pinned_dep_routing :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  idtac "spec_replay: begin pinned_dep_routing".
-  intros y x.
-  hammer_replay "cvc4" "cores/pinned.out".
-Qed.
-Print Assumptions pinned_dep_routing.
-
-Unset Hammer DepRouting.
-
-(* The directed batch, second, closes the goal after sdepinvert x. *)
-Set Hammer DirectedInversion.
-
-Lemma pinned_directed :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  idtac "spec_replay: begin pinned_directed".
-  intros y x.
-  hammer_replay "cvc4" "cores/pinned.out".
-Qed.
-Print Assumptions pinned_directed.
-
-Unset Hammer DirectedInversion.
-
-End Pinned.
-
-(* The tactic pinned_directed reports, pasted into fresh proofs: one lemma
-   for each tactic of the directed batch, any of which can win.  The checker
-   requires each of them to state pinned_directed and to introduce as it
-   does, and the reported tactic to be the proof of one of them. *)
-Lemma pinned_pasted_hauto :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  intros y x.
-  sdepinvert x; hauto inv: pinned.
-Qed.
-
-Lemma pinned_pasted_qauto :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  intros y x.
-  sdepinvert x; qauto inv: pinned.
-Qed.
-
-Lemma pinned_pasted_hfcrush :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  intros y x.
-  sdepinvert x; hfcrush inv: pinned.
-Qed.
-
-Lemma pinned_pasted_hauto_lq :
-  forall (y : spec_defs.fin 2) (x : pinned (existT _ 2 y)), y = F1 1.
-Proof.
-  intros y x.
-  sdepinvert x; hauto lq: on inv: pinned.
-Qed.
 
 (* The negative controls: without the retention of owners the inverted
    hypothesis is cleared, and the replays above fail. *)
@@ -867,16 +558,3 @@ Proof.
   intros n δ u.
   Fail hammer_replay "cvc4" "cores/owner-unicode.out".
 Abort.
-
-(* A directed hypothesis is one the tactics see: x, cleared here, is not
-   inverted, and no batch is added. *)
-Set Hammer DirectedInversion.
-
-Lemma g05_vampire_directed_unretained : forall (x : spec_defs.fin 0), False.
-Proof.
-  idtac "spec_replay: begin g05_vampire_directed_unretained".
-  intros x.
-  Fail hammer_replay "vampire" "cores/g05-vampire.out".
-Abort.
-
-Unset Hammer DirectedInversion.

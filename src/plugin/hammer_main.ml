@@ -580,113 +580,6 @@ let check_goal_prop gl =
   | Sort s -> Sorts.is_prop s || Sorts.is_sprop s
   | _ -> false
 
-(* Whether eliminating a hypothesis whose type is in the family [ind] calls
-   for the dependent tactics ("dep: on", [sdepinvert]).  Decided from the
-   declarations of the global environment [env] alone, never from an ATP
-   core, in two cases:
-   - an indexed data family: [ind] has an index and its arity sort is neither
-     Prop nor SProp; a sort-polymorphic family, whose arity sort is a sort
-     variable, counts as data, since it can be instantiated outside Prop;
-   - [ind], of any sort, has an index whose type, after head reduction in the
-     context of the parameters and the earlier indices, is an inductive with
-     a constructor that has a field whose type depends on an earlier field
-     (an index of type [{n : nat & fin n}], for one).  Matching an index
-     against such a constructor may need dependent injectivity, which is
-     Eqdep.Eq_rect_eq.eq_rect_eq in Rocq.  Only the inductive at the head of
-     an index type is examined, not the inductives in its arguments. *)
-let needs_dep_elim env ind =
-  let (_, mip) = Inductive.lookup_mind_specif env ind in
-  let indexed_data =
-    mip.mind_nrealargs > 0 &&
-    not (Sorts.is_prop mip.mind_sort || Sorts.is_sprop mip.mind_sort)
-  in
-  let index_type_has_dependent_field env ty =
-    match Constr.kind (fst (Constr.decompose_app (Reduction.whd_all env ty))) with
-    | Ind (ind', _) ->
-       let (_, mip') = Inductive.lookup_mind_specif env ind' in
-       List.exists (ctor_has_dependent_field mip')
-         (List.init (Array.length mip'.mind_nf_lc) Fun.id)
-    | _ -> false
-  in
-  (* The index declarations, outermost first, each checked in the context of
-     the parameters and the earlier indices. *)
-  let rec dependent_index env = function
-    | [] -> false
-    | decl :: rest ->
-       (Rel.Declaration.is_local_assum decl &&
-          index_type_has_dependent_field env (Rel.Declaration.get_type decl))
-       || dependent_index (Environ.push_rel decl env) rest
-  in
-  let (indices, params) = List.chop mip.mind_nrealdecls mip.mind_arity_ctxt in
-  indexed_data || dependent_index (Environ.push_rel_context params env) (List.rev indices)
-
-(* The family of the type [ty], after head reduction, if it is in one. *)
-let head_inductive env sigma ty =
-  let hd = fst (EConstr.decompose_app sigma (Reductionops.whd_all env sigma ty)) in
-  if EConstr.isInd sigma hd then Some (fst (EConstr.destInd sigma hd)) else None
-
-(* The hypotheses of the goal [gl] that the ATP core [info] says the prover
-   inverted, in context order, each with whether its family needs dependent
-   elimination ([needs_dep_elim]): every hypothesis of a local fact
-   ($_hinv_h$...) of the core, and every hypothesis whose type the core states
-   ($_typeof_h, or the bare proof name h) and whose type, after head
-   reduction, is in a family whose inverse ($_inversion_<ind> or
-   $_inversion_<ind>$<n>) the core names.  A hypothesis cleared before the
-   batches is not in the context of [gl], so it is not one of them. *)
-let directed_hyps info gl =
-  let env = Proofview.Goal.env gl in
-  let sigma = Proofview.Goal.sigma gl in
-  (* Among the inversion hints [get_tac_args] has resolved already, so
-     resolving them cannot fail here, inside the tactics. *)
-  let families = locate_inductives info.Provers.inversion_premises in
-  let inverted s = List.exists (fun h -> h.Atp_names.hinv_owner = s) info.Provers.hinvs in
-  let typed s = List.mem s info.Provers.typed_names in
-  List.filter_map
-    begin fun decl ->
-      let id = Named.Declaration.get_id decl in
-      let s = Id.to_string id in
-      let family = lazy (head_inductive env sigma (Named.Declaration.get_type decl)) in
-      let in_families () =
-        match Lazy.force family with
-        | Some ind -> List.exists (Ind.CanOrd.equal ind) families
-        | None -> false
-      in
-      if inverted s || (typed s && in_families ()) then
-        Some (id, match Lazy.force family with
-                  | Some ind -> needs_dep_elim (Global.env ()) ind
-                  | None -> false)
-      else
-        None
-    end
-    (List.rev (Proofview.Goal.hyps gl))
-
-(* The tactics of [batch], each run on every goal left by the directed steps
-   on the hypotheses of [hyps] (as returned by [directed_hyps]), in order:
-   [sinvert h], or [sdepinvert h] when the family of [h] needs dependent
-   elimination.  Such a tactic succeeds only if it closes every goal the
-   steps leave, so trivially when they leave none, as for a hypothesis in an
-   empty fiber.  Its name is the one place that renders it as it is written
-   in a proof script, [step; ...; step; tactic], to which [tactic_with_args]
-   appends the arguments of [tactic].  A step can consume or rename a
-   hypothesis that a later step names, as when inverting [h] substitutes away
-   an equation on the index of [h], and a hypothesis whose type has no
-   inductive head gets [sinvert]; a step that then fails makes the tactics of
-   the batch fail in the ordinary way, and the next batch runs. *)
-let directed_batch hyps batch =
-  let steps =
-    List.map
-      begin fun (id, dep) ->
-        let name = if dep then "sdepinvert" else "sinvert" in
-        (Utils.ltac_apply ("Tactics." ^ name) [Utils.mk_tac_arg_id id],
-         name ^ " " ^ Id.to_string id)
-      end
-      hyps
-  in
-  let prefix = List.fold_left (fun acc (tac, _) -> acc <*> tac) Tacticals.tclIDTAC steps in
-  List.map
-    (fun (tac, name) -> (prefix <*> tac, String.concat "; " (List.map snd steps @ [name])))
-    batch
-
 (***************************************************************************************)
 
 (* What one reconstruction attempt runs with: the arguments the tactics take
@@ -699,13 +592,13 @@ type reconstruction_args = {
 }
 
 (* The reconstruction tactics, each with its name as it is written in a proof
-   script, without its arguments, in the groups that [run_tactics] orders
-   into batches. *)
+   script, without its arguments: the pretactics, the first batch, the
+   general batches, the batch of the "dep: on" tactics last among them, and
+   the legacy batches. *)
 type reconstruction_tactics = {
   rt_pretactics : (unit Proofview.tactic * string) list;
   rt_first : (unit Proofview.tactic * string) list;
   rt_general : (unit Proofview.tactic * string) list list;
-  rt_dep_batch : (unit Proofview.tactic * string) list;
   rt_legacy : (unit Proofview.tactic * string) list list;
 }
 
@@ -1007,40 +900,17 @@ let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = invert
       end
       (fun _ -> [])
   in
-  { rt_pretactics = pretactics; rt_first = first; rt_general = general;
-    rt_dep_batch = dep_batch; rt_legacy = legacy }
+  { rt_pretactics = pretactics; rt_first = first;
+    rt_general = general @ [dep_batch]; rt_legacy = legacy }
 
 (* Runs the reconstruction tactics for [args] on the goal after clearing
-   [args.ra_clear]: the pretactics, then the numbered batches, each under
-   [Opt.reconstr_timelimit], until a tactic succeeds.  [directed] gives the
-   hypotheses of the cleared goal to invert in the batch of
-   [Opt.directed_inversion] (see [directed_hyps]); it is not called with the
-   option off.  The callbacks are those of [reconstruct], except that
-   [on_success] receives the winning tactic only. *)
-let run_tactics args directed ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
+   [args.ra_clear]: the pretactics, then the numbered batches, the first,
+   the general and the legacy ones, each under [Opt.reconstr_timelimit],
+   until a tactic succeeds.  The callbacks are those of [reconstruct],
+   except that [on_success] receives the winning tactic only. *)
+let run_tactics args ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
   let table = reconstruction_tactics args in
-  (* The batches between the first and the legacy ones: the general batches,
-     then the batch of the "dep: on" tactics, which [Opt.dep_routing] moves
-     to the front when an inversion hint needs dependent elimination. *)
-  let middle =
-    if !Opt.dep_routing &&
-         List.exists (needs_dep_elim (Global.env ())) args.ra_inverts then
-      table.rt_dep_batch :: table.rt_general
-    else
-      table.rt_general @ [table.rt_dep_batch]
-  in
-  (* The batch of [Opt.directed_inversion], placed right after the first
-     batch: the first batch after the directed steps, when there are one to
-     three hypotheses to invert in the cleared goal [gl]. *)
-  let directed_batches gl =
-    if !Opt.directed_inversion then
-      match directed gl with
-      | [] -> []
-      | hyps when List.length hyps > 3 -> []
-      | hyps -> [directed_batch hyps table.rt_first]
-    else
-      []
-  in
+  let tactics = table.rt_first :: table.rt_general @ table.rt_legacy in
   let run limit tacs f_success f_failure =
     Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
@@ -1080,9 +950,6 @@ let run_tactics args directed ~on_cleared ~on_batches ~on_success ~on_failure ~o
          begin fun gl ->
            on_cleared
              (List.rev_map Named.Declaration.get_id (Proofview.Goal.hyps gl));
-           let tactics =
-             table.rt_first :: directed_batches gl @ middle @ table.rt_legacy
-           in
            on_batches (List.length tactics);
            run 1 table.rt_pretactics on_success
              begin fun () ->
@@ -1116,7 +983,7 @@ let reconstruct env sigma gl info ~on_start ~on_cleared ~on_batches ~on_success 
       ra_clear = hyps_to_clear env sigma gl used_ids }
   in
   on_start args;
-  run_tactics args (directed_hyps info)
+  run_tactics args
     ~on_cleared ~on_batches ~on_success:(on_success args) ~on_failure ~on_batch
 
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
@@ -2038,16 +1905,15 @@ let read_atp_output format fname =
      run on, in context order; not printed when the clearing fails;
    - [hammer_replay: batches <n>], right after the context line: the number
      of numbered batches of the attempt, which run after the pretactics and
-     are numbered 1 to <n>: the batches of [run_tactics], with the batch of
-     DirectedInversion when there is one and with the legacy Reconstr batches
-     when their tactics are loaded, the pretactics not counted;
+     are numbered 1 to <n>: the batches of [run_tactics], with the legacy
+     Reconstr batches when their tactics are loaded, the pretactics not
+     counted;
    - [hammer_replay: batch <k>], on success: the winning batch, 0 being the
      pretactics;
    - [hammer_replay: tactic <tactic>], on success: the winning tactic with its
      arguments as [tactic_with_args] writes it, without [clear] and without a
      final period, so that it can follow the clearing of the cleared line in
-     a proof script; a tactic of the batch of DirectedInversion includes the
-     directed steps before it. *)
+     a proof script. *)
 let hammer_replay_tac format fname =
   try_goal_tactic
     begin fun gl ->

@@ -1,7 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('_HAMMER_GOAL', conjecture, (cspec__defs_2eev___24a1(cn)&(cspec__defs_2eev___24a1(cm)&cspec__defs_2eev___24a1(ck))), file('hinv-three.p', '_HAMMER_GOAL')).
-fof('$_hinv_h1$spec_defs.ev', axiom, cspec__defs_2eev___24a1(cn), file('hinv-three.p', '$_hinv_h1$spec_defs.ev')).
-fof('$_hinv_h2$spec_defs.ev', axiom, cspec__defs_2eev___24a1(cm), file('hinv-three.p', '$_hinv_h2$spec_defs.ev')).
-fof('$_hinv_h3$spec_defs.ev', axiom, cspec__defs_2eev___24a1(ck), file('hinv-three.p', '$_hinv_h3$spec_defs.ev')).
-% SZS output end CNFRefutation

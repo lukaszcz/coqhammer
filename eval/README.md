@@ -1184,12 +1184,10 @@ The diagnostics count the goals of the list only, and none is the endpoint:
 
 *Proof assumptions*: the column `dep-only` counts, per arm and round, the
 goals of the endpoint whose every `Success` of that round has a tactic with a
-marker of dependent elimination: `dep: on` among the options of a tactic of
-it, or a step `sdepinvert <h>`, which the batch of directed inversion writes
-before the tactic it runs (`sdepinvert x; hauto`). Such a proof may rest on
-`eq_rect_eq` or `JMeq_eq`. The column records the tactic text, not the axioms
-a proof uses: a marked proof may use no axiom, and an axiom that comes in
-through a cited lemma carries no marker. `Print Assumptions` on a closed
+marker of dependent elimination: `dep: on` among its options. Such a proof
+may rest on `eq_rect_eq` or `JMeq_eq`. The column records the tactic text,
+not the axioms a proof uses: a marked proof may use no axiom, and an axiom
+that comes in through a cited lemma carries no marker. `Print Assumptions` on a closed
 proof is the check.
 
 Checking that a directory is consistent and complete hashes every problem,

@@ -545,17 +545,9 @@ def cost_differences(run: PairedRun, control: str, candidate: str) -> list[float
 
 def has_dep_marker(tactic: str) -> bool:
     """Whether TACTIC, a winning tactic as a Success result writes it, has a
-    marker of dependent elimination: "dep: on" among the options of a
-    tactic of it, or a step "sdepinvert <h>", which the batch of directed
-    inversion writes before the tactic it runs, steps and tactic separated
-    by "; " (directed_batch in src/plugin/hammer_main.ml)."""
-    for part in tactic.split(";"):
-        words = part.split()
-        if words[:1] == ["sdepinvert"] or any(
-            word == "dep:" and value == "on" for word, value in zip(words, words[1:])
-        ):
-            return True
-    return False
+    marker of dependent elimination: "dep: on" among its options."""
+    words = tactic.split()
+    return any(word == "dep:" and value == "on" for word, value in zip(words, words[1:]))
 
 
 def dep_only(run: PairedRun, arm: str, round_number: int) -> set[str]:

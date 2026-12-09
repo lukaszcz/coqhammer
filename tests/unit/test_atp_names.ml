@@ -212,9 +212,9 @@ let () =
   check_strings "qualified global typing" [ "Top.M.h" ]
     (Atp_names.get_owners [ "$_typeof_Top.M.h" ])
 
-(* The names whose type the core states, the owners a directed inversion can
-   act on: bare premises and the subjects of typings, not the subjects of
-   definitions nor the hypotheses and equalities of local facts. *)
+(* The names whose type the core states: bare premises and the subjects of
+   typings, not the subjects of definitions nor the hypotheses and
+   equalities of local facts. *)
 let () =
   check_strings "typed names" [ "Foo.lemma"; "x" ]
     (Atp_names.get_typed_names mixed_core);

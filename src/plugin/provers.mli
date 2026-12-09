@@ -11,8 +11,8 @@ open Hh_term
    - unreserved: not empty, not '$'-initial, not HAMMER_GOAL and not
      beginning with _HAMMER_; no initial-letter filter.
    A good name is unreserved unless it is HAMMER_GOAL, so, for every name
-   but HAMMER_GOAL, deps <= typed_names <= owners, typings <= typed_names
-   and defs <= owners (<= for inclusion).  Always inversion_premises <=
+   but HAMMER_GOAL, deps <= owners, typings <= owners and defs <= owners
+   (<= for inclusion).  Always inversion_premises <=
    inversions.  The families of [hinvs] are in [inversions], and their
    hypotheses and equalities in [owners], when unreserved.  Every list but
    [deps], [injections] and [discrims] is sorted, without duplicates.
@@ -23,8 +23,6 @@ open Hh_term
      [cases], the inversion hints, each of which must resolve to an
      inductive type, and [hinvs], each family of which it follows with the
      other families of its mutual block (Hammer_main.block_hints);
-   - Hammer_main.directed_hyps: [inversion_premises], [hinvs] and
-     [typed_names];
    - [get_atp_deps], selecting a minimized problem: [deps], [defs],
      [typings], [types] and [inversion_premises]; [minimize] and
      Hammer_main.report_success compare the lengths of [deps] (and [defs]);
@@ -46,10 +44,9 @@ type atp_info = {
      good heads of the target types (in Defhash) of the subjects of
      $_inversion_, $_inj_, $_discrim_ and $_case_ *)
   types : string list;
-  (* [typed_names], subjects of $_def_, and the hypotheses and equalities of
-     [hinvs]; unreserved *)
+  (* bare names, subjects of $_typeof_ and of $_def_, and the hypotheses and
+     equalities of [hinvs]; unreserved *)
   owners : string list;
-  typed_names : string list; (* bare names and subjects of $_typeof_; unreserved *)
   inversion_premises : string list; (* subjects of $_inversion_; unreserved *)
   hinvs : Atp_names.hinv list; (* the $_hinv_ names with no empty segment; unfiltered *)
 }

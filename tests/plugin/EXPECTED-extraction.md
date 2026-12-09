@@ -465,10 +465,7 @@ the tactic one replay printed; `check-spec-replay.sh` allows no axiom in
 `Print Assumptions` for the predicates and at most
 `Eqdep.Eq_rect_eq.eq_rect_eq`, by its printed name, for `vec` (`JMeq_eq`
 is a theorem proved from it, never listed), and prints the axioms of the
-`vec` replay and its copy. The fact of `evenish` is also replayed with
-`Hammer DirectedInversion`; the batch and the time of both replays are
-printed, with whether the directed one closes in an earlier batch, and
-nothing of them is asserted.
+`vec` replay and its copy.
 `spec_minimize.v` requires the problem minimized to the core of `p01` to
 equal the one minimized to the generic inverse of `ev`, and, at 16
 predictions, the premises selected for the goal over `NoDup` to hold the

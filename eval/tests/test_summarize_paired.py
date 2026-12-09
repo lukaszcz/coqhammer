@@ -244,7 +244,7 @@ def main_tree(root: Path) -> Tree:
     g_tie    both 111; cand's cells are tied to ctl's runs, of 3 s; one win per
              round has a dep: on tactic, the other not
     g_most   cand 110, ctl 000 (a majority is not stable)
-    g_dep    both 111, every win by a dep: on tactic or an sdepinvert step
+    g_dep    both 111, every win by a dep: on tactic
     g_none   no problem in either arm
     g_lone   a problem in cand only (unpaired), reconstructed 111
     g_cells  a problem in both cells in cand, in knn-32 only in ctl; never reconstructed
@@ -278,7 +278,7 @@ def main_tree(root: Path) -> Tree:
     tree.win("cand", "g_most", (1, 2))
     for arm in ("ctl", "cand"):
         tree.win(arm, "g_dep", ALL, tactic="sauto dep: on")
-        tree.win(arm, "g_dep", ALL, cell="knn-128", tactic="sinvert h; sdepinvert x; hauto lq: on")
+        tree.win(arm, "g_dep", ALL, cell="knn-128", tactic="hauto lq: on dep: on")
     tree.win("cand", "g_lone", ALL)
     tree.win("ctl", "x_extra", ALL)
     tree.run("ctl", (1,), "knn-128", "eprover", "g_most", status="Timeout", cpu=12.5)
@@ -587,13 +587,11 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("| ctl | 1 | 3 | 1 |", section(self.output.stdout, "## Proof assumptions"))
 
     def test_the_marker_on_tactics_as_the_plugin_prints_them(self):
-        # The names of reconstruction_tactics and directed_batch in
-        # src/plugin/hammer_main.ml, as a Success result writes them.
-        marked = ["hauto lq: on dep: on", "hauto dep: on", "sauto lq: on dep: on", "sauto dep: on",
-                  "sdepinvert x; hauto", "sinvert h; sdepinvert x; qauto", "sdepinvert H0; hauto lq: on"]
+        # The names of reconstruction_tactics in src/plugin/hammer_main.ml,
+        # as a Success result writes them.
+        marked = ["hauto lq: on dep: on", "hauto dep: on", "sauto lq: on dep: on", "sauto dep: on"]
         unmarked = ["hauto", "srun (eauto)", "scongruence", "hauto lq: on drew: off", "hauto depth: 6 lq: on",
-                    "sinvert h; hauto", "sinvert h; sinvert x; hfcrush", "srun (Reconstr.rreasy)",
-                    "hauto brefl: on lq: on drew: off", ""]
+                    "srun (Reconstr.rreasy)", "hauto brefl: on lq: on drew: off", ""]
         self.assertEqual([t for t in marked if not summary.has_dep_marker(t)], [])
         self.assertEqual([t for t in unmarked if summary.has_dep_marker(t)], [])
 

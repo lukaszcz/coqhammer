@@ -541,7 +541,7 @@ class Report:
         self.add(
             "## Proof assumptions",
             "`dep-only`: the goals of the endpoint whose every `Success` in the round has a tactic with a marker "
-            "of dependent elimination (`dep: on` among its options, or a step `sdepinvert`). Such a proof may "
+            "of dependent elimination (`dep: on` among its options). Such a proof may "
             "rest on `eq_rect_eq` or `JMeq_eq`. The marker is read from the tactic text: a marked proof may "
             "use no axiom, and an axiom that comes in through a cited lemma has no marker.",
             table(["arm", "round", "reconstructed", "dep-only"], rows),

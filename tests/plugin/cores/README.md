@@ -21,9 +21,8 @@ problems of g01 state.
 The axiom names refer to the declarations of `spec_defs.v` (module
 `spec_defs`), in `owner-qualified-global.out` to a lemma of
 `spec_replay.v`, whose short name is also that of the hypothesis
-`owner-bare-hypothesis.out` names, and in `pinned.out` to the inductive
-`pinned` of `spec_replay.v`, and in `mutual-odd.out` to the fixpoint `odd`
-and in `mutual-par.out` to the definition `par` and the fixpoint `od3` of
+`owner-bare-hypothesis.out` names, and in `mutual-odd.out` to the fixpoint
+`odd` and in `mutual-par.out` to the definition `par` and the fixpoint `od3` of
 `mutual_fixpoints_transl.v` (module `mutual_fixpoints_transl`), and in
 `index-good.out` to the constructor `good` of `index_terms_atp.v` (module
 `index_terms_atp`), and in `hinv-evn.out`, `hinv-odd.out` and `hinv-ta.out`
@@ -184,8 +183,6 @@ included.
 | `hinv-evn.p` | `forall n (h : evn (S (S (S n)))), odd n` (`n h`) | `LocalFacts` | `$_hinv_h$chain_defs.evn`, `_HAMMER_GOAL` | `hinv-evn.out`, Vampire |
 | `hinv-odd.p` | `forall n (h : odd (S (S n))), odd n` (`n h`) | `LocalFacts` | `$_hinv_h$chain_defs.odd`, `_HAMMER_GOAL` | `hinv-odd.out`, E |
 | `hinv-ta.p` | `forall n m (h : ta nat (S (S n)) (S m)), nd n` (`n m h`) | `LocalFacts` | `$_hinv_h$chain_defs.ta`, `_HAMMER_GOAL` | `hinv-ta.out`, Vampire |
-| `hinv-three.p` | `forall n m k (h1 : ev (S (S n))) (h2 : ev (S (S m))) (h3 : ev (S (S k))), ev n /\ ev m /\ ev k` (`n m k h1 h2 h3`) | `LocalFacts` | `$_hinv_h1$spec_defs.ev`, `$_hinv_h2$spec_defs.ev`, `$_hinv_h3$spec_defs.ev`, `_HAMMER_GOAL` | `hinv-three.out`, E |
-| `hinv-four.p` | the goal of `hinv-three.p` with `j` and `h4 : ev (S (S j))` added and `ev j` conjoined (`n m k j h1 h2 h3 h4`) | `LocalFacts` | the records of `hinv-three.p` and `$_hinv_h4$spec_defs.ev` | `hinv-four.out`, E |
 
 ## Files
 
@@ -224,10 +221,8 @@ included.
 | `g03-rule-vampire.out` | g03 (`A n v`), and in `spec_replay.v` with an unrelated local (`A n v u`) | `vampire` | Vampire 5.0.1 | 6 | `Theorem`, real, from `g03-rule.p`: `$_inversion_spec_defs.vec$2`, the rule of `vec` at `S _`, `$tdef_A`, `$_typeof_v` and the conjecture |
 | `nodup-fact-vampire.out` | `forall (x y : nat) l (h : NoDup (x :: y :: l)), ~ In x (y :: l)` (`x y l h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `nodup.p`: `$_hinv_h$Stdlib.Lists.List.NoDup`, the local fact of `h` in `NoDup` of the standard library, and the conjecture |
 | `evenish-vampire.out` | `forall i k, i = S (S (S (S k))) -> evenish i -> evenish k`, with `evenish` of `spec_replay.v` (`i k e h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `evenish.p`: `$_hinv_h$spec_replay.evenish$e`, the local fact of `h` chained through `e`, and the conjecture |
-| `hinv.out` | g01 (`n h`), and `forall n (h : packet n), ev 16` (`n h`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `g01-fact.p`: `$_hinv_h$spec_defs.packet`, the local fact of `h` in `packet`, and the conjecture; read by `spec_replay.v`, `spec_minimize.v` and `rule_invariance.v` |
+| `hinv.out` | g01 (`n h`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `g01-fact.p`: `$_hinv_h$spec_defs.packet`, the local fact of `h` in `packet`, and the conjecture; read by `spec_minimize.v` and `rule_invariance.v` |
 | `hinv-equality.out` | `forall k m (e : k = S (S m)) (h : ev k) (u : bool), ev m` (`k m e h u`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `ev-eq.p`: `$_hinv_h$spec_defs.ev$e`, the local fact of `h` with the local equality `e`, and the conjecture |
-| `hinv-three.out` | `forall n m k (h1 : ev (S (S n))) (h2 : ev (S (S m))) (h3 : ev (S (S k))), ev n /\ ev m /\ ev k` (`n m k h1 h2 h3`) | `eprover` | E 3.5.11 | 4 | `Theorem`, real, from `hinv-three.p`: `$_hinv_h1$spec_defs.ev`, `$_hinv_h2$spec_defs.ev`, `$_hinv_h3$spec_defs.ev` and the conjecture |
-| `hinv-four.out` | the goal of `hinv-three.out` with `j` and `h4 : ev (S (S j))` added and `ev j` conjoined (`n m k j h1 h2 h3 h4`) | `eprover` | E 3.5.11 | 5 | `Theorem`, real, from `hinv-four.p`: the three local facts of `hinv-three.out`, `$_hinv_h4$spec_defs.ev` and the conjecture |
 | `hinv-evn.out` | `forall n (h : evn (S (S (S n)))), odd n`, with `evn` and `odd` of `chain_defs.v` (`n h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `hinv-evn.p`: `$_hinv_h$chain_defs.evn`, a local fact in the first family of a mutual block of two, and the conjecture |
 | `hinv-odd.out` | `forall n (h : odd (S (S n))), odd n`, with `odd` of `chain_defs.v` (`n h`) | `eprover` | E 3.5.11 | 2 | `Theorem`, real, from `hinv-odd.p`: `$_hinv_h$chain_defs.odd`, a local fact in the second family of that block, and the conjecture |
 | `hinv-ta.out` | `forall n m (h : ta nat (S (S n)) (S m)), nd n`, with `ta` and `nd` of `chain_defs.v` (`n m h`) | `vampire` | Vampire 5.0.1 | 2 | `Theorem`, real, from `hinv-ta.p`: `$_hinv_h$chain_defs.ta`, a local fact in the first family of a mutual block of three, and the conjecture |
@@ -238,7 +233,6 @@ included.
 | `unresolved-inversion.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_inversion_no.such`, the inverse of a family that does not exist, and `$_typeof_h` |
 | `inversion-not-inductive.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_inversion_Nat.add`, an inverse of a global that is not an inductive type, and `$_typeof_h` |
 | `unresolved-hinv.out` | g01 (`n h`) | `cvc4` | none, hand-written | — | **synthetic**, a negative: `$_hinv_h$no.such`, a local fact of `h` in a family that does not exist, only |
-| `pinned.out` | `forall (y : fin 2) (x : pinned (existT _ 2 y)), y = F1 1`, with `pinned` of `spec_replay.v` (`y x`) | `cvc4` | none, hand-written | — | **synthetic**: `$_inversion_spec_replay.pinned`, the bare proof hypothesis `x` and the conjecture |
 | `mutual-odd.out` | `odd 1 = true`, with `odd` of `mutual_fixpoints_transl.v`, declared with `even` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the successor equation `$_def_mutual_fixpoints_transl.odd$S` only |
 | `mutual-par.out` | `par 1 = true`, with `par n := od3 n` and `od3` of `mutual_fixpoints_transl.v`, declared with `ev3` by one `Fixpoint ... with ...` (no locals) | `cvc4` | none, hand-written | — | **synthetic**: the definition `$_def_mutual_fixpoints_transl.par` and the successor equation `$_def_mutual_fixpoints_transl.od3$S` only |
 | `index-good.out` | `Good (1 + k)`, with `Good` of `index_terms_atp.v` (`k`) | `cvc4` | none, hand-written | — | **synthetic**: the constructor statement `index_terms_atp.good` only |
