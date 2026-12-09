@@ -35,7 +35,7 @@ The translation options change the problem given to the provers:
   the family is their only typing premise, except for an index that
   determines a constructor argument of an enumeration or subset instance.
   `Set Hammer ClosureGuards` overrides it.
-- `MembershipBridge` (default: off): every enumeration, subset or empty type
+- `MembershipBridge` (default: off): an enumeration, subset or empty type
   that occurs as a term with no type variable in it, such as `bool` in
   `list bool`, gets an axiom that states membership in the type by its
   definition (`x : bool` iff `x = true` or `x = false`; `x` in
