@@ -30,13 +30,17 @@ The translation options change the problem given to the provers:
 
 - `InversionGuardOmission` (default: on): the inversion axiom of an
   inductive family, which says by which constructor an object of the family
-  is built, has no typing condition on the parameters and indices of the
-  family; the family itself is its only typing premise.
+  is built, and its rules at patterns have no typing condition on the
+  parameters and indices of the family; the membership of the object in
+  the family is their only typing premise, except for an index that
+  determines a constructor argument of an enumeration or subset instance.
+  `Set Hammer ClosureGuards` overrides it.
 - `MembershipBridge` (default: off): every enumeration, subset or empty type
-  that occurs as a term, such as `bool` in `list bool`, gets an axiom that
-  relates membership in the type to its constructors (`x : bool` iff
-  `x = true` or `x = false`), so that a statement instantiated at the type
-  applies to its elements.
+  that occurs as a term with no type variable in it, such as `bool` in
+  `list bool`, gets an axiom that states membership in the type by its
+  definition (`x : bool` iff `x = true` or `x = false`; `x` in
+  `{n : nat | P n}` iff `x` is a `nat` with `P x`), so that a statement
+  instantiated at the type applies to its elements.
 - `AppliedTyping` (default: on): a constant of a function type whose target
   is not a proposition also gets its typing in applied form,
   `forall args, c args : R` under conditions on the arguments, which spares
@@ -44,7 +48,8 @@ The translation options change the problem given to the provers:
 - `MutualFixpoints` (default: on): the equations of a function of a mutual
   `Fixpoint ... with ...` block name the other functions of the block by
   their own constants, as in `even (S x) = odd x`, and the problem holds
-  their definitions too; unset, each of them is an anonymous symbol.
+  their definitions too; unset, each of them is a fresh symbol with
+  equations of its own, unrelated to its constant.
 - `IndexTerms` (default: on): the indices in the result type of a
   constructor are read as written, with their constructor heads exposed
   (`S n + m` as `S (n + m)`) and a function call kept by its name; unset,
@@ -60,8 +65,9 @@ The translation options change the problem given to the provers:
   such as `v : vec A (S k)` being some `vcons a w`, and `fin 0` being empty.
 - `LocalFacts` (default: off): a hypothesis `h : I u` of the goal, for an
   inductive family `I`, also gets the inversion of its type at its indices
-  `u`, which uses the equalities among the hypotheses: for
-  `h : fin (S n)`, `h = F1` or `h = FS y` for some `y`.
+  `u`, read also through the equalities among the hypotheses: for
+  `h : fin (S n)`, or for `h : fin k` next to `e : k = S n`, `h = F1` or
+  `h = FS y` for some `y`.
 
 The reconstruction option:
 
@@ -74,13 +80,13 @@ do not follow from the inductive definition in every case, so the provers
 may find a proof that cannot be reconstructed. Rocq checks every
 reconstructed proof, so this never yields an unsound result. When the
 provers succeed and reconstruction fails, try again after
-`Unset Hammer InversionGuardOmission.`. Two such cases are known, both with
-an equality between functions among the premises: one proved by functional
-and propositional extensionality, such as `marked = fun _ => True`, and one
-that Rocq proves by conversion, without axioms, at a primitive record type
-whose only field is a proof, hidden behind a module signature. With either,
-the axioms without the typing conditions can be contradictory, and the
-provers then prove any goal.
+`Unset Hammer InversionGuardOmission.`. Two cases are known in which the
+axioms without the typing conditions are contradictory, so that the provers
+prove any goal; both have an equality between functions among the premises:
+one proved by functional and propositional extensionality, such as
+`marked = fun _ => True`, and one that Rocq proves by conversion, without
+axioms, at a primitive record type whose only field is a proof, hidden
+behind a module signature.
 
 Requirements
 ------------
