@@ -22,8 +22,8 @@ ev=spec_defs.ev
 dt=Corelib.Init.Datatypes
 transl_parts=(fresh off on guarded closure allowance)
 
-for part in "${transl_parts[@]}" inherited cold warm skipped dependent \
-            stats; do
+for part in "${transl_parts[@]}" inherited cold warm cold-bridge \
+            warm-bridge skipped dependent stats; do
   save_rule_part "$all" "$marker" "$part"
 done
 
@@ -204,12 +204,16 @@ grep -q '^leaf 1 .* emit=no:says nothing$' "$scratch/inherited-cover" &&
   [ "$(grep -c "$side" "$scratch/inherited-cover")" -eq 2 ] ||
   fail "$current (the leaves of Ptl)"
 
-# With Hammer MembershipBridge set, the cover of lb does not depend on what
-# was translated before it.
-current=order
-[ "$(cover_of cold "$c.lb")" = "$(cover_of warm "$c.lb")" ] ||
-  fail "$current (the cover of lb differs after other families)"
-[ -n "$(cover_of cold "$c.lb")" ] || fail "$current (no cover of lb)"
+# At the default of Hammer MembershipBridge and with it set, the cover of
+# lb does not depend on what was translated before it.
+for setting in "" -bridge; do
+  current=order$setting
+  [ "$(cover_of "cold$setting" "$c.lb")" = \
+    "$(cover_of "warm$setting" "$c.lb")" ] ||
+    fail "$current (the cover of lb differs after other families)"
+  [ -n "$(cover_of "cold$setting" "$c.lb")" ] ||
+    fail "$current (no cover of lb)"
+done
 
 # Why the leaves are skipped.
 current=skipped
@@ -271,12 +275,13 @@ for problem in 16 256; do
 done
 
 # The problem of a goal over pg, Itb, pq, Ptl, lb, ob, nb, lu and ond,
-# translated with Hammer MembershipBridge set, differs with Hammer
-# PredicatePatternRules set from the one with it unset by the rules alone,
-# with the guards omitted and stated: their records have the same names up
-# to fresh numbers, the rules left out.
+# translated at the default of Hammer MembershipBridge and with it set
+# (bridge-), differs with Hammer PredicatePatternRules set from the one with
+# it unset by the rules alone, with the guards omitted and stated
+# (guarded-): their records have the same names up to fresh numbers, the
+# rules left out.
 current="whole problems"
-for setting in "" guarded-; do
+for setting in "" guarded- bridge- bridge-guarded-; do
   off=$dump/pattern-rules-goal-${setting}off.p
   on=$dump/pattern-rules-goal-${setting}on.p
   diff -u <(record_names "$off") <(record_names "$on") >&2 ||

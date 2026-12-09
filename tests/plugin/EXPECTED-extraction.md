@@ -1374,8 +1374,9 @@ and the rules of `Side` and `Up` at a size allowance of once the inverse,
 counts the covers that dumps compute, dumps a goal over `ev` and the closure
 of `ev`, and dumps a goal over `pg`, `Itb`, `pq`, `Ptl`, `lb`, `ob`, `nb`,
 `lu` and `ond` with the switch unset and set, with the guards omitted and
-stated. `Hammer MembershipBridge`, unset by default, is set for the covers of
-`lb` and for the dumps of the goal over `pg`, ..., `ond` alone.
+stated. The covers of `lb` and the dumps of the goal over `pg`, ..., `ond`
+are made at the default of `Hammer MembershipBridge`, unset, and again with
+it set.
 `check-pattern-rules-pred.sh` asserts:
 
 - The rules, the covers and the reasons are `pattern_rules_pred.expected`
@@ -1405,11 +1406,12 @@ stated. `Hammer MembershipBridge`, unset by default, is set for the covers of
 - With the guards stated `Gv` has its rules at `S(k)` and at `(O, wn O x)`,
   and the first states the guard of the second index `w` at
   `wrapn (S k)`, the type of `w` with the split of `n` substituted.
-- `lb`, `ob`, `nb` and `lu` have rules by default. With
-  `Hammer MembershipBridge` set they have rules in the problem of the goal
-  over them, the membership bridges that their leaves' translations state
-  being stated by the translation of the family too, and the cover of `lb`
-  is the same computed first and after `ob`, `nb` and `lu`. `Ptl` has its
+- `lb`, `ob`, `nb` and `lu` have rules by default. They have rules in the
+  problem of the goal over them, and the cover of `lb` is the same computed
+  first and after `ob`, `nb` and `lu`, at the default of
+  `Hammer MembershipBridge` and with it set, where the membership bridges
+  that their leaves' translations state are stated by the translation of
+  the family too. `Ptl` has its
   rules at `tl1 d O` and `tl1 d (S k)` by default; with the guards stated
   the guard of the field of `tl1` states a lift that the translation of
   `Ptl` does not, and the leaves below that node, whose own translations
@@ -1430,7 +1432,8 @@ stated. `Hammer MembershipBridge`, unset by default, is set for the covers of
   the closure of `ev`, which does not.
 - The problem of the goal over `pg`, ..., `ond` with the switch set has the
   records of the one with it unset, by name up to fresh numbers, and the
-  rules besides, with the guards omitted and stated.
+  rules besides, with the guards omitted and stated, at the default of
+  `Hammer MembershipBridge` and with it set.
 
 ## pattern_rules_data
 

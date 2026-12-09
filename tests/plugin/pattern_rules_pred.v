@@ -18,10 +18,9 @@
    file prints; check-pattern-rules-pred.sh compares the rules with
    pattern_rules_pred.expected and asserts on the output and on the dumped
    problems.  The translation keeps its caches across commands, so each
-   change of a setting is followed by Hammer_cleanup.  Hammer
-   MembershipBridge, which is unset by default, is set for the covers of lb
-   and for the problems of the goal over the families, and unset after
-   each. *)
+   change of a setting is followed by Hammer_cleanup.  The covers of lb
+   and the problems of the goal over the families are made at the default
+   of Hammer MembershipBridge, which is unset, and again with it set. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -245,13 +244,23 @@ Hammer_spec_cover "ond".
 Hammer_spec_cover "cev".
 
 (* The cover of lb computed first and after the families over other types
-   with a membership bridge. *)
-Set Hammer MembershipBridge.
+   with a membership bridge, at the default and with Hammer
+   MembershipBridge set. *)
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: cold". exact I. Qed.
 Hammer_spec_cover "lb".
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: warm". exact I. Qed.
+Hammer_transl "ob".
+Hammer_transl "nb".
+Hammer_transl "lu".
+Hammer_spec_cover "lb".
+Set Hammer MembershipBridge.
+Hammer_cleanup.
+Goal True. idtac "pattern_rules: cold-bridge". exact I. Qed.
+Hammer_spec_cover "lb".
+Hammer_cleanup.
+Goal True. idtac "pattern_rules: warm-bridge". exact I. Qed.
 Hammer_transl "ob".
 Hammer_transl "nb".
 Hammer_transl "lu".
@@ -315,12 +324,12 @@ Unset Hammer PredicatePatternRules.
 
 (* The problems of a goal over the families with proof fields, membership
    bridges and a side node, with the switch unset and set, with the guards
-   omitted and stated. *)
+   omitted and stated, at the default and, named pattern-rules-goal-bridge-*,
+   with Hammer MembershipBridge set. *)
 Notation over_families :=
   (forall t y q z l o p u d,
      pg t -> Itb y -> pq q -> Ptl z -> lb l -> ob o -> nb p -> lu u ->
      ond d -> False).
-Set Hammer MembershipBridge.
 Hammer_cleanup.
 Goal over_families.
 Proof. intros. hammer_dump "pattern-rules-goal-off.p". Abort.
@@ -337,6 +346,25 @@ Set Hammer PredicatePatternRules.
 Hammer_cleanup.
 Goal over_families.
 Proof. intros. hammer_dump "pattern-rules-goal-guarded-on.p". Abort.
+Set Hammer InversionGuardOmission.
+Unset Hammer PredicatePatternRules.
+Set Hammer MembershipBridge.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-bridge-off.p". Abort.
+Set Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-bridge-on.p". Abort.
+Unset Hammer InversionGuardOmission.
+Unset Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-bridge-guarded-off.p". Abort.
+Set Hammer PredicatePatternRules.
+Hammer_cleanup.
+Goal over_families.
+Proof. intros. hammer_dump "pattern-rules-goal-bridge-guarded-on.p". Abort.
 Set Hammer InversionGuardOmission.
 Unset Hammer PredicatePatternRules.
 Unset Hammer MembershipBridge.
