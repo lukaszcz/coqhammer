@@ -83,7 +83,8 @@ class Report:
     def scope(self, title: str, cells: list[str] | None) -> None:
         run = self.run
         found = kinds.patterns(run, cells)
-        terms = {kind: kinds.kind_terms(run, found, self.attribution, kind, cells) for kind in kinds.KINDS}
+        shared = kinds.sound_and_core(run, cells)
+        terms = {kind: kinds.kind_terms(run, found, shared, self.attribution, kind, cells) for kind in kinds.KINDS}
         rows = [[f"`{kind}`", t.affected, len(t.gained), len(t.gained_attributed), len(t.kept),
                  len(t.kept_attributed), len(t.follows), len(t.toward_following), len(t.toward_gain)]
                 for kind, t in terms.items()]

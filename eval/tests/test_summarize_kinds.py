@@ -140,7 +140,8 @@ class KindsTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def terms(self, run: summary.PairedRun, kind: str, cells=None) -> kinds.KindTerms:
-        return kinds.kind_terms(run, kinds.patterns(run, cells), kinds.Attribution(run), kind, cells)
+        return kinds.kind_terms(run, kinds.patterns(run, cells), kinds.sound_and_core(run, cells),
+                                kinds.Attribution(run), kind, cells)
 
     def assert_refused(self, result: subprocess.CompletedProcess, message: str) -> None:
         self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)

@@ -141,13 +141,18 @@ def common(run: summary.PairedRun, first: str, second: str, cells: list[str] | N
     return found
 
 
-def reading(run: summary.PairedRun, found: Patterns, kind: str, cells: list[str] | None) -> Patterns:
+def sound_and_core(run: summary.PairedRun, cells: list[str] | None) -> Patterns:
+    """The rounds of sound and core compared as a pair in the scope CELLS
+    (common), the same for every kind; none when RUN has no core."""
+    return common(run, SOUND, CORE, cells) if CORE in run.arms else {}
+
+
+def reading(run: summary.PairedRun, found: Patterns, shared: Patterns, kind: str,
+            cells: list[str] | None) -> Patterns:
     """The rounds in which the terms of KIND are read in the scope CELLS:
     those of FOUND (patterns), but for all and keep-KIND compared as a pair
-    (common), and sound and core when RUN has core."""
-    read = dict(found)
-    if CORE in run.arms:
-        read.update(common(run, SOUND, CORE, cells))
+    (common), and sound and core as SHARED gives them (sound_and_core)."""
+    read = {**found, **shared}
     read.update(common(run, ALL, keep(kind), cells))
     return read
 
@@ -307,10 +312,11 @@ class KindTerms:
         return [goal for goal in self.kept if self.outputs[goal][0]]
 
 
-def kind_terms(run: summary.PairedRun, found: Patterns, attribution: Attribution, kind: str,
-               cells: list[str] | None) -> KindTerms:
+def kind_terms(run: summary.PairedRun, found: Patterns, shared: Patterns, attribution: Attribution,
+               kind: str, cells: list[str] | None) -> KindTerms:
     """The terms of KIND in the scope CELLS (None: every cell), FOUND the
-    rounds of every arm in the scope (patterns), read with the rounds of
+    rounds of every arm in the scope (patterns) and SHARED those of sound
+    and core compared as a pair (sound_and_core), read with the rounds of
     reading.  Outside the affected subset of keep-KIND against all in the
     scope every cell is tied or has no problem in either arm, so the two
     arms' rounds read are the same and the goal is neither gained, kept nor
@@ -318,7 +324,7 @@ def kind_terms(run: summary.PairedRun, found: Patterns, attribution: Attribution
     all and keep-KIND, and whose rounds read do not, differs by
     reconstruction alone: it is listed in reconstruction_only.  Rounds
     that are the same in FOUND are the same read."""
-    read = reading(run, found, kind, cells)
+    read = reading(run, found, shared, kind, cells)
     by_kind = paired_in(run, [ALL, keep(kind)])
     by_every = paired_in(run, reading_arms(run))
     pair = [goal for goal in run.goals if goal in by_kind]
