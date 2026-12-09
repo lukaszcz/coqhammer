@@ -56,9 +56,6 @@ val get_tacexpr : string -> Tacexpr.glob_tactic_arg list -> Tacexpr.glob_tactic_
 
 val ltac_apply : string -> Tacexpr.glob_tactic_arg list -> unit Proofview.tactic
 
-(* The hypothesis [id] as an argument of [ltac_apply]. *)
-val mk_tac_arg_id : Names.Id.t -> Tacexpr.glob_tactic_arg
-
 val ltac_eval : string -> Tacinterp.Value.t list -> unit Proofview.tactic
 
 val get_hyps : Proofview.Goal.t -> (Id.t * EConstr.t) list

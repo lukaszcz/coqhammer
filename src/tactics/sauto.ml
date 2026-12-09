@@ -231,6 +231,7 @@ let print_search_actions actions =
 
 (*****************************************************************************************)
 
+let mk_tac_arg_id id = Tacexpr.Reference (Locus.ArgVar CAst.(make id))
 let mk_tac_arg_constr t = Tacexpr.ConstrMayEval (ConstrTerm t)
 
 let erewrite b_all l2r id =
@@ -241,13 +242,13 @@ let erewrite b_all l2r id =
 let simp_hyps_tac () = Utils.ltac_apply "Tactics.simp_hyps" []
 let esimp_hyps_tac () = Utils.ltac_apply "Tactics.esimp_hyps" []
 let fail_tac () = Utils.ltac_apply "fail" []
-let sinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sinvert" [Utils.mk_tac_arg_id id])
-let seinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.seinvert" [Utils.mk_tac_arg_id id])
-let sdepinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sdepinvert" [Utils.mk_tac_arg_id id])
-let sedepinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sedepinvert" [Utils.mk_tac_arg_id id])
+let sinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sinvert" [mk_tac_arg_id id])
+let seinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.seinvert" [mk_tac_arg_id id])
+let sdepinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sdepinvert" [mk_tac_arg_id id])
+let sedepinvert_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.sedepinvert" [mk_tac_arg_id id])
 let ssubst_tac () = Utils.ltac_apply "Tactics.ssubst" []
 let subst_simpl_tac () = Utils.ltac_apply "Tactics.subst_simpl" []
-let srewrite_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.srewrite" [Utils.mk_tac_arg_id id])
+let srewrite_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.srewrite" [mk_tac_arg_id id])
 let intros_until_atom_tac () = Utils.ltac_apply "Tactics.intros_until_atom" []
 let simple_inverting_tac opts =
   Utils.ltac_apply
@@ -270,8 +271,8 @@ let simple_invert_tac opts id =
        with_reduction opts
          "Tactics.simple_invert"
          "Tactics.simple_invert_nored")
-    [Utils.mk_tac_arg_id id]
-let sapply_tac id = Utils.ltac_apply "Tactics.sapply" [Utils.mk_tac_arg_id id]
+    [mk_tac_arg_id id]
+let sapply_tac id = Utils.ltac_apply "Tactics.sapply" [mk_tac_arg_id id]
 let case_splitting_tac opts =
   Utils.ltac_apply
     (if opts.s_dep then
