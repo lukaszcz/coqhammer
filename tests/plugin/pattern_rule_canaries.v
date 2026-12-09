@@ -6,7 +6,12 @@
    rule from the rest of its problem with every pattern rule removed, and
    checks that no prover refutes the problem with the rules present.  At 96
    predictions the premises hold the declarations of every family and of
-   its index types. *)
+   its index types.  The guarded and the closed problems are dumped with
+   Hammer MembershipBridge set: with the guards stated, deriving the rules
+   of lb at true :: l and at false :: l from the generic inverse needs the
+   typing atoms of true and false at bool, which only the bridge of bool
+   gives.  The problem with the guards omitted is dumped at the default,
+   without the bridge. *)
 
 From Hammer Require Import Hammer.
 From Stdlib Require Import List.
@@ -87,6 +92,7 @@ Notation over_families :=
 Hammer_cleanup.
 Goal over_families.
 Proof. hammer_dump "pattern-rules-default.p". Abort.
+Set Hammer MembershipBridge.
 Unset Hammer InversionGuardOmission.
 Hammer_cleanup.
 Goal over_families.
@@ -96,3 +102,4 @@ Set Hammer ClosureGuards.
 Hammer_cleanup.
 Goal over_families.
 Proof. hammer_dump "pattern-rules-closure.p". Abort.
+Unset Hammer MembershipBridge.

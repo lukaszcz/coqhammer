@@ -184,7 +184,12 @@ of the file, at 96 predictions, so that the premises hold the declaration of
 every family and of its index types, is dumped with the guards omitted
 (`pattern-rules-default.p`), stated (`pattern-rules-guarded.p`, `Hammer
 InversionGuardOmission` unset) and closed (`pattern-rules-closure.p`, `Hammer
-ClosureGuards` set). The families are `ev`; `vec` and `fin`; `pp`, whose
+ClosureGuards` set). The guarded and the closed problems are dumped with
+`Hammer MembershipBridge` set: with the guards stated, deriving the rules of
+`lb` at `true :: l` and `false :: l` from the generic inverse needs the
+typing atoms of `true` and `false` at `bool`, which only the bridge of `bool`
+gives; the problem with the guards omitted is dumped without the bridge, at
+the default. The families are `ev`; `vec` and `fin`; `pp`, whose
 parameter `h` is a proof; `G` and `Gd`, whose second index has a type of the
 first, `wrapn n`, into which a split of `n` is substituted; `pg` and `dg`,
 indexed by `tg`, whose constructor `tg1 : forall n, n > 0 -> nat -> tg` has a

@@ -1075,7 +1075,11 @@ assert_provable "$tmpdir/inverse-canary-single.p" "$TIMEOUT" \
 # posed: they state the proof field of tg1 by its typing, a HasType atom,
 # from which the problem does not derive the proposition n > 0 that the
 # typing of tg1 asks for; check-pattern-rules-pred.sh and
-# check-pattern-rules-data.sh pin their shape.
+# check-pattern-rules-data.sh pin their shape.  The guarded and the closed
+# problems are dumped with Hammer MembershipBridge set: with the guards
+# stated, the rules of lb at true :: l and false :: l follow from the
+# generic inverse only through the typing atoms of true and false at bool,
+# which the bridge of bool gives.
 pattern_rule_counts="G:4 Gd:4 R2:8 dg:3 ev:2 evn:1 fin:2 lb:2 lv2:3 odd:2
   pp:1 vec:2"
 derive_pattern_rules "$tmpdir/pattern-rules-default.p" "" \
