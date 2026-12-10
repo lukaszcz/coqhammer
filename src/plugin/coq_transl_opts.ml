@@ -133,7 +133,7 @@ let opt_data_pattern_rules = ref false
    fact of a proof hypothesis only where no earlier proof hypothesis has
    the same fact (Coq_transl.register_hypotheses).  With Hammer LocalFacts
    unset no hypothesis is read for it. *)
-let opt_local_facts = ref false
+let opt_local_facts = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
 (* should guards be generated for discrimination axioms? *)

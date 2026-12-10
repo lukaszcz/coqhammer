@@ -449,8 +449,6 @@ Proof.
 Qed.
 Print Assumptions evenish_chain_pasted.
 
-Unset Hammer LocalFacts.
-
 (* Every attempt has the eight batches of the reconstruction, the legacy
    Reconstr batches being absent because Reconstr is not loaded.
 

@@ -295,9 +295,10 @@ Hammer_spec_cover "col".
 Hammer_spec_cover "indexed".
 
 (* The covers that the translation of a problem computes: none for a goal
-   over vec with the switch unset; none for the closure of ev with it set
-   alone; one for the closure of vec with it set; and none for the closure
-   of vec with Hammer PredicatePatternRules set alone. *)
+   over vec with the switch unset, where the local fact of v starts a
+   template of its own; none for the closure of ev with it set alone; one
+   for the closure of vec with it set; and none for the closure of vec
+   with Hammer PredicatePatternRules set alone. *)
 Unset Hammer DataPatternRules.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: stats". exact I. Qed.

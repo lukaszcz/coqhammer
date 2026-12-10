@@ -242,6 +242,14 @@ lf-r2-eq.p
 fof('$_hinv_h$local_facts.r2', axiom, (cl = cCorelib_2eInit_2eDatatypes_2enil___24a1(cCorelib_2eInit_2eDatatypes_2enat))).
 lf-ql-eq.p
 fof('$_hinv_h$local_facts.ql', axiom, (cCorelib_2eInit_2eDatatypes_2elist___24t(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2enil___24a1(cCorelib_2eInit_2eDatatypes_2enat)) & (c_3d___24a3(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2eO,cn) & clocal__facts_2eql___24a3(cCorelib_2eInit_2eDatatypes_2enat,c_3d___24a2(cCorelib_2eInit_2eDatatypes_2enat,cCorelib_2eInit_2eDatatypes_2eO),cCorelib_2eInit_2eDatatypes_2enil___24a1(cCorelib_2eInit_2eDatatypes_2enat))))).
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact n - none no index
+local_fact h spec_defs.fin full  size=27 clauses=2 layers=1
+local_fact e - none not a family
+local_fact m - none no index
+local_fact k - none no index
+local_fact h local_facts.lifted none no simplification; no common conjunct
+local_fact k - none no index
 local_fact h spec_defs.packet full  size=35 clauses=4 layers=1
 local_fact i - none no index
 local_fact v spec_defs.vec full  size=5 clauses=1 layers=1

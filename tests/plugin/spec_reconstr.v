@@ -233,5 +233,3 @@ Proof.
   intros n h.
   hammer.
 Qed.
-
-Unset Hammer LocalFacts.

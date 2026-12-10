@@ -286,8 +286,9 @@ Hammer_transl "Up".
 Hammer_spec_limits "family_size_factor" 4.
 
 (* The covers that the translation of a problem computes: none with the
-   switch unset; with it set, none for the closure of a data family or of
-   a family with no index, and one for the closure of ev. *)
+   switch unset, where the local fact of h starts a template of its own;
+   with it set, none for the closure of a data family or of a family with
+   no index, and one for the closure of ev. *)
 Unset Hammer PredicatePatternRules.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: stats". exact I. Qed.

@@ -224,9 +224,9 @@ Hammer_spec_limits "cover_work" 16384.
    after a census, in trace/before and trace/after, and
    check-hook-modes.sh compares them.  The census sets Hammer
    PredicatePatternRules, DataPatternRules and LocalFacts for its own
-   work.  So the problems of trace_default, where the file left the
-   switches unset, show that the census restores the switches; and those
-   of trace_switched, where the file set them, hold the local facts.  At
+   work.  So the problems of trace_default, where the switches are unset,
+   show that the census restores the switches; and those of
+   trace_switched, where the file set them, hold the local facts.  At
    the size allowance of once the inverse, which the file sets for
    trace_switched, the split of Side is refused, in its problems and in
    its census, which reads the bounds as the file set them.  A census
@@ -241,6 +241,8 @@ with Side : nat -> nat -> Prop :=
 | sidec : forall x y, Up (S (S x)) y -> Side x (S y).
 
 Local Set Warnings "-change-dir-deprecated".
+
+Unset Hammer LocalFacts.
 
 Lemma trace_default (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
 Proof.
@@ -276,7 +278,7 @@ Hammer_spec_limits "family_size_factor" 4.
 (* The defaults again, for the goals below. *)
 Unset Hammer PredicatePatternRules.
 Unset Hammer DataPatternRules.
-Unset Hammer LocalFacts.
+Set Hammer LocalFacts.
 
 (* A context the hook cannot read: the local definition of x is an
    existential variable.  The hook comes after the tactic that makes it. *)

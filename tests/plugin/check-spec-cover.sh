@@ -378,13 +378,14 @@ require_emits "no:side axiom"
 cover refused spec_cover.ond 2
 require_leaves "leaf 1 \\[PVar $v\\] root stop=size"
 
-# On demand: a dump of a goal over ev and vec computes no cover, the
+# On demand: a dump of a goal over ev and vec computes no cover, and starts
+# the templates of the local facts of its hypotheses v and h; the
 # diagnostic one, and asking again one from the cache.
 out=$scratch/demand
 current="on demand"
 mapfile -t counts < <(lines_with_prefix "covers=")
 [ "${#counts[@]}" -eq 4 ] || fail "$current (${#counts[@]} counts)"
-[ "${counts[*]:1}" = "$(cover_stats 0 1 0)" ] ||
+[ "${counts[*]:1}" = "covers=0 hyp_templates=2 $(cover_stats 1 0)" ] ||
   fail "$current (${counts[*]})"
 [ -s "$dump/spec-cover.p" ] || fail "$current (no problem dumped)"
 

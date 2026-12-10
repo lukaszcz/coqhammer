@@ -336,8 +336,8 @@ Goal forall n (h : tri (S n)), P n.
 Proof. intros. hammer_dump "lf-survivors-at.p". Abort.
 Hammer_spec_limits "hyp_survivors" 2.
 
-(* Off and on again: unset, the problems of the default; set again, those
-   of the first time it was set. *)
+(* Off and on again: unset, the problems without the facts; set again,
+   those of the first time it was set. *)
 Unset Hammer LocalFacts.
 Goal True. idtac "local_facts: off". Abort.
 Hammer_spec_stats.

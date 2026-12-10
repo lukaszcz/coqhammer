@@ -37,8 +37,6 @@ Proof.
   exact p.
 Qed.
 
-Unset Hammer LocalFacts.
-
 (* E's core of p01 cites the rule of ev at S (S _) and h, and the
    hand-written ev-inverse.out the generic inverse of ev alone. *)
 Set Hammer PredicatePatternRules.

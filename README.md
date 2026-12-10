@@ -66,7 +66,7 @@ The translation options change the problem given to the provers:
   `ev (S (S k)) -> ev k` and `~ ev 1`.
 - `DataPatternRules` (default: off): the same for an indexed data type,
   such as `v : vec A (S k)` being some `vcons a w`, and `fin 0` being empty.
-- `LocalFacts` (default: off): a hypothesis `h : I u` of the goal, for an
+- `LocalFacts` (default: on): a hypothesis `h : I u` of the goal, for an
   inductive family `I`, also gets the inversion of its type at its indices
   `u`, read also through the equalities among the hypotheses: for
   `h : fin (S n)`, or for `h : fin k` next to `e : k = S n`, `h = F1` or

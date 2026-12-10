@@ -90,24 +90,25 @@ done > "$scratch/pinned"
 diff -u "$here/local_facts.expected" "$scratch/pinned" >&2 ||
   fail "facts (differ from local_facts.expected up to fresh identifiers)"
 
-# Off by default, before anything is translated.
+# On by default, before anything is translated.
 out=$all
 current=default
 require_exact_line "the default of the switch" "Hammer LocalFacts" \
-  "Hammer LocalFacts is off"
+  "Hammer LocalFacts is on"
 
 # The templates started, counted between the lines Hammer_spec_stats
-# prints: none with the switch unset; one for each hypothesis of a family
-# among the fixtures, and none for the global gfin; none for an assumption
-# of no family, a local definition, an equality, a function, an index that
-# is a type and a family whose inverse states nothing; one for each of
+# prints: by default one for each hypothesis of a family, fin or lifted;
+# one for each hypothesis of a family among the fixtures, and none for the
+# global gfin; none for an assumption of no family, a local definition, an
+# equality, a function, an index that is a type and a family whose inverse
+# states nothing; one for each of
 # lifted (nat -> nat) k, lifted (nat -> nat) 0, wq bool true k, Ptl z and
 # the section variable hh in a goal, and none for hh in the diagnostic; then
 # one for blk_mark 1 with its constructors visible, none for it
 # blacklisted, whose inventory is incomplete, and one for each invariance
 # dump; none with the work of fin (S n) under the work of its declarations,
 # and one with the work at it, where the matches stop the template; one
-# for each other dump at the bounds; none with the switch unset again; then
+# for each other dump at the bounds; none with the switch unset; then
 # the one of the dump with the switch set again, and one for each
 # hypothesis of a family among the fixtures of the equalities.  Among the
 # chains: one for each of the last eight dumps of the equalities; one for
@@ -121,7 +122,7 @@ counts=$(for part in default facts controls limits off equalities chains; do
            select_section "$all" "$marker" "$part"
            lines_with_prefix "covers="
          done | sed 's/^covers=0 hyp_templates=//' | tr '\n' ' ')
-[ "$counts" = "0 0 0 33 0 0 5 10 0 1 9 0 1 24 8 21 4 8 4 " ] ||
+[ "$counts" = "0 3 0 33 0 0 5 10 0 1 9 0 1 24 8 21 4 8 4 " ] ||
   fail "stats (templates started: $counts)"
 
 # Each fact is closed: every variable it names is bound by one of its
@@ -229,7 +230,7 @@ grep -Fq "conjecture, p(cspec__defs_2eP___24a1(ci)))." \
 # fun _ => nat, which the generic inverse of Ptl lifts again, linked to the
 # closed lift of fun _ => nat, of Psel at a match on sel with its arrow
 # type at a match on sel, and none for the hypotheses of no family; and
-# the default is the switch unset.  So is the problem of rt_arrow that
+# the default is the switch set.  So is the problem of rt_arrow that
 # Hammer_dump_transl writes after the dump of Psel, which keeps its
 # translation state: with the switch unset it states no theory of sel, and
 # with the switch set the dropped template adds none.  Where there is a
@@ -247,8 +248,8 @@ added() {
     echo "(and states less)"
   fi
 }
-for pair in default-finS:off-finS default-eq:off-eq \
-            default-lifted:off-lifted off-lifted:lifted-on \
+for pair in finS:default-finS eq:default-eq \
+            off-lifted:default-lifted off-lifted:lifted-on \
             off-noindex:noindex off-def-eq-fun:def-eq-fun \
             scope-off:scope-on off-wq:wq-on off-ptl:ptl-on \
             off-psel:psel-on off-psel-diag:psel-on-diag; do
@@ -271,7 +272,9 @@ grep -q "^fof('local_facts\.rt_arrow', " "$dump/lf-off-psel-diag.p" &&
   fail "$current (lf-off-psel-diag.p: no rt_arrow, or the theory of sel)"
 for pair in "off-finS:finS:\$_hinv_h\$$fin " \
             "off-finS:on-finS:\$_hinv_h\$$fin " \
+            "off-finS:default-finS:\$_hinv_h\$$fin " \
             "off-eq:eq:\$_hinv_h\$$fin\$e " \
+            "off-eq:default-eq:\$_hinv_h\$$fin\$e " \
             "off-packet:packet:\$_hinv_h\$spec_defs.packet " \
             "off-tri:tri:\$_hinv_h\$local_facts.tri " \
             "off-lifted0:lifted0-on:\$_arrow_#1 \$_arrow_#1 \$_arrow_#1 \

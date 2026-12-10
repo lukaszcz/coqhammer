@@ -1557,7 +1557,7 @@ unset and set, the last with the guards omitted and stated.
 
 ### Enforced now
 
-`Hammer LocalFacts`, off by default, adds after the axiom of a hypothesis
+`Hammer LocalFacts`, on by default, adds after the axiom of a hypothesis
 `h : I p u` of the goal's context its local fact `$_hinv_<h>$<I>`, a
 closed formula with no antecedent, in the bundle of `h`. The hypothesis is
 a local assumption, not a local definition; its type is a saturated
@@ -1640,7 +1640,7 @@ writes without it.
 
 `local_facts.v` prints the switch before anything is translated and, with
 16 predictions, dumps the problems of goals after `intros`, with the switch
-unset, set, and unset and set again, writing the decision log. The
+at its default, set, and unset and set again, writing the decision log. The
 fixtures, each named in a comment for what it pins, are hypotheses of
 `packet`, `vec` at `0` and at `S n`, `ev` at `2`, the dependent pair
 `dpair nat fin`, `fin` at `S n` and at `0`, `appf` at `k`, whose index
@@ -1708,7 +1708,7 @@ keeps the translation state that the dump left.
 
 - The facts, up to fresh identifiers, and the decision log, which names
   the record of each hypothesis and its reason, are `local_facts.expected`.
-- The switch is off by default. `Hammer_spec_stats` counts no template
+- The switch is on by default. `Hammer_spec_stats` counts no template
   with the switch unset, one for each hypothesis of a family, and none for
   a global, an assumption of no family, a local definition, an equation, a
   function, `isT bool`, `two_p` and `hh` in the diagnostic; among the
@@ -1795,13 +1795,14 @@ keeps the translation state that the dump left.
   `fun _ => nat` the generic inverse of `Ptl` lifts again, its link to the
   closed lift of `fun _ => nat` included, which the problem with the switch
   unset is required to have, for `Psel` at a match on `sel`, for the
-  controls and the goal with no hypothesis, and with the switch at its
-  default. So is the problem of `rt_arrow` after the dump of `Psel`: with
-  the switch unset it is required to state no theory of `sel`, and with it
-  set the dropped template, whose arrow type is at a match on `sel`, adds
-  none. Where there is a fact
-  the problem adds the fact alone, for `fin (S n)`, `packet`, `tri` and
-  `fin k` next to `k = S m`, and for
+  controls and the goal with no hypothesis. So is the problem of
+  `rt_arrow` after the dump of `Psel`: with the switch unset it is
+  required to state no theory of `sel`, and with it set the dropped
+  template, whose arrow type is at a match on `sel`, adds none. The
+  problem with the switch at its default is the one with it set. Where
+  there is a fact the problem adds the fact alone, for `fin (S n)`,
+  `packet`, `tri` and `fin k` next to `k = S m`, the first and the last at
+  the default too, and for
   `lifted (nat -> nat) 0` the typings of the three arrow types of its
   template besides, that of `bool -> nat -> nat`, the type of the field of
   the eliminated `ls`, among them.
