@@ -152,7 +152,7 @@ default translation. The arm `baseline` gives the baseline translation (see
 "The consistency lists"): its line is the name, a TAB, the preamble
 
 ```text
-Unset Hammer InversionGuardOmission. Unset Hammer MembershipBridge. Unset Hammer AppliedTyping. Unset Hammer MutualFixpoints. Unset Hammer IndexTerms. Unset Hammer InversionSimplification.
+Unset Hammer InversionGuardOmission. Unset Hammer MembershipBridge. Unset Hammer AppliedTyping. Unset Hammer MutualFixpoints. Unset Hammer IndexTerms. Unset Hammer InversionSimplification. Unset Hammer LocalFacts.
 ```
 
 and two TABs. A later generation, made the same way with the same arm into
@@ -233,10 +233,11 @@ Reconstruction runs at the plugin's defaults; the last comment of
 Below, the baseline is the translation whose problems the rows of the
 curated lists were made from: the translation with `Hammer
 InversionGuardOmission`, `Hammer MembershipBridge`, `Hammer AppliedTyping`,
-`Hammer MutualFixpoints`, `Hammer IndexTerms` and `Hammer
-InversionSimplification` unset, which the arm `baseline` above generates.
-The arm of an empty preamble generates the default translation, in which
-every one of the six but `Hammer MembershipBridge` is set.
+`Hammer MutualFixpoints`, `Hammer IndexTerms`, `Hammer
+InversionSimplification` and `Hammer LocalFacts` unset, which the arm
+`baseline` above generates. The arm of an empty preamble generates the
+default translation, in which every one of the seven but `Hammer
+MembershipBridge` is set.
 
 | List | Source | Entries |
 |---|---|---|
