@@ -286,10 +286,13 @@ Hammer_transl "Up".
 Hammer_spec_limits "family_size_factor" 4.
 
 (* The covers that the translation of a problem computes: none with the
-   switch unset, where the local fact of h starts a template of its own;
-   with it set, none for the closure of a data family or of a family with
-   no index, and one for the closure of ev. *)
+   switch unset; with it set, none for the closure of a data family or of
+   a family with no index, and one for the closure of ev.  They are
+   counted with Hammer LocalFacts unset, since the subject of this part is
+   the cover; the templates of the local facts, which Hammer_spec_stats
+   counts too, are the subject of local_facts.v. *)
 Unset Hammer PredicatePatternRules.
+Unset Hammer LocalFacts.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: stats". exact I. Qed.
 Hammer_spec_stats.
@@ -306,6 +309,7 @@ Hammer_spec_stats.
 Hammer_cleanup.
 Hammer_dump_transl "ev" "pattern-rules-ev.p".
 Hammer_spec_stats.
+Set Hammer LocalFacts.
 
 (* The rules of ev do not depend on what else the problem holds: a goal
    over ev with and without an unrelated hypothesis, at 16 and at 256

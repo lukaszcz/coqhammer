@@ -295,11 +295,14 @@ Hammer_spec_cover "col".
 Hammer_spec_cover "indexed".
 
 (* The covers that the translation of a problem computes: none for a goal
-   over vec with the switch unset, where the local fact of v starts a
-   template of its own; none for the closure of ev with it set alone; one
-   for the closure of vec with it set; and none for the closure of vec
-   with Hammer PredicatePatternRules set alone. *)
+   over vec with the switch unset; none for the closure of ev with it set
+   alone; one for the closure of vec with it set; and none for the closure
+   of vec with Hammer PredicatePatternRules set alone.  They are counted
+   with Hammer LocalFacts unset, since the subject of this part is the
+   cover; the templates of the local facts, which Hammer_spec_stats counts
+   too, are the subject of local_facts.v. *)
 Unset Hammer DataPatternRules.
+Unset Hammer LocalFacts.
 Hammer_cleanup.
 Goal True. idtac "pattern_rules: stats". exact I. Qed.
 Hammer_spec_stats.
@@ -319,6 +322,7 @@ Hammer_cleanup.
 Hammer_dump_transl "vec" "data-rules-pred.p".
 Hammer_spec_stats.
 Unset Hammer PredicatePatternRules.
+Set Hammer LocalFacts.
 
 (* Families at a proposition instance of their parameters, with the
    switch unset and set: vec at a proposition, with a closed proof and with

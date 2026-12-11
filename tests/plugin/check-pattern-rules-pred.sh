@@ -238,13 +238,12 @@ current=dependent
 [ "$(cover_of dependent "$c.pd" | grep -c ' dependent=yes .* emit=yes$')" \
   -eq 2 ] || fail "$current (the leaves of pd)"
 
-# The covers computed: none for a dump with the switch unset, which starts
-# the template of the local fact of h; with it set none for the closures
-# of vec and noidx, one for that of ev.
+# The covers computed: none for a dump with the switch unset; with it set
+# none for the closures of vec and noidx, one for that of ev.
 out=$scratch/stats
 current=stats
 mapfile -t counts < <(lines_with_prefix "covers=")
-[ "${counts[*]:1}" = "covers=0 hyp_templates=1 $(cover_stats 0 0 1)" ] ||
+[ "${counts[*]:1}" = "$(cover_stats 0 0 0 1)" ] ||
   fail "$current (${counts[*]})"
 grep -Fq "fof('\$_inversion_$ev'" "$dump/pattern-rules-off.p" &&
   ! grep -Fq "fof('\$_inversion_$ev\$" "$dump/pattern-rules-off.p" ||

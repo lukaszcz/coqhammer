@@ -223,14 +223,13 @@ for check in "$c.pos:subset" "$c.col:enum" "$c.indexed:enum"; do
     fail "$current (${check%%:*} not ${check#*:})"
 done
 
-# The covers computed: none for a goal over vec with the switch unset,
-# which starts the template of the local fact of v; with it set alone none
-# for the closure of ev and one for that of vec; with Hammer
-# PredicatePatternRules set alone none for the closure of vec.
+# The covers computed: none for a goal over vec with the switch unset;
+# with it set alone none for the closure of ev and one for that of vec;
+# with Hammer PredicatePatternRules set alone none for the closure of vec.
 out=$scratch/stats
 current=stats
 mapfile -t counts < <(lines_with_prefix "covers=")
-[ "${counts[*]:1}" = "covers=0 hyp_templates=1 $(cover_stats 0 1 0)" ] ||
+[ "${counts[*]:1}" = "$(cover_stats 0 0 1 0)" ] ||
   fail "$current (${counts[*]})"
 for problem in off pred; do
   grep -Fq "fof('\$_inversion_$vec'" "$dump/data-rules-$problem.p" &&

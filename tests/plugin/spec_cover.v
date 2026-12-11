@@ -196,6 +196,11 @@ Hammer_spec_cover "ond".
 Hammer_spec_limits "family_size_factor" 4.
 Hammer_cleanup.
 
+(* The covers computed on demand, counted with Hammer LocalFacts unset,
+   since the subject of this part is the cover; the templates of the local
+   facts, which Hammer_spec_stats counts too, are the subject of
+   local_facts.v. *)
+Unset Hammer LocalFacts.
 Goal True. idtac "spec_cover: on demand". exact I. Qed.
 Hammer_cleanup.
 Hammer_spec_stats.
@@ -206,6 +211,7 @@ Hammer_spec_cover "ev".
 Hammer_spec_stats.
 Hammer_spec_cover "ev".
 Hammer_spec_stats.
+Set Hammer LocalFacts.
 
 Goal True. idtac "spec_cover: determinism". exact I. Qed.
 Hammer_cleanup.
