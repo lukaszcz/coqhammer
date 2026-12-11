@@ -2,7 +2,10 @@
    applied_typing_defs.v.  check-consistency.sh compiles both files in this
    directory, checks that each problem holds the formulas its proof needs,
    also with no prover, and asserts that E or Vampire proves it.  Each goal is dumped with
-   every guard of the inversion axioms present.
+   every guard of the inversion axioms present, and with Hammer LocalFacts
+   unset: the local facts of the hypotheses w and u state the conjectures
+   of m01, m02 and a01, which would then hold whether or not the applied
+   typing gives the guards.
 
    A type parameter instantiated with a compound type: the inverse of vec is
    used at vec (vec A m) and vec (list nat), whose typing guards Type(vec A m)
@@ -14,6 +17,7 @@ Require Import applied_typing_defs.
 
 Set Hammer Predictions 1024.
 Unset Hammer InversionGuardOmission.
+Unset Hammer LocalFacts.
 
 Goal forall (A : Type) (m n : nat) (w : vec (vec A m) (S n)),
   exists (r : vec A m) (t : vec (vec A m) n), w = vcons r t.

@@ -149,8 +149,11 @@ it asks the provers:
 Applied typing has positive canaries at 1024 premises, each dumped with
 `Hammer InversionGuardOmission` unset, so that the inverses keep the typing
 guards of their parameters and indices. Four are in
-`applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`;
-the fifth is the last goal of `consistency_canaries.v`. The checker requires
+`applied_typing_canaries.v`, over the definitions of `applied_typing_defs.v`,
+dumped with `Hammer LocalFacts` unset as well: the local facts of `w` and
+`u` state the conjectures of `m01`, `m02` and `a01`, which would then be
+proved whether or not the applied typing gives the guards. The fifth is
+the last goal of `consistency_canaries.v`. The checker requires
 in each problem the formulas its proof needs, among them the typing axiom and
 the `$applied` axiom of each constant concerned, before it asks the provers:
 
