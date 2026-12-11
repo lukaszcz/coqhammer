@@ -5,9 +5,9 @@
    beside its generic inverse, g02, g03, g05, g08 and g10 once more under
    Hammer DataPatternRules, with the rules of vec and fin, and g05 once more
    with Vampire alone, at the end, followed by a goal over evn of
-   chain_defs.v with Hammer LocalFacts set.  Each is stated after [intros]
-   with explicit names; spec_replay.v replays fixed cores of some of them
-   without a prover.
+   chain_defs.v with Hammer LocalFacts set, which is unset for the goals
+   before it.  Each is stated after [intros] with explicit names;
+   spec_replay.v replays fixed cores of some of them without a prover.
 
    The comment before each lemma says what the goal exercises and records
    the reconstruction batch and tactic it closed with on the development
@@ -27,6 +27,11 @@ Require Import spec_defs.
 
 Set Hammer SAutoLimit 0.
 Add Search Blacklist "spec_reconstr.".
+
+(* The goals before evn_local_fact probe the generic inverses, the rules at
+   patterns and the routing; the local facts of their hypotheses would
+   state their conclusions, so they are run without them. *)
+Unset Hammer LocalFacts.
 
 (* Clearing: the core names the typing of h and the inversion of packet but
    no dependency that resolves to h; h is kept as the owner of $_typeof_h.

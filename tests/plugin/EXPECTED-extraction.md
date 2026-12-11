@@ -450,10 +450,13 @@ of `g08` the rule of `fin` at `S(k)`; and Z3's of `g10` both rules of `vec`.
 
 Each goal is stated after `intros` with explicit names and run with
 `Set Hammer SAutoLimit 0`, so it goes to the ATPs and is reconstructed from the
-returned core. The file's own lemmas are on the search blacklist, so no probe
-is proved from one proved before it. The answering prover and the winning
-tactic within a batch vary between runs, and no batch number is asserted.
-Batch 8 is the batch of the `dep: on` tactics.
+returned core, and with `Hammer LocalFacts` unset: the local facts of the
+hypotheses would state the conclusions that the generic inverses, the
+rules at patterns and the routing are there to give. The file's own
+lemmas are on the search blacklist, so no probe is proved from one proved
+before it. The answering prover and the winning tactic within a batch vary
+between runs, and no batch number is asserted. Batch 8 is the batch of the
+`dep: on` tactics.
 
 `spec_replay.v` also replays E's cores of `p01` and `g08` on problems of 1024
 predictions whose inverses carry no outer typing guard, the default of
