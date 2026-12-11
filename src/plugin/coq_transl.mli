@@ -443,7 +443,13 @@ type family_cover = {
    translation of such a term is served the child's lift, and no later lift
    is linked to it: with Hammer PredicatePatternRules or Hammer
    DataPatternRules set, a problem can lack a link that the problem with
-   the switch unset states.
+   the switch unset states.  With both unset, the diagnostic
+   [Hammer_spec_cover] computes the cover all the same and keeps the
+   translation state, so a later [Hammer_dump_transl], [hammer_transl] or
+   [Hammer_spec_template] with no [Hammer_cleanup] between can be served
+   a child's lift and lack the link too; a problem that [hammer] or the
+   hook translates begins with the caches cleared ([begin_problem]) and is
+   not affected.
 
    The cover is computed only when this function is called, which the
    translation of a problem does for a family that it states the generic

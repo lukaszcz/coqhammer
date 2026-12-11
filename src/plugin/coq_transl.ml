@@ -4788,7 +4788,13 @@ let split_type node k =
    of its terms is served the child's lift, and no later lift is linked to
    that lift, so with Hammer PredicatePatternRules or Hammer
    DataPatternRules set a problem can lack a link that the problem with
-   the switch unset states.  The child is side where it added an axiom that
+   the switch unset states.  With both unset, the diagnostic
+   [Hammer_spec_cover] computes the cover all the same and keeps the
+   translation state, so a later [Hammer_dump_transl], [hammer_transl] or
+   [Hammer_spec_template] with no [Hammer_cleanup] between can be served
+   a child's lift and lack the link too; a problem that [hammer] or the
+   hook translates begins with the caches cleared ([begin_problem]) and is
+   not affected.  The child is side where it added an axiom that
    is not among the axioms of the template of the family, [delivered] says
    which are, and so is every node below a side one, whose targets hold its
    node's. *)
