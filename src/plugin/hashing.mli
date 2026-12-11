@@ -53,7 +53,9 @@ val find_lift_link : string -> coqcontext -> coqterm -> lift_link option
    unregistered when it returns or raises: those of a translation whose
    axioms are dropped, which no later lift may be linked to, since the link
    equation would name a symbol whose definition the problem does not
-   state.  The entries it adds to a table stay. *)
+   state.  The entries it adds to a table stay: a later translation of one
+   of its terms is served its lift, and no later lift is linked to that
+   lift. *)
 val without_registrations : (unit -> 'a) -> 'a
 
 (* [tentative_lifts make] is [make ()] with the lifts it registers kept

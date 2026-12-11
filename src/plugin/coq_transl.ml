@@ -671,10 +671,13 @@ let with_lift_dependencies ?reuses_lift make =
    a symbol, so the fresh identifiers the translation consumed are not given
    back either.  A later proof case of the declaration at a given-back ordinal
    may hit a case lift the discarded translation cached under it, as a proof
-   case at the same ordinal in another declaration may.  A translation made
-   within [Hashing.tentative_lifts] is the exception: where its caller
-   retracts it, its cache entries and registered lifts go, and no later
-   translation is served one of its symbols. *)
+   case at the same ordinal in another declaration may.  Two scopes are
+   exceptions.  A translation made within [Hashing.without_registrations]
+   keeps its cache entries but not its registered lifts: a later
+   translation may be served one of its symbols, and no later lift is
+   linked to one.  One made within [Hashing.tentative_lifts] keeps neither
+   where its caller retracts it: its cache entries and registered lifts go,
+   and no later translation is served one of its symbols. *)
 type speculation = {
   spec_dependencies : string list;
   spec_effects : (Translation_effects.delivery * bool) list;
@@ -4774,11 +4777,16 @@ let split_type node k =
    same order.
 
    The child is built on trial ([speculate_translation]) and what its
-   translation adds is dropped ([declaration_cover]), the lifts it
-   registers included ([Hashing.without_registrations]).  It is side where it
-   added an axiom that is not among the axioms of the template of the
-   family, [delivered] says which are, and so is every node below a side
-   one, whose targets hold its node's. *)
+   translation delivers is dropped ([declaration_cover]), the lifts it
+   registers included ([Hashing.without_registrations]).  The entries it
+   adds to the caches of the translation stay: a later translation of one
+   of its terms is served the child's lift, and no later lift is linked to
+   that lift, so with Hammer PredicatePatternRules or Hammer
+   DataPatternRules set a problem can lack a link that the problem with
+   the switch unset states.  The child is side where it added an axiom that
+   is not among the axioms of the template of the family, [delivered] says
+   which are, and so is every node below a side one, whose targets hold its
+   node's. *)
 let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let open Spec_rules in
   let casting = guards && not !opt_closure_guards in

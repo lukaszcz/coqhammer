@@ -1632,11 +1632,11 @@ with the lifts it registers and the entries it adds to the caches of the
 translation, so that a later translation of one of its terms mints the
 lift again and links it as with the switch off. A problem states the fact
 of a proof hypothesis only where no proof hypothesis earlier in the
-context has the same fact up to bound names, whatever their types; the fact of a data
-hypothesis is always stated. Only the fact axiom is left out, and the
-provenance sidecar agrees with the problem. With the switch off no
-template is started and every problem is the one the translation writes
-without it.
+context has the same fact up to bound names, whatever their types; the
+fact of a data hypothesis is always stated. Only the fact axiom is left
+out, and the provenance sidecar agrees with the problem. With the switch
+off no template is started and every problem is the one the translation
+writes without it.
 
 `local_facts.v` prints the switch before anything is translated and, with
 16 predictions, dumps the problems of goals after `intros`, with the switch
