@@ -58,12 +58,17 @@ change does not touch the translation, so the problems are those of
 `6838b76`, whose translation is still that of `9e09240`. Rocq 9.2.0,
 E 3.5.11 (Countess Grey), Vampire 5.0.1 (commit `1b13eaf`).
 
+A real core that is not a core of a local fact is captured with `Hammer
+LocalFacts` unset: on a problem with the local facts a prover may cite the
+fact of a hypothesis in place of the inverse or the rule at a pattern that
+the core is there to exercise.
+
 Each goal was stated against `spec_defs.v` with the qualified family name,
 introduced with the names below and dumped at `Set Hammer Predictions 128`
-(all other options at their defaults; `g05-vampire.contradictory.out` alone
-comes from a dump at the default of 1024 predictions, see below), in a file
-that starts with `From Hammer Require Import Hammer.` and
-`Require Import spec_defs.`:
+(`Hammer LocalFacts` unset and all other options at their defaults;
+`g05-vampire.contradictory.out` alone comes from a dump at the default of
+1024 predictions, see below), in a file that starts with
+`From Hammer Require Import Hammer.` and `Require Import spec_defs.`:
 
 ```coq
 Goal forall n, spec_defs.packet n -> P n.
@@ -122,8 +127,9 @@ of the table below was stated in a file that starts with
 (with `Require chain_defs.` for the families of `chain_defs.v`, and
 `From Stdlib Require Import List.` for `NoDup`), introduced with the names
 given and dumped with `hammer_dump` under the switch that emits the
-record: `Hammer PredicatePatternRules`, `Hammer DataPatternRules` or
-`Hammer LocalFacts`, every other option at its default and
+record: `Hammer PredicatePatternRules` or `Hammer DataPatternRules`, with
+`Hammer LocalFacts` unset, or `Hammer LocalFacts`, every other option at
+its default and
 `Set Hammer Predictions 128`, but 16 for the goal over `NoDup`, at which
 the inductive `NoDup` is not among the premises selected (no inverse of
 it, no rule of it at a pattern, no typing of it) while its constructors
