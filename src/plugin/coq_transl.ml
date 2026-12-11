@@ -1034,7 +1034,11 @@ let guard_key ctx ty =
    ([Coq_erasure.expansion_verdict]).  With the bounds unset, every type that
    occurs as a term in its own payload is recorded, [L] among them.  The
    table is kept as a guard of [membership_atom] that does not depend on the
-   walk.  Kept with the cache of the bridges, [coqterm_hash]. *)
+   walk.  Kept with the cache of the bridges, [coqterm_hash], and bound
+   tentatively as its entries are ([Hashing.bind_tentatively]): a dropped
+   trial ([Hashing.tentative_lifts]) takes the types it recorded with it,
+   so that a later [membership_atom] at such a type builds the bridge as
+   the problem without the trial does. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
@@ -3561,7 +3565,7 @@ and add_membership_bridge ctx ty =
   if !expanding_guards <> [] then begin
     let key = guard_key ctx ty in
     if List.mem key !expanding_guards then
-      Hashtbl.replace reentrant_memberships key ()
+      Hashing.bind_tentatively reentrant_memberships key ()
   end;
   let unshared = !unshared_lifts in
   Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->

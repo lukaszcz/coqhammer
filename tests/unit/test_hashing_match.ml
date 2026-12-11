@@ -304,41 +304,49 @@ let () =
   Hashing.register_lift "type" "$_type_10" list_schema_ctx list_schema;
   check_bool "registered outside any scope" true (registered ())
 
-(* The entries bound in a table within [tentative_lifts] stay until the
-   retraction, which gives each the binding it had before, a new entry none
-   and a replaced one its value; a retraction that follows is harmless.
-   An entry bound within an enclosing [without_registrations] stays with
-   it, and within an enclosing [tentative_lifts] goes with it.  Where the
-   tentative translation raises the entries are removed at once. *)
-let () =
-  let table = Hashing.create (fun _ x -> x) in
-  let key tm = Hashing.canonical_key [] tm in
-  let cached tm =
+(* A table of the translation's kind, whose entry at a constant is shown as
+   its number, or "none". *)
+let table = Hashing.create (fun _ x -> x)
+let key tm = Hashing.canonical_key [] tm
+
+let check_entry label tm expected =
+  let actual =
     match Hashing.find_key "" table (key tm) with
     | Some n -> string_of_int n
     | None -> "none"
   in
-  let check label tm expected =
-    let actual = cached tm in
-    if actual <> expected then report label expected actual
-  in
-  let insert tm n = ignore (Hashing.find_or_insert table [] tm (fun _ _ -> n)) in
+  if actual <> expected then report label expected actual
+
+let insert tm n =
+  ignore (Hashing.find_or_insert table [] tm (fun _ _ -> n))
+
+let rebind tm n = Hashing.insert_key "" table (key tm) n
+
+(* The entries bound in a table within [tentative_lifts] stay until the
+   retraction, which gives each the binding it had before, a new entry none
+   and a replaced one its value; a retraction that follows is harmless.
+   An entry bound within a [tentative_lifts] inside a
+   [without_registrations] stays past the enclosing scope, until its own
+   retraction, and one bound within a [without_registrations] inside a
+   [tentative_lifts] goes with the enclosing scope.  Where the tentative
+   translation raises the entries are removed at once. *)
+let () =
   Hashing.clear table;
   insert (Const "a") 1;
   let ((), retract) =
     Hashing.tentative_lifts (fun () ->
       insert (Const "b") 2;
-      Hashing.insert_key "" table (key (Const "a")) 3)
+      rebind (Const "a") 3)
   in
-  check "entry kept until retracted" (Const "b") "2";
-  check "entry replaced until retracted" (Const "a") "3";
+  check_entry "entry kept until retracted" (Const "b") "2";
+  check_entry "entry replaced until retracted" (Const "a") "3";
   retract ();
-  check "entry removed" (Const "b") "none";
-  check "entry restored" (Const "a") "1";
+  check_entry "entry removed" (Const "b") "none";
+  check_entry "entry restored" (Const "a") "1";
   insert (Const "b") 4;
   retract ();
-  check "a later entry stays a second retraction" (Const "b") "4";
-  check "entry restored once" (Const "a") "1";
+  check_entry "a later entry stays a second retraction" (Const "b") "4";
+  check_entry "entry restored once" (Const "a") "1";
   let retract =
     Hashing.without_registrations (fun () ->
       let ((), retract) =
@@ -346,17 +354,18 @@ let () =
       in
       retract)
   in
-  check "entry kept past an enclosing scope of registrations" (Const "c") "5";
+  check_entry "entry kept past an enclosing scope of registrations"
+    (Const "c") "5";
   retract ();
-  check "entry removed past an enclosing scope of registrations"
+  check_entry "entry removed past an enclosing scope of registrations"
     (Const "c") "none";
   let ((), retract) =
     Hashing.tentative_lifts (fun () ->
       Hashing.without_registrations (fun () -> insert (Const "d") 6))
   in
-  check "entry within registrations kept" (Const "d") "6";
+  check_entry "entry within registrations kept" (Const "d") "6";
   retract ();
-  check "entry within registrations removed with the enclosing scope"
+  check_entry "entry within registrations removed with the enclosing scope"
     (Const "d") "none";
   (try
      ignore
@@ -364,9 +373,105 @@ let () =
           insert (Const "e") 7;
           failwith "raised"))
    with Failure _ -> ());
-  check "entry removed where the translation raises" (Const "e") "none";
+  check_entry "entry removed where the translation raises" (Const "e") "none";
   insert (Const "e") 8;
-  check "entry bound outside any scope" (Const "e") "8"
+  check_entry "entry bound outside any scope" (Const "e") "8"
+
+(* A [tentative_lifts] within a [tentative_lifts]: the entries of the inner
+   scope kept are the outer scope's too, and go with its retraction; those
+   of the inner scope retracted are gone whether the outer scope is kept or
+   retracted, and the outer retraction gives back the bindings from before
+   the outer scope.  A key bound twice within one scope gets back the
+   binding from before the scope.  An inner scope that raises takes its
+   entries with it, and the outer scope goes on. *)
+let () =
+  Hashing.clear table;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      insert (Const "a") 1;
+      ignore (Hashing.tentative_lifts (fun () -> insert (Const "b") 2)))
+  in
+  check_entry "inner entry kept within the outer scope" (Const "b") "2";
+  retract ();
+  check_entry "outer entry removed" (Const "a") "none";
+  check_entry "kept inner entry removed with the outer scope"
+    (Const "b") "none";
+  Hashing.clear table;
+  ignore
+    (Hashing.tentative_lifts (fun () ->
+       insert (Const "a") 1;
+       let ((), retract) =
+         Hashing.tentative_lifts (fun () ->
+           insert (Const "b") 2;
+           rebind (Const "a") 3)
+       in
+       retract ()));
+  check_entry "outer entry restored by the inner retraction" (Const "a") "1";
+  check_entry "retracted inner entry stays removed in a kept outer scope"
+    (Const "b") "none";
+  Hashing.clear table;
+  insert (Const "a") 1;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      let ((), retract) =
+        Hashing.tentative_lifts (fun () ->
+          insert (Const "b") 2;
+          rebind (Const "a") 3)
+      in
+      retract ();
+      rebind (Const "a") 4)
+  in
+  check_entry "outer entry rebound after the inner retraction" (Const "a") "4";
+  retract ();
+  check_entry "entry restored after both retractions" (Const "a") "1";
+  check_entry "retracted inner entry stays removed after both retractions"
+    (Const "b") "none";
+  Hashing.clear table;
+  insert (Const "a") 1;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      rebind (Const "a") 2;
+      rebind (Const "a") 3)
+  in
+  check_entry "the later of two bindings in one scope" (Const "a") "3";
+  retract ();
+  check_entry "entry bound twice in one scope restored" (Const "a") "1";
+  Hashing.clear table;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      (try
+         ignore
+           (Hashing.tentative_lifts (fun () ->
+              insert (Const "e") 1;
+              failwith "raised"))
+       with Failure _ -> ());
+      check_entry "inner entry removed where the inner scope raises"
+        (Const "e") "none";
+      insert (Const "f") 2)
+  in
+  check_entry "outer entry kept after an inner scope raised" (Const "f") "2";
+  retract ();
+  check_entry "outer entry removed after an inner scope raised"
+    (Const "f") "none"
+
+(* [bind_tentatively] binds in a table of any type: within
+   [tentative_lifts] the retraction gives each key the binding it had
+   before the scope, or none; outside every scope the binding stays. *)
+let () =
+  let tbl = Hashtbl.create 3 in
+  Hashing.bind_tentatively tbl "before" 1;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      Hashing.bind_tentatively tbl "before" 2;
+      Hashing.bind_tentatively tbl "within" 3)
+  in
+  check_int "rebound within the scope" 2 (Hashtbl.find tbl "before");
+  check_int "bound within the scope" 3 (Hashtbl.find tbl "within");
+  retract ();
+  check_int "binding from before the scope restored" 1
+    (Hashtbl.find tbl "before");
+  check_bool "binding within the scope removed" false
+    (Hashtbl.mem tbl "within")
 
 (***************************************************************************************)
 (* The pre-filters *)

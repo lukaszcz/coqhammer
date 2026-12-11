@@ -705,15 +705,13 @@ let lift_key tbl key value =
   let (_, (lift, _)) = tbl in
   lift (subs key.ck_revsigma) value
 
-(* [value] bound to [entry] in [table], in place of the binding it has;
-   within [tentative_lifts], undone by restoring that binding. *)
-let bind_entry table entry value =
-  if !added_within <> None then
+let bind_tentatively table key value =
+  if Stdlib.Option.is_some !added_within then
     record_undo added_within
-      (match Hashtbl.find_opt table entry with
-       | Some previous -> fun () -> Hashtbl.replace table entry previous
-       | None -> fun () -> Hashtbl.remove table entry);
-  Hashtbl.replace table entry value
+      (match Hashtbl.find_opt table key with
+       | Some previous -> fun () -> Hashtbl.replace table key previous
+       | None -> fun () -> Hashtbl.remove table key);
+  Hashtbl.replace table key value
 
 let find_or_insert_key name tbl key mk =
   let (table, (_, compact)) = tbl in
@@ -722,14 +720,14 @@ let find_or_insert_key name tbl key mk =
     | Some value -> value
     | None ->
        let value = compact (mk key.ck_ctx key.ck_tm) in
-       bind_entry table (name, key.ck_ctx, key.ck_tm) value;
+       bind_tentatively table (name, key.ck_ctx, key.ck_tm) value;
        value
   in
   lift_key tbl key value
 
 let insert_key name tbl key value =
   let (table, (_, compact)) = tbl in
-  bind_entry table (name, key.ck_ctx, key.ck_tm) (compact value)
+  bind_tentatively table (name, key.ck_ctx, key.ck_tm) (compact value)
 
 let find_or_insert_keyed name tbl ctx tm mk =
   debug 4 (fun () -> print_header "find_or_insert" tm ctx);

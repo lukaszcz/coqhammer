@@ -58,20 +58,32 @@ val without_registrations : (unit -> 'a) -> 'a
 
 (* [tentative_lifts make] is [make ()] with the lifts it registers kept
    registered and the entries it adds to a table ([find_or_insert_key],
-   [insert_key]) kept, and the function that retracts both: it unregisters
-   the lifts and gives every entry it bound the binding it had before, the
-   latest first.  The caller keeps them where it keeps the translation, and
-   calls the function where it drops the translation's axioms, so that the
-   dropped translation leaves neither a lift that a later lift may be
-   linked to nor an entry that a later translation may deliver: a later
-   translation of one of its terms mints the lifts again, as if the dropped
-   translation had not been made.  Where [make] raises, both are retracted
-   before the exception is passed on.  Within an enclosing
-   [tentative_lifts], the lifts and the entries kept are the enclosing
-   scope's too, which retracts them where it drops its own, and within an
-   enclosing [without_registrations] the lifts are; retracting twice is
-   retracting once. *)
+   [insert_key], [bind_tentatively]) kept, and the function that retracts
+   both: it unregisters the lifts and gives every entry it bound the
+   binding it had before, the latest first.  The caller keeps them where it
+   keeps the translation, and calls the function where it drops the
+   translation's axioms, so that the dropped translation leaves neither a
+   lift that a later lift may be linked to nor an entry that a later
+   translation may deliver: a later translation of one of its terms mints
+   the lifts again, as if the dropped translation had not been made.  Where
+   [make] raises, both are retracted before the exception is passed on.
+   Within an enclosing [tentative_lifts], the lifts and the entries kept
+   are the enclosing scope's too, which retracts them where it drops its
+   own, and within an enclosing [without_registrations] the lifts are;
+   retracting twice is retracting once.
+
+   The retraction assumes that no key the scope bound is bound again
+   outside the scope between the return of [make] and the retraction,
+   except within scopes retracted before it: the binding it gives back is
+   the one the key had before the scope, and a binding made in that
+   interval would be lost. *)
 val tentative_lifts : (unit -> 'a) -> 'a * (unit -> unit)
+
+(* [bind_tentatively table key value] binds [key] to [value] in [table], in
+   place of the binding it has; within [tentative_lifts], the retraction of
+   the scope gives [key] that binding back, or removes it where it had
+   none. *)
+val bind_tentatively : ('k, 'v) Hashtbl.t -> 'k -> 'v -> unit
 
 (* empties every registry; does not touch the counters *)
 val clear_lifts : unit -> unit
