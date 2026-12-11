@@ -88,7 +88,7 @@ goals=(p01 g05 cen_vec cen_bool cen_forall cen_forall_compound cen_proplist
 translated=("${goals[@]:0:19}")
 
 # The calls of the hook of the lemmas trace_* (see run-hook-modes.sh).
-trace_goals=(trace_default trace_switched)
+trace_goals=(trace_defaults trace_unset trace_switched)
 trace_calls=$((3 * ${#trace_goals[@]}))
 
 # The entries under atp/problems of a gen-atp run at the cells <cell>...
@@ -367,11 +367,13 @@ done
 
 # A census changes no problem of gen-atp after it in the process: each
 # problem of the lemmas trace_* and its companions are the same, byte for
-# byte, before and after the census: with the switches of the pattern rules
-# and the local facts unset, and with the file setting them.  The problem
-# of trace_switched has the local facts of its hypotheses and no rule of
-# Side, whose split the size allowance the file set refuses; that of
-# trace_default has neither.  The file's values hold after the hook.
+# byte, before and after the census: at the defaults, with the switches of
+# the pattern rules and the local facts unset, and with the file setting
+# them.  The problem of trace_defaults has the local facts of its
+# hypotheses and no pattern rule; that of trace_switched has the local
+# facts and no rule of Side, whose split the size allowance the file set
+# refuses; that of trace_unset has neither.  The file's values hold after
+# the hook.
 require_status census_trace 0
 require_entries census_trace atp
 require_entries census_trace census
@@ -387,13 +389,21 @@ for goal in "${trace_goals[@]}"; do
   in_file census_trace "trace/census/census/$goal.tsv"
 done
 side_rule="fof('\$_inversion_hook_modes.Side\$"
+in_file census_trace trace/before/atp/problems/knn-32/trace_defaults.p
+require_line "census_trace trace_defaults: the fact of h" \
+  "fof('\$_hinv_h\$spec_defs.fin', axiom, "
+require_line "census_trace trace_defaults: the fact of s" \
+  "fof('\$_hinv_s\$hook_modes.Side', axiom, "
+forbid_line "census_trace trace_defaults: no rule of Side" "$side_rule"
+forbid_line "census_trace trace_defaults: no rule of fin" \
+  "fof('\$_inversion_spec_defs.fin\$"
 in_file census_trace trace/before/atp/problems/knn-32/trace_switched.p
 require_line "census_trace trace_switched: the fact of h" \
   "fof('\$_hinv_h\$spec_defs.fin', axiom, "
 require_line "census_trace trace_switched: the fact of s" \
   "fof('\$_hinv_s\$hook_modes.Side', axiom, "
 forbid_line "census_trace trace_switched: no rule of Side" "${side_rule}1'"
-in_file census_trace trace/before/atp/problems/knn-32/trace_default.p
+in_file census_trace trace/before/atp/problems/knn-32/trace_unset.p
 forbid_line "census_trace: no rule of Side" "$side_rule"
 forbid_line "census_trace: no local fact" "fof('\$_hinv_"
 # The census of trace_switched reads the cover of Side at the size
@@ -443,9 +453,9 @@ lines; expected none)"
 for hyp in h n s x y; do
   count=$(grep -c "^local_fact"$'\t'"$hyp"$'\t' \
             "$dir/census_trace/decisions.log" || true)
-  [ "$count" = 2 ] ||
+  [ "$count" = 4 ] ||
     fail "census_trace (the decision log has $count lines of $hyp; \
-expected 2)"
+expected 4)"
 done
 
 # A configuration the hook rejects fails the first call, which writes

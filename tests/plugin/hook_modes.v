@@ -224,9 +224,12 @@ Hammer_spec_limits "cover_work" 16384.
    after a census, in trace/before and trace/after, and
    check-hook-modes.sh compares them.  The census sets Hammer
    PredicatePatternRules, DataPatternRules and LocalFacts for its own
-   work.  So the problems of trace_default, where the switches are unset,
-   show that the census restores the switches; and those of
-   trace_switched, where the file set them, hold the local facts.  At
+   work.  So the problems of trace_defaults, at the defaults, where
+   LocalFacts alone is set, show that the census restores the switches as
+   the shipped configuration has them, and hold the local facts and no
+   pattern rule; those of trace_unset, where the file unset them all, show
+   that it restores them unset; and those of trace_switched, where the
+   file set them all, hold the local facts.  At
    the size allowance of once the inverse, which the file sets for
    trace_switched, the split of Side is refused, in its problems and in
    its census, which reads the bounds as the file set them.  A census
@@ -242,13 +245,22 @@ with Side : nat -> nat -> Prop :=
 
 Local Set Warnings "-change-dir-deprecated".
 
+Lemma trace_defaults (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
+Proof.
+  Cd "trace/before". hammer_hook "hook_modes" "trace_defaults".
+  Cd "../census". hammer_hook "hook_modes" "trace_defaults".
+  Cd "../after". hammer_hook "hook_modes" "trace_defaults".
+  Cd "../..".
+  trivial.
+Qed.
+
 Unset Hammer LocalFacts.
 
-Lemma trace_default (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
+Lemma trace_unset (x y n : nat) (s : Side x y) (h : fin (S n)) : True.
 Proof.
-  Cd "trace/before". hammer_hook "hook_modes" "trace_default".
-  Cd "../census". hammer_hook "hook_modes" "trace_default".
-  Cd "../after". hammer_hook "hook_modes" "trace_default".
+  Cd "trace/before". hammer_hook "hook_modes" "trace_unset".
+  Cd "../census". hammer_hook "hook_modes" "trace_unset".
+  Cd "../after". hammer_hook "hook_modes" "trace_unset".
   Cd "../..".
   trivial.
 Qed.
