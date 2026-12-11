@@ -52,6 +52,17 @@ Inductive wq (A : Type) (a : A) : nat -> Prop :=
 | wq0 : forall m : nat, Q A (fun x : nat => (x + m, a)) -> wq A a 0
 | wqS : forall n, wq A a (S n).
 
+(* A family with no parameter whose field's type holds the closed function
+   fun _ => nat: the template at a variable index lifts the function in the
+   context of the index, as the generic inverse of the family does, solves
+   nothing and is dropped, and the generic inverse lifts the function
+   again, linked to the closed lift of fun _ => nat, as with the switch
+   unset. *)
+Inductive tl : Type := tl1 : dpair nat (fun _ => nat) -> nat -> tl | tl2.
+Inductive Ptl : tl -> Prop :=
+| ptl1 : forall d, Ptl (tl1 d 0)
+| ptl2 : Ptl tl2.
+
 (* A family of a module, for its name in the name of a fact. *)
 Module LfMod.
 Inductive lfam : nat -> Set :=
@@ -214,6 +225,8 @@ Goal forall (h : lifted (nat -> nat) 0), True.
 Proof. intros. hammer_dump "lf-lifted0-on.p". Abort.
 Goal forall k (h : wq bool true k), Q bool (fun x : nat => (x + 3, true)).
 Proof. intros. hammer_dump "lf-wq-on.p". Abort.
+Goal forall z (h : Ptl z), False.
+Proof. intros. hammer_dump "lf-ptl-on.p". Abort.
 (* The section variable hh is a hypothesis of every goal of the section.
    hammer_transl registers it and translates the conjecture alone; the
    diagnostic Hammer_dump_transl then translates hh with no registration,
@@ -341,6 +354,8 @@ Goal forall (h : lifted (nat -> nat) 0), True.
 Proof. intros. hammer_dump "lf-off-lifted0.p". Abort.
 Goal forall k (h : wq bool true k), Q bool (fun x : nat => (x + 3, true)).
 Proof. intros. hammer_dump "lf-off-wq.p". Abort.
+Goal forall z (h : Ptl z), False.
+Proof. intros. hammer_dump "lf-off-ptl.p". Abort.
 Goal forall n (h : tri (S n)), P n.
 Proof. intros. hammer_dump "lf-off-tri.p". Abort.
 Goal forall A (n : nat) (l : list A), True.

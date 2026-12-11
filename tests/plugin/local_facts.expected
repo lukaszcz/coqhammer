@@ -307,6 +307,8 @@ local_fact k - none no index
 local_fact h local_facts.lifted full  size=29 clauses=2 layers=1
 local_fact h local_facts.wq none no simplification; no common conjunct
 local_fact k - none no index
+local_fact h local_facts.Ptl none no simplification; no common conjunct
+local_fact z - none no index
 local_fact hh spec_defs.fin full  size=51 clauses=3 layers=1
 local_fact h - none no inversion
 local_fact h local_facts.blk_mark none says nothing

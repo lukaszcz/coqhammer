@@ -1628,9 +1628,11 @@ entries that could have had a layer were left unvisited at the budget, not
 that any of them would have had one. A family whose
 constructors are not all among the declarations has no fact. The template
 is built on trial: kept with the fact and dropped where there is none,
-with the lifts it registers. A problem states the fact of a proof
-hypothesis only where no proof hypothesis earlier in the context has the
-same fact up to bound names, whatever their types; the fact of a data
+with the lifts it registers and the entries it adds to the caches of the
+translation, so that a later translation of one of its terms mints the
+lift again and links it as with the switch off. A problem states the fact
+of a proof hypothesis only where no proof hypothesis earlier in the
+context has the same fact up to bound names, whatever their types; the fact of a data
 hypothesis is always stated. Only the fact axiom is left out, and the
 provenance sidecar agrees with the problem. With the switch off no
 template is started and every problem is the one the translation writes
@@ -1649,9 +1651,11 @@ hypotheses of `fin (S n)` named `h`, `h'` and `x1`..`x16`, `J` at
 of the module `LfMod`, `lifted` at `nat -> nat`, whose template lifts
 the arrow types of its fields, and `wq` at `bool` and `true`, whose
 template lifts `fun x => (x + m, true)`, of which the conjecture's
-`fun x => (x + 3, true)` is an instance, and `fin 2` next to the globals
-`gfin`, an assumption, and `gfin_opaque`, an opaque constant, both of
-`fin 2`; the controls are assumptions of `nat` and `list A`, a local
+`fun x => (x + 3, true)` is an instance, `Ptl` at a variable index, a
+family with no parameter whose template lifts the `fun _ => nat` of the
+type of a field, as its generic inverse does, and `fin 2` next to the
+globals `gfin`, an assumption, and `gfin_opaque`, an opaque constant,
+both of `fin 2`; the controls are assumptions of `nat` and `list A`, a local
 definition, an equation, a function, `isT bool`, whose only index is a
 type, `two_p`, a Prop-sorted family with no parameter and no index, the goal
 with no hypothesis introduced, the section variable `hh : fin 3`, which
@@ -1782,10 +1786,13 @@ at `S (S n)`, whose field is at the parameter `fun y => Q (S y)`;
   fresh identifiers, where there is no fact: for `lifted (nat -> nat) k`,
   whose dropped template lifted
   `nat -> nat`, for `wq bool true k`, whose dropped lift no lift of the
-  conjecture is linked to, for the controls and the goal with no hypothesis, and with
-  the switch at its default. Where there is a fact the problem adds the
-  fact alone, for `fin (S n)`, `packet`, `tri` and `fin k` next to
-  `k = S m`, and for
+  conjecture is linked to, for `Ptl z`, whose dropped lift of
+  `fun _ => nat` the generic inverse of `Ptl` lifts again, its link to the
+  closed lift of `fun _ => nat` included, which the problem with the switch
+  unset is required to have, for the controls and the goal with no
+  hypothesis, and with the switch at its default. Where there is a fact
+  the problem adds the fact alone, for `fin (S n)`, `packet`, `tri` and
+  `fin k` next to `k = S m`, and for
   `lifted (nat -> nat) 0` the typings of the three arrow types of its
   template besides, that of `bool -> nat -> nat`, the type of the field of
   the eliminated `ls`, among them.

@@ -101,8 +101,8 @@ require_exact_line "the default of the switch" "Hammer LocalFacts" \
 # among the fixtures, and none for the global gfin; none for an assumption
 # of no family, a local definition, an equality, a function, an index that
 # is a type and a family whose inverse states nothing; one for each of
-# lifted (nat -> nat) k, lifted (nat -> nat) 0, wq bool true k and the
-# section variable hh in a goal, and none for hh in the diagnostic; then
+# lifted (nat -> nat) k, lifted (nat -> nat) 0, wq bool true k, Ptl z and
+# the section variable hh in a goal, and none for hh in the diagnostic; then
 # one for blk_mark 1 with its constructors visible, none for it
 # blacklisted, whose inventory is incomplete, and one for each invariance
 # dump; none with the work of fin (S n) under the work of its declarations,
@@ -121,7 +121,7 @@ counts=$(for part in default facts controls limits off equalities chains; do
            select_section "$all" "$marker" "$part"
            lines_with_prefix "covers="
          done | sed 's/^covers=0 hyp_templates=//' | tr '\n' ' ')
-[ "$counts" = "0 0 0 33 0 0 4 10 0 1 9 0 1 24 8 21 4 8 4 " ] ||
+[ "$counts" = "0 0 0 33 0 0 5 10 0 1 9 0 1 24 8 21 4 8 4 " ] ||
   fail "stats (templates started: $counts)"
 
 # Each fact is closed: every variable it names is bound by one of its
@@ -225,8 +225,10 @@ grep -Fq "conjecture, p(cspec__defs_2eP___24a1(ci)))." \
 # fresh identifiers, where there is no fact: the template of lifted
 # (nat -> nat) k with its lifts
 # of nat -> nat, of wq bool true k with its lift of a function that a lift
-# of the conjecture is an instance of, and none for the hypotheses of no
-# family; and the default is the switch unset.  Where there is a fact the
+# of the conjecture is an instance of, of Ptl z with its lift of
+# fun _ => nat, which the generic inverse of Ptl lifts again, linked to the
+# closed lift of fun _ => nat, and none for the hypotheses of no family;
+# and the default is the switch unset.  Where there is a fact the
 # problem adds the fact alone, for fin at k with e : k = S m too, and for
 # lifted (nat -> nat) 0 the typings of the arrow types of its template at
 # nat -> nat.
@@ -244,7 +246,7 @@ added() {
 for pair in default-finS:off-finS default-eq:off-eq \
             default-lifted:off-lifted off-lifted:lifted-on \
             off-noindex:noindex off-def-eq-fun:def-eq-fun \
-            scope-off:scope-on off-wq:wq-on; do
+            scope-off:scope-on off-wq:wq-on off-ptl:ptl-on; do
   [ -z "$(added "${pair%:*}" "${pair#*:}")" ] ||
     fail "$current (lf-${pair#*:}.p adds $(added "${pair%:*}" "${pair#*:}"))"
 done
@@ -252,6 +254,12 @@ grep -q "^fof('\$_arrow_" "$dump/lf-off-lifted.p" ||
   fail "$current (no lift in lf-off-lifted.p: the comparison checks nothing)"
 grep -q "^fof('\$_link_" "$dump/lf-off-wq.p" ||
   fail "$current (no link in lf-off-wq.p: the comparison checks nothing)"
+ptl_lam=$(grep -F "fof('\$_inversion_local_facts.Ptl', " "$dump/lf-off-ptl.p" |
+            grep -o 'c_24__lam__[0-9]*' | sort -u || true)
+[ -n "$ptl_lam" ] &&
+  grep -q "^fof('\$_link_[0-9]*', axiom, .*(${ptl_lam}___24a1(" \
+    "$dump/lf-off-ptl.p" ||
+  fail "$current (no link of the lift of the inverse of Ptl in lf-off-ptl.p)"
 for pair in "off-finS:finS:\$_hinv_h\$$fin " \
             "off-finS:on-finS:\$_hinv_h\$$fin " \
             "off-eq:eq:\$_hinv_h\$$fin\$e " \
