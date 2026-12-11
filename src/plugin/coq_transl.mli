@@ -100,17 +100,16 @@ val reinit : hhdef list -> unit
    and the indices of the hypothesis and of the constructors of the
    families of the templates kept, as the generic inverses of those
    families at those parameters would state them, and in the numbers of the
-   symbols minted after a template.  A template discarded adds no axiom,
-   and the lifts it
-   registered are unregistered ([Hashing.tentative_registrations]), as are
-   those of the trial translation of the typing axiom of a hypothesis among
-   the solutions, which is always discarded.  The lifts that such a
-   template or trial minted stay in the caches of the translation, with
-   their axioms and dependencies, and a later translation that meets the
-   term of one of them delivers them, as it does for any cached lift.  They
-   are not kept among the lifts that a later lift may be linked to: a link
-   equation delivers nothing, and would name a symbol that the problem does
-   not define.
+   symbols minted after a template, the link axioms included.  A template
+   discarded adds no axiom and leaves nothing but the fresh identifiers it
+   consumed: the lifts it registered are unregistered and the entries it
+   added to the caches of the translation are removed
+   ([Hashing.tentative_lifts]), as are those of the trial translation of
+   the typing axiom of a hypothesis among the solutions, which is always
+   discarded.  A later translation that meets the term of one of its lifts
+   mints the lift again, registers it, and links it as the translation
+   with the switch unset does, and no link names a lift of the discarded
+   template.
 
    A problem states the local fact of a proof hypothesis, one whose type is
    a proposition, only where no proof hypothesis earlier in the order of

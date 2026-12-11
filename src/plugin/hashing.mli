@@ -53,20 +53,25 @@ val find_lift_link : string -> coqcontext -> coqterm -> lift_link option
    unregistered when it returns or raises: those of a translation whose
    axioms are dropped, which no later lift may be linked to, since the link
    equation would name a symbol whose definition the problem does not
-   state. *)
+   state.  The entries it adds to a table stay. *)
 val without_registrations : (unit -> 'a) -> 'a
 
-(* [tentative_registrations make] is [make ()] with the lifts it registers
-   kept registered, and the function that unregisters them: the caller
-   keeps them where it keeps the translation, and calls the function where
-   it drops the translation's axioms.  Where [make] raises, they are
-   unregistered before the exception is passed on.  Within an enclosing
-   [tentative_registrations] or [without_registrations], the lifts kept are
-   the enclosing scope's too, which unregisters them where it drops its
-   own; unregistering a lift twice is unregistering it once.
-   [without_registrations make] is [tentative_registrations make] with the
-   function called at once. *)
-val tentative_registrations : (unit -> 'a) -> 'a * (unit -> unit)
+(* [tentative_lifts make] is [make ()] with the lifts it registers kept
+   registered and the entries it adds to a table ([find_or_insert_key],
+   [insert_key]) kept, and the function that retracts both: it unregisters
+   the lifts and gives every entry it bound the binding it had before, the
+   latest first.  The caller keeps them where it keeps the translation, and
+   calls the function where it drops the translation's axioms, so that the
+   dropped translation leaves neither a lift that a later lift may be
+   linked to nor an entry that a later translation may deliver: a later
+   translation of one of its terms mints the lifts again, as if the dropped
+   translation had not been made.  Where [make] raises, both are retracted
+   before the exception is passed on.  Within an enclosing
+   [tentative_lifts], the lifts and the entries kept are the enclosing
+   scope's too, which retracts them where it drops its own, and within an
+   enclosing [without_registrations] the lifts are; retracting twice is
+   retracting once. *)
+val tentative_lifts : (unit -> 'a) -> 'a * (unit -> unit)
 
 (* empties every registry; does not touch the counters *)
 val clear_lifts : unit -> unit

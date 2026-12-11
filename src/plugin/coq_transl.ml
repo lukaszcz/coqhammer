@@ -671,7 +671,10 @@ let with_lift_dependencies ?reuses_lift make =
    a symbol, so the fresh identifiers the translation consumed are not given
    back either.  A later proof case of the declaration at a given-back ordinal
    may hit a case lift the discarded translation cached under it, as a proof
-   case at the same ordinal in another declaration may. *)
+   case at the same ordinal in another declaration may.  A translation made
+   within [Hashing.tentative_lifts] is the exception: where its caller
+   retracts it, its cache entries and registered lifts go, and no later
+   translation is served one of its symbols. *)
 type speculation = {
   spec_dependencies : string list;
   spec_effects : (Translation_effects.delivery * bool) list;
@@ -5402,16 +5405,17 @@ let local_fact_family name ty =
 
 (* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
    states of [n] at [ty], [None] where it states none.  The translation is
-   made on trial and dropped ([speculate_translation]), the lifts it
-   registers included ([Hashing.without_registrations]), since the axiom
-   belongs to the bundle of [n]; what it adds to the caches of the
-   translation stays ([register_hypotheses]). *)
+   made on trial and dropped ([speculate_translation]), with the lifts it
+   registers and the entries it adds to the caches of the translation
+   ([Hashing.tentative_lifts]), since the axiom belongs to the bundle of
+   [n]. *)
 let typing_formula n ty =
-  let (((), axioms), speculation) =
+  let ((((), axioms), retract), speculation) =
     speculate_translation (fun () ->
-      Hashing.without_registrations (fun () -> add_typing_axiom n ty))
+      Hashing.tentative_lifts (fun () -> add_typing_axiom n ty))
   in
   discard_speculation speculation;
+  retract ();
   List.assoc_opt ("$_typeof_" ^ n) (axioms [])
 
 (* The typing axioms of the hypotheses that are solutions in [solved], each
@@ -5513,13 +5517,14 @@ type sibling_trial = {
    constructors and of [params] are charged first, as the declarations of
    the hypothesis are ([add_local_fact]), and the template is counted
    ([take_hyp_template_count]) and built on trial in the trial of the
-   hypothesis ([speculate_translation]), with the lifts it registers kept
-   tentatively ([Hashing.tentative_registrations]).  These templates are
-   kept as a prefix of the order they were built in ([register_hypotheses]):
-   up to the last one that a layer of the fact is matched at, each trial is
-   committed into that of the hypothesis, in that order, and its axioms are
-   among those of the fact; the trials built after it are discarded, the
-   last first, and their lifts unregistered.
+   hypothesis ([speculate_translation]), with the lifts it registers and
+   the entries it adds to the caches of the translation kept tentatively
+   ([Hashing.tentative_lifts]).  These templates are kept as a prefix of
+   the order they were built in ([register_hypotheses]): up to the last one
+   that a layer of the fact is matched at, each trial is committed into
+   that of the hypothesis, in that order, and its axioms are among those of
+   the fact; the trials built after it are discarded, the last first, and
+   their lifts and cache entries retracted.
 
    The bounds are those of [Coq_transl_opts]; the clause allowance is
    relative to the clause estimate of the generic inverse at [params]
@@ -5628,7 +5633,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                  incr hyp_templates_started;
                  let (((sibling, axioms), retract), speculation) =
                    speculate_translation (fun () ->
-                     Hashing.tentative_registrations (fun () ->
+                     Hashing.tentative_lifts (fun () ->
                        inverse_template [] family params))
                  in
                  let sibling_data = not (prop_family sibling_arity) in
@@ -5722,15 +5727,17 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    is charged before anything is built ([register_hypotheses]), and over
    [opt_spec_hyp_work] no template is started.  A template that is started
    is counted ([take_hyp_template_count]) and built on trial
-   ([speculate_translation]), with the lifts it registers kept tentatively
-   ([Hashing.tentative_registrations]), and so is the reading of the
-   equalities, which each hypothesis makes in its own trial.  It is
-   committed together with the fact: what it delivers is delivered, its
-   lifts stay registered, and its axioms, those of every branch, join the
-   bundle with the fact, as do those of the templates of the other
+   ([speculate_translation]), with the lifts it registers and the entries
+   it adds to the caches of the translation kept tentatively
+   ([Hashing.tentative_lifts]), and so is the reading of the equalities,
+   which each hypothesis makes in its own trial.  It is committed together
+   with the fact: what it delivers is delivered, its lifts stay registered
+   and its cache entries stay, and its axioms, those of every branch, join
+   the bundle with the fact, as do those of the templates of the other
    families of the block that it keeps ([local_fact_build]).  Where there
-   is no fact it is discarded, its lifts unregistered, and it adds no
-   axiom; what it added to the caches of the translation stays
+   is no fact it is discarded, its lifts and cache entries retracted, and
+   it adds no axiom: a later translation of one of its terms mints the
+   lifts of the term as it would with the switch unset
    ([register_hypotheses]).  The conjecture is not read.  With the
    decision log on ([Coq_erasure.log_decision]) each registered hypothesis
    that Hammer LocalFacts reads has a line "local_fact", its name, its
@@ -5788,7 +5795,7 @@ let add_local_fact name ty =
        incr hyp_templates_started;
        let (((chain, axioms), retract), speculation) =
          speculate_translation (fun () ->
-           Hashing.tentative_registrations (fun () ->
+           Hashing.tentative_lifts (fun () ->
              local_fact_build name ~charge ~data ~equalities indname arity
                params_num params indices))
        in

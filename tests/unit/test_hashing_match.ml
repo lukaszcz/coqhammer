@@ -268,7 +268,7 @@ let registered () =
 let () =
   Hashing.clear_lifts ();
   let ((), retract) =
-    Hashing.tentative_registrations (fun () ->
+    Hashing.tentative_lifts (fun () ->
       Hashing.register_lift "type" "$_type_7" list_schema_ctx list_schema)
   in
   check_bool "kept until retracted" true (registered ());
@@ -282,7 +282,7 @@ let () =
   let retract =
     Hashing.without_registrations (fun () ->
       let ((), retract) =
-        Hashing.tentative_registrations (fun () ->
+        Hashing.tentative_lifts (fun () ->
           Hashing.register_lift "type" "$_type_8" list_schema_ctx list_schema)
       in
       check_bool "kept within the enclosing scope" true (registered ());
@@ -296,13 +296,77 @@ let () =
   Hashing.clear_lifts ();
   (try
      ignore
-       (Hashing.tentative_registrations (fun () ->
+       (Hashing.tentative_lifts (fun () ->
           Hashing.register_lift "type" "$_type_9" list_schema_ctx list_schema;
           failwith "raised"))
    with Failure _ -> ());
   check_bool "unregistered where the translation raises" false (registered ());
   Hashing.register_lift "type" "$_type_10" list_schema_ctx list_schema;
   check_bool "registered outside any scope" true (registered ())
+
+(* The entries bound in a table within [tentative_lifts] stay until the
+   retraction, which gives each the binding it had before, a new entry none
+   and a replaced one its value; a retraction that follows is harmless.
+   An entry bound within an enclosing [without_registrations] stays with
+   it, and within an enclosing [tentative_lifts] goes with it.  Where the
+   tentative translation raises the entries are removed at once. *)
+let () =
+  let table = Hashing.create (fun _ x -> x) in
+  let key tm = Hashing.canonical_key [] tm in
+  let cached tm =
+    match Hashing.find_key "" table (key tm) with
+    | Some n -> string_of_int n
+    | None -> "none"
+  in
+  let check label tm expected =
+    let actual = cached tm in
+    if actual <> expected then report label expected actual
+  in
+  let insert tm n = ignore (Hashing.find_or_insert table [] tm (fun _ _ -> n)) in
+  Hashing.clear table;
+  insert (Const "a") 1;
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      insert (Const "b") 2;
+      Hashing.insert_key "" table (key (Const "a")) 3)
+  in
+  check "entry kept until retracted" (Const "b") "2";
+  check "entry replaced until retracted" (Const "a") "3";
+  retract ();
+  check "entry removed" (Const "b") "none";
+  check "entry restored" (Const "a") "1";
+  insert (Const "b") 4;
+  retract ();
+  check "a later entry stays a second retraction" (Const "b") "4";
+  check "entry restored once" (Const "a") "1";
+  let retract =
+    Hashing.without_registrations (fun () ->
+      let ((), retract) =
+        Hashing.tentative_lifts (fun () -> insert (Const "c") 5)
+      in
+      retract)
+  in
+  check "entry kept past an enclosing scope of registrations" (Const "c") "5";
+  retract ();
+  check "entry removed past an enclosing scope of registrations"
+    (Const "c") "none";
+  let ((), retract) =
+    Hashing.tentative_lifts (fun () ->
+      Hashing.without_registrations (fun () -> insert (Const "d") 6))
+  in
+  check "entry within registrations kept" (Const "d") "6";
+  retract ();
+  check "entry within registrations removed with the enclosing scope"
+    (Const "d") "none";
+  (try
+     ignore
+       (Hashing.tentative_lifts (fun () ->
+          insert (Const "e") 7;
+          failwith "raised"))
+   with Failure _ -> ());
+  check "entry removed where the translation raises" (Const "e") "none";
+  insert (Const "e") 8;
+  check "entry bound outside any scope" (Const "e") "8"
 
 (***************************************************************************************)
 (* The pre-filters *)

@@ -371,9 +371,29 @@ let get_registry kind =
     Hashtbl.add registries kind reg;
     reg
 
-(* The removals of the lifts registered within [tentative_registrations],
-   the latest first; [None] outside it. *)
-let registered_within : (unit -> unit) list ref option ref = ref None
+(* The undoings of what was done within the innermost scope of a kind
+   ([tentatively]), the latest first; [None] outside every scope of the
+   kind. *)
+type undo_log = (unit -> unit) list ref option ref
+
+(* The removals of the lifts registered within [without_registrations] or
+   [tentative_lifts]. *)
+let registered_within : undo_log = ref None
+
+(* The undoings of the entries added to a table within
+   [tentative_lifts]. *)
+let added_within : undo_log = ref None
+
+(* [undo] recorded in the innermost scope of [log], made once whichever
+   scope undoes it first *)
+let record_undo log undo =
+  Option.iter
+    (fun undos ->
+       let pending = ref true in
+       undos :=
+         (fun () -> if !pending then begin pending := false; undo () end)
+         :: !undos)
+    !log
 
 let unregister reg entry =
   let others = List.filter (fun e -> e != entry) in
@@ -391,35 +411,43 @@ let unregister reg entry =
     end
     entry.le_consts
 
-let tentative_registrations make =
-  let removals = ref [] in
-  let enclosing = !registered_within in
-  registered_within := Some removals;
-  let retract () = List.iter (fun remove -> remove ()) !removals in
+(* [make ()] in a scope of [log], with the function that undoes what was
+   recorded in it: on return the undoings join those of the enclosing scope
+   of [log], and where [make] raises they are made before the exception is
+   passed on. *)
+let tentatively log make =
+  let undos = ref [] in
+  let enclosing = !log in
+  log := Some undos;
+  let undo () = List.iter (fun undo -> undo ()) !undos in
   match make () with
   | result ->
-     registered_within := enclosing;
-     Option.iter (fun outer -> outer := !removals @ !outer) enclosing;
-     (result, retract)
+     log := enclosing;
+     Option.iter (fun outer -> outer := !undos @ !outer) enclosing;
+     (result, undo)
   | exception e ->
      let backtrace = Printexc.get_raw_backtrace () in
-     registered_within := enclosing;
-     retract ();
+     log := enclosing;
+     undo ();
      Printexc.raise_with_backtrace e backtrace
 
 let without_registrations make =
-  let (result, retract) = tentative_registrations make in
-  retract ();
+  let (result, unregister) = tentatively registered_within make in
+  unregister ();
   result
+
+let tentative_lifts make =
+  let ((result, unregister), remove) =
+    tentatively added_within (fun () -> tentatively registered_within make)
+  in
+  (result, fun () -> unregister (); remove ())
 
 let register_lift kind name cctx ctm =
   let reg = get_registry kind in
   let consts = get_const_names ctm in
   let entry = { le_name = name; le_ctx = cctx; le_tm = ctm;
                 le_consts = consts; le_size = term_size ctm } in
-  Option.iter
-    (fun removals -> removals := (fun () -> unregister reg entry) :: !removals)
-    !registered_within;
+  record_undo registered_within (fun () -> unregister reg entry);
   reg.lr_counters <-
     { reg.lr_counters with lc_registered = reg.lr_counters.lc_registered + 1 };
   match consts with
@@ -677,6 +705,16 @@ let lift_key tbl key value =
   let (_, (lift, _)) = tbl in
   lift (subs key.ck_revsigma) value
 
+(* [value] bound to [entry] in [table], in place of the binding it has;
+   within [tentative_lifts], undone by restoring that binding. *)
+let bind_entry table entry value =
+  if !added_within <> None then
+    record_undo added_within
+      (match Hashtbl.find_opt table entry with
+       | Some previous -> fun () -> Hashtbl.replace table entry previous
+       | None -> fun () -> Hashtbl.remove table entry);
+  Hashtbl.replace table entry value
+
 let find_or_insert_key name tbl key mk =
   let (table, (_, compact)) = tbl in
   let value =
@@ -684,14 +722,14 @@ let find_or_insert_key name tbl key mk =
     | Some value -> value
     | None ->
        let value = compact (mk key.ck_ctx key.ck_tm) in
-       Hashtbl.add table (name, key.ck_ctx, key.ck_tm) value;
+       bind_entry table (name, key.ck_ctx, key.ck_tm) value;
        value
   in
   lift_key tbl key value
 
 let insert_key name tbl key value =
   let (table, (_, compact)) = tbl in
-  Hashtbl.replace table (name, key.ck_ctx, key.ck_tm) (compact value)
+  bind_entry table (name, key.ck_ctx, key.ck_tm) (compact value)
 
 let find_or_insert_keyed name tbl ctx tm mk =
   debug 4 (fun () -> print_header "find_or_insert" tm ctx);
