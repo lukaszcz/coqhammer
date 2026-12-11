@@ -3,10 +3,11 @@
    declaration of an index type or without it, whatever else the
    environment holds, whichever family is translated first and with the
    caches cold or warm, and when a limit cuts a cover or a fact short.
-   With Hammer PredicatePatternRules, DataPatternRules and LocalFacts set
-   on top of the defaults, the file dumps one goal of each family below at
-   16, 128 and 1024 predictions, after an unrelated lemma is declared at
-   128, and as the problems hammer_replay_min writes from a core naming one
+   With Hammer PredicatePatternRules and DataPatternRules set on top of
+   the defaults, and LocalFacts, a default, set explicitly as well, the
+   file dumps one goal of each family below at 16, 128 and 1024
+   predictions, after an unrelated lemma is declared at 128, and as the
+   problems hammer_replay_min writes from a core naming one
    rule of the family alone and from one naming the local fact of its
    hypothesis alone; it dumps goals with 2 and 16 inhabitants of fin, the
    bundles of the families with the rules and without them, goals with a
