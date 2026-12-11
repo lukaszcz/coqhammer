@@ -1698,7 +1698,12 @@ it declares after the other dumps: `ql nat (fun y => y > 0)` at
 `1 :: 2 :: l`, whose parameter `Q` a field applies; `nl (fun y => y > 0)`
 at `S (S n)`, whose field is at the parameter `fun y => Q (S y)`;
 `r2 nat eq l nil`, a relation `R` put to `eq`; and `ql nat (eq 0)` at
-`n :: nil`.
+`n :: nil`. Then it dumps `Psel` at
+`fun x => match x with sel1 => nat | sel2 => bool end`, whose template
+reduces the application of the parameter in the type of a field to an
+arrow type at a match on `sel`, with the switch set and unset, each dump
+followed by `Hammer_dump_transl` of `rt_arrow`, at `nat -> bool`, which
+keeps the translation state that the dump left.
 `check-local-facts.sh` asserts:
 
 - The facts, up to fresh identifiers, and the decision log, which names
@@ -1789,8 +1794,12 @@ at `S (S n)`, whose field is at the parameter `fun y => Q (S y)`;
   conjecture is linked to, for `Ptl z`, whose dropped lift of
   `fun _ => nat` the generic inverse of `Ptl` lifts again, its link to the
   closed lift of `fun _ => nat` included, which the problem with the switch
-  unset is required to have, for the controls and the goal with no
-  hypothesis, and with the switch at its default. Where there is a fact
+  unset is required to have, for `Psel` at a match on `sel`, for the
+  controls and the goal with no hypothesis, and with the switch at its
+  default. So is the problem of `rt_arrow` after the dump of `Psel`: with
+  the switch unset it is required to state no theory of `sel`, and with it
+  set the dropped template, whose arrow type is at a match on `sel`, adds
+  none. Where there is a fact
   the problem adds the fact alone, for `fin (S n)`, `packet`, `tri` and
   `fin k` next to `k = S m`, and for
   `lifted (nat -> nat) 0` the typings of the three arrow types of its

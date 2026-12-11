@@ -227,11 +227,15 @@ grep -Fq "conjecture, p(cspec__defs_2eP___24a1(ci)))." \
 # of nat -> nat, of wq bool true k with its lift of a function that a lift
 # of the conjecture is an instance of, of Ptl z with its lift of
 # fun _ => nat, which the generic inverse of Ptl lifts again, linked to the
-# closed lift of fun _ => nat, and none for the hypotheses of no family;
-# and the default is the switch unset.  Where there is a fact the
-# problem adds the fact alone, for fin at k with e : k = S m too, and for
-# lifted (nat -> nat) 0 the typings of the arrow types of its template at
-# nat -> nat.
+# closed lift of fun _ => nat, of Psel at a match on sel with its arrow
+# type at a match on sel, and none for the hypotheses of no family; and
+# the default is the switch unset.  So is the problem of rt_arrow that
+# Hammer_dump_transl writes after the dump of Psel, which keeps its
+# translation state: with the switch unset it states no theory of sel, and
+# with the switch set the dropped template adds none.  Where there is a
+# fact the problem adds the fact alone, for fin at k with e : k = S m too,
+# and for lifted (nat -> nat) 0 the typings of the arrow types of its
+# template at nat -> nat.
 current="whole problems"
 added() {
   local changes
@@ -246,7 +250,8 @@ added() {
 for pair in default-finS:off-finS default-eq:off-eq \
             default-lifted:off-lifted off-lifted:lifted-on \
             off-noindex:noindex off-def-eq-fun:def-eq-fun \
-            scope-off:scope-on off-wq:wq-on off-ptl:ptl-on; do
+            scope-off:scope-on off-wq:wq-on off-ptl:ptl-on \
+            off-psel:psel-on off-psel-diag:psel-on-diag; do
   [ -z "$(added "${pair%:*}" "${pair#*:}")" ] ||
     fail "$current (lf-${pair#*:}.p adds $(added "${pair%:*}" "${pair#*:}"))"
 done
@@ -260,6 +265,10 @@ ptl_lam=$(grep -F "fof('\$_inversion_local_facts.Ptl', " "$dump/lf-off-ptl.p" |
   grep -q "^fof('\$_link_[0-9]*', axiom, .*(${ptl_lam}___24a1(" \
     "$dump/lf-off-ptl.p" ||
   fail "$current (no link of the lift of the inverse of Ptl in lf-off-ptl.p)"
+grep -q "^fof('local_facts\.rt_arrow', " "$dump/lf-off-psel-diag.p" &&
+  ! grep -q "^fof('\$_inversion_local_facts\.sel', " \
+    "$dump/lf-off-psel-diag.p" ||
+  fail "$current (lf-off-psel-diag.p: no rt_arrow, or the theory of sel)"
 for pair in "off-finS:finS:\$_hinv_h\$$fin " \
             "off-finS:on-finS:\$_hinv_h\$$fin " \
             "off-eq:eq:\$_hinv_h\$$fin\$e " \

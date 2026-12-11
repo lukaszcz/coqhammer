@@ -679,3 +679,32 @@ Proof. intros. hammer_dump "lf-r2-eq.p". Abort.
 Goal forall n (h : ql nat (eq 0) (n :: nil)), True.
 Proof. intros. hammer_dump "lf-ql-eq.p". Abort.
 Unset Hammer LocalFacts.
+
+(* A family whose field's type applies its parameter F to a field y: the
+   template of Psel at fun x => match x with sel1 => nat | sel2 => bool end
+   reduces the application, so that the type of the field is an arrow type
+   whose domain is a match on sel, solves nothing and is dropped.  Nothing
+   else the problem translates is an arrow type at a match on sel, and the
+   diagnostic Hammer_dump_transl, which keeps the translation state the
+   dump left, translates rt_arrow at the arrow type nat -> bool after it:
+   with the switch set as with it unset, that delivers no theory of sel.
+   The families are declared here, after the other dumps, whose premises
+   they would otherwise be among. *)
+Inductive sel : Set := sel1 | sel2.
+Inductive Psel (F : sel -> Type) : nat -> Prop :=
+| psel0 : forall y, (F y -> bool) -> Psel F 0
+| pselS : forall n, Psel F (S n).
+Parameter Rt : Type -> Prop.
+Parameter rt_arrow : Rt (nat -> bool).
+Set Hammer LocalFacts.
+Goal forall k
+    (h : Psel (fun x => match x with sel1 => nat | sel2 => bool end) k),
+  True.
+Proof. intros. hammer_dump "lf-psel-on.p". Abort.
+Hammer_dump_transl "rt_arrow" "lf-psel-on-diag.p".
+Unset Hammer LocalFacts.
+Goal forall k
+    (h : Psel (fun x => match x with sel1 => nat | sel2 => bool end) k),
+  True.
+Proof. intros. hammer_dump "lf-off-psel.p". Abort.
+Hammer_dump_transl "rt_arrow" "lf-off-psel-diag.p".

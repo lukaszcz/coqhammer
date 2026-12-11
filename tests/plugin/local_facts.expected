@@ -599,3 +599,5 @@ local_fact h local_facts.r2 full  size=5 clauses=1 layers=1
 local_fact l - none no index
 local_fact h local_facts.ql full  size=35 clauses=3 layers=1
 local_fact n - none no index
+local_fact h local_facts.Psel none no simplification; no common conjunct
+local_fact k - none no index
