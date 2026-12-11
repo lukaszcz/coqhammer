@@ -105,12 +105,14 @@ val reinit : hhdef list -> unit
    reads but the fresh identifiers it consumed and the verdicts of the
    erasure it memoized, which a later translation would compute alike: the
    lifts it registered are unregistered, the entries it added to the
-   caches of the translation are removed ([Hashing.tentative_lifts]), and
-   the proof-case ordinals it consumed are given back, as are those of the
-   trial translation of the typing axiom of a hypothesis among the
-   solutions, which is always discarded.  What it leaves besides is keyed
-   by the symbols it minted, which no later translation meets, as the
-   dependencies of its lifts and the definitions of its [$_let_] symbols
+   caches of the translation are removed, and so are the structural
+   dependencies it recorded for lift symbols, those it recorded for the
+   shared symbol [$_arrow] of the arrow types included
+   ([Hashing.tentative_lifts]), and the proof-case ordinals it consumed
+   are given back, as are those of the trial translation of the typing
+   axiom of a hypothesis among the solutions, which is always discarded.
+   What it leaves besides is keyed by the symbols it minted, which no
+   later translation meets, as the definitions of its [$_let_] symbols
    are, or changes nothing that a translation reads: the lines of the
    decision log, and the counters, which a translation reads, if at all,
    only as differences over what it builds.  A later translation that

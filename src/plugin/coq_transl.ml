@@ -525,9 +525,12 @@ module Lift_dependencies = struct
     | dependencies :: _ -> dependencies := indname :: !dependencies
     | [] -> ()
   let find name = try Hashtbl.find table name with Not_found -> []
+  (* bound tentatively ([Hashing.bind_tentatively]): a dropped trial
+     ([Hashing.tentative_lifts]) takes the dependencies it added with it,
+     those it added to a shared symbol such as [$_arrow] included *)
   let add name dependencies =
     let previous = find name in
-    Hashtbl.replace table name
+    Hashing.bind_tentatively table name
       (Hhlib.sort_uniq String.compare (dependencies @ previous))
 end
 
@@ -633,9 +636,8 @@ let with_lift_dependencies ?reuses_lift make =
          Hhlib.sort_uniq String.compare
            (dependencies @ Lift_dependencies.find name)
        else begin
-         (* [add] stores the sorted union with what the symbol already had, and
-            nothing else writes the table, so its entry is already the union
-            this occurrence must deliver. *)
+         (* [add] stores the sorted union with what the symbol already had,
+            so its entry is the union this occurrence must deliver. *)
          if dependencies <> [] then
            Lift_dependencies.add name dependencies;
          Lift_dependencies.find name
@@ -665,19 +667,22 @@ let with_lift_dependencies ?reuses_lift make =
    translates.
 
    What the discarded translation added to the translation caches stays: the
-   cache entries, the registered lifts and the lift dependencies of the
-   symbols it minted, and the [Defhash] definitions of its [$_let_] symbols.
-   They describe the symbols themselves, and a later cache hit may serve such
-   a symbol, so the fresh identifiers the translation consumed are not given
-   back either.  A later proof case of the declaration at a given-back ordinal
-   may hit a case lift the discarded translation cached under it, as a proof
-   case at the same ordinal in another declaration may.  Two scopes are
+   cache entries, the registered lifts, the lift dependencies it recorded, of
+   the symbols it minted and of the shared [$_arrow] of the arrow types it
+   cached, and the [Defhash] definitions of its [$_let_] symbols.  They
+   describe the symbols themselves and the cached arrow types, and a later
+   cache hit may serve such a symbol, so the fresh identifiers the
+   translation consumed are not given back either.  A later proof case of
+   the declaration at a given-back ordinal may hit a case lift the discarded
+   translation cached under it, as a proof case at the same ordinal in
+   another declaration may.  Two scopes are
    exceptions.  A translation made within [Hashing.without_registrations]
    keeps its cache entries but not its registered lifts: a later
    translation may be served one of its symbols, and no later lift is
-   linked to one.  One made within [Hashing.tentative_lifts] keeps neither
-   where its caller retracts it: its cache entries and registered lifts go,
-   and no later translation is served one of its symbols. *)
+   linked to one.  One made within [Hashing.tentative_lifts] keeps none of
+   the first three where its caller retracts it: its cache entries,
+   registered lifts and lift dependencies go, and no later translation is
+   served one of its symbols or delivered one of its dependencies. *)
 type speculation = {
   spec_dependencies : string list;
   spec_effects : (Translation_effects.delivery * bool) list;
@@ -5747,11 +5752,13 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    and its cache entries stay, and its axioms, those of every branch, join
    the bundle with the fact, as do those of the templates of the other
    families of the block that it keeps ([local_fact_build]).  Where there
-   is no fact it is discarded, its lifts and cache entries retracted, and
-   it adds no axiom: a later translation of one of its terms mints the
-   lifts of the term as it would with the switch unset
-   ([register_hypotheses]).  The conjecture is not read.  With the
-   decision log on ([Coq_erasure.log_decision]) each registered hypothesis
+   is no fact it is discarded, its lifts, its cache entries and the
+   structural dependencies it recorded for lift symbols retracted, and it
+   adds no axiom: a later translation of one of its terms mints the lifts
+   of the term, and a later arrow type delivers the dependencies of
+   [$_arrow], as it would with the switch unset ([register_hypotheses]).
+   The conjecture is not read.  With the decision log on
+   ([Coq_erasure.log_decision]) each registered hypothesis
    that Hammer LocalFacts reads has a line "local_fact", its name, its
    family, the record of the first layer ("full", "common" or "none") and
    the reason, for a full fact whose chain a bound stopped "chain <bound>",
