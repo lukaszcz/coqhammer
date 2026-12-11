@@ -1304,10 +1304,12 @@ identifiers, which the bridges shift, and the part `pinned` byte for byte.
   of the applied typings of `Ascii`, `Quad`, and of `P5` and `Pm`, which the
   problems of the goals about them hold, and of `five_all`, `pw_mixed`,
   `after_premise`, `subset_mixed` and `ie_all`, with their products, and none
-  for an axiom that keeps its expansions or for the conjecture, and the line
-  `class<TAB>L<TAB>[]<TAB>cycle`. With the log in a directory that does not
-  exist, the output and the problems are the same and one warning names the
-  log.
+  for an axiom that keeps its expansions or for the conjecture, the line
+  `class<TAB>L<TAB>[]<TAB>cycle`, and the line
+  `local_fact<TAB>q_all<TAB>-<TAB>none<TAB>not a family` of the one
+  hypothesis that `Hammer LocalFacts`, a default, reads. With the log in a
+  directory that does not exist, the output and the problems are the same
+  and one warning names the log.
 - In `five-goal.p` the premise `five_all` has five atoms and the conjecture,
   the same statement, five expansions. The premise is the same in
   `five-other.p`, another problem, and `five-on2.p`, made after the bridge

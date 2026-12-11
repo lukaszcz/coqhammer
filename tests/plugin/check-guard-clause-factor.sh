@@ -220,7 +220,8 @@ done
 # that take atoms, with their products: the applied typings of Ascii and Quad
 # and the statements five_all, pw_mixed, after_premise, subset_mixed and
 # ie_all, and the applied typings of P5 and Pm, which the problems of the
-# goals about them hold, and the line of the cycle of L.
+# goals about them hold, the line of the cycle of L, and the line of the
+# hypothesis q_all, which Hammer LocalFacts reads and which is of no family.
 expected_log=$(
   {
     printf 'atoms\t%s\t%s\n' \
@@ -229,6 +230,7 @@ expected_log=$(
       "$m.five_all" 32 "$m.pw_mixed" 12 "$m.after_premise" 16 \
       "$m.subset_mixed" 16 "$m.ie_all" 9
     printf 'class\t%s\t[]\tcycle\n' "$m.L"
+    printf 'local_fact\tq_all\t-\tnone\tnot a family\n'
   } | LC_ALL=C sort)
 found_log=$(LC_ALL=C sort -u "$log")
 [ "$found_log" = "$expected_log" ] ||
