@@ -1523,8 +1523,7 @@ let hook_reconstr gl name =
          and ofname =  odir ^ "/" ^ name ^ ".out"
          in
          ignore (Sys.command ("mkdir -p " ^ odir));
-         match Provers.read_status fname with
-         | Some status when not (Sys.file_exists ofname) ->
+         if Provers.read_status fname && not (Sys.file_exists ofname) then
            let pid = Unix.fork () in
            if pid = 0 then
              begin
@@ -1534,7 +1533,7 @@ let hook_reconstr gl name =
                  try_fun
                    begin fun () ->
                      Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                     let info = extract status fname in
+                     let info = extract fname in
                      let (deps, defs, inverts, used_ids) = get_tac_args env info in
                      let clear_ids = hyps_to_clear env sigma gl used_ids in
                      run_tactics clear_ids deps defs inverts
@@ -1561,7 +1560,7 @@ let hook_reconstr gl name =
                ignore (Unix.waitpid [] pid);
                hlp lst2
              end
-         | _ ->
+         else
            hlp lst2
        end
     | [] ->

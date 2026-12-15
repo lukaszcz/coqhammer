@@ -4,21 +4,15 @@
    This module holds the part of that decoding which needs nothing from Rocq, so
    that it can be exercised by a plain OCaml unit test (tests/unit). *)
 
-(* The SZS statuses after which a reconstruction is attempted: a proof of the
-   conjecture, or a refutation of the axioms that needs no conjecture.
-   Neither closes a goal by itself; Rocq checks the reconstructed proof. *)
-type szs_status = Theorem | ContradictoryAxioms
-
-val string_of_szs_status : szs_status -> string
-
-(* The accepted statuses: every constructor of [szs_status], in order. *)
-val szs_success_statuses : szs_status list
-
-(* The status a prover output line reports, if it is one of the above: after
-   an optional '#' or '%' and blanks, the words [SZS status] and the exact
-   status token, then the end of the line or a blank.  A longer token such as
-   [TheoremX], another status, or the words anywhere else give [None]. *)
-val szs_success_of_line : string -> szs_status option
+(* Whether a prover output line reports an SZS status after which a
+   reconstruction is attempted: Theorem, a proof of the conjecture, or
+   ContradictoryAxioms, a refutation of the axioms that needs no conjecture.
+   Neither closes a goal by itself; Rocq checks the reconstructed proof.  The
+   line holds, after an optional '#' or '%' and blanks, the words [SZS status]
+   and the exact status token, then the end of the line or a blank.  A longer
+   token such as [TheoremX], another status, or the words anywhere else do
+   not count. *)
+val szs_success_of_line : string -> bool
 
 val is_good_dep : string -> bool
 

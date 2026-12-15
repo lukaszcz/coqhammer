@@ -28,12 +28,11 @@ open Hh_term
      (the families of its [$_inversion_] axioms); [minimize] and
      Hammer_main.report_success compare the lengths of [deps] (and [defs]);
    - [prn_atp_info]: [deps], [defs], [inversions] and [cases], with Debug
-     also [status], [owners], [inversion_premises] and [hinvs];
+     also [owners], [inversion_premises] and [hinvs];
      Hammer_main.report_success prints it with [inversions] as
      Hammer_main.block_hints extends them;
    - none: [injections] and [discrims]. *)
 type atp_info = {
-  status : Atp_names.szs_status; (* the accepted status of the output the rest is read from *)
   deps : string list; (* bare names, hypotheses included; good *)
   defs : string list; (* subjects of $_def_; good *)
   typings : string list; (* subjects of $_typeof_; good *)
@@ -54,18 +53,17 @@ type atp_info = {
 
 val prn_atp_info : atp_info -> string
 
-(* The first status of the ATP output file that [Atp_names.szs_success_of_line]
-   accepts, if any.  A missing or unreadable file reports none.  This is the
-   one gate between a prover's output and reconstruction, shared by the live
-   path and the evaluation hook. *)
-val read_status : string (* file name *) -> Atp_names.szs_status option
+(* Whether a line of the ATP output file reports a status
+   [Atp_names.szs_success_of_line] accepts.  A missing or unreadable file
+   reports none.  This is the one gate between a prover's output and
+   reconstruction, shared by the live path and the evaluation hook. *)
+val read_status : string (* file name *) -> bool
 
-(* What the proof in the output file used, recorded with the status the gate
-   accepted for that file. *)
-val extract_eprover_data : Atp_names.szs_status -> string (* file name *) -> atp_info
-val extract_vampire_data : Atp_names.szs_status -> string (* file name *) -> atp_info
-val extract_z3_data : Atp_names.szs_status -> string (* file name *) -> atp_info
-val extract_cvc4_data : Atp_names.szs_status -> string (* file name *) -> atp_info
+(* What the proof in the output file used. *)
+val extract_eprover_data : string (* file name *) -> atp_info
+val extract_vampire_data : string (* file name *) -> atp_info
+val extract_z3_data : string (* file name *) -> atp_info
+val extract_cvc4_data : string (* file name *) -> atp_info
 
 val write_atp : out_channel -> hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit

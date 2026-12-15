@@ -1,13 +1,5 @@
 open Hammer_lib
 
-type szs_status = Theorem | ContradictoryAxioms
-
-let string_of_szs_status = function
-  | Theorem -> "Theorem"
-  | ContradictoryAxioms -> "ContradictoryAxioms"
-
-let szs_success_statuses = [Theorem; ContradictoryAxioms]
-
 let szs_success_of_line ln =
   let body =
     if ln <> "" && (ln.[0] = '#' || ln.[0] = '%') then
@@ -16,10 +8,8 @@ let szs_success_of_line ln =
       ln
   in
   match Hhlib.words (function ' ' | '\t' | '\r' -> true | _ -> false) body with
-  | "SZS" :: "status" :: token :: _ ->
-     List.find_opt (fun st -> string_of_szs_status st = token)
-       szs_success_statuses
-  | _ -> None
+  | "SZS" :: "status" :: ("Theorem" | "ContradictoryAxioms") :: _ -> true
+  | _ -> false
 
 let is_alpha = function 'A'..'Z'|'a'..'z'|'_' -> true | _ -> false
 
