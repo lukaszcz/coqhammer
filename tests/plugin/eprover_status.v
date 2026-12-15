@@ -13,7 +13,7 @@ From Stdlib Require Import Arith.
 Set Hammer SAutoLimit 0.
 Unset Hammer Vampire.
 Unset Hammer Z3.
-Unset Hammer CVC4.
+Unset Hammer CVC5.
 Set Hammer Eprover.
 
 Lemma eprover_add_comm : forall n m : nat, n + m = m + n.

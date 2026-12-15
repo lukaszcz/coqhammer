@@ -844,7 +844,7 @@ let run_gs_provers hyps deps goal clean seq =
              Opt.vampire_enabled := false;
              Opt.eprover_enabled := false;
              Opt.z3_enabled := false;
-             Opt.cvc4_enabled := false;
+             Opt.cvc5_enabled := false;
              pref := true;
              Opt.parallel_mode := false;
              try
@@ -901,17 +901,17 @@ let run_gs_provers hyps deps goal clean seq =
   run_batches [] candidates
 
 let greedy_predictor_sequence () =
-  [("CVC4 (nbayes-128)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 128);
+  [("CVC5 (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 128);
    ("Vampire (knn-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 1024);
-   ("CVC4 (knn-64)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "knn", 64);
-   ("CVC4 (knn-256)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "knn", 256);
+   ("CVC5 (knn-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 64);
+   ("CVC5 (knn-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 256);
    ("Vampire (nbayes-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 64);
-   ("CVC4 (nbayes-256)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 256);
+   ("CVC5 (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 256);
    ("Eprover (nbayes-64)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 64);
    ("Z3 (nbayes-128)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 128);
    ("Vampire (knn-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 64);
-   ("CVC4 (nbayes-32)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 32);
-   ("CVC4 (nbayes-1024)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 1024);
+   ("CVC5 (nbayes-32)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 32);
+   ("CVC5 (nbayes-1024)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 1024);
    ("Z3 (nbayes-32)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 32);
    ("Vampire (nbayes-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 128);
    ("Eprover (knn-128)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 128);
@@ -920,7 +920,7 @@ let greedy_predictor_sequence () =
    ("Vampire (knn-256)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 256);
    ("Eprover (nbayes-32)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 32);
    ("Z3 (nbayes-64)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 64);
-   ("CVC4 (nbayes-64)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 64);
+   ("CVC5 (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 64);
    ("Eprover (nbayes-256)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 256);
    ("Vampire (nbayes-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 1024);
    ("Z3 (nbayes-1024)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 1024)]
@@ -930,7 +930,7 @@ let greedy_predictor_sequence () =
    a membership or order mismatch would test indices that no longer correspond
    to the launched jobs. *)
 let choice_prover_sequence () =
-  [("CVC4", !Opt.cvc4_enabled, Opt.cvc4_enabled);
+  [("CVC5", !Opt.cvc5_enabled, Opt.cvc5_enabled);
    ("Vampire", !Opt.vampire_enabled, Opt.vampire_enabled);
    ("Eprover", !Opt.eprover_enabled, Opt.eprover_enabled);
    ("Z3", !Opt.z3_enabled, Opt.z3_enabled)]
@@ -1020,7 +1020,7 @@ let hammer_main_tac env sigma gl mode =
          do_choice tried hyps defs goal (get_given_lemmas env sigma glems)
   in
   let reconstruction_failure_msg =
-    "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC4/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
+    "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
   in
   let retry_available tried =
     !Opt.gs_mode > 0 &&
@@ -1225,7 +1225,7 @@ let hammer_dump_transl name0 fname =
     let oc = open_out (Opt.resolve_dump_path fname) in
     Fun.protect ~finally:(fun () -> close_out_noerr oc)
       begin fun () ->
-        Tptp_out.write_fol_problem (output_string oc)
+        Tptp_out.write_fol_problem (Tptp_out.format_of_file fname) (output_string oc)
           (Coq_transl.get_axioms [name])
           ("_HAMMER_DIAGNOSTIC",
            Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
@@ -1260,7 +1260,7 @@ let hammer_dump_tac fname =
       let (goal, hyps, defs) = get_goal_context env sigma gl in
       let ctx = make_extraction_ctx hyps defs goal in
       let defs1 = Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal) in
-      Provers.write_atp_file (Opt.resolve_dump_path fname) defs1 hyps defs goal;
+      Provers.write_atp_files [Opt.resolve_dump_path fname] defs1 hyps defs goal;
       Tacticals.tclIDTAC
     end
 
@@ -1306,7 +1306,7 @@ let hammer_hook_tac prefix name =
   let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
                   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
   and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
-                 ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
+                 ("z3", Provers.extract_z3_data); ("cvc5", Provers.extract_cvc5_data)]
   in
   let premise_prover_lst = Hhlib.mk_all_pairs premises provers
   in
@@ -1348,20 +1348,21 @@ let hammer_hook_tac prefix name =
                     Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
                   in
                   let problem_base = dir ^ "/" ^ name in
+                  let write = Provers.write_atp defs1 hyps defs goal in
                   (* Stable format for the premise-screening summarizer. Only
                      accessible, nontrivial seed constants are counted;
                      [none] denotes an empty seed, and an even seed uses its
                      lower middle occurrence count as the median. Per-goal
                      paired publication avoids append races under [make -j]
-                     and makes [.p] the marker for a complete [.meta]/[.p]
-                     pair. *)
+                     and makes [.p] the marker for a complete
+                     [.smt2]/[.meta]/[.p] set. *)
                   Paired_output.write
                     ~commit_path:(problem_base ^ ".p")
-                    ~write_commit:(fun oc ->
-                      Provers.write_atp oc defs1 hyps defs goal)
-                    ~companion_path:(problem_base ^ ".meta")
-                    ~write_companion:(fun oc ->
-                      write_selection_metadata oc metadata)
+                    ~write_commit:(write Tptp_out.Tptp)
+                    ~companions:
+                      [(problem_base ^ ".smt2", write Tptp_out.Smtlib);
+                       (problem_base ^ ".meta",
+                        fun oc -> write_selection_metadata oc metadata)]
                 end
                 premises;
               Msg.info ("Done processing " ^ name ^ ".\n");

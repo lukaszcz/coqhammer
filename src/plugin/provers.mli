@@ -17,11 +17,16 @@ val prn_atp_info : atp_info -> string
 val extract_eprover_data : string (* file name *) -> atp_info
 val extract_vampire_data : string (* file name *) -> atp_info
 val extract_z3_data : string (* file name *) -> atp_info
-val extract_cvc4_data : string (* file name *) -> atp_info
+val extract_cvc5_data : string (* file name *) -> atp_info
 
-val write_atp : out_channel -> hhdef list (* filtered deps *) ->
-  hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit
-val write_atp_file : string (* file name *) -> hhdef list (* filtered deps *) ->
+(* The result writes the problem in a given format; it translates the problem
+   once, when first applied. *)
+val write_atp : hhdef list (* filtered deps *) ->
+  hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) ->
+  Tptp_out.format -> out_channel -> unit
+(* Translates the problem once and writes it to each file, in the format
+   [Tptp_out.format_of_file] gives the file name. *)
+val write_atp_files : string list (* file names *) -> hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit
 
 val minimize : atp_info ->

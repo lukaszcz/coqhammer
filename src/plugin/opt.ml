@@ -172,15 +172,15 @@ let _ =
   in
   declare_bool_option gdopt
 
-let cvc4_enabled = ref true
+let cvc5_enabled = ref true
 
 let _ =
   let gdopt=
     { optdepr=None;
       optstage = Interp;
-      optkey=["Hammer";"CVC4"];
-      optread=(fun () -> !cvc4_enabled);
-      optwrite=(fun b -> cvc4_enabled := b)}
+      optkey=["Hammer";"CVC5"];
+      optread=(fun () -> !cvc5_enabled);
+      optwrite=(fun b -> cvc5_enabled := b)}
   in
   declare_bool_option gdopt
 

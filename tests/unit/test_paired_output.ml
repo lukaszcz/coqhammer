@@ -44,7 +44,7 @@ let assert_clean dir problem metadata =
 let publish problem metadata write_problem write_metadata =
   Paired_output.write
     ~commit_path:problem ~write_commit:write_problem
-    ~companion_path:metadata ~write_companion:write_metadata
+    ~companions:[(metadata, write_metadata)]
 
 let () =
   let marker = Filename.temp_file "paired-output-test-" "" in

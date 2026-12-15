@@ -117,11 +117,11 @@ run_job() {
     negative:E) run_eprover "$problem" "$timeout" "$label" "$out" ;;
     negative:Vampire) run_vampire "$problem" "$timeout" "$label" "$out" ;;
     negative:Z3) run_z3 "$problem" "$timeout" "$label" "$out" ;;
-    negative:CVC4) run_cvc4 "$problem" "$timeout" "$label" "$out" ;;
+    negative:CVC5) run_cvc5 "$problem" "$timeout" "$label" "$out" ;;
     positive:E) try_eprover_theorem "$problem" "$timeout" "$label" "$out" ;;
     positive:Vampire) try_vampire_theorem "$problem" "$timeout" "$label" "$out" ;;
     positive:Z3) try_z3_theorem "$problem" "$timeout" "$label" "$out" ;;
-    positive:CVC4) try_cvc4_theorem "$problem" "$timeout" "$label" "$out" ;;
+    positive:CVC5) try_cvc5_theorem "$problem" "$timeout" "$label" "$out" ;;
     *) echo "consistency canary FAILED: unknown ATP job $mode:$prover" >&2; exit 1 ;;
   esac
 }
@@ -229,7 +229,7 @@ note_nonzero_exit() {
 have_eprover=0
 have_vampire=0
 have_z3=0
-have_cvc4=0
+have_cvc5=0
 z3_bin=
 z3_style=
 
@@ -260,21 +260,21 @@ else
   echo "SKIP: z3 with TPTP support not found; skipping Z3 consistency checks"
 fi
 
-if command -v cvc4 >/dev/null 2>&1; then
-  have_cvc4=1
+if command -v cvc5 >/dev/null 2>&1; then
+  have_cvc5=1
 else
-  echo "SKIP: cvc4 not found; skipping CVC4 consistency checks"
+  echo "SKIP: cvc5 not found; skipping CVC5 consistency checks"
 fi
 
 if command -v timeout >/dev/null 2>&1; then
   have_timeout=1
 else
   have_timeout=0
-  echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
+  echo "SKIP: timeout not found; CVC5 is bounded only by its own --tlimit-per" >&2
 fi
 
 if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
-   [ "$have_z3" -eq 0 ] && [ "$have_cvc4" -eq 0 ]; then
+   [ "$have_z3" -eq 0 ] && [ "$have_cvc5" -eq 0 ]; then
   fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
 fi
 
@@ -385,45 +385,43 @@ run_z3() {
   check_unprovable_status "Z3" "$out" "$label"
 }
 
-# CVC4 does not reliably honour its own --tlimit on these problems: it can run
-# for minutes past the limit inside quantifier instantiation, so the external
-# wrapper is the real bound.  Kill it outright rather than with the wrapper's
-# default SIGTERM, whose handler in CVC4 exits through abort(): that leaves a
-# core file behind for every check and makes `timeout` announce the core dump
-# in the captured output.
-invoke_cvc4() {
+# CVC5 does not reliably honour its --tlimit-per on these problems: it can run
+# on for minutes inside quantifier instantiation, so the external wrapper is
+# the real bound.  (Its --tlimit is honoured but exits through abort(), dumping
+# core.)
+invoke_cvc5() {
   problem=$1
   timeout=$2
   out=$3
 
   if [ "$have_timeout" -eq 1 ]; then
-    # A second beyond CVC4's own --tlimit, so that the wrapper fires only when
-    # --tlimit did not; cvc4_wall_limit records the bound it enforces for the
+    # A second beyond CVC5's own limit, so that the wrapper fires only when
+    # that limit did not; cvc5_wall_limit records the bound it enforces for the
     # diagnostics.
-    cvc4_wall_limit=$((timeout + 1))
-    timeout -s KILL "$cvc4_wall_limit" cvc4 --tlimit "$((timeout * 1000))" "$problem" >"$out" 2>&1
+    cvc5_wall_limit=$((timeout + 1))
+    timeout "$cvc5_wall_limit" cvc5 --tlimit-per="$((timeout * 1000))" "$problem" >"$out" 2>&1
   else
-    cvc4_wall_limit=
-    cvc4 --tlimit "$((timeout * 1000))" "$problem" >"$out" 2>&1
+    cvc5_wall_limit=
+    cvc5 --tlimit-per="$((timeout * 1000))" "$problem" >"$out" 2>&1
   fi
 }
 
-run_cvc4() {
+run_cvc5() {
   problem=$1
   timeout=$2
   label=$3
   out=$4
 
-  echo "CHECK: CVC4 consistency on $label"
-  if invoke_cvc4 "$problem" "$timeout" "$out"; then
+  echo "CHECK: CVC5 consistency on $label"
+  if invoke_cvc5 "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
-    if ! note_nonzero_exit "CVC4" "$status" "$out" "$label" "$cvc4_wall_limit"; then
+    if ! note_nonzero_exit "CVC5" "$status" "$out" "$label" "$cvc5_wall_limit"; then
       return 1
     fi
   fi
-  check_unprovable_status "CVC4" "$out" "$label"
+  check_unprovable_status "CVC5" "$out" "$label"
 }
 
 try_eprover_theorem() {
@@ -496,18 +494,18 @@ try_z3_theorem() {
   grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$out"
 }
 
-try_cvc4_theorem() {
+try_cvc5_theorem() {
   problem=$1
   timeout=$2
   label=$3
   out=$4
 
-  echo "CHECK: CVC4 proves $label"
-  if invoke_cvc4 "$problem" "$timeout" "$out"; then
+  echo "CHECK: CVC5 proves $label"
+  if invoke_cvc5 "$problem" "$timeout" "$out"; then
     :
   else
     status=$?
-    if ! note_nonzero_exit "CVC4" "$status" "$out" "$label" "$cvc4_wall_limit"; then
+    if ! note_nonzero_exit "CVC5" "$status" "$out" "$label" "$cvc5_wall_limit"; then
       return 1
     fi
     # A prover that was killed or crashed left no verdict behind: report it as
@@ -519,11 +517,11 @@ try_cvc4_theorem() {
     fi
   fi
   if grep -Eiq '(syntax|parse|parser)[[:space:]_-]*error' "$out"; then
-    show_prover_output "CVC4" "$out" "$label"
-    echo "consistency canary FAILED: CVC4 reported a parser error on $label" >&2
+    show_prover_output "CVC5" "$out" "$label"
+    echo "consistency canary FAILED: CVC5 reported a parser error on $label" >&2
     return "$JOB_FAILED_STATUS"
   fi
-  grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$out"
+  grep -Eq '^unsat$' "$out"
 }
 
 # Helper kept separate for negative consistency checks: those tests can pass an
@@ -542,9 +540,6 @@ assert_unprovable_problem() {
   if [ "$have_z3" -eq 1 ]; then
     start_job negative Z3 "$problem" "$label" ""
   fi
-  if [ "$have_cvc4" -eq 1 ]; then
-    start_job negative CVC4 "$problem" "$label" ""
-  fi
 }
 
 check_index=0
@@ -562,6 +557,19 @@ assert_unprovable() {
     "$source_problem" >"$false_problem"
 
   assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
+
+  # The SMT-LIB dump of the same goal asserts the negated conjecture, so
+  # dropping that assertion leaves the problem with a $false conjecture.
+  if [ "$have_cvc5" -eq 1 ]; then
+    source_smt=${source_problem%.p}.smt2
+    false_smt=${false_problem%.p}.smt2
+    [ -f "$source_smt" ] || fail "missing dumped problem $source_smt"
+    goal_assertion=":named |'_HAMMER_GOAL'|))\$"
+    conjectures=$(grep -c "$goal_assertion" "$source_smt" || true)
+    [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_smt, found $conjectures"
+    grep -v "$goal_assertion" "$source_smt" >"$false_smt"
+    start_job negative CVC5 "$false_smt" "$source_smt" ""
+  fi
 }
 
 make_bad_successor_problem() {
@@ -620,7 +628,7 @@ assert_provable() {
   positive_eprover_out="$tmpdir/jobs/positive-eprover.out"
   positive_vampire_out="$tmpdir/jobs/positive-vampire.out"
   positive_z3_out="$tmpdir/jobs/positive-z3.out"
-  positive_cvc4_out="$tmpdir/jobs/positive-cvc4.out"
+  positive_cvc5_out="$tmpdir/jobs/positive-cvc5.out"
 
   [ -f "$problem" ] || fail "missing dumped problem $problem"
   if [ "$have_eprover" -eq 1 ]; then
@@ -632,8 +640,8 @@ assert_provable() {
   if [ "$have_z3" -eq 1 ]; then
     start_job positive Z3 "$problem" "$label" "$positive_z3_out"
   fi
-  if [ "$have_cvc4" -eq 1 ]; then
-    start_job positive CVC4 "$problem" "$label" "$positive_cvc4_out"
+  if [ "$have_cvc5" -eq 1 ]; then
+    start_job positive CVC5 "${problem%.p}.smt2" "$label" "$positive_cvc5_out"
   fi
   if [ "$job_count" -gt 0 ]; then
     reap_jobs
@@ -642,7 +650,7 @@ assert_provable() {
     [ "$have_eprover" -eq 1 ] && show_prover_output "E" "$positive_eprover_out" "$label"
     [ "$have_vampire" -eq 1 ] && show_prover_output "Vampire" "$positive_vampire_out" "$label"
     [ "$have_z3" -eq 1 ] && show_prover_output "Z3" "$positive_z3_out" "$label"
-    [ "$have_cvc4" -eq 1 ] && show_prover_output "CVC4" "$positive_cvc4_out" "$label"
+    [ "$have_cvc5" -eq 1 ] && show_prover_output "CVC5" "$positive_cvc5_out" "$label"
     fail "no available prover reported a proving status for $label"
   fi
 }
