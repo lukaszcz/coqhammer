@@ -4,6 +4,12 @@
 open Hammer_lib
 open Coqterms
 
+(* The translation of an application drops a proof argument that it
+   converts to [$Proof], such as a variable, and keeps one that is a
+   constant or a lemma application; an application with a proof argument
+   that the translation keeps is a [PStuck].  A constructor of a coinductive
+   type is a [PCtor] too, so a caller that needs a well-founded order on
+   patterns must ask for the inductive's finiteness. *)
 type pat =
   | PVar of string
   | PCtor of string * coqterm list * pat list
@@ -31,6 +37,16 @@ let rec map_pat ~term ~var p =
      PCtor (d, List.map term qs, List.map (map_pat ~term ~var) fs)
   | PStuck t -> PStuck (term t)
 
+(* The translated terms in a pattern, the parameters of a [PCtor] and the
+   term of a [PStuck], are first-order: they bind no variable.  [subst_pat]
+   relies on it, as do the syntactic comparisons of [match_indices]:
+   [substvar] renames the binders of a term it substitutes in, which would
+   make the result differ from the same term written elsewhere. *)
+
+(* [subst_pat y p q] replaces the field [y] by the pattern [p] in [q]: a
+   [PVar y] by [p] itself, and an occurrence of [y] in a translated term (a
+   parameter or a stuck term) by [term_of_pat p], with [substvar].  It is how
+   a solution of the matcher is applied to a pattern. *)
 let subst_pat y p =
   let tm = term_of_pat p in
   (* translated terms in patterns are first-order, so [substvar] has no
@@ -56,6 +72,57 @@ type item =
   | Field of string * coqterm
   | Payload of coqterm
 
+(* An occurrence of the inductive's mutual block in a branch: a field or a
+   payload whose type, as the telescope declares it, names a family of the
+   block, or whose translated guard is the typing atom of one, or its
+   translated proposition the atom of one.
+
+   The occurrence is known where its translation is that atom, the declared
+   type is an application of the atom's family, and the retained arguments
+   of the atom are attributed to the arguments of the declared type by
+   their count: where every proof argument is dropped, or every one kept
+   (see [PCtor]).  [re_indices] are then the index patterns, read off the
+   arguments of the atom.  It is one that nothing is known of, with
+   [re_indices = None] and [re_same_params = false], where a proof argument
+   that the translation keeps stands among the arguments beside one that it
+   drops, so that the retained arguments cannot be attributed; where the
+   declared type is not an application of the family of the atom, such as a
+   [let] that the translation turned into the atom; where it is not decided
+   which of the arguments are informative; and where the translation is no
+   such atom: the family is under a binder ([forall y, R y x -> accn R y],
+   [nat -> fan A n]), nested in another type ([list rose]), the argument of
+   a definition ([id (evi n)]), in a type that the translation lifts
+   ([forall k, fan A k], whose guard is the typing atom of a lifted type)
+   or in a guard that it expands, or a cast payload ([(evc n : Prop)]).  A
+   caller that needs the indices treats such an occurrence as one it knows
+   nothing of.
+
+   The occurrence is at the same parameters ([re_same_params]) when it is
+   known and its parameter arguments are, position by position, the
+   parameters of the branch's own family instance, syntactically up to the
+   names of bound variables, as the telescope and the constructor's
+   conclusion state them at the instance of the template: the formals of
+   the declaration's parameters, or the actual parameters of a template at
+   actual parameters.  A proof argument is
+   compared as any other, whether the translation drops it or keeps it,
+   since a proof that it keeps stands in the spine.  A sibling in the
+   mutual block has as many parameters as the family, and an occurrence of
+   a sibling is at the same parameters when its parameters are those of the
+   instance: the template of the sibling at that instance is the one that
+   applies to it.  A non-uniform parameter at another argument, as
+   [nest (A * A)] in a branch of [nest A], is not at the same parameters.
+
+   The declared type is read as it stands, outside the types of the proofs
+   that replace its proof variables, which the translation erases; nothing
+   is unfolded.  So an occurrence that only the unfolding of a definition
+   whose name is no family of the block shows is not seen; a declaration
+   that Rocq admits has none, since a definition is declared before the
+   block and its value cannot name a family of it.  What is not seen bears
+   on the termination of proof search only, never on soundness: a rule
+   that states an occurrence is a consequence of the generic inverse
+   whatever the occurrence.  A coinductive family has its entries too, so
+   a caller that needs well-foundedness must ask for the inductive's
+   finiteness. *)
 type recursive_entry = {
   re_family : string;
   re_subject : string option;
@@ -75,6 +142,26 @@ type formal =
   | Informative of string * coqterm option
   | Proof of string * coqterm
 
+(* The pieces of a branch can mention the informative index formals of its
+   template, though no index of a constructor does.  The translation applies
+   a lifted symbol, such as the [$_lam_] of an abstraction or the [$_type_]
+   of a product, to each variable of the context that its term mentions or
+   that the type of a later variable of the context mentions
+   ([Coqterms.get_fvars]).  A branch is translated in the context of the
+   template's variables, and the type of the subject mentions every formal,
+   so a lifted symbol of a guard, a payload, an index or the spine is
+   applied to the informative index formals whether its term uses them or
+   not.  So the index of [fnd : forall f, fni f -> fni (fun x => S (f x))]
+   is [PStuck($_lam_ @ i @ f)] at the formal [i], and a field of type
+   [forall m, m < n -> nat] has the guard [$HasType(y, $_type_ @ i @ n)].
+   The formulas are sound: the axioms of a lifted symbol quantify over
+   every argument.  The subject itself occurs in no piece, since no term of
+   a branch and no type of a field mentions it, and neither does a proof
+   formal, which the translation drops from every application.  A formula
+   assembled from a branch at targets other than the formals, by
+   [match_indices], [alternative] and [rule], has the formals free in it
+   unless the targets are put in their place in every piece first
+   ([branch_at_targets]). *)
 type template = {
   tm_params : formal list;
   tm_formals : formal list;
@@ -110,6 +197,17 @@ let map_branch ~term ~var ~name br =
 
 let formal_name = function Informative (x, _) | Proof (x, _) -> x
 
+(* [refresh_template tm] is [tm] with fresh names for its binders: the
+   parameters, the index formals, the subject and the fields of every branch,
+   drawn with [refresh_varname] in that order.  The names are replaced
+   consistently by one simultaneous [dsubst] in the guards, the payloads, the
+   spines, the atom and the terms of the patterns, which also refreshes the
+   binders it meets inside them, as [substvar] does; the translated terms of
+   the patterns are first-order, so there it only renames.  A name that the
+   template does not bind, such as a variable of the context of a template at
+   actual parameters, is left as it is.  A template is used as built once,
+   and every further formula takes it through this function, so that no two
+   formulas share a binder name. *)
 let refresh_template tm =
   let fields = List.concat_map field_names tm.tm_branches in
   let names =
@@ -193,12 +291,63 @@ let branch_at (term, var) ~names ~targets br =
     (field_names br);
   map_branch ~term ~var ~name:Fun.id br
 
+(* [branch_at_targets tm ~targets br] is the branch [br] of the template
+   [tm] with the targets in the place of the informative index formals of
+   [tm], one target per formal, in order.  The terms of the targets, by
+   [term_of_pat], are substituted for the formals in the guards, the
+   payloads and the spine, all at once, by [dsubst], which avoids capture
+   by renaming every binder of a term it substitutes in; and the targets
+   are substituted for the formals in the index patterns and in the
+   patterns of the recursive entries, as [subst_pat] substitutes, all at
+   once.  A term that mentions no formal is left as it is.  The names of
+   the fields are kept, in the telescope and in the recursive entries.  A
+   caller that matches [br] at targets of its own
+   ([match_indices]) and assembles the alternative ([alternative]) takes
+   the branch through this function first, so that no formal is free in
+   the formula ([template]).  The parameter formals of [tm] are kept: a
+   caller that puts the template at parameters of other names, as at a node
+   of a cover, takes it through [template_at_targets].
+
+   Inputs.  There is one target per informative index formal, and no field
+   of [br] occurs free in a target, as [match_indices] requires.  Both are
+   checked, and a violation raises [Hammer_errors.HammerError].
+
+   The atom of the family at the targets is the caller's, which [rule]
+   takes apart from the alternatives: a branch holds no atom, and the atom
+   that a rule states is not always the template's, as the typing atom of a
+   hypothesis, translated as it stands, is not; [tm.tm_atom] at the targets
+   is the same substitution applied to it.  The subject of [tm] occurs in
+   no piece of a branch ([template]), and the caller names its own subject
+   to [alternative]. *)
 let branch_at_targets tm ~targets br =
   let params = List.map formal_name tm.tm_params in
   branch_at
     (instance_substitution tm ~params ~targets br.br_ctor)
     ~names:[] ~targets br
 
+(* [template_at_targets tm ~params ~variables ~targets] is the template
+   [tm] at a node of its own: at the parameters [params], one name per
+   parameter formal of [tm], in order, and at the targets, one per
+   informative index formal, over the variables [variables], whatever names
+   [tm] binds.  The names of [params] and the terms of the targets are
+   substituted for the parameter formals and the informative index formals
+   all at once, by the substitution of [branch_at_targets]: in the guards
+   and the premises of the parameter formals, which take the names of
+   [params], in the premises of the proof formals, in the atom and in every
+   branch.  The informative index formals are replaced by [variables],
+   given with what the caller states of them, and the proof formals follow
+   them; the subject is kept.  So the antecedent and the atom of a rule at
+   the node are read off the result as the generic inverse reads them off
+   [tm], and a rule assembled from it binds every variable it mentions where
+   the guards of [variables] mention only the names of [params] and of
+   [variables], and the targets only those of [variables], as the node's
+   own do.
+
+   Inputs.  There is one name per parameter formal and one target per
+   informative index formal; no field of a branch occurs in a target; and
+   no field is named as one of [params] or of [variables], which the
+   substitution would otherwise confuse with it.  Each is checked, and a
+   violation raises [Hammer_errors.HammerError]. *)
 let template_at_targets tm ~params ~variables ~targets =
   let (term, _) as substitution =
     instance_substitution tm ~params ~targets "a template"
@@ -223,6 +372,9 @@ let template_at_targets tm ~params ~variables ~targets =
            ~names:(params @ List.map formal_name variables) ~targets)
         tm.tm_branches }
 
+(* The pattern in the form of the diagnostics: [PVar x], [PCtor(d; q1, ...;
+   f1, ...)] with the fields printed in turn, and [PStuck(t)], the terms as
+   [string_of_coqterm] prints them. *)
 let rec string_of_pat p =
   match p with
   | PVar x -> "PVar " ^ x
@@ -231,10 +383,15 @@ let rec string_of_pat p =
      ^ "; " ^ String.concat ", " (List.map string_of_pat fs) ^ ")"
   | PStuck t -> "PStuck(" ^ string_of_coqterm t ^ ")"
 
+(* The value at which the counts of [clause_estimate] saturate: [max_int / 4].
+   A count at the cap stands for every count from the cap up. *)
 let clause_estimate_cap = max_int / 4
 
-(* Counts from zero to the cap: a sum of two is below [max_int], and a
-   product is computed only once it is known not to exceed the cap. *)
+(* The sum and the product of two counts from zero to the cap, saturating
+   at the cap: a sum or a product whose value exceeds the cap is the cap,
+   and a product is checked against the cap before it is computed, so
+   neither overflows: a sum of two is below [max_int].  A product with zero
+   is zero. *)
 let saturating_add a b = min clause_estimate_cap (a + b)
 
 let saturating_mul a b =
@@ -327,6 +484,20 @@ let rec stuck_terms acc p =
   | PCtor (_, _, fs) -> List.fold_left stuck_terms acc fs
   | PVar _ -> acc
 
+(* [prepare_local_equalities eqs] prepares the unconditional equalities
+   [eqs], [(name, lhs, rhs)] in the order of the caller: the terms of their
+   sides, the replacement of each stuck term that has one, as the matcher
+   states it below, the equality of each pair of terms, and the unfolded
+   size of each stuck term that has a replacement, each looked up by term
+   in a hash table.  The replacement of a term is given by the first
+   equality between it and a constructor, whichever the side, and is
+   dropped where it can lead back to the term; the equality of two terms
+   is the first whose sides they are, in either orientation.  The cycles
+   are found by a search from each term that has a replacement, which
+   visits each stuck term once, so the whole is at most quadratic in the
+   total size of their sides.  The fields of a
+   branch are not known here; [match_indices] checks the sides of an
+   equality it consults. *)
 let prepare_local_equalities eqs =
   let add_first table key value =
     if not (Hashtbl.mem table key) then Hashtbl.add table key value
@@ -386,10 +557,31 @@ let prepare_local_equalities eqs =
     eqs_unfolded = unfolded;
     eqs_unfolded_patterns = Hashtbl.create (Hashtbl.length replacements) }
 
+(* [unfolded_size eqs p] is the number of nodes of the pattern [p] at its
+   unfolding by the replacements of [eqs]: a variable is one node, a
+   constructor one besides its parameters, counted by [size], and its
+   fields, a stuck term that has a replacement the unfolded size of its
+   replacement, and any other stuck term its [size].  The unfolding is
+   finite, since no replacement leads back to the term it replaces, and
+   the unfolded size of each stuck term is computed once, when [eqs] is
+   prepared; a shared unfolding, such as that of [k1] with [k1 = (k2,
+   k2)], [k2 = (k3, k3)], ..., grows exponentially, so the counts saturate
+   at [clause_estimate_cap].  With [no_local_equalities] it is the size of
+   [p] as written. *)
 let unfolded_size eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded
     (sizes ~stuck:term_size) p
 
+(* [unfolded_pattern eqs p] is the pattern [p] at the unfolding that
+   [unfolded_size] counts: each stuck term that is a pattern itself and has
+   a replacement replaced by its replacement, recursively, in a field of a
+   constructor too, and every other stuck term, those inside a translated
+   term included, as it is.  The two are one traversal, so below the cap
+   [unfolded_size no_local_equalities] of the result, its size as written,
+   is [unfolded_size eqs p].  The unfolding of a
+   stuck term is built once, at its first use, and shared by its later
+   uses, so a caller unfolds only a pattern whose unfolded size it has
+   charged: a walk of the result visits it whole. *)
 let unfolded_pattern eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded_patterns patterns p
 
@@ -399,6 +591,118 @@ type outcome =
 
 type used = { local_eqs : string list }
 
+(* [match_indices ~ctor_inductive ~local_eqs ~targets br]
+   compares the targets with [br.br_indices], position by position from the
+   left.
+
+   Inputs.  There is one target per index.  The fields of [br] are the names
+   of its [Field] items, and they are fresh: none occurs free in a target or
+   in a side of a local equality.  The targets are checked on every call,
+   and the two sides of a local equality each time the matcher consults it,
+   for a replacement or for an identification of parameters; a violation
+   raises [Hammer_errors.HammerError].  An equality that is not consulted
+   is not read.  A [PVar] on the pattern side that is not a field is rigid,
+   as the targets are, and a pattern may mention a variable of a target, as
+   the pieces of a template mention its index formals ([template]).  The
+   caller reads the callbacks from the declarations: [ctor_inductive d] is
+   the inductive of the constructor [d], and must answer for every
+   constructor name in the targets, the patterns and the local equalities.
+   [local_eqs] are unconditional equalities [(name, lhs, rhs)], prepared
+   ([prepare_local_equalities]).
+
+   Rules.  At a pair (target, pattern):
+
+   - a pattern equal to its target is deleted; two patterns of one shape are
+     compared as patterns, a constructor or a variable against a stuck term
+     by their terms;
+   - a pattern [PVar y] of a field solves [y := target], unconditionally;
+   - two constructors of one inductive, as [ctor_inductive] reads it, clash
+     if they differ.  Equal constructors are decomposed, their fields
+     compared pairwise in place of the pair, when they have as many fields
+     and each pair of their parameters is either syntactically equal or the
+     two sides, in either orientation, of a local equality.  Otherwise the
+     pair is a residual: equality of parameters is never inferred from
+     equality of the constructor terms;
+   - a stuck target against a constructor pattern is replaced by a
+     constructor that a local equality gives it, if there is one;
+   - a pair whose pattern side holds no field compares two rigid patterns,
+     and the rules apply to it up to orientation: a constructor target
+     against a variable or a stuck pattern is the pair with its sides
+     exchanged, so that the rule above applies to a stuck pattern;
+   - any other pair is a residual, including a rigid variable against a
+     constructor and two constructors of different inductives.
+
+   Replacements.  A stuck term is replaced by the constructor of the first
+   local equality between its term and a constructor, whichever the side.
+   This applies to every stuck term that is a side of a supplied equality,
+   so the caller chooses which ones the matcher may use.  A stuck term that
+   its replacement holds again, directly or through the replacements of the
+   stuck terms in it, is not replaced: such an equality is contradictory for
+   data inductives, and replacing along it would not end.
+
+   Solutions.  Each solution is applied with [subst_pat] to the pairs not
+   yet compared and to the residuals.  A residual it changes is compared
+   again right after it, before the pairs not yet compared; a residual it
+   leaves alone stays as it is.  A solution holds no field, so the
+   solutions may be applied in any order.
+
+   Pairs met again.  A pair equal to one compared before is dropped without
+   a comparison: its clash is flagged, its equalities are recorded and its
+   residuals are kept already.  So each residual is kept once: [(n, n, n)]
+   at [(i, j, j)] solves [n := i] and leaves [j = i].
+
+   Orientation and order.  A residual is the pair that is kept, as
+   [(target, pattern)], and a pair with its sides exchanged is kept so: a
+   constructor stands second against a variable or a stuck term that holds
+   no field, as in [k = d(...)].  Two variables, two stuck terms, a variable
+   and a stuck term, or two constructors keep the orientation of their
+   pair: [(n, n)] at [(i, j)] solves [n := i] and leaves [j = i].  The
+   solutions are in solving order, and the residuals in the order of their
+   last comparison.
+
+   Local equalities.  [used.local_eqs] holds each equality that replaced a
+   stuck term or identified the parameters of a decomposed pair, in the
+   order of first use and once; one met by a parameter identification that
+   ends in a residual is not recorded.  The walk goes on past a clash, so a
+   trial that clashes records every equality that the whole walk uses.
+
+   Order of the positions.  Permuting the positions, by one permutation of
+   the targets and the indices, changes the result in the order of the
+   lists, in the orientation of residuals, and in the solution of a field
+   that more than one target meets as a bare variable: the first of them
+   solves it, and each of the others is compared with that one.  Where no
+   field meets more than two targets, the two results use the same
+   equalities and agree on a clash, and their equations, the solutions and
+   the residuals, imply each other together with those equalities.  Where
+   a field meets three or more, only the comparisons with the first are
+   made, so the outcome can depend on which comes first: with [e : k = O],
+   [(n, n, n)] at [(k, k', S m)] clashes through [e], and at
+   [(k', k, S m)] leaves [k = k'] and [k' = S m].  Comparing the targets
+   pairwise would be a search.
+
+   Bound.  The matcher performs no reduction and no search, and it compares
+   each pair at most once.  A pair whose sides are exchanged holds no
+   field, nor does any pair it leads to, so a solution is a sub-pattern of
+   a target or of a side of a local equality.  The sides of the pairs met
+   are sub-patterns of the targets, of the sides of the local equalities,
+   and of the indices with the solutions found so far substituted: a
+   decomposition steps into fields, an exchange swaps the sides, a
+   replacement gives a side of a local equality, and a solution substitutes
+   in the pattern sides.  With [f] fields there are at most [s] such
+   sub-patterns, [s] the number of nodes of the targets and of the sides of
+   the local equalities plus [f + 1] times that of the indices, so at most
+   [s * s] comparisons, however long the chains of replacements.  A
+   comparison pushes at most as many pairs as a constructor has fields, and
+   a solution pushes again at most the residuals, so the pairs met are
+   polynomially many too.  A side of a pair is no larger than a target, a
+   side of a local equality, or an index with each field replaced by the
+   largest of these.  A step walks its pair for the identity test, once
+   more per pair compared that shares its hash, and once per field; a
+   replacement and an identification of parameters look a term or a pair
+   up in a table of [local_eqs] and walk the sides of the equality found
+   once per field, so no step depends on the number of local equalities.
+   A solution walks the pairs and residuals it is substituted in.  So the
+   whole is polynomial in the inputs. *)
 let match_indices ~ctor_inductive ~local_eqs ~targets br =
   let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
@@ -484,9 +788,9 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
      field, so its comparison solved none, and no solution has changed its
      residuals, which hold only its fields.  The rules read nothing but the
      pair and the inputs: its clash is flagged, its equalities recorded and
-     its residuals kept, and comparing it again would repeat just these.  Without the rule on
-     cycles there would be no measure, and a pair could be met again inside
-     its own comparison.
+     its residuals kept, and comparing it again would repeat just these.
+     Without the rule on cycles there would be no measure, and a pair could
+     be met again inside its own comparison.
 
      The pairs compared are keyed structurally: their terms are first-order,
      so structural equality is their identity, and [Hashtbl.hash] reads a
@@ -550,6 +854,9 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
   ((if !clash then Clash else Match (solved, residual)),
    { local_eqs = List.rev !consulted })
 
+(* The names of the local equalities that the trials [used] consulted, those
+   that clash included, sorted by [String.compare] and each once: the
+   equalities that a fact drawn from those trials rests on. *)
 let consulted_equalities used =
   Hhlib.sort_uniq String.compare (List.concat_map (fun u -> u.local_eqs) used)
 
@@ -568,6 +875,43 @@ let is_identity t =
   | Equal (a, b) -> a = b
   | _ -> false
 
+(* [alternative ~subject br solved residual] is the alternative of the branch
+   [br] at the match [Match (solved, residual)] of [match_indices], with
+   [subject] the variable of the inhabitant of a data family.  The terms of
+   the solutions, by [term_of_pat], are substituted for the solved fields in
+   the guards, the payloads and the spine, all at once, by [dsubst], which
+   avoids capture by renaming every binder of a term it substitutes in; a
+   term that mentions no solved field is left as it is.  Each unsolved field
+   is a witness, in telescope order, followed by its guard; a solved field
+   has no witness, and its guard, at its solution, stands in its place.  A
+   payload is a conjunct in its place.  The equations are the residuals,
+   [term_of_pat target = term_of_pat pattern], in the reverse of their order
+   in [residual], and then, with a subject, the equation of the subject with
+   the spine.  A conjunct that the substitution turns into an equation of
+   two equal terms is dropped, and so is a residual of two equal terms.  The
+   same witnesses serve all conjuncts.  The recursive entries are those of
+   [br] with the solutions substituted in their index patterns, as
+   [subst_pat] substitutes, all at once, and in the terms of the patterns by
+   the substitution of the guards.  The residuals are taken as given,
+   with no substitution.  As [match_indices] gives them, a solution holds no
+   field and the residuals are at the solution: a solution that mentions a
+   field of [br], which a witness would capture, and a residual that
+   mentions a solved field, which would stay free, raise
+   [Hammer_errors.HammerError].
+
+   The match that states every index equation, [Match ([], List.combine
+   targets br.br_indices)], gives the alternative of the unsimplified
+   inverse: the equations of the last position first.  At the index formals
+   of a template, distinct rigid variables, [match_indices] solves a bare
+   field by the formal of its first position and keeps every other pair as
+   a residual.  A pattern can mention the formals inside its translated
+   terms ([template]), but none is a bare formal, and the matcher compares
+   a translated term only as a whole, with the term of the other side, so
+   a formal inside a pattern changes no step.  Where nothing is solved, it
+   gives that match, its residuals in the order of the positions, and its
+   alternative is that one.  A branch with a subject and no spine has no
+   equation of the subject; one with a spine and no subject raises
+   [Hammer_errors.HammerError]. *)
 let alternative ~subject br solved residual =
   let reject what =
     raise (Hammer_errors.HammerError
@@ -670,6 +1014,10 @@ let kept alg ~keep ~below alt =
      | [] -> None
      | parts -> Some (join_right alg.as_and parts))
 
+(* The formula of an alternative: the links nested to the right, a witness
+   [? [y : $Any]: f] over what follows it and a conjunct [c & f], over the
+   conjunction of the equations nested to the right, or [$True] when there
+   is none. *)
 let formula_of_alternative alt =
   let alt =
     if alt.alt_equations = [] then { alt with alt_equations = [Const "$True"] }
@@ -682,6 +1030,11 @@ let conjuncts alt =
     alt.alt_links
   @ alt.alt_equations
 
+(* The conjuncts common to all of [alternatives], links and equations, that
+   mention no witness of any of them, in their order in the first, each
+   once; none for no alternative.  Such a conjunct holds in every
+   alternative whatever its witnesses, so it holds wherever one of them
+   does. *)
 let common_conjuncts alternatives =
   let escapes alt c =
     List.exists
@@ -701,6 +1054,8 @@ let common_conjuncts alternatives =
        [] (conjuncts first)
   | [] -> []
 
+(* The [common_conjuncts] of [alternatives], and none for fewer than two:
+   the conjuncts that may stand outside their disjunction. *)
 let shared_conjuncts alternatives =
   match alternatives with
   | _ :: _ :: _ -> common_conjuncts alternatives
@@ -743,6 +1098,18 @@ let assemble alg ~premises ~below alternatives =
           (List.fold_right alg.as_and hoisted
              (join_right alg.as_or (List.filter_map Fun.id parts)))
 
+(* [pattern_consequent ~premises alternatives] is the consequent of a rule
+   at a pattern over [alternatives], whose antecedent states [premises], or
+   [Negation] with no alternative.  The conjuncts of the alternatives,
+   links and equations, that are among [premises] are removed from them,
+   every occurrence, since the antecedent states them; then their
+   [shared_conjuncts] are removed from each, every occurrence, and
+   conjoined before their disjunction, [c1 & ... & (a1 | ... | an)].  An
+   alternative states its links and its equations without the [$True] of
+   [formula_of_alternative]: a witness over nothing left states nothing,
+   and so does an alternative with nothing left.  Where one alternative
+   states nothing, the disjunction holds and is left out: the consequent is
+   the shared conjuncts alone, or [Nothing] where there is none. *)
 let pattern_consequent ~premises alternatives =
   match assemble formulas ~premises ~below:[] alternatives with
   | No_alternative -> Negation
@@ -756,6 +1123,22 @@ let rule ~outer ~atom consequent =
      | Implication c -> mk_impl atom c
      | Nothing -> mk_impl atom (Const "$True"))
 
+(* Two measures of a first-order formula as the translation builds it
+   ([Coqterms.is_fol]), by which the size of optional output can be set
+   beside that of a family's generic inverse: the connectives are the
+   applications of the constants [&], [|], [=>], [<=>] to two formulas and
+   of [~] to one, a quantifier is a [Quant] over a binder of type [$Any],
+   and an equation is an [Equal] of two terms. *)
+
+(* [size fm] is the number of nodes of the tree of [fm], formula and terms,
+   as [Coqterms.term_size] counts them: each constructor of [coqterm] counts
+   one.  So an atom [p(x, y)], [App (App (Const p, x), y)], counts five, a
+   binary connective three besides its two formulas, its two applications
+   and its constant, a negation two, a quantifier two, itself and its type
+   [$Any], and an equation one besides its terms.  A subterm shared
+   physically counts at each of its occurrences, as in the printed formula.
+   The time is linear in the result, so the count does not overflow within
+   any time a translation can take. *)
 let size = term_size
 
 type polarity = Positive | Negative
@@ -768,6 +1151,66 @@ let disjoin (c, l) (d, m) =
 
 exception Not_estimable
 
+(* [clause_estimate polarity fm] estimates the clauses and the literal
+   occurrences of the clausal normal form of [fm] asserted ([Positive]) or
+   denied ([Negative]), as the pair [(clauses, literals)], by distributing
+   disjunction over conjunction in the negation normal form of [fm] with
+   its quantifiers dropped, which Skolemization leaves as it is: the number
+   of clauses of that conjunctive normal form, before any simplification or
+   any definition a clausifier might introduce, and the number of literals
+   in them.
+
+   The estimate is computed on the formula as it stands, in one walk that
+   gives each subformula its estimates in both polarities: the negation
+   normal form is never built.  At polarity [Positive]:
+   - a literal is [(1, 1)]: an atom, an equation, and their negations.  An
+     atom is any term at the position of a formula that is not a
+     connective, a quantifier or an equation: a variable, a constant, or an
+     application of a variable or of such a constant, its arguments not
+     looked at.  [$True] and [$False] are atoms too: the TPTP writer prints
+     them as the atoms [p($True)] and [p($False)], which the axioms
+     [_HAMMER_COQ_TRUE] and [_HAMMER_COQ_FALSE] decide, so a clausifier
+     keeps them as literals and leaves their deletion to the prover.  An
+     application of [=] to three arguments, a type and two terms, is an
+     atom as well: an equality that stands as a term and is applied, as
+     where a template puts [eq A] for a parameter [R] of the family and a
+     field states [R x y], which no equation of the translation replaces
+     and which the TPTP writer prints as the atom of [=] at three
+     arguments;
+   - a conjunction adds: [(c, L) & (d, M)] is [(c + d, L + M)];
+   - a disjunction multiplies, each clause of one side joined with each of
+     the other: [(c, L) | (d, M)] is [(c * d, d * L + c * M)];
+   - [a => b] is [~a | b], and [a <=> b] the conjunction of its two
+     implications, [(~a | b) & (~b | a)];
+   - [~a] is [a] at the other polarity, and a quantifier is its body.
+   At [Negative], [~(a & b)] is [~a | ~b], [~(a | b)] is [~a & ~b], [~(a =>
+   b)] is [a & ~b], and [~(a <=> b)] is [(a | b) & (~a | ~b)]: one side or
+   the other holds, and not both.  It is that conjunction, not the
+   disjunction [(a & ~b) | (~a & b)] equivalent to it, since distributing
+   the disjunction would count clauses that hold an atom with its negation,
+   such as [a | ~a] and [~b | b].  So each subformula is estimated once per
+   polarity, and the time is linear in the number of connectives and
+   quantifiers of [fm], however deeply its equivalences are nested.  The
+   terms of an atom or of an equation and the type of a bound variable are
+   not walked.
+
+   Both counts saturate at [clause_estimate_cap]: a sum or a product whose
+   value exceeds the cap is the cap, and a product is checked against the
+   cap before it is computed, so no count overflows.  Every count is at
+   least one, since every formula has a clause and a literal, and a count
+   at the cap stays there under any connective.
+
+   [None] where [fm] is not a formula of the language above, which a
+   caller must not bound by an estimate: a [Lam], [Case], [Fix], [Let],
+   [Cast], [Prod], [IndType] or sort at the position of a formula, which
+   [Coqterms.is_fol] rejects; an application whose head is not a variable
+   or a constant, which the TPTP writer cannot print as an atom; a logical
+   constant, [&], [|], [=>], [<=>], [~], [!], [?] or [=], other than at the
+   head of a connective above or of the application of [=] above, such as
+   a connective applied to one argument or standing alone.
+
+   The recursion is as deep as the connectives and quantifiers of [fm] are
+   nested: one frame per level, as the TPTP writer takes to print it. *)
 let clause_estimate polarity fm =
   let literal = (1, 1) in
   (* the estimates of [fm] asserted and denied *)
@@ -821,6 +1264,23 @@ let estimates = {
   as_or = disjoin;
 }
 
+(* The local fact of a hypothesis [h : I p u] of the goal's context: the
+   inverse of [I] at the actual parameters [p] and indices [u], stated of [h]
+   as a closed formula with no antecedent.  The translation matches each
+   branch of the template of [I] at [p] at the patterns of [u] with
+   [match_indices], with the unconditional equalities of the context as the
+   local equalities, and takes the alternative of each survivor with the
+   subject [h] ([alternative]); what is decided from there is below.
+
+   [simplifies ~targets br solved residual] is whether the match [Match
+   (solved, residual)] of the branch [br] at [targets] states the branch in
+   fewer terms than the generic branch at the same indices before root
+   simplification, the match [Match ([], List.combine targets
+   br.br_indices)]: it solves a field, which the generic branch states as a
+   witness, or it leaves fewer residual equations of two different terms
+   than the generic branch has pairs of a target and an index of two
+   different terms.  An equation of two equal terms states nothing, and is
+   counted on neither side. *)
 let simplifies ~targets br solved residual =
   let nontrivial pairs =
     List.length
@@ -953,6 +1413,22 @@ let decide limits layer =
   else
     Full_record alternatives
 
+(* The cover of a family: the patterns at which the generic inverse is
+   specialized, the leaves of a tree of index tuples grown from the tuple of
+   the informative index formals, the root, by splitting a variable of a
+   tuple into one child per constructor of its type.  The walk below is
+   independent of the translation, which it reaches through an oracle: what
+   a node is, its targets, how much work its visit is, its visit, and the
+   children of a split at a variable, each with how much work building it
+   is. *)
+
+(* The bounds of a walk: a variable is split only when fewer than
+   [lm_depth] constructor layers stand above it along its index path, the
+   variables of the root at layer zero and the fields of a split one layer
+   below the variable split; the charge of the family is within [lm_size]
+   in size and [lm_clauses] in clauses, [None] where the clause allowance
+   is unknown, which admits no split; and the work of the walk is within
+   [lm_work]. *)
 type limits = {
   lm_depth : int;
   lm_size : int;
@@ -972,6 +1448,22 @@ type 'n child = {
   ch_build : unit -> 'n option;
 }
 
+(* The translation's side of a walk over nodes ['n] with candidates ['c].
+   [co_targets n] are the target patterns of [n], one per informative index
+   position; its variables are those of [pat_variables] below.
+   [co_work n] is the work of visiting [n], counted without building
+   anything ([visit_work]); [co_visit n] builds its candidate.
+   [co_split n k] is [None] where [k] is not at a stable data position of a
+   type that can be split, which the declarations decide, with nothing
+   classified or translated; otherwise the children of [n] at [k], one per
+   constructor of [k]'s type in declaration order, their targets those of
+   [n] with [k] replaced by the constructor over fresh variables, each with
+   its work and its builder ([child]).  The sequence is lazy: the work of a
+   child is counted, and the child built, only when the walk comes to it.
+   The work of a child is the term nodes that building it reads: the
+   declared type of its constructor, the parameters of [k]'s type and the
+   types of the variables of [n] that the split rewrites (the
+   translation's [cover_split] says which). *)
 type ('n, 'c) cover_oracle = {
   co_targets : 'n -> pat list;
   co_work : 'n -> int;
@@ -987,6 +1479,21 @@ type 'c leaf = {
 
 type 'c cover = { cv_leaves : 'c leaf list }
 
+(* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
+   of [tm] at [targets] with the local equalities [local_eqs]
+   ([match_indices]) and assembling its alternative, in visited term nodes:
+   the nodes of the atom of [tm], and for each branch the nodes of the
+   targets at their unfolding by the replacements of [local_eqs]
+   ([unfolded_size]), and those of its pieces, the guards, the payloads,
+   the index patterns and the spine.  An equality that no target reaches
+   adds nothing; reading and preparing the equalities is the caller's
+   work.  A pattern counts its nodes as the term it stands for, a variable
+   one and a constructor one besides its parameters and fields; the terms
+   are counted by [size].  The counts saturate at [clause_estimate_cap].
+   It walks the pieces and allocates nothing.  The work of building a
+   node, its constructor terms and the guards of its variables, is not part
+   of it: that is the work of the child ([child]), charged before it is
+   built. *)
 let visit_work tm ~local_eqs ~targets =
   let targets_size =
     List.fold_left
@@ -1037,6 +1544,40 @@ type ('n, 'c) split =
   | Unknown_estimate
   | Out_of_work
 
+(* [walk_cover limits oracle root] is the cover grown from the node
+   [root], walked breadth-first.  Each node is visited once, after its work
+   is charged: the root first, and the children of a split each in turn.  A
+   node taken from the queue is split at the leftmost of its variables
+   ([pat_variables]) that a survivor of its visit demands, that is above
+   the depth limit and that [co_split] splits, every child of it
+   represented.  Only the variables above the depth limit are offered to
+   [co_split], and none where there is no clause allowance.  The children
+   are taken in turn: each is built once its work ([child]) is charged,
+   and visited once the work of its visit is.  A child that is not
+   represented ends the split, and the next variable is tried; a child
+   with an unknown clause estimate ends it too, and the node is a leaf.
+   The split is atomic: it is admitted where
+   its children are all visited and the charge of the family, that of the
+   node split taken out and those of the children put in, is within both
+   allowances; a count is within an allowance when it is at most the
+   allowance and below the cap of [clause_estimate], since a count at the
+   cap stands for any count from it up.  An admitted split puts the
+   children at the end of the queue; otherwise the node is a leaf, and so
+   is a node with nothing to split, and the children built are dropped.
+   The charge of a node is the size and the clause estimate of its
+   candidate; the root has no candidate and no charge.
+
+   Where the work of a child or of a visit does not fit in what is left of
+   [lm_work], or no work is left when a variable is to be offered to
+   [co_split], the walk stops: the node being split and every node in the
+   queue are leaves, in queue order, and the children of that split that
+   were built are dropped.  A node in the queue was visited when the split
+   that made it was considered, so it keeps that visit.  The one node that
+   the work can stop before its visit is the root, which is then the only
+   leaf, with no candidate.  So every leaf but the root has the visit that
+   its parent's split made, and no leaf is partial.  The ordinals are given
+   as the nodes become leaves, in breadth-first order.  Without
+   [lm_clauses] no split is made. *)
 let walk_cover limits oracle root =
   let work = ref 0 in
   (* [cost] charged, if it fits in what is left; nothing that it pays for
@@ -1208,8 +1749,34 @@ let tuple_measure side ~finite_ctor ~rigid ps =
          Option.map (fun (n', xs') -> (n + n', xs' @ xs)) (pattern p)))
     (Some (0, [])) ps
 
-(* [descends] where, with [rigid], a stuck constant counts as a variable
-   ([tuple_measure]) *)
+(* [measured_descent ~rigid ~finite_ctor antecedent consequent] is whether
+   the index tuple [consequent] is smaller than the tuple [antecedent] at
+   every instance, with [rigid] a stuck constant counted as a variable
+   ([tuple_measure]):
+   for every substitution of terms for the variables of the two tuples, and
+   every term in the place of each part of [antecedent] that is weighed as
+   opaque below, the instance of [consequent] has fewer nodes than that of
+   [antecedent], each tuple counted as the sum of the [Coqterms.term_size]
+   of the terms of its patterns ([term_of_pat]).
+
+   The measure is the size of each tuple, its variables counted one, and
+   the occurrences of each variable, in patterns and in translated terms
+   alike.  A substitution adds to a tuple, per occurrence of a variable,
+   the size of its term less one, so a consequent smaller than the
+   antecedent, in which no variable occurs more often than there, stays
+   smaller at every instance.  A stuck term, a constructor of a type for
+   which [finite_ctor] does not hold, and a translated term other than a
+   variable, a constant or an application of such terms, are opaque: the
+   equations of a function can rewrite a stuck term, and an equation such
+   as [s = cons a s] is consistent for a coinductive type, so that fewer
+   nodes give no descent along a chain of rules.  In the antecedent an
+   opaque part counts one, the least a term counts, with no occurrence of
+   a variable; a consequent with an opaque part does not descend.  So a
+   variable of the consequent that occurs nowhere in the antecedent, as a
+   witness does, makes it fail, and so does a variable that occurs there
+   only inside an opaque part.  The tuples may be of different lengths, as
+   those of two families of a mutual block are: one measure orders the
+   tuples of every family of the block. *)
 let measured_descent ~rigid ~finite_ctor antecedent consequent =
   match
     tuple_measure Antecedent ~finite_ctor ~rigid antecedent,
@@ -1219,8 +1786,6 @@ let measured_descent ~rigid ~finite_ctor antecedent consequent =
      let count x zs = List.length (List.filter (( = ) x) zs) in
      c < a && List.for_all (fun y -> count y ys <= count y xs) ys
   | _ -> false
-
-let descends ~finite_ctor = measured_descent ~rigid:false ~finite_ctor
 
 (* Whether the recursive entry [re] of a branch at [targets] is known, at
    the same parameters, of a family for which [finite] holds, and its
@@ -1236,6 +1801,31 @@ let descending ~rigid ~finite ~ctor_inductive ~read ~targets re =
          ~finite_ctor:(fun d -> finite (ctor_inductive d)) targets indices
     | None -> false
 
+(* [emission ~finite ~ctor_inductive ~targets c] is whether the rule of the
+   candidate [c] at the targets [targets] is emitted: unless
+   - the translation of the leaf's node, or of a node above it, added
+     something, which is dropped ([cd_side]), so that the rule cannot be
+     stated without it;
+   - no constructor is eliminated and no field solved beyond the generic
+     inverse ("no simplification");
+   - the rule states nothing ([cd_states_nothing]);
+   - an occurrence of the block ([cd_recursive]) is not known, not at the
+     same parameters, of a family for which [finite] does not hold, or does
+     not descend from the targets ([measured_descent], a constructor [d] finite
+     where [finite (ctor_inductive d)] holds).
+
+   The conditions read the same for a data family, whose alternatives each
+   end with the equation of the subject with the constructor's spine
+   ([alternative]).  A leaf with one survivor, no field solved and nothing
+   eliminated is "no simplification": its rule is the generic inverse at
+   the leaf's patterns.  No premise states the equation of the subject, so
+   a rule of a data family that has a survivor always states something,
+   and one with no survivor is the negated typing atom of the subject,
+   [~$HasType(w, fin(O))].  An occurrence of the block is the typing atom
+   of a field, [$HasType(u, vec(A, k))], whose entry has the field as its
+   subject and descends from the targets as the atom of a [Prop]-sorted
+   family does; a field whose type holds the family, as [list (tree A n)]
+   does, is an occurrence that nothing is known of ([recursive_entry]). *)
 let emission ~finite ~ctor_inductive ~targets c =
   not c.cd_side && (c.cd_eliminated <> 0 || c.cd_solved <> 0) &&
   not c.cd_states_nothing &&
@@ -1244,6 +1834,89 @@ let emission ~finite ~ctor_inductive ~targets c =
        ~read:(fun indices -> Some indices) ~targets)
     c.cd_recursive
 
+(* [local_fact limits ~finite ~ctor_inductive ~local_eqs offer root] is the
+   record a hypothesis states, at its first layer [root], with the layers of
+   its chain that [offer] gives, [local_eqs] the local equalities its
+   layers were matched with.
+
+   The record of a layer.  The full record is the consequent of
+   [pattern_consequent] with the stated formulas as the premises: the
+   conjuncts of the survivors that are not stated, those common to all of
+   them hoisted out of their disjunction, [c1 & ... & (a1 | ... | an)];
+   [$False] where nothing survives.  It is the record of the layer where
+   at most [ll_survivors] constructors survive and the layer simplifies the
+   generic inverse at its targets: a constructor clashed (fewer survivors
+   than constructors), the family has one constructor, or a survivor
+   [simplifies].  Otherwise the record is the conjuncts of
+   [common_conjuncts] of the survivors that are not stated, [c1 & ... &
+   cn], where there is one.  Otherwise the layer has none, as where the full
+   record states nothing, every conjunct of a survivor being stated.  Never
+   both records.
+
+   The first layer.  Its full record is the fact where it is within the
+   size and the clause allowances of [limits]; otherwise its common
+   conjuncts are the fact, where they are within the allowances; otherwise
+   there is none.  Where [ll_clauses] is [None] no record is within the
+   clause allowance, there being none.  With [ll_layers] under one there is
+   none.
+
+   The chain.  Below a full record of one survivor, its recursive entries
+   ([alt_recursive], at the solution) are visited, in telescope order,
+   that are known, at the same parameters, of a family for which [finite]
+   holds, and descend from the targets of the layer ([measured_descent], a
+   constructor [d] finite where [finite (ctor_inductive d)] holds), as
+   [emission] asks of a rule, with two differences.  A stuck constant
+   [PStuck (Const c)], a hypothesis of the targets as [pat_of] reads it,
+   counts as a variable, one node with its occurrences.  And the targets and
+   the indices of the entry, as written after the solution, are compared at
+   their unfolding by the replacements of [local_eqs] ([unfolded_pattern]),
+   so that a layer matched through a replacement descends from what the
+   replacement exposes.  With its constants counted as variables, a descent
+   holds at every substitution, the unfolding included, so the unfolded
+   size of the targets strictly decreases along a chain, and the
+   replacements lead back to no term they replace; no substitution
+   instantiates the tuples of a chain, whose constants are atoms of the
+   fact, and a chain ends within [ll_layers].  An equality that only this
+   measure reads justifies no conjunct and is not among the equalities of
+   the fact; the trials of the layers record what the fact rests on.  The
+   targets are unfolded after the work of their layer is charged, and the
+   indices of an entry only where their unfolded size is below twice that
+   of the targets, as it is wherever they descend.  The entries are visited
+   breadth-first, in the order they are found, and [offer node re] gives
+   the layer of the entry [re] of the layer of the node [node]: its targets
+   are the index patterns of [re], at which the fields of the layer above
+   are rigid.  The stated formulas of a layer below the first are its own
+   and the conjuncts, its equations included, of the one alternative of
+   each layer above it on its path: the layer stands inside their witnesses
+   after their conjuncts, so each holds where it stands; they are compared
+   as written, witnesses included.  A layer with no record, a layer all of
+   whose conjuncts are stated among them, which says nothing, and an entry
+   with no layer, attach nothing and are not descended into.  A layer with
+   a record is attached below the layer above, as one more conjunct of its
+   one alternative, after its own conjuncts, its equations included, and
+   inside its witnesses, which the layer's targets may mention; the layers
+   attached below one survivor are in the order attached.  Below a layer
+   whose record is a full record of one survivor the walk goes on; a layer
+   of two survivors or of common conjuncts ends it there.
+
+   The bounds.  The fact holds at most [ll_layers] layers, the first
+   included: where it holds as many and an entry is left, the walk stops,
+   and so it does where [offer] refuses the work of a layer, and where the
+   whole fact with a layer is over the size or the clause allowance of
+   [limits]; that layer is not attached, and the fact is the one with the
+   layers attached before it, which was within the allowances.  So a fact
+   is never partial: a layer is in it whole, and so is its record.
+
+   Nothing survives.  A layer of a chain whose full record has no survivor
+   is below one survivor of each layer above, so the whole fact is
+   [$False], with the layers from the first to it, where [$False] is
+   within the allowances.
+
+   A record is measured from its conjuncts, size and clause estimate,
+   before its formula is built, so a fact over a limit is never built; the
+   measures are those of the formula ([size], [clause_estimate]).  The
+   equalities of the fact are those that the trials of its layers
+   consulted, and of no other layer. *)
 let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
   let chain fact layers =
     { lc_fact = fact; lc_layers = layers;
@@ -1397,6 +2070,14 @@ let rename_names rename =
        Fix (cft, k, recargs, List.map rename names, types, bodies)
     | _ -> tm)
 
+(* [refresh_cover cv] is [cv] with fresh names for every variable name in
+   it, bound or free: a name [var_<stem>_<n>] gets [refresh_varname
+   <stem>], and any other name [x] gets [refresh_varname x], the same at
+   each of its occurrences in the cover, in the targets, the demands, the
+   variables with their guards and the rules alike.  The renaming is
+   injective, so the cover is the same up to the names, and a variable of
+   a leaf keeps its name as a binder of the leaf's rule, and in the index
+   patterns and the fields of its recursive entries. *)
 let refresh_cover cover =
   let renaming = Hashtbl.create 16 in
   let rename x =

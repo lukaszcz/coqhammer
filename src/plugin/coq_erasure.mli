@@ -121,53 +121,13 @@ type fixpoint_siblings = string -> string option list
     [Coq_transl.index_siblings], which has none with [Hammer MutualFixpoints]
     unset. *)
 
-type constructor_result = {
-  result_head : coqterm;
-  (** The head of the result: the constructor's inductive, or for the lowered
-      equality the whole [Equal (a, b)]. *)
-  result_exposed : coqterm list;
-  (** The arguments of the result, parameters included, with every index at a
-      term position read by the exposure: the view of matching and inversion.
-      Introduction keeps the declared type, as the declaration writes it. *)
-  result_fields : (string * coqterm) list;
-  (** The telescope of the constructor, parameters included, which the
-      arguments are expressed in. *)
-}
-(** The result type of a constructor read by [read_constructor]. *)
-
-val read_constructor :
-  siblings:fixpoint_siblings -> string -> constructor_result
-(** [read_constructor ~siblings cname] is the one reader of the result indices
-    of the constructor [cname].  With [Hammer IndexTerms] set, the declared
-    type is split syntactically: its binders are refreshed once and the
-    telescope is peeled without evaluating it.  Every index at a position whose
-    type is neither a proposition nor a sort is exposed.  Along the
-    application spines a let is zeta-reduced and a cast dropped, in the index
-    as written and in what an unfolding produces; each term is then
-    head-reduced under the [opt_whnf_budget] fuel, refolding named fixpoints
-    and binding the other components of a block to the constants [siblings]
-    names; a variable is the reading, a saturated constructor application
-    keeps its head and has its arguments at term positions exposed in turn,
-    and anything else is read as written.  The translation of an exposed index
-    lifts no form -- an abstraction, a case, a fixpoint, a cast, a let, a
-    product, a formula -- that the translation of the index as written does
-    not: an index whose exposure runs out of fuel, exceeds 256 nodes or holds
-    such a form that the index as written lacks is read whole as written, its
-    lets and casts contracted unless their zeta-reduction exceeds 256 nodes.
-    When the switch is unset, when the split result is not an application of
-    the constructor's own inductive, or when as many products as that
-    application has arguments cannot be peeled off the inductive's arity --
-    the arity is peeled as written, and a part that is not yet a product is
-    head-reduced under the same fuel -- the declared type is evaluated by
-    [Coq_typing.destruct_type_app] instead, and the reading is its result. *)
-
 val read_occurrence :
   siblings:fixpoint_siblings -> coqcontext -> index_formals ->
   coqterm list -> coqterm list
 (** [read_occurrence ~siblings ctx index_formals indices] reads the indices
     [indices] of an occurrence of a family in [ctx], whose index telescope at
     the occurrence's parameters is [index_formals] ([index_formals_of]), as
-    [read_constructor] reads the result indices of a constructor: with
+    [constructor_index_data] reads the result indices of a constructor: with
     [Hammer IndexTerms] set, every index at a position whose type is neither
     a proposition nor a sort is exposed as an index of a constructor is, and
     the others are read as written; with it unset, every index is read as
@@ -180,13 +140,12 @@ val constructor_index_data :
   siblings:fixpoint_siblings -> coqterm list -> int -> string ->
   coqterm list * (string * coqterm) list
 (** [constructor_index_data ~siblings params params_num cname] atomically
-    returns the result-index patterns, in the exposed view of
-    [read_constructor], and the instantiated non-parameter constructor
-    telescope of [cname].  Both components come from the same reading, so
-    their globally refreshed constructor binders correspond.  Callers needing
-    both must use this helper rather than destructing the constructor
-    separately.  For the lowered equality target [Equal (a, b)], the patterns
-    are [[b]]. *)
+    returns the result-index patterns, with the indices at term positions
+    exposed ([read_occurrence]), and the instantiated non-parameter constructor
+    telescope of [cname].  Both components come from the same reading, so their
+    globally refreshed constructor binders correspond.  Callers needing both
+    must use this helper rather than destructing the constructor separately.
+    For the lowered equality target [Equal (a, b)], the patterns are [[b]]. *)
 
 val index_formals_of : index_formals -> coqterm list -> int -> index_formals
 (** [index_formals_of type_args params params_num] is the index suffix of an
@@ -304,22 +263,22 @@ val classify :
   ?memoized:bool -> siblings:fixpoint_siblings -> coqcontext -> string ->
   coqterm list -> ind_class
 (** [classify ~siblings ctx indname params] classifies the inductive instance
-    [indname params] in context [ctx].  Constructor telescopes, read with
-    [read_constructor ~siblings], are instantiated with [params], then each
-    non-parameter argument is tested with [Coq_typing.check_prop].  Unknown or
-    unsupported shapes conservatively return [CRegular].  With
-    [~memoized:false] the memo is neither read nor written: the class is the
-    one the memo would serve, and a later classification of the instance
-    finds the memo as this one found it.
+    [indname params] in context [ctx].  Constructor telescopes, read as
+    [constructor_index_data ~siblings] reads them, are instantiated with
+    [params], then each non-parameter argument is tested with
+    [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively
+    return [CRegular].  With [~memoized:false] the memo is neither read nor
+    written: the class is the one the memo would serve, and a later
+    classification of the instance finds the memo as this one found it.
 
-    An instance classified [CSubset] or [CEnum] whose guard expansion is cyclic or holds more than
-    [opt_guard_expansion_budget] symbols is [CRegular], and so is one whose
-    declaration is at its formal parameters, when [classify_decl] classifies
-    the declaration.  The verdict is decided before the class is memoized,
-    by a symbolic walk of the expansion which reads the declarations and not
-    the memo, so it is a function of the instance -- the declaration, its
-    parameters and their context slice, up to the names of binders -- and of
-    [Defhash], and every consumer of the class sees it. *)
+    An instance classified [CSubset] or [CEnum] whose guard expansion is cyclic
+    or holds more than [opt_guard_expansion_budget] symbols is [CRegular], and
+    so is one whose declaration is at its formal parameters, when
+    [classify_decl] classifies the declaration.  The verdict is decided before
+    the class is memoized, by a symbolic walk of the expansion which reads the
+    declarations and not the memo, so it is a function of the instance -- the
+    declaration, its parameters and their context slice, up to the names of
+    binders -- and of [Defhash], and every consumer of the class sees it. *)
 
 val guard_occurrence :
   (coqcontext -> string -> coqterm list -> ind_class) -> coqcontext ->

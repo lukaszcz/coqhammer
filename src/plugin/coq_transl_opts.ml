@@ -132,7 +132,7 @@ let opt_data_pattern_rules = ref false
    [h : fin k] next to [e : k = S n] as [$_hinv_h$fin$e], or [$false]
    where none survives (Coq_transl.add_local_fact).  A problem states the
    fact of a proof hypothesis only where no earlier proof hypothesis has
-   the same fact (Coq_transl.register_hypotheses).  With Hammer LocalFacts
+   the same fact (Coq_transl.without_repeated_facts).  With Hammer LocalFacts
    unset no hypothesis is read for it. *)
 let opt_local_facts = ref true
 (* should guards be generated for injectivity axioms? *)

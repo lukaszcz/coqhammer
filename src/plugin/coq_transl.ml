@@ -93,6 +93,8 @@ let declaration_templates :
         Hashtbl.t =
   Hashtbl.create 64
 
+(* What an informative index position is, by its type at the declaration's
+   formal parameters ([index_position]). *)
 type index_position = Data_position | Type_index | Not_stable
 
 (* The covers of the families of the declarations ([declaration_cover]), by
@@ -974,22 +976,24 @@ let guard_key ctx ty =
    expands its guard and asks for the bridge again, so the type is recorded
    as soon as its bridge exists, whichever occurrence asks for it first.
 
-   A type whose bridge its own expansion asks for through the walk of [Coq_erasure.walk_expansion] is on
-   a cycle and regular: [L] of [Inductive L := l0 | l1 : inhabited L -> L]
-   has the typing atom as its guard, and no bridge.  An entry is recorded
-   there in two cases only.  The first is the re-entry that [expanding_guards]
-   cuts, at the guarded term substituted into a payload, which is the subject
-   of a subset: the lifted match of [{b : bool | if b then True else False}]
-   converts the type of its scrutinee.  The subject of an enumeration occurs
-   in its constructor tags alone, which hold no guard, so the enumerations
-   that [membership_atom] asks about are never recorded so.  The second is a
+   A type whose bridge its own expansion asks for through the walk of
+   [Coq_erasure.walk_expansion] is on a cycle and regular: [L] of
+   [Inductive L := l0 | l1 : inhabited L -> L] has the typing atom as its
+   guard, and no bridge.  An entry is recorded there in two cases only.  The
+   first is the re-entry that [expanding_guards] cuts, at the guarded term
+   substituted into a payload, which is the subject of a subset: the lifted
+   match of [{b : bool | if b then True else False}] converts the type of
+   its scrutinee.  The subject of an enumeration occurs in its constructor
+   tags alone, which hold no guard, so the enumerations that
+   [membership_atom] asks about are never recorded so.  The second is a
    type that the walk could not read, whose failed walk answers bounded
-   ([Coq_erasure.expansion_verdict]).  The table is kept as a guard of [membership_atom] that does not depend on the
-   walk.  Kept with the cache of the bridges, [coqterm_hash], and bound
-   tentatively as its entries are ([Hashing.bind_tentatively]): a dropped
-   trial ([Hashing.tentative_lifts]) takes the types it recorded with it,
-   so that a later [membership_atom] at such a type builds the bridge as
-   the problem without the trial does. *)
+   ([Coq_erasure.expansion_verdict]).  The table is kept as a guard of
+   [membership_atom] that does not depend on the walk.  Kept with the cache
+   of the bridges, [coqterm_hash], and bound tentatively as its entries are
+   ([Hashing.bind_tentatively]): a dropped trial ([Hashing.tentative_lifts])
+   takes the types it recorded with it, so that a later [membership_atom]
+   at such a type builds the bridge as the problem without the trial
+   does. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
@@ -2929,17 +2933,17 @@ and applied_prefix ctx ty x =
 
 (* The formula of the leading prefix and body [prefix] of the statement or
    applied typing of the axiom [axiom].  As antecedents, the expanded
-   enumeration guards of the prefix multiply the clauses of the axiom by
-   their numbers of alternatives.  When the product exceeds
-   [opt_guard_clause_factor], with Hammer MembershipBridge, each of them is the typing atom ([membership_atom]),
-   whose meaning the membership bridge of the type gives; the axiom is then
-   one clause with one literal per such binder.  Every other guard of the
-   prefix is the one [make_guard] made -- that of a subset or another type,
-   and an enumeration guard whose type gets no bridge, which keeps its
-   expansion -- and so is every guard within a premise or the body.  The
-   product counts every enumeration guard of the prefix, so it is a function
-   of the axiom as [prop_to_formula] or [type_to_guard] states it.  The
-   conjecture is exempt: after negation the guards of its binders are
+   enumeration guards of the prefix multiply the clauses of the axiom by their
+   numbers of alternatives.  When the product exceeds
+   [opt_guard_clause_factor], with Hammer MembershipBridge, each of them is the
+   typing atom ([membership_atom]), whose meaning the membership bridge of the
+   type gives; the axiom is then one clause with one literal per such binder.
+   Every other guard of the prefix is the one [make_guard] made -- that of a
+   subset or another type, and an enumeration guard whose type gets no bridge,
+   which keeps its expansion -- and so is every guard within a premise or the
+   body.  The product counts every enumeration guard of the prefix, so it is a
+   function of the axiom as [prop_to_formula] or [type_to_guard] states it.
+   The conjecture is exempt: after negation the guards of its binders are
    asserted, and an asserted expansion is one clause.
 
    The prefix is translated as [prop_to_formula] and [type_to_guard] translate
@@ -3958,6 +3962,11 @@ let checked_pat ctx ~varying vars t tr =
        ^ string_of_coqterm tr);
   p
 
+(* The pattern of the term [t] of [ctx], with the variables [vars] as
+   pattern variables, and the axioms of its translation: [t] is translated
+   once, as a term, as an equation of the inverse translates it, and the
+   pattern is read off the typed term and its translation together
+   ([read_pat]). *)
 let pat_of ctx ~varying ~vars t =
   convert_term ctx t >>= fun tr ->
   return (checked_pat ctx ~varying vars t tr)
@@ -4286,6 +4295,10 @@ let make_template ctx indname instance =
      return (Some template)
   | None -> return None
 
+(* The template of the inverse of [indname] at the parameters [params] of
+   [ctx], with no [tm_params] ([make_template]).  A family with no
+   constructor has one with no branch, and [eq] has one, though neither
+   has an inverse. *)
 let inverse_template ctx indname params =
   make_template ctx indname
     (fun params_num args ->
@@ -4324,6 +4337,10 @@ let cached_template indname make =
   cached declaration_templates (Option.map Spec_rules.refresh_template)
     indname make
 
+(* The template of the inverse of [indname] at its own parameters, which are
+   the formals of [tm_params], built once for the population of the
+   declarations ([cached]): a later use is refreshed, so that no two
+   formulas share a binder name. *)
 let declaration_template indname =
   cached_template indname (fun () ->
     make_template [] indname declaration_instance)
@@ -4340,6 +4357,13 @@ let inversion_switched_on indname ~prop =
   else
     opt_inversion_axioms
 
+(* Whether optional output, the cover and the local facts, may be derived
+   from the inverse of [indname] at [params] in [ctx]: for a data family
+   that [Coq_erasure.classify] finds regular at [params], not a subset at
+   the declaration, and for a [Prop]-sorted family that gets an inverse
+   with a branch; not where a constructor is missing, for [eq], or with
+   inversion axioms off for the sort.  The classification is not memoized,
+   and the fresh identifiers are given back. *)
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
@@ -4485,6 +4509,11 @@ let inverse_formula stages tm =
      else
        inverse_alternatives tm)
 
+(* The formula of the generic inverse of the declaration [indname] that
+   [add_inversion_axioms] states, assembled from its template [tm], or
+   [None] where it states none.  The first stage of the template draws
+   fresh identifiers, so a caller that only measures the formula gives them
+   back. *)
 let generic_inverse indname tm =
   match template_stages [] indname declaration_instance with
   | Some ({ ts_empty = false; _ } as stages)
@@ -4982,6 +5011,23 @@ let informative_positions args params_num =
        (Coq_erasure.informative_index_mask
           (List.rev (Hhlib.take params_num args)) index_formals))
 
+(* The cover of the family [indname] of the declarations ([make_cover]), or
+   [None]: where [indname] is no inductive of the declarations, where
+   [optional_scope] does not hold at its formal parameters, where it has no
+   index, and where none of its informative index positions is stable or a
+   type index.  A family with only type indices has the root alone.
+
+   A cover delivers nothing beyond its template: what a child adds is
+   dropped, and a child that adds an axiom the template does not deliver is
+   side ([cover_child]), as is every node below it, whose rule is not
+   emitted.  A child whose axioms the template has uses only lifts that the
+   template uses, and the template delivers their dependencies and
+   ownership with its axioms.  The template is built before any child, and
+   the walk follows the order of the constructors and of the positions
+   only, so the cover is a function of the declarations and of the
+   settings, up to the fresh names.  It is kept with the caches of the
+   declarations, refreshed at a later use, and keeps the limits and the
+   settings it was computed under until those caches are cleared. *)
 let declaration_cover indname =
   match Coq_erasure.get_inductive indname with
   | None -> return None
@@ -5003,6 +5049,9 @@ let declaration_cover indname =
            (fun () -> make_cover indname args)
          >>= fun cover -> return (Some cover)
 
+(* Whether a family states the rule of the leaf [lf] of its cover, where
+   the switch of its kind is set: never for the root, which has no
+   candidate, and otherwise [Spec_rules.emission] of its candidate. *)
 let leaf_emission lf =
   match lf.Spec_rules.lf_visit with
   | Some v ->
@@ -5089,6 +5138,10 @@ let add_inverse_and_pattern_rules indname ~prop =
 (******************************************************************************)
 (* The local facts of the hypotheses *)
 
+(* Registers the hypotheses [names] of the goal's context, outermost first,
+   whose translations may state local facts ([add_local_fact]), after those
+   registered since [reinit] or [cleanup] cleared them.  A name translated
+   with no registration states no local fact. *)
 let register_hypotheses names =
   local_equalities := None;
   List.iter
@@ -5665,18 +5718,17 @@ end
 (***************************************************************************************)
 (* Translation *)
 
-let as_translation name make =
+let translate name =
   wf_mark := false;
   proof_case_counter := 0;
   log 1 ("translate: " ^ name);
   let previous_owner = !translation_owner in
   translation_owner := name;
-  Fun.protect ~finally:(fun () -> translation_owner := previous_owner) make
-
-let translate name =
-  compose_axioms
-    [as_translation name (fun () ->
-       extract_axioms (add_def_axioms (Defhash.find name)))]
+  let axs =
+    Fun.protect ~finally:(fun () -> translation_owner := previous_owner)
+      (fun () -> extract_axioms (add_def_axioms (Defhash.find name)))
+  in
+  compose_axioms [axs]
 
 let retranslate lst =
   List.iter

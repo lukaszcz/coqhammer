@@ -135,9 +135,9 @@ let memo :
 
 (* The verdicts of [bounded_class], keyed on the canonical form of the
    instance in its context slice ([expansion_key]), so that an instance is
-   walked, and its verdict logged, once per [Defhash] population whatever the
-   names of its binders.  The walk reads [Defhash] as the classification does,
-   so the table is cleared with the memo. *)
+   walked once per [Defhash] population whatever the names of its binders.
+   The walk reads [Defhash] as the classification does, so the table is
+   cleared with the memo. *)
 let expansion_verdicts : (coqcontext * coqterm, expansion_verdict) Hashtbl.t =
   Hashtbl.create 257
 
@@ -331,6 +331,11 @@ let saturated_occurrence ty =
 
 type fixpoint_siblings = string -> string option list
 
+(* The result type of a constructor ([read_constructor]): its head, the
+   constructor's inductive or, for the lowered equality, the whole
+   [Equal (a, b)]; its arguments, parameters included, with every index at
+   a term position exposed; and the telescope of the constructor,
+   parameters included, which the arguments are expressed in. *)
 type constructor_result = {
   result_head : coqterm;
   result_exposed : coqterm list;
@@ -554,6 +559,14 @@ let expose_indices siblings ctx index_formals indices =
     (fun keep tm -> if keep then expose_index siblings ctx tm else tm)
     mask indices
 
+(* The one reader of the result indices of the constructor [cname].  With
+   [Hammer IndexTerms] set, the declared type is split syntactically, its
+   binders refreshed once, and every index at a position whose type is
+   neither a proposition nor a sort is exposed ([expose_indices]).  When the
+   switch is unset, when the split result is not an application of the
+   constructor's own inductive, or when the inductive's arity cannot be
+   peeled to as many products as that application has arguments, the
+   declared type is evaluated by [Coq_typing.destruct_type_app] instead. *)
 let read_constructor ~siblings cname =
   let evaluated () =
     let (head, args, fields) =
@@ -1444,11 +1457,12 @@ let lift_definition ctx name value ty =
    match of [{b : bool | if b then A else B}] is lifted with an inhabitation
    guard at its scrutinee, the guarded term, while the walk reads the
    carrier at its own type, [bool].  The atom states the membership that the
-   expansion states, and holds no expansion.  After a failed walk ([expansion_verdict]) the instance takes the verdict of its
-   declaration and otherwise keeps its class, its expansion then being cut
-   only where [expanding_guards] cuts: on a cycle on which a guard meets the
-   guard at the same type as written, and not where a type reaches itself
-   through the variable of a let whose value is a type, in its own payload.
+   expansion states, and holds no expansion.  After a failed walk
+   ([expansion_verdict]) the instance takes the verdict of its declaration
+   and otherwise keeps its class, its expansion then being cut only where
+   [expanding_guards] cuts: on a cycle on which a guard meets the guard at
+   the same type as written, and not where a type reaches itself through
+   the variable of a let whose value is a type, in its own payload.
 
    The count of an instance is an estimate of the symbols of the guard the
    translation emits once the instances on cycles are regular.  It reads the
