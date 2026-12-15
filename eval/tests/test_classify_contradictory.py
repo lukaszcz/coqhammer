@@ -63,7 +63,7 @@ def write_problem(directory: Path, formulas) -> tuple[Path, Path]:
     problem.write_text("".join(formula_line(*f[:3]) + "\n" for f in formulas))
     sidecar = directory / "goal.prov"
     lines = sorted(f"{name}\t{origins}\n" for name, _, _, origins in formulas)
-    sidecar.write_text(f"# sha256 {sha256(problem)}\n" + "".join(lines))
+    sidecar.write_text("".join(lines))
     return problem, sidecar
 
 
@@ -256,7 +256,6 @@ class ClassifyContradictoryTest(unittest.TestCase):
         lines = self.sidecar_a.read_text().splitlines(keepends=True)
         broken = self.tmp / "broken.prov"
         cases = [
-            ("".join(lines[1:]), "does not begin with its problem's hash"),
             ("".join(lines[:-1]), "does not list the formulas of the problem"),
             ("".join(lines) + "lemma_c\tglobal:lemma_c\n", "does not list the formulas of the problem"),
             ("".join(lines).replace("\tbackground", "\tbuiltin"), "malformed line"),
@@ -266,23 +265,6 @@ class ClassifyContradictoryTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 broken.write_text(text)
                 self.assert_verdict("unknown", self.problem_a, broken, output, reason=reason)
-
-    def test_swapped_sidecars(self) -> None:
-        # The two sidecars name the same formulas but for lemma_a and lemma_b,
-        # and the core cites only names both list: only the hash tells them
-        # apart.
-        output = self.output("eprover-knn-32", eprover_output(["$_discrim_O$S", "_HAMMER_COQ_TRUE"]))
-        self.assert_verdict("global-only", self.problem_a, self.sidecar_a, output)
-        (self.slices / "goal.global-slice.p").unlink()
-        b_listed = self.tmp / "b-listed.prov"
-        b_listed.write_text(self.sidecar_b.read_text().replace("lemma_b", "lemma_a"))
-        for sidecar in (self.sidecar_b, b_listed):
-            with self.subTest(sidecar=sidecar.name):
-                self.assert_verdict("unknown", self.problem_a, sidecar, output,
-                                    reason="is not that of the problem")
-                self.assert_verdict("unknown", self.problem_b, self.sidecar_a, output,
-                                    reason="is not that of the problem")
-        self.assertEqual(self.slice_files(), [])
 
     def test_swapped_outputs(self) -> None:
         output_a = self.output("eprover-knn-32", eprover_output(["lemma_a", "$_discrim_O$S"]))

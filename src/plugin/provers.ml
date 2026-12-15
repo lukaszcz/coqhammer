@@ -551,8 +551,7 @@ let atp_problem_with_provenance fname deps1 hyps deps goal =
          (Coq_transl.problem_provenance name depnames @
             List.map (fun axiom -> (axiom, [])) added))
   in
-  let header = "# sha256 " ^ Sha256.hex_digest problem ^ "\n" in
-  problem, String.concat "" (header :: lines)
+  problem, String.concat "" lines
 
 let publish_atp ~problem ~provenance ~companions deps1 hyps deps goal =
   Paired_output.write ~commit_path:problem

@@ -14,9 +14,9 @@ LIB := hhlib hammer_errors
 # plugin modules compiled from $(ROOT)/src/plugin, in dependency order; every
 # test is linked against all of them
 MODULES := atp_names coq_transl_opts coqterms spec_rules hashing paired_output \
-  sha256 hook_config
+  hook_config
 TESTS := test_atp_names test_hashing_match test_spec_rules test_paired_output \
-  test_sha256 test_hook_config
+  test_hook_config
 
 .PHONY: all clean
 

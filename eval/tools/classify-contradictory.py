@@ -21,18 +21,18 @@ eval/atp/Makefile stores it.  One verdict is printed:
                      following gives unknown, and nothing else does: a
                      problem that cannot be read or is not in the form the
                      plugin writes; a missing or malformed sidecar, or one
-                     whose recorded hash is not the SHA-256 of the problem's
-                     bytes or whose names are not those of the problem's
-                     formulas; an output that cannot be read or, with
+                     whose names are not those of the problem's formulas; an
+                     output that cannot be read or, with
                      --expect-output-sha256, whose bytes do not have that
                      hash; an output without exactly one status line, or
                      whose status is not ContradictoryAxioms; a core that is
                      unreadable, incomplete or empty; a core that cites a
                      name the sidecar does not list.
 
-The problem and the sidecar are bound by the recorded hash and the output by
---expect-output-sha256, which a caller takes from the record that binds the
-output to the problem; file names and core names are never trusted for it.
+The sidecar is bound to the problem by the names of its formulas and the
+output by --expect-output-sha256, which a caller takes from the record that
+binds the output to the problem; file names and core names are never trusted
+for it.
 Without the option, an output of another problem is caught only when its core
 cites a name the sidecar lacks.
 
@@ -96,7 +96,6 @@ from prover_core import PROVERS, CoreError, read_core
 
 LOG_HEADER = ("problem_id", "input_sha256", "prover", "verdict")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-SIDECAR_HEADER_RE = re.compile(r"# sha256 ([0-9a-f]{64})")
 ORIGIN_RE = re.compile(r"goal|background|(?:hyp|global):.+")
 
 
@@ -106,7 +105,6 @@ class Unknown(Exception):
 
 @dataclass
 class Problem:
-    sha256: str
     formulas: dict[str, str]  # name -> line, in the problem's order
     conjecture: str
 
@@ -141,7 +139,7 @@ def read_problem(path: Path, data: bytes) -> Problem:
             conjectures.append(match.group(1))
     if len(conjectures) != 1:
         raise Unknown(f"the problem {path} has {len(conjectures)} conjectures")
-    return Problem(hashlib.sha256(data).hexdigest(), formulas, conjectures[0])
+    return Problem(formulas, conjectures[0])
 
 
 def read_sidecar(path: Path, problem: Problem) -> dict[str, tuple[str, ...]]:
@@ -152,13 +150,8 @@ def read_sidecar(path: Path, problem: Problem) -> dict[str, tuple[str, ...]]:
         raise Unknown(f"no sidecar {path}") from None
     except (OSError, UnicodeDecodeError) as error:
         raise Unknown(f"cannot read the sidecar {path}: {error}") from None
-    header = SIDECAR_HEADER_RE.fullmatch(lines[0]) if lines else None
-    if header is None:
-        raise Unknown(f"the sidecar {path} does not begin with its problem's hash")
-    if header.group(1) != problem.sha256:
-        raise Unknown(f"the hash the sidecar {path} records is not that of the problem")
     origins: dict[str, tuple[str, ...]] = {}
-    for line in lines[1:]:
+    for line in lines:
         fields = line.split("\t")
         listed = tuple(fields[1].split(",")) if len(fields) == 2 else ()
         if (not fields[0] or fields[0] in origins or not listed

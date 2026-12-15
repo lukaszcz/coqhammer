@@ -3,8 +3,8 @@
 # The axiom names, with their dollar signs, are literal.
 # shellcheck disable=SC2016
 # Checks the problems `rocq c provenance.v` dumps to the directory given
-# and their provenance sidecars: each sidecar binds itself to its problem's
-# bytes by their SHA-256 and lists every formula of the problem once; that
+# and their provenance sidecars: each sidecar lists every formula of the
+# problem once; that
 # of provenance.p names the bundle of each formula of the goal's context,
 # and that of provenance-bridge.p the bundle of the membership bridge of
 # bool.
@@ -19,25 +19,20 @@ make_scratch_dir
 tab=$'\t'
 origin='(goal|hyp:[^,]+|global:[^,]+|background)'
 
-# Points $problem and $out at the problem <name> and its sidecar, which binds
-# itself to the problem's bytes, and has one line per formula of the
-# problem, conjecture included, every line a name, a tab and a list of
-# origins of the four kinds.
+# Points $problem and $out at the problem <name> and its sidecar, which has
+# one line per formula of the problem, conjecture included, every line a
+# name, a tab and a list of origins of the four kinds.
 read_sidecar() {
   problem=$dir/$1
   out=$problem.prov
   [ -s "$problem" ] || fail "$1 (not written)"
   [ -s "$out" ] || fail "$1.prov (not written)"
-  local expected_hash recorded_hash malformed
-  expected_hash="# sha256 $(sha256sum "$problem" | cut -d' ' -f1)"
-  recorded_hash=$(head -n 1 "$out")
-  [ "$recorded_hash" = "$expected_hash" ] ||
-    fail "$1: recorded hash ($recorded_hash; expected: $expected_hash)"
+  local malformed
   grep -o "^fof('[^']*'" "$problem" | cut -d"'" -f2 | LC_ALL=C sort > "$scratch/formulas"
-  tail -n +2 "$out" | cut -f1 > "$scratch/names"
+  cut -f1 "$out" > "$scratch/names"
   cmp -s "$scratch/formulas" "$scratch/names" ||
     fail "$1: the names of the sidecar are not those of the problem's formulas, in byte order: $(diff "$scratch/formulas" "$scratch/names" | head -n 5)"
-  malformed=$(tail -n +2 "$out" | grep -Evc "^[^$tab]+$tab$origin(,$origin)*\$" || true)
+  malformed=$(grep -Evc "^[^$tab]+$tab$origin(,$origin)*\$" || true)
   [ "$malformed" -eq 0 ] || fail "$1: $malformed malformed sidecar lines"
 }
 

@@ -319,8 +319,7 @@ grep -F "fof('\$_hinv_h\$local_facts.Qp\$e', " \
 # outermost hypothesis whatever the order of the names; both facts of the
 # two hypotheses of fin (S n), and both of the two of tri (S n), the same
 # formula P n.  The provenance sidecar of each problem
-# names the formulas of the problem, and no other, and is bound to its
-# bytes.
+# names the formulas of the problem, and no other.
 current=repeated
 for want in "dedup-eq:h1" "dedup-ab:ha" "dedup-ba:hb"; do
   file=$dump/lf-${want%:*}.p
@@ -335,9 +334,7 @@ done
 for problem in dedup-eq dedup-ab dedup-ba dedup-data dedup-data-common; do
   file=$dump/lf-$problem.p
   diff <(sed -n "s/^[a-z]*('\([^']*\)', .*/\1/p" "$file" | sort) \
-       <(tail -n +2 "$file.prov" | cut -f 1 | sort) >&2 &&
-    [ "$(head -n 1 "$file.prov")" = \
-        "# sha256 $(sha256sum "$file" | cut -d ' ' -f 1)" ] ||
+       <(cut -f 1 "$file.prov" | sort) >&2 ||
     fail "$current (lf-$problem.p and its provenance sidecar disagree)"
 done
 

@@ -74,9 +74,8 @@ val extract_cvc4_data : Atp_names.szs_status -> string (* file name *) -> atp_in
 (* Publishes through Paired_output the problem [write_atp_file] writes, at
    the path [problem], with its provenance sidecar at [provenance] and the
    [companions] (path, writer); the problem is the commit file, and its bytes
-   are those [write_atp_file] writes.  The sidecar has the line
-   "# sha256 <the SHA-256 of the problem's bytes, in lowercase hex>", then
-   one line "<name>\t<origin>[,<origin>...]" per formula of the problem, the
+   are those [write_atp_file] writes.  The sidecar has one line
+   "<name>\t<origin>[,<origin>...]" per formula of the problem, the
    conjecture included, where <name> is spelt as Tptp_out.formula_name spells
    it and an origin names a bundle that holds the formula
    (Coq_transl.problem_provenance):

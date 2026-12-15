@@ -1579,8 +1579,8 @@ these tests do not cover.
   and hypotheses (`context-dependent`) or to global declarations only
   (`global-only`, with a reproducer), or answers `unknown`. It reads the
   provenance sidecar `<name>.prov` that ATP generation writes beside each
-  problem `<name>.p`, which names the bundles of every formula and records
-  the problem's SHA-256; the script's header documents both. The origin
+  problem `<name>.p`, which names the bundles of every formula; the
+  script's header documents it. The origin
   `background` covers the fixed background axioms and the definitional
   axioms the TPTP writer adds (`$adef_`, `$tdef_`), those about a symbol of a
   hypothesis or of the goal included: such an axiom defines an arity variant
