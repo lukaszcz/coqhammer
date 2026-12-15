@@ -400,43 +400,13 @@ list_nonempty_count() {
   awk 'NF { count++ } END { print count + 0 }' "$1"
 }
 
-# Prover statuses, as the word after "SZS status" names them, in the form of
-# an extended-regex alternation.  The plugin's hook replays in Rocq the outputs
-# reporting a replay status (Provers.read_status); Unsatisfiable is an ATP
-# success it never replays.  A false-conjecture consistency problem is refuted
-# by any ATP success, or by an SMT solver's bare "unsat" line.
-SZS_REPLAY_STATUSES='Theorem|ContradictoryAxioms'
-SZS_SUCCESS_STATUSES="$SZS_REPLAY_STATUSES|Unsatisfiable"
-
-# A status line, in the grammar of the plugin's reader
-# (Atp_names.szs_success_of_line): an optional "#" or "%" in the first column,
-# then the words "SZS status STATUS" separated by blanks (spaces, tabs or
-# carriage returns), STATUS a word of letters ended by a blank or the end of
-# the line; the rest of the line is free.
-#
-# The status of an output is that of its first status line, while the plugin
-# takes the first line naming a replay status; the two can differ only on an
-# output with several status lines.  A complete output has none or one:
-# atp_output_is_complete accepts only an empty output (from a prover other
-# than E) or one passing szs_terminal_status, which requires exactly one
-# status line and which consistency_outputs_are_complete requires too.
-_szs_blank=$' \t\r'
-_szs_status_prefix="^[#%]?[$_szs_blank]*SZS[$_szs_blank]+status[$_szs_blank]+"
-_szs_word_end="([$_szs_blank]|\$)"
-SZS_STATUS_LINE_RE="${_szs_status_prefix}([A-Za-z]+)$_szs_word_end"
-# Read by the scripts that source this file.
-# shellcheck disable=SC2034
-CONSISTENCY_HIT_RE="${_szs_status_prefix}($SZS_SUCCESS_STATUSES)$_szs_word_end|^unsat\$"
-
 # Puts each false-conjecture consistency problem in the directory <dir> in
 # the form in which the prover <prover> searches its whole axiom set, in
 # place.  The command line of E prover prunes the axioms with SInE, which
 # selects them from the symbols of the conjecture and the hypotheses: $false
 # has none, so that E keeps no axiom of a large problem and gives up within a
-# fraction of a second, which checks nothing.  A hypothesis is assumed as an
-# axiom is, and SInE keeps every one, so every axiom of a problem for E is
-# given the role hypothesis.  The command line of Vampire searches the whole
-# axiom set as it is.
+# fraction of a second, which checks nothing.  SInE keeps every hypothesis,
+# so every axiom of a problem for E is given the role hypothesis.
 consistency_problems_for_prover() {
   local prover="$1" dir="$2"
   [ "$prover" = eprover ] || return 0
@@ -444,28 +414,13 @@ consistency_problems_for_prover() {
     "s/^fof\\(('[^']*'|[^,']*),[[:space:]]*axiom,/fof(\\1, hypothesis,/" {} +
 }
 
-# Print the status of the first status line of a prover output; fail when it
-# has none.
-szs_status() {
-  local line
-  line=$(grep -E -m 1 "$SZS_STATUS_LINE_RE" "$1" 2>/dev/null) || return 1
-  [[ "$line" =~ $SZS_STATUS_LINE_RE ]] || return 1
-  printf '%s\n' "${BASH_REMATCH[1]}"
-}
-
-atp_output_is_replay_candidate() {
-  local status
-  status=$(szs_status "$1") || return 1
-  [[ "$status" =~ ^($SZS_REPLAY_STATUSES)$ ]]
-}
-
-# A prover output with exactly one status line, naming a terminal status.
 szs_terminal_status() {
-  local file="$1" status
+  local file="$1" statuses count
   [ -s "$file" ] || return 1
-  [ "$(grep -Ec "$SZS_STATUS_LINE_RE" "$file")" -eq 1 ] || return 1
-  status=$(szs_status "$file") || return 1
-  [[ "$status" =~ ^(Theorem|CounterTheorem|Unsatisfiable|Satisfiable|CounterSatisfiable|ContradictoryAxioms|GaveUp|Timeout|ResourceOut|MemoryOut|Unknown|Incomplete)$ ]]
+  statuses=$(grep -Eo 'SZS status [[:alpha:]]+' "$file" || true)
+  count=$(printf '%s\n' "$statuses" | awk 'NF { count++ } END { print count + 0 }')
+  [ "$count" -eq 1 ] || return 1
+  grep -Eq '^SZS status (Theorem|CounterTheorem|Unsatisfiable|Satisfiable|CounterSatisfiable|ContradictoryAxioms|GaveUp|Timeout|ResourceOut|MemoryOut|Unknown|Incomplete)$' <<< "$statuses"
 }
 
 atp_output_is_complete() {

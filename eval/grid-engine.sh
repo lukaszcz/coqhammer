@@ -201,10 +201,8 @@ _grid_hash_sources() {
     cli-helper "$_grid_engine_dir/cli-lib.sh" \
     prefix-helper "$_grid_engine_dir/install-prefix-lib.sh" \
     eval-makefile "$_grid_engine_dir/Makefile" \
-    atp-makefile "$_grid_engine_dir/atp/Makefile" \
     compile-supervisor "$_grid_engine_dir/tools/rocq-compile-supervisor.sh" \
-    summarizer "$summarizer" \
-    szs-status "$_grid_engine_dir/tools/szs_status.py"
+    summarizer "$summarizer"
 }
 
 _grid_require_reviewable_worktree() {
@@ -216,9 +214,7 @@ _grid_require_reviewable_worktree() {
     eval/cli-lib.sh
     eval/install-prefix-lib.sh
     eval/Makefile
-    eval/atp/Makefile
     eval/tools/rocq-compile-supervisor.sh
-    eval/tools/szs_status.py
   )
   for path in "$spec_script" "$summarizer"; do
     relative=${path#"$worktree"/}
@@ -232,10 +228,9 @@ _grid_require_reviewable_worktree() {
   # Runtime harness files are allowed to differ from HEAD only because
   # _grid_hash_sources records their exact bytes in every checkpoint's
   # grid_script_sha256 and in final provenance. eval/Makefile is included in
-  # that digest because generation invokes it, and eval/atp/Makefile because it
-  # holds the prover command lines. eval/tests is non-runtime review material.
-  # Every other tracked change remains tied exclusively to repository_commit
-  # and must therefore block the run.
+  # that digest because generation invokes it. eval/tests is non-runtime review
+  # material. Every other tracked change remains tied exclusively to
+  # repository_commit and must therefore block the run.
   local -a pathspec=(.)
   for path in "${allowed[@]}"; do
     pathspec+=(":(top,exclude,literal)$path")
@@ -369,7 +364,7 @@ _grid_install_is_supported() {
   local install="$1" core="$1"
   [ "$install" = current ] && return 0
   case "$core" in
-    dependent-types-off|guard-bounds-off) ;;
+    dependent-types-off) ;;
     *) return 1 ;;
   esac
 }
@@ -401,16 +396,13 @@ _grid_resolve_install_prefixes() {
   done
 }
 
-# A configuration sets one binding of coq_transl_opts.ml, and its manifest
-# records that one line; the commit it records pins every other binding.
 _grid_validate_config_options() {
-  local manifest="$1" config="$2" option value
+  local manifest="$1" config="$2" dependent
   case "$config" in
-    dependent-types-off) option=opt_dependent_types value=false ;;
-    guard-bounds-off) option=opt_guard_expansion_bounds value=false ;;
+    dependent-types-off) dependent=false ;;
     *) return 1 ;;
   esac
-  expect_manifest_value "$manifest" "$option" "$value"
+  expect_manifest_value "$manifest" opt_dependent_types "$dependent"
 }
 
 _grid_manifest_matches_install() {
@@ -1049,7 +1041,7 @@ PY
     return 1
   fi
   mv -- "$candidate_list" "$output_list"
-  if grep -RE "$CONSISTENCY_HIT_RE" "$work/outputs" >/dev/null 2>&1; then
+  if grep -RE "SZS status (Theorem|Unsatisfiable|ContradictoryAxioms)|^unsat$" "$work/outputs" >/dev/null 2>&1; then
     echo consistency_exit=1 > "$outdir/consistency-$prover-$premise.status"
     echo "Inconsistency hit for $label/$corpus/$prover/$premise; see $work/outputs" >&2
     return "$_GRID_CONSISTENCY_HIT_STATUS"

@@ -19,12 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
-# terminal_status requires a non-empty output to have exactly one status line
-# (SZS_STATUS_RE), as szs_terminal_status in grid-checkpoint-lib.sh does.
-# An attempt keeps the status it reported, and the solved attempts are also
-# counted by each of the ATP_SUCCESS_STATUSES.
-from szs_status import ATP_SUCCESS_STATUSES, SZS_STATUS_RE
-
 BASELINE = "ds0-df0"
 BUCKETS = ("<=1", "<=4", "rest")
 # Premise count guarded by the goal-level regression guard. The emitted TSV
@@ -53,7 +47,8 @@ META_RE = re.compile(
     r"k=(0|[1-9][0-9]*)\n?"
 )
 STATUS_RE = re.compile(r"prover_exit=(0|[1-9][0-9]*)\n")
-STATUS_COLUMNS = tuple(f"solved_attempts_{status}" for status in ATP_SUCCESS_STATUSES)
+SZS_RE = re.compile(r"\bSZS status ([A-Za-z]+)\b")
+ATP_SUCCESS = frozenset(("Theorem", "ContradictoryAxioms", "Unsatisfiable"))
 TERMINAL_SZS = frozenset(
     (
         "Theorem", "CounterTheorem", "Unsatisfiable", "Satisfiable",
@@ -61,7 +56,6 @@ TERMINAL_SZS = frozenset(
         "ResourceOut", "MemoryOut", "Unknown", "Incomplete",
     )
 )
-
 CRASH_RE = re.compile(
     r"(segmentation fault|segfault|core dumped|bus error|floating point exception|"
     r"aborted|anomaly|assertion[^\r\n]*failed|uncaught exception|traceback|"
@@ -140,12 +134,8 @@ class Metadata:
 
 @dataclass(frozen=True)
 class Attempt:
-    status: str | None
+    success: bool
     bucket: str
-
-    @property
-    def success(self) -> bool:
-        return self.status in ATP_SUCCESS_STATUSES
 
 
 @dataclass(frozen=True)
@@ -162,8 +152,6 @@ class Stats:
     goal_losses: int
     guard_goal_gains: int
     guard_goal_losses: int
-    # Solved attempts by status, in the order of ATP_SUCCESS_STATUSES.
-    solved_attempt_statuses: tuple[int, ...]
 
     @property
     def attempt_net(self) -> int:
@@ -569,14 +557,14 @@ def terminal_status(path: Path, allow_empty_vampire: bool = False, prover: str =
         if prover == "eprover":
             raise ValueError(f"empty E prover output is not a completed result: {path}")
         raise ValueError(f"empty consistency output is not a completed result: {path}")
-    statuses = SZS_STATUS_RE.findall(text)
+    statuses = SZS_RE.findall(text)
     if len(statuses) != 1 or statuses[0] not in TERMINAL_SZS:
         raise ValueError(f"prover output must contain exactly one allowed terminal SZS status: {path}")
     return statuses[0]
 
 
-def output_status(path: Path, prover: str) -> str | None:
-    return terminal_status(path, allow_empty_vampire=True, prover=prover)
+def output_success(path: Path, prover: str) -> bool:
+    return terminal_status(path, allow_empty_vampire=True, prover=prover) in ATP_SUCCESS
 
 
 def validate_integer_status(path: Path, key: str) -> None:
@@ -615,6 +603,7 @@ def validate_consistency(
             f"consistency outputs do not preserve inputs for {label}/{corpus}/{prover}: "
             f"{difference}"
         )
+    inconsistent = {"Theorem", "Unsatisfiable", "ContradictoryAxioms"}
     for name, output in outputs.items():
         raw = work / "raw" / name
         # The consistency stage fails on a backstop kill (grid-engine.sh uses
@@ -626,7 +615,7 @@ def validate_consistency(
             raise ValueError(f"consistency raw log records a crash or error: {raw}")
         validate_integer_status(work / "status" / f"{name}.status", "command_exit")
         status = terminal_status(output)
-        if status in ATP_SUCCESS_STATUSES:
+        if status in inconsistent:
             raise ValueError(f"consistency result reports inconsistent premises: {output}")
 
 
@@ -774,7 +763,7 @@ def load_grid(
                     for relative, output in outputs.items():
                         key = (corpus, premise, prover, relative)
                         label_attempts[key] = Attempt(
-                            status=output_status(output, prover),
+                            success=output_success(output, prover),
                             bucket=metadata_for_goal[relative].bucket,
                         )
             assert consistency_generated is not None and consistency_input_hash is not None
@@ -826,10 +815,6 @@ def collect_stats(
         goal_losses=len(baseline_solved_goals - solved_goals),
         guard_goal_gains=len(guard_solved - baseline_guard_solved),
         guard_goal_losses=len(baseline_guard_solved - guard_solved),
-        solved_attempt_statuses=tuple(
-            sum(1 for key in solved_attempts if attempts[key].status == status)
-            for status in ATP_SUCCESS_STATUSES
-        ),
     )
 
 
@@ -880,7 +865,6 @@ def summary_row(
         "attempt_net": stats.attempt_net,
         "attempt_gains": stats.attempt_gains,
         "attempt_losses": stats.attempt_losses,
-        **dict(zip(STATUS_COLUMNS, stats.solved_attempt_statuses)),
     }
 
 
@@ -926,7 +910,7 @@ FIELDNAMES = (
     "baseline_solved_goals", "goal_net", "goal_gains", "goal_losses",
     GUARD_GAINS_COLUMN, GUARD_LOSSES_COLUMN, GUARD_NET_COLUMN, GUARD_FLAG_COLUMN,
     "attempts", "solved_attempts", "baseline_solved_attempts", "attempt_net",
-    "attempt_gains", "attempt_losses", *STATUS_COLUMNS,
+    "attempt_gains", "attempt_losses",
 )
 
 
@@ -1063,16 +1047,6 @@ def write_analysis(grid: LoadedGrid, labels: list[str], out: Path) -> None:
                     signed(value.attempt_net), value.attempt_gains, value.attempt_losses,
                 )
                 for label, value in ((label, overall[label]) for label in labels)
-            ),
-        ),
-        "",
-        "Solved attempts by the SZS status the prover reported:",
-        "",
-        md_table(
-            ["label", "solved attempts", *ATP_SUCCESS_STATUSES],
-            (
-                (label, overall[label].solved_attempts, *overall[label].solved_attempt_statuses)
-                for label in labels
             ),
         ),
         "",

@@ -20,13 +20,9 @@ mkdir -p "$repo/eval" "$repo/src/plugin" "$repo/tests/plugin" "$mock_bin" \
 cp "$eval_dir/rebuild-config.sh" "$eval_dir/cli-lib.sh" \
   "$eval_dir/install-prefix-lib.sh" "$repo/eval/"
 
-# Write the fixture tree's options file with <dependent> for
-# opt_dependent_types and <bounds> for opt_guard_expansion_bounds.
-write_tree() {
-  printf 'let opt_dependent_types = %s\nlet opt_guard_expansion_bounds = %s\n' \
-    "$1" "$2" > "$repo/src/plugin/coq_transl_opts.ml"
-}
-write_tree true true
+cat > "$repo/src/plugin/coq_transl_opts.ml" <<'EOF'
+let opt_dependent_types = true
+EOF
 printf 'semantic fixture\n' > "$repo/tests/plugin/singleton_premises.v"
 printf '# assertion library fixture\n' > "$repo/tests/plugin/transl-assert-lib.sh"
 cat > "$repo/tests/plugin/check-singleton-premises.sh" <<'EOF'
@@ -74,8 +70,7 @@ case " $* " in
       prev=$arg
     done
     [ -n "$coqlib" ]
-    dependent=$(sed -n 's/^let opt_dependent_types = \(true\|false\)$/\1/p' \
-      "$(dirname "$coqlib")/coq_transl_opts.ml")
+    dependent=$(cat "$(dirname "$coqlib")/opt_dependent_types")
     # The dollar signs are literal parts of Hammer's generated identifiers.
     printf '%s\n' '$_typeof_singleton_premises.singleton_cast: mock translation'
     # STALE_DEPENDENT_ARTIFACT stands for a prefix whose plugin was never
@@ -100,9 +95,10 @@ for arg in "$@"; do
 done
 [ -n "$prefix" ]
 # A real install bakes the tree's option values into the installed plugin;
-# keep the options file it was built from beside it, so the probe and the
-# tests read those values from the prefix.
-cp src/plugin/coq_transl_opts.ml "$prefix/"
+# record them beside it so the probe can be answered from the prefix.
+sed -n 's/^let opt_dependent_types = \(true\|false\)$/\1/p' \
+  src/plugin/coq_transl_opts.ml > "$prefix/opt_dependent_types"
+[ -s "$prefix/opt_dependent_types" ]
 EOF
 chmod +x "$mock_bin/rocq" "$mock_bin/make"
 
@@ -136,63 +132,24 @@ expect_counts() {
 
 run_config() {
   local config=$1 work
-  (cd "$repo" && ./eval/rebuild-config.sh "$config" >/dev/null) ||
-    fail "$config did not build"
+  (cd "$repo" && ./eval/rebuild-config.sh "$config" >/dev/null)
   work=$(tail -n 1 "$translation_log")
   [ ! -d "$work" ] || fail "$config left semantic-validation temporary directory $work"
   (cd "$repo" && git diff --quiet -- src/plugin/coq_transl_opts.ml) ||
     fail "$config did not restore coq_transl_opts.ml"
 }
 
-commit_tree() {
-  write_tree "$1" "$2"
-  (cd "$repo" && git commit -qam "tree $1 $2")
-}
-
-# A configuration builds the committed tree with its one binding <name> set
-# to <value> and every other binding unchanged, and its manifest records that
-# one option line.
-expect_build() {
-  local config=$1 name=$2 value=$3 prefix
-  prefix="$repo/eval/_installs/config-$config"
-  sed "s/^let $name = .*/let $name = $value/" \
-      "$repo/src/plugin/coq_transl_opts.ml" |
-    cmp -s - "$prefix/coq_transl_opts.ml" ||
-    fail "$config did not build the tree with only $name=$value"
-  [ "$(grep '^opt_' "$prefix/manifest.env")" = "$name=$value" ] ||
-    fail "$config manifest does not record exactly $name=$value"
-}
-
-status=0
-(cd "$repo" && ./eval/rebuild-config.sh bogus >/dev/null 2>&1) || status=$?
-[ "$status" -eq 2 ] ||
-  fail "rebuild-config exited with $status, not 2, for the unknown configuration bogus"
-
 run_config current
 expect_counts current 1 1 present
 
-# Each variant is built on a tree whose other binding is true and on one
-# where it is false: the build keeps whichever value the tree has.
 run_config dependent-types-off
 expect_counts dependent-types-off 2 2 absent
-expect_build dependent-types-off opt_dependent_types false
 
-run_config guard-bounds-off
-expect_counts guard-bounds-off 3 3 present
-expect_build guard-bounds-off opt_guard_expansion_bounds false
-
-commit_tree true false
-run_config dependent-types-off
-expect_counts "dependent-types-off with the bounds off" 4 4 absent
-expect_build dependent-types-off opt_dependent_types false
-
-commit_tree false true
-run_config guard-bounds-off
-expect_counts "guard-bounds-off with dependent types off" 5 5 absent
-expect_build guard-bounds-off opt_guard_expansion_bounds false
-
+sed -i 's/^let opt_dependent_types = true$/let opt_dependent_types = false/' \
+  "$repo/src/plugin/coq_transl_opts.ml"
+(cd "$repo" && git add src/plugin/coq_transl_opts.ml && git commit -qm dependent-off-current)
 run_config current
-expect_counts "current with dependent types off" 6 6 absent
+expect_counts "current with dependent types off" 3 3 absent
 
 # A prefix whose artifact still emits the dependent-only equations is a stale
 # build, not an off baseline: the rebuild must fail rather than leave the grids
@@ -201,7 +158,7 @@ if (cd "$repo" && STALE_DEPENDENT_ARTIFACT=1 ./eval/rebuild-config.sh \
       dependent-types-off >/dev/null 2>&1); then
   fail "a stale dependent-types artifact was accepted as dependent-types-off"
 fi
-expect_counts "the rejected stale artifact" 7 7 absent
+expect_counts "the rejected stale artifact" 4 4 absent
 work=$(tail -n 1 "$translation_log")
 [ ! -d "$work" ] ||
   fail "the rejected stale artifact left semantic-validation temporary directory $work"

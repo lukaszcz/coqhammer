@@ -17,9 +17,6 @@ from typing import ClassVar
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "summarize-premise-screening.py"
-# The summarizer imports its sibling szs_status, which only a direct run finds
-# on sys.path by itself.
-sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("summarize_premise_screening", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 summarizer = importlib.util.module_from_spec(SPEC)

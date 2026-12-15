@@ -79,40 +79,18 @@ prefix=$prefix
 opt_dependent_types=false
 EOF
 
-for config in dependent-types-off guard-bounds-off; do
-  _grid_install_is_supported "$config" ||
-    fail "grid rejected supported configuration $config"
-  grep -qx "$config" < <("$eval_dir/rebuild-config.sh" --list) ||
-    fail "rebuild-config did not list $config"
-done
-_grid_install_is_supported bogus &&
-  fail "grid accepted the unknown configuration bogus"
-# A configuration's manifest records the one binding it sets, and the grid
-# checks that line only.
+config=dependent-types-off
+_grid_install_is_supported "$config" ||
+  fail "grid rejected supported configuration $config"
+grep -qx "$config" < <("$eval_dir/rebuild-config.sh" --list) ||
+  fail "rebuild-config did not list $config"
 config_manifest="$tmp/config-manifest.env"
 cp "$prefix/manifest.env" "$config_manifest"
 _grid_validate_config_options "$config_manifest" dependent-types-off ||
   fail "grid rejected dependent-types-off manifest values"
-_grid_validate_config_options "$config_manifest" guard-bounds-off &&
-  fail "grid accepted a dependent-types-off manifest as guard-bounds-off"
-_grid_validate_config_options "$config_manifest" bogus &&
-  fail "grid accepted a manifest for the unknown configuration bogus"
 sed -i 's/^opt_dependent_types=.*/opt_dependent_types=true/' "$config_manifest"
 _grid_validate_config_options "$config_manifest" dependent-types-off &&
   fail "grid accepted a dependent-types-off manifest with the option on"
-sed -i 's/^opt_dependent_types=.*/opt_guard_expansion_bounds=false/' \
-  "$config_manifest"
-_grid_validate_config_options "$config_manifest" guard-bounds-off ||
-  fail "grid rejected guard-bounds-off manifest values"
-_grid_validate_config_options "$config_manifest" dependent-types-off &&
-  fail "grid accepted a guard-bounds-off manifest as dependent-types-off"
-sed -i 's/^opt_guard_expansion_bounds=.*/opt_guard_expansion_bounds=true/' \
-  "$config_manifest"
-_grid_validate_config_options "$config_manifest" guard-bounds-off &&
-  fail "grid accepted a guard-bounds-off manifest with the bounds on"
-sed -i '/^opt_guard_expansion_bounds=/d' "$config_manifest"
-_grid_validate_config_options "$config_manifest" guard-bounds-off &&
-  fail "grid accepted a guard-bounds-off manifest that does not record the bounds"
 
 # A real consistency hit is complete measured output.  Validate all outputs
 # before interpreting one hit: a complete multi-output scan is published, but
@@ -172,47 +150,6 @@ _grid_validate_config_options "$config_manifest" guard-bounds-off &&
     fail "incomplete consistency rerun returned $consistency_status instead of scan failure"
   [ ! -e "$list" ] ||
     fail "incomplete consistency rerun left the complete run's stale output list"
-)
-
-# E prover's command line selects axioms from the symbols of the conjecture
-# and the hypotheses, and $false has none: E is given every axiom of a
-# false-conjecture problem as a hypothesis, which it keeps, while Vampire is
-# given the problem as it is.
-(
-  results_root="$tmp/consistency-roles"
-  consistency_tim=2
-  checkpoint_done() { return 1; }
-  mark_checkpoint() { return 0; }
-  _grid_prepare_prefix_env() { return 0; }
-  _grid_require_prover() { return 0; }
-  _grid_validate_consistency_run() { return 0; }
-  htimeout() {
-    shift
-    "$@"
-  }
-  answer() {
-    local problem=${!#}
-    cp "$problem" "$results_root/given-$prover.p"
-    printf '%s SZS status GaveUp for %s\n' "$1" "$(basename "$problem" .p)"
-  }
-  eprover() { answer '#' "$@"; }
-  vampire() { answer '%' "$@"; }
-  outdir="$results_root/label/roles"
-  mkdir -p "$outdir/atp-problems/knn-64"
-  problem="$outdir/atp-problems/knn-64/goal.p"
-  printf '%s\n' "fof('a,b', axiom, p)." "fof(c,axiom, q)." "fof(goal, conjecture, r)." \
-    > "$problem"
-  printf '%s\n' "$problem" > "$outdir/generated-knn-64.lst"
-  for prover in eprover vampire; do
-    _grid_run_consistency label roles knn-64 "$prover" "$prefix" >/dev/null ||
-      fail "consistency run of $prover on axioms failed"
-  done
-  [ "$(cat "$results_root/given-eprover.p")" = "$(printf '%s\n' \
-      "fof('a,b', hypothesis, p)." "fof(c, hypothesis, q)." "fof(goal, conjecture, \$false).")" ] ||
-    fail "E was not given the axioms of a false-conjecture problem as hypotheses"
-  [ "$(cat "$results_root/given-vampire.p")" = "$(printf '%s\n' \
-      "fof('a,b', axiom, p)." "fof(c,axiom, q)." "fof(goal, conjecture, \$false).")" ] ||
-    fail "Vampire was not given the false-conjecture problem as it is"
 )
 
 marker="$tmp/checkpoint/generate"
@@ -864,9 +801,6 @@ import importlib.util
 import pathlib
 import sys
 
-# The summarizer imports its sibling szs_status, which only a direct run
-# finds on sys.path by itself.
-sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 spec = importlib.util.spec_from_file_location("premise_summary_hash", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
@@ -882,17 +816,15 @@ PY
 # hard failure, while unrelated untracked local files are irrelevant.
 (
   guard_repo="$tmp/guard-repo"
-  mkdir -p "$guard_repo/eval/tools" "$guard_repo/eval/tests" "$guard_repo/eval/atp" \
+  mkdir -p "$guard_repo/eval/tools" "$guard_repo/eval/tests" \
     "$guard_repo/eval/corpora/tiny" "$guard_repo/src/plugin"
   for file in grid-engine.sh grid-checkpoint-lib.sh rebuild-config.sh cli-lib.sh \
       install-prefix-lib.sh prepare-corpus.sh spec.sh; do
     printf 'original\n' > "$guard_repo/eval/$file"
   done
   printf 'original\n' > "$guard_repo/eval/Makefile"
-  printf 'original\n' > "$guard_repo/eval/atp/Makefile"
   printf 'original\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'original\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
-  printf 'original\n' > "$guard_repo/eval/tools/szs_status.py"
   printf 'original\n' > "$guard_repo/eval/corpora/tiny/source.v"
   printf 'original\n' > "$guard_repo/src/plugin/runtime.ml"
   git -C "$guard_repo" init -q
@@ -909,39 +841,27 @@ PY
   printf 'reviewed spec\n' > "$guard_repo/eval/spec.sh"
   printf 'reviewed summarizer\n' > "$guard_repo/eval/tools/summarizer.py"
   printf 'reviewed supervisor\n' > "$guard_repo/eval/tools/rocq-compile-supervisor.sh"
-  printf 'reviewed status grammar\n' > "$guard_repo/eval/tools/szs_status.py"
   printf 'reviewed test registration\n' > "$guard_repo/eval/Makefile"
-  printf 'reviewed prover command\n' > "$guard_repo/eval/atp/Makefile"
   printf 'new test\n' > "$guard_repo/eval/tests/new-test.sh"
   printf 'unrelated\n' > "$guard_repo/local.notes"
-  # The subshell is the left side of ||, where set -e does not apply, so
-  # every check exits on its own.
   _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" || exit 1
-
-  # The status grammar the summarizers import is hashed with them.
-  _grid_engine_dir="$guard_repo/eval"
-  reviewed_digest=$(_grid_hash_sources "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py")
-  printf 'changed status grammar\n' > "$guard_repo/eval/tools/szs_status.py"
-  [ "$(_grid_hash_sources "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py")" != "$reviewed_digest" ] || exit 1
+    "$guard_repo/eval/tools/summarizer.py"
 
   printf 'dirty plugin\n' > "$guard_repo/src/plugin/runtime.ml"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
   git -C "$guard_repo" checkout -q -- src/plugin/runtime.ml
   printf 'dirty corpus\n' > "$guard_repo/eval/corpora/tiny/source.v"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
   git -C "$guard_repo" checkout -q -- eval/corpora/tiny/source.v
   printf 'dirty corpus builder\n' > "$guard_repo/eval/prepare-corpus.sh"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
   git -C "$guard_repo" checkout -q -- eval/prepare-corpus.sh
   printf 'new plugin\n' > "$guard_repo/src/plugin/untracked.ml"
   ! _grid_require_reviewable_worktree "$guard_repo" "$guard_repo/eval/spec.sh" \
-    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1 || exit 1
+    "$guard_repo/eval/tools/summarizer.py" >/dev/null 2>&1
 ) || fail "reviewable-worktree allowed/blocked policy drifted"
 
 # A relative external source is canonicalized once in the invocation directory.

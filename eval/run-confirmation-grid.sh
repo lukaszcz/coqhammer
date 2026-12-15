@@ -131,10 +131,8 @@ grid_script_digest=$(hash_harness_sources \
   option-probe "$eval_dir/confirmation-option-probe.sh" \
   cli-helper "$eval_dir/cli-lib.sh" \
   eval-makefile "$eval_dir/Makefile" \
-  atp-makefile "$eval_dir/atp/Makefile" \
   compile-supervisor "$compile_supervisor" \
-  summarizer "$eval_dir/tools/summarize-confirmation.py" \
-  szs-status "$eval_dir/tools/szs_status.py")
+  summarizer "$eval_dir/tools/summarize-confirmation.py")
 results_root="$eval_dir/results/confirmation"
 artifacts_dir="$eval_dir/artifacts/extraction-confirmation"
 mkdir -p "$results_root" "$artifacts_dir"
@@ -359,7 +357,7 @@ validate_reconstruction_run() {
       while IFS= read -r problem; do
         [ -n "$problem" ] || continue
         atp_output="$outdir/prover-outputs/$prover-$premise/$(basename "$problem")"
-        if atp_output_is_replay_candidate "$atp_output"; then
+        if grep -Eq 'SZS status (Theorem|ContradictoryAxioms)' "$atp_output"; then
           recon_output="$outdir/reconstr-outputs/$prover-$premise/$(basename "${problem%.p}").out"
           [ -f "$recon_output" ] && grep -Eq '^(Success|Failure)( |$)' "$recon_output" || return 1
           grep -Fqx "$recon_output" "$outdir/reconstr-outputs.lst" || return 1
@@ -828,7 +826,7 @@ PY
     echo "Consistency prover crashed or produced no terminal status for $label/$corpus/$prover/$premise/$name (persisted across reruns)" >&2
     return 1
   fi
-  if grep -RE "$CONSISTENCY_HIT_RE" "$work/outputs" >/dev/null 2>&1; then
+  if grep -RE "SZS status (Theorem|Unsatisfiable|ContradictoryAxioms)|^unsat$" "$work/outputs" >/dev/null 2>&1; then
     echo "consistency_exit=1" > "$outdir/consistency-$prover-$premise.status"
     echo "Inconsistency hit for $label/$corpus/$prover/$premise; see $work/outputs" >&2
     return 1
