@@ -1440,19 +1440,15 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
       in
       let names1 = List.map ((^) fix_pref) names
       in
-      (* Whether the block is the value of the definition being
-         translated. *)
-      let is_value () =
-        axname <> "" && fvars = [] &&
-        dname = !translation_owner && Defhash.mem dname &&
-        coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
-      in
       (* With Hammer MutualFixpoints, when the block is the value of the
          definition being translated, a component that has a sibling
          constant is named by it and not lifted: the sibling's own bundle
          states its equations. *)
       let siblings =
-        if !opt_mutual_fixpoints && is_value () then
+        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
+             dname = !translation_owner && Defhash.mem dname &&
+             coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
+        then
           fixpoint_siblings dname
         else
           []
@@ -5049,16 +5045,6 @@ let declaration_cover indname =
            (fun () -> make_cover indname args)
          >>= fun cover -> return (Some cover)
 
-(* Whether a family states the rule of the leaf [lf] of its cover, where
-   the switch of its kind is set: never for the root, which has no
-   candidate, and otherwise [Spec_rules.emission] of its candidate. *)
-let leaf_emission lf =
-  match lf.Spec_rules.lf_visit with
-  | Some v ->
-     pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
-       v.Spec_rules.vs_candidate
-  | None -> false
-
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration
    ([declaration_template]): the rule of the alternatives of its branches
@@ -5097,18 +5083,20 @@ let add_inversion_axioms indname =
      | None -> internal_error ("no template of " ^ indname)
 
 (* The rules at the patterns of the family [indname], [Prop]-sorted or
-   data: for each leaf of its cover ([declaration_cover]) whose rule is
-   emitted ([leaf_emission]), the axiom [$_inversion_<indname>$<n>] of the
-   leaf's candidate, [n] its ordinal.  A family that has no cover has
-   none. *)
+   data: for each leaf of its cover ([declaration_cover]) whose candidate
+   is emitted ([pattern_rule_emission]), the axiom
+   [$_inversion_<indname>$<n>] of its rule, [n] the leaf's ordinal.  The
+   root has no candidate, and a family that has no cover has no rule. *)
 let add_pattern_rules indname =
   declaration_cover indname >>= function
   | None -> return ()
   | Some cover ->
      List.fold_left
        (fun added lf ->
-          match leaf_emission lf, lf.Spec_rules.lf_visit with
-          | true, Some v ->
+          match lf.Spec_rules.lf_visit with
+          | Some v
+               when pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
+                      v.Spec_rules.vs_candidate ->
              added >>
                add_axiom
                  (mk_axiom
