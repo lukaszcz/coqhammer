@@ -945,13 +945,6 @@ type 'c cover = {
   cv_work : int;
 }
 
-(* Whether the leaf [lf] is the root of its cover: whether every one of its
-   targets is a variable.  The targets of the root are its variables, and
-   a split puts a constructor pattern in those of each child.  The root has
-   no visit, also where the work stopped before visiting it, and every
-   other leaf has one ([walk_cover]). *)
-val is_root : 'c leaf -> bool
-
 (* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
    of [tm] at [targets] with the local equalities [local_eqs]
    ([match_indices]) and assembling its alternative, in visited term nodes:

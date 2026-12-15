@@ -1018,9 +1018,6 @@ type 'c cover = {
   cv_work : int;
 }
 
-let is_root lf =
-  List.for_all (function PVar _ -> true | _ -> false) lf.lf_targets
-
 let visit_work tm ~local_eqs ~targets =
   let targets_size =
     List.fold_left
