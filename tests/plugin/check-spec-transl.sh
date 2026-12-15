@@ -61,6 +61,9 @@ facts.p + ^fof\('\$_hinv_y[^']*', axiom, \(\(cy = cspec__defs_2eF1___24a1\(cm\)\
 nofacts.p - ^fof\('\$_hinv_
 # A family with eight or more constructors has constructor codes.
 d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
+# A proof at an index whose type is a match returning Type: the inverse of
+# mixed is stated.
+d_mixed.out + ^\$_inversion_%Mmixed:
 EOF
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to

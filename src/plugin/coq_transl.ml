@@ -3846,15 +3846,15 @@ and add_constructor_discrimination indname num_constructors available =
    [Dropped aligned] when [retained] has one argument for each informative
    one, every proof dropped, and [Kept aligned] when it has one for each
    argument and some argument is a proof, every proof kept, where [aligned]
-   has [None] for a proof and the translation of any other argument.  The
-   count is [Unattributed] when it lies strictly between, some proof kept
-   and some dropped, and [Misaligned] when it lies outside, an informative
-   argument dropped. *)
+   has [None] for a proof and the translation of any other argument.  Any
+   other count is [Unattributed]: one strictly between, some proof kept and
+   some dropped, and one below the informative arguments, where the
+   translation drops a proof whose declared type the mask does not read as
+   a proposition, such as a [match] that returns [Type]. *)
 type alignment =
   | Dropped of coqterm option list
   | Kept of coqterm option list
   | Unattributed
-  | Misaligned
 
 let align_arguments mask retained =
   let informative = List.length (List.filter Fun.id mask)
@@ -3874,10 +3874,8 @@ let align_arguments mask retained =
       (List.map2
          (fun is_informative tr -> if is_informative then Some tr else None)
          mask retained)
-  else if informative < retained_num && retained_num < args_num then
-    Unattributed
   else
-    Misaligned
+    Unattributed
 
 (* The pattern of the term [t] of [ctx], whose translation is [tr], with the
    variables [vars] as pattern variables: [pat_of] on a term already
@@ -3915,7 +3913,7 @@ and constructor_pattern ctx ~varying vars t tr =
              (Spec_rules.PCtor
                 (d, List.filter_map Fun.id (Hhlib.take params_num aligned),
                  fields))
-        | Kept _ | Unattributed | Misaligned -> None
+        | Kept _ | Unattributed -> None
         end
      | None -> None
      end
@@ -3974,11 +3972,9 @@ let named_family indname ty =
    of: the family is nested in another type ([list (tree A n)]), under a
    binder ([nat -> fan A n]), in a type the translation lifts or a guard
    it expands, behind a definition applied to it, or [ty] is a term that
-   the translation turned into the atom, such as a [let]; or some proof is
-   kept and some dropped, or it is not decided which arguments are
-   informative.  An application of [F] whose atom has an informative
-   argument dropped, or more arguments than it, is an internal error: the
-   reading and the translation disagree. *)
+   the translation turned into the atom, such as a [let]; or the arguments
+   of the atom are [Unattributed], or it is not decided which arguments are
+   informative. *)
 (* Whether the terms [ts] and [us] of [ctx] are, position by position, the
    same up to the names of their bound variables: equal in the canonical
    form of [Hashing.canonical] over the slice of [ctx] they read, which
@@ -4030,11 +4026,6 @@ let recursive_entries indname ctx vars params subject ty translated =
                            (checked_pat ctx ~varying:vars vars index) tr)
                       (Hhlib.drop params_num (List.combine args aligned))))
            | Unattributed -> unknown
-           | Misaligned ->
-              internal_error
-                ("the atom " ^ string_of_coqterm translated
-                 ^ " does not line up with the informative arguments of "
-                 ^ string_of_coqterm ty)
            end
         end
      | _ -> unknown

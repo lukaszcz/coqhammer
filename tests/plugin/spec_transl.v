@@ -18,6 +18,10 @@ Axiom q_bool : Q bool true.
 Axiom q_empty : forall x : Empty_set, Q _ x.
 Inductive codes : Set :=
 | Code0 | Code1 | Code2 | Code3 | Code4 | Code5 | Code6 | Code7 | Code8 | Code9.
+Inductive mixed : forall b, match b return Type with true => True | _ => nat end
+  -> Prop :=
+| mixed0 : mixed false 0
+| mixed1 : forall p : True, mixed true p -> mixed true p.
 
 Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
@@ -27,6 +31,7 @@ Redirect "spec_transl.d/d_even" Hammer_transl "even".
 Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
 Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
+Redirect "spec_transl.d/d_mixed" Hammer_transl "mixed".
 
 Goal forall n (h : ev (S (S n))) (x : fin 0) (g : nat -> nat) k m
     (e : k = S m) (y : fin k), ev n.
