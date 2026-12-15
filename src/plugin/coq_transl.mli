@@ -309,17 +309,6 @@ val optional_scope : coqcontext -> string -> coqterm list -> bool
    whose constructors are all among the declarations is split. *)
 type index_position = Data_position | Type_index | Not_stable
 
-(* The cover of a family: whether it is a data family, not [Prop]-sorted,
-   as the translation classifies the declaration for its inverse and its
-   rules (Hammer DataPatternRules against PredicatePatternRules); the
-   positions of its informative index positions, in order; and its
-   leaves. *)
-type family_cover = {
-  fc_data : bool;
-  fc_positions : index_position list;
-  fc_cover : Spec_rules.candidate Spec_rules.cover;
-}
-
 (* [declaration_cover indname] is the cover of the family [indname] of the
    declarations, at its own parameters, and the axioms of its translation,
    or [None] where it has none: where [indname] is no inductive of the
@@ -409,7 +398,8 @@ type family_cover = {
    constructors and of the positions only, so the cover is a function of
    the declarations and of the settings, up to the fresh names, whatever
    was translated before. *)
-val declaration_cover : string -> family_cover option axioms_monad
+val declaration_cover :
+  string -> Spec_rules.candidate Spec_rules.cover option axioms_monad
 
 (* Whether a family states the rule of the leaf [lf] of its cover: never for
    the root, which has no candidate, and otherwise [Spec_rules.emission] of the leaf's candidate at its targets, with the

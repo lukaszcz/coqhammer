@@ -95,18 +95,14 @@ let declaration_templates :
 
 type index_position = Data_position | Type_index | Not_stable
 
-type family_cover = {
-  fc_data : bool;
-  fc_positions : index_position list;
-  fc_cover : Spec_rules.candidate Spec_rules.cover;
-}
-
 (* The covers of the families of the declarations ([declaration_cover]), by
    the name of the inductive, kept as the templates are: the cover, the
    axioms of its translation, compacted, and the inductives whose
    structural theory that translation collected. *)
 let declaration_covers :
-      (string, family_cover * (fol_axioms -> fol_axioms) * string list)
+      (string,
+       Spec_rules.candidate Spec_rules.cover * (fol_axioms -> fol_axioms)
+       * string list)
         Hashtbl.t =
   Hashtbl.create 64
 
@@ -4076,53 +4072,6 @@ let recursive_entries indname ctx vars params subject ty translated =
      | Some family -> entry family false None
      | None -> []
 
-(* The fields that an informative field is recorded with in [br_computed]
-   ([Spec_rules.branch]), given its type [ty], its translated guard [guard]
-   and the informative fields [vars] before it, last first.  Where [ty], as
-   the telescope states it, is a function applied to arguments, they are the
-   fields that those arguments mention and that the type argument [T] of
-   some typing atom [$HasType(t, T)] of [guard], anywhere in it, mentions,
-   in telescope order; otherwise none, and a field with none is not
-   recorded.  A function is an abstraction, a fixpoint or a constant
-   defined by a value other than an inductive type.  A guard that the
-   translation computed away, such as the expansion of an enumeration,
-   holds no typing atom at a type that mentions a field, so its field is
-   not recorded.  The head constant of [ty] is looked up only for a field
-   that [Coq_typing.check_prop] has found informative, and [check_prop],
-   which reads the type of the head constant of an application, has looked
-   it up first ([Defhash.find]), converting its declaration; so the lookup
-   here draws no fresh identifier. *)
-let computed_type_fields vars ty guard =
-  let is_function head =
-    match head with
-    | Lam _ | Fix _ -> true
-    | Const c when Defhash.mem c ->
-       begin match coqdef_value (Defhash.find c) with
-       | IndType _ -> false
-       | Const c' -> c' <> c
-       | _ -> true
-       end
-    | _ -> false
-  in
-  match flatten_app ty with
-  | (head, (_ :: _ as args)) when is_function head ->
-     let typed =
-       fold_coqterm
-         (fun ctx acc t ->
-            match t with
-            | App (App (Const "$HasType", _), typ) ->
-               List.filter
-                 (fun y -> not (List.mem_assoc y ctx) && var_occurs y typ)
-                 vars
-               @ acc
-            | _ -> acc)
-         [] guard
-     in
-     List.filter
-       (fun y -> List.mem y typed && List.exists (var_occurs y) args)
-       (List.rev vars)
-  | _ -> []
-
 (* The branch of the constructor [cname] in the template of [indname] in
    [ctx], from the instantiated [fields] and index [patterns] of its reading;
    [params] are the parameters and [index_mask] the informative index
@@ -4142,7 +4091,7 @@ let template_branch indname ctx ~data ~index_mask params
     if data then Some (mk_long_app (Const cname) (params @ mk_vars fields))
     else None
   in
-  let rec walk ctx fields patterns spine items vars recursive computed =
+  let rec walk ctx fields patterns spine items vars recursive =
     match fields with
     | (name, ty) :: fields' ->
        if Coq_typing.check_prop ctx ty then
@@ -4154,21 +4103,16 @@ let template_branch indname ctx ~data ~index_mask params
          walk ctx (List.map (fun (x, t) -> (x, sub t)) fields')
            (List.map sub patterns) (Option.map sub spine)
            (Spec_rules.Payload prop :: items) vars
-           (List.rev entries @ recursive) computed
+           (List.rev entries @ recursive)
        else
          let ctx = (name, ty) :: ctx in
          make_guard ctx ty (Var name) >>= fun guard ->
          let entries =
            recursive_entries indname ctx vars params (Some name) ty guard
          in
-         let computed =
-           match computed_type_fields vars ty guard with
-           | [] -> computed
-           | ys -> (name, ys) :: computed
-         in
          walk ctx fields' patterns spine
            (Spec_rules.Field (name, guard) :: items) (name :: vars)
-           (List.rev entries @ recursive) computed
+           (List.rev entries @ recursive)
     | [] ->
        let selected =
          List.filter_map
@@ -4184,10 +4128,9 @@ let template_branch indname ctx ~data ~index_mask params
        return
          { Spec_rules.br_ctor = cname; br_telescope = List.rev items;
            br_indices = List.rev indices; br_spine = spine;
-           br_recursive = List.rev recursive;
-           br_computed = List.rev computed }
+           br_recursive = List.rev recursive }
   in
-  walk ctx fields patterns spine [] [] [] []
+  walk ctx fields patterns spine [] [] []
 
 (* How the template of the inverse of a family is built, in two stages: the
    first decides whether the family is a data family, whether it has no
@@ -4878,10 +4821,7 @@ let cover_split ~guards ~delivered node k =
    candidate is the axiom that the family states at the leaf, where the
    rule is emitted ([add_pattern_rules]).  A survivor demands a split of
    [k] where it leaves the residual [k = d(...)] of a variable [k] of the
-   targets and a constructor.  The fields that the survivors solve, and
-   those whose guards stay uncomputed at a solution, are counted at the
-   matches themselves ([Spec_rules.solved_fields]), since the guards of a
-   rule are stated at these solutions and nowhere else. *)
+   targets and a constructor. *)
 let cover_visit tm root_solved node =
   let open Spec_rules in
   let at =
@@ -4927,7 +4867,6 @@ let cover_visit tm root_solved node =
     vs_clauses = Option.map fst (clause_estimate Positive rule);
     vs_candidate =
       { cd_variables = node.nd_variables;
-        cd_survivors = List.map (fun (br, _, _, _, _) -> br.br_ctor) survivors;
         cd_eliminated =
           List.length tm.tm_branches - List.length survivors;
         cd_solved =
@@ -4935,19 +4874,6 @@ let cover_visit tm root_solved node =
             (fun n (_, solved, _, solved_at_root, _) ->
                n + List.length solved - solved_at_root)
             0 survivors;
-        cd_fields =
-          List.fold_left
-            (fun fields (br, solved, _, _, _) ->
-               let computing =
-                 List.filter
-                   (function (_, PVar _) -> false | _ -> true)
-                   solved
-               in
-               { sf_solved = fields.sf_solved + List.length solved;
-                 sf_weaker =
-                   fields.sf_weaker
-                   + List.length (weaker_guards br computing) })
-            { sf_solved = 0; sf_weaker = 0 } survivors;
         cd_dependent =
           List.exists
             (fun (_, _, _, _, used) -> used.dependent_injectivity)
@@ -4970,9 +4896,8 @@ let pattern_rule_emission ~targets candidate =
   Spec_rules.emission ~finite:Coq_erasure.finite_inductive
     ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
 
-(* The cover of the family [indname], a data family with [data], whose
-   arity telescope is [args], parameters first, and whose informative index
-   positions are [positions]: the template of the declaration
+(* The cover of the family [indname], whose arity telescope is [args],
+   parameters first: the template of the declaration
    ([declaration_template]) at the root, the informative index formals,
    walked ([Spec_rules.walk_cover]) under the limits of [Coq_transl_opts]:
    the allowances are the factors times the size and the clause estimate
@@ -4989,7 +4914,7 @@ let pattern_rule_emission ~targets candidate =
    are those of its entry in [declaration_templates], which the template
    has once [declaration_template] returns.  What the cover adds to the
    translation is the template's ([declaration_cover]). *)
-let make_cover indname ~data args positions =
+let make_cover indname args =
   let open Spec_rules in
   declaration_template indname >>= function
   | None -> internal_error ("no template of " ^ indname)
@@ -5047,18 +4972,16 @@ let make_cover indname ~data args positions =
           Hashtbl.mem names
        | None -> internal_error ("no cached template of " ^ indname)
      in
-     let cover =
-       walk_cover limits
-         { co_targets = (fun node -> node.nd_targets);
-           co_work =
-             (fun node ->
-                visit_work tm ~local_eqs:no_local_equalities
-                  ~targets:node.nd_targets);
-           co_visit = cover_visit tm root_solved;
-           co_split = cover_split ~guards ~delivered }
-         root
-     in
-     return { fc_data = data; fc_positions = positions; fc_cover = cover }
+     return
+       (walk_cover limits
+          { co_targets = (fun node -> node.nd_targets);
+            co_work =
+              (fun node ->
+                 visit_work tm ~local_eqs:no_local_equalities
+                   ~targets:node.nd_targets);
+            co_visit = cover_visit tm root_solved;
+            co_split = cover_split ~guards ~delivered }
+          root)
 
 (* The positions of the informative indices of a family whose arity
    telescope is [args], its [params_num] parameters first, at the
@@ -5089,15 +5012,9 @@ let declaration_cover indname =
        then
          return None
        else
-         cached declaration_covers
-           (fun fc ->
-              { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
-           indname
-           (fun () ->
-              make_cover indname
-                ~data:(not (prop_family arity))
-                args positions)
-         >>= fun fc -> return (Some fc)
+         cached declaration_covers Spec_rules.refresh_cover indname
+           (fun () -> make_cover indname args)
+         >>= fun cover -> return (Some cover)
 
 let leaf_emission lf =
   match lf.Spec_rules.lf_visit with
@@ -5151,7 +5068,7 @@ let add_inversion_axioms indname =
 let add_pattern_rules indname =
   declaration_cover indname >>= function
   | None -> return ()
-  | Some fc ->
+  | Some cover ->
      List.fold_left
        (fun added lf ->
           match leaf_emission lf, lf.Spec_rules.lf_visit with
@@ -5163,7 +5080,7 @@ let add_pattern_rules indname =
                        lf.Spec_rules.lf_ordinal)
                     v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
           | _ -> added)
-       (return ()) fc.fc_cover.Spec_rules.cv_leaves
+       (return ()) cover.Spec_rules.cv_leaves
 
 (* Whether the translation states the rules at the patterns of a family,
    [Prop]-sorted with [prop]: Hammer PredicatePatternRules selects the

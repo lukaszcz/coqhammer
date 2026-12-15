@@ -69,7 +69,6 @@ type branch = {
   br_indices : pat list;
   br_spine : coqterm option;
   br_recursive : recursive_entry list;
-  br_computed : (string * string list) list;
 }
 
 type formal =
@@ -107,9 +106,7 @@ let map_branch ~term ~var ~name br =
            { entry with
              re_subject = Option.map name entry.re_subject;
              re_indices = Option.map (List.map pat) entry.re_indices })
-        br.br_recursive;
-    br_computed =
-      List.map (fun (y, ys) -> (name y, List.map name ys)) br.br_computed }
+        br.br_recursive }
 
 let formal_name = function Informative (x, _) | Proof (x, _) -> x
 
@@ -762,13 +759,6 @@ let rule ~outer ~atom consequent =
      | Implication c -> mk_impl atom c
      | Nothing -> mk_impl atom (Const "$True"))
 
-let weaker_guards br solved =
-  List.filter_map
-    (fun (y, ys) ->
-       if List.exists (fun z -> List.mem_assoc z solved) ys then Some y
-       else None)
-    br.br_computed
-
 let size = term_size
 
 type polarity = Positive | Negative
@@ -966,8 +956,6 @@ let decide limits layer =
   else
     Full_record alternatives
 
-type stop = No_demand | Depth | Size | Clauses | Work
-
 type limits = {
   lm_depth : int;
   lm_size : int;
@@ -997,18 +985,10 @@ type ('n, 'c) cover_oracle = {
 type 'c leaf = {
   lf_ordinal : int;
   lf_targets : pat list;
-  lf_visited : bool;
   lf_visit : 'c visit option;
-  lf_stop : stop;
 }
 
-type 'c cover = {
-  cv_leaves : 'c leaf list;
-  cv_limits : limits;
-  cv_size : int;
-  cv_clauses : int;
-  cv_work : int;
-}
+type 'c cover = { cv_leaves : 'c leaf list }
 
 let visit_work tm ~local_eqs ~targets =
   let targets_size =
@@ -1068,11 +1048,11 @@ let walk_cover limits oracle root =
     cost <= limits.lm_work - !work && (work := !work + cost; true)
   in
   let leaves = ref [] in
-  let leaf ?(visited = true) entry stop =
+  let leaf entry =
     leaves :=
       { lf_ordinal = List.length !leaves + 1;
         lf_targets = oracle.co_targets entry.en_node;
-        lf_visited = visited; lf_visit = entry.en_visit; lf_stop = stop }
+        lf_visit = entry.en_visit }
       :: !leaves
   in
   (* a count at the cap stands for any count from the cap up, so it is
@@ -1117,29 +1097,24 @@ let walk_cover limits oracle root =
     in
     next [] children
   in
-  (* the charge of the family *)
+  (* [(size, clauses)] is the charge of the family *)
   let rec walk (size, clauses) queue =
     match queue with
-    | [] -> (size, clauses)
+    | [] -> ()
     | entry :: rest ->
-       let stay stop = leaf entry stop; walk (size, clauses) rest in
-       let (below, at_limit) =
-         List.partition
-           (fun x -> layer entry x < limits.lm_depth)
-           (List.filter
-              (fun x -> List.mem x entry.en_demands)
-              (pat_variables (oracle.co_targets entry.en_node)))
+       let stay () = leaf entry; walk (size, clauses) rest in
+       let below =
+         List.filter
+           (fun x ->
+              List.mem x entry.en_demands && layer entry x < limits.lm_depth)
+           (pat_variables (oracle.co_targets entry.en_node))
        in
-       let unsplit = if at_limit = [] then No_demand else Depth in
-       let out_of_work () =
-         List.iter (fun entry -> leaf entry Work) queue;
-         (size, clauses)
-       in
+       let out_of_work () = List.iter leaf queue in
        (* the split at the first of [ks] that the oracle can split, tried
           while some work is left *)
        let rec attempt clause_allowance ks =
          match ks with
-         | [] -> stay unsplit
+         | [] -> stay ()
          | _ :: _ when !work >= limits.lm_work -> out_of_work ()
          | k :: ks' ->
             match oracle.co_split entry.en_node k with
@@ -1148,7 +1123,7 @@ let walk_cover limits oracle root =
                match split entry k children with
                | Unrepresented -> attempt clause_allowance ks'
                | Out_of_work -> out_of_work ()
-               | Unknown_estimate -> stay Clauses
+               | Unknown_estimate -> stay ()
                | Children children ->
                   let (own_size, own_clauses) = entry.en_charge in
                   let (size', clauses') =
@@ -1158,14 +1133,13 @@ let walk_cover limits oracle root =
                          (saturating_add s s', saturating_add c c'))
                       (size - own_size, clauses - own_clauses) children
                   in
-                  if not (fits size' limits.lm_size) then stay Size
-                  else if not (fits clauses' clause_allowance) then
-                    stay Clauses
-                  else walk (size', clauses') (rest @ children)
+                  if fits size' limits.lm_size &&
+                       fits clauses' clause_allowance
+                  then walk (size', clauses') (rest @ children)
+                  else stay ()
        in
        match below, limits.lm_clauses with
-       | [], _ -> stay unsplit
-       | _, None -> stay Clauses
+       | [], _ | _, None -> stay ()
        | _, Some clause_allowance -> attempt clause_allowance below
   in
   let root_entry demands =
@@ -1174,26 +1148,16 @@ let walk_cover limits oracle root =
         List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root));
       en_charge = (0, 0) }
   in
-  let (size, clauses) =
-    if afford (oracle.co_work root) then
-      walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
-    else
-      (leaf ~visited:false (root_entry []) Work; (0, 0))
-  in
-  { cv_leaves = List.rev !leaves; cv_limits = limits; cv_size = size;
-    cv_clauses = clauses; cv_work = !work }
-
-type solved_fields = {
-  sf_solved : int;
-  sf_weaker : int;
-}
+  if afford (oracle.co_work root) then
+    walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
+  else
+    leaf (root_entry []);
+  { cv_leaves = List.rev !leaves }
 
 type candidate = {
   cd_variables : formal list;
-  cd_survivors : string list;
   cd_eliminated : int;
   cd_solved : int;
-  cd_fields : solved_fields;
   cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;
@@ -1465,8 +1429,7 @@ let refresh_cover cover =
           c.cd_recursive;
       cd_rule = term c.cd_rule }
   in
-  { cover with
-    cv_leaves =
+  { cv_leaves =
       List.map
         (fun lf ->
            { lf with

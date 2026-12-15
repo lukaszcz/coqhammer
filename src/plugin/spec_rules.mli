@@ -123,18 +123,6 @@ type branch = {
   br_recursive : recursive_entry list;
   (* the occurrences of the mutual block in the fields and payloads, in
      telescope order *)
-  br_computed : (string * string list) list;
-  (* each informative field whose type, as the telescope states it, is a
-     function applied to arguments that mention earlier informative fields,
-     and whose translated guard holds, anywhere in it, a typing atom whose
-     type argument mentions one of those fields, in telescope order, with
-     the fields that the arguments and the type argument of such an atom
-     both mention: a function is an abstraction, a fixpoint or a constant
-     defined by a value other than an inductive type.  A guard that the
-     translation computed away, such as the expansion of an enumeration,
-     holds no such atom, and its field is not recorded.  At a solution of
-     one of those fields the guard holds the type uncomputed
-     ([weaker_guards]) *)
 }
 
 (* A variable of the outer part of an inverse, as the inverse states it. *)
@@ -212,8 +200,8 @@ val formal_name : formal -> string
    are substituted for the formals in the index patterns and in the
    patterns of the recursive entries, as [subst_pat] substitutes, all at
    once.  A term that mentions no formal is left as it is.  The names of
-   the fields are kept, in the telescope, in the recursive entries and in
-   [br_computed].  A caller that matches [br] at targets of its own
+   the fields are kept, in the telescope and in the recursive entries.  A
+   caller that matches [br] at targets of its own
    ([match_indices]) and assembles the alternative ([alternative]) takes
    the branch through this function first, so that no formal is free in
    the formula ([template]).  The parameter formals of [tm] are kept: a
@@ -564,13 +552,6 @@ val pattern_consequent :
 val rule :
   outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
 
-(* [weaker_guards br solved] are the fields of [br.br_computed] whose type
-   mentions a field of [solved], in telescope order: the fields whose guard
-   an alternative at [solved] states at a type that might compute at the
-   solution, as [T n] might at [n := S k], and that the alternative keeps
-   uncomputed, a guard weaker than the one at the computed type. *)
-val weaker_guards : branch -> (string * pat) list -> string list
-
 (* Two measures of a first-order formula as the translation builds it
    ([Coqterms.is_fol]), by which the size of optional output can be set
    beside that of a family's generic inverse: the connectives are the
@@ -836,17 +817,6 @@ val local_fact :
    children of a split at a variable, each with how much work building it
    is. *)
 
-(* Why a node is a leaf: no survivor demands a split of a variable that may
-   be split, and none demands one at the depth limit ([No_demand]); a
-   variable that a survivor demands is at the depth limit, and none below
-   it may be split ([Depth]: whether that variable may be split is not
-   asked); the candidates of the children do not fit the size allowance
-   ([Size], whether or not they fit the clause allowance), or they fit it
-   and not the clause allowance, or the estimate of a candidate or of
-   the generic inverse is unknown ([Clauses]); the work of the walk ran out
-   at the node or before it ([Work]). *)
-type stop = No_demand | Depth | Size | Clauses | Work
-
 (* The bounds of a walk: a variable is split only when fewer than
    [lm_depth] constructor layers stand above it along its index path, the
    variables of the root at layer zero and the fields of a split one layer
@@ -906,27 +876,17 @@ type ('n, 'c) cover_oracle = {
 }
 
 (* A leaf of a cover: its ordinal, from one in breadth-first order; its
-   target patterns; whether it was visited; its visit, with its candidate,
-   and [None] for the root, which has no candidate, and for a leaf that the
-   work stopped before its visit, which has none either; and why it was not
-   split. *)
+   target patterns; and its visit, with its candidate, [None] for the root,
+   which has no candidate, and for a leaf that the work stopped before its
+   visit. *)
 type 'c leaf = {
   lf_ordinal : int;
   lf_targets : pat list;
-  lf_visited : bool;
   lf_visit : 'c visit option;
-  lf_stop : stop;
 }
 
-(* A cover: its leaves in ordinal order, the limits it was walked under,
-   the charge of the family in size and in clauses, and the work spent. *)
-type 'c cover = {
-  cv_leaves : 'c leaf list;
-  cv_limits : limits;
-  cv_size : int;
-  cv_clauses : int;
-  cv_work : int;
-}
+(* A cover: its leaves in ordinal order. *)
+type 'c cover = { cv_leaves : 'c leaf list }
 
 (* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
    of [tm] at [targets] with the local equalities [local_eqs]
@@ -963,53 +923,34 @@ val pat_variables : pat list -> string list
    are taken in turn: each is built once its work ([child]) is charged,
    and visited once the work of its visit is.  A child that is not
    represented ends the split, and the next variable is tried; a child
-   with an unknown clause estimate ends it too, and the node is a leaf
-   with the reason [Clauses].  The split is atomic: it is admitted where
+   with an unknown clause estimate ends it too, and the node is a leaf.
+   The split is atomic: it is admitted where
    its children are all visited and the charge of the family, that of the
    node split taken out and those of the children put in, is within both
    allowances; a count is within an allowance when it is at most the
    allowance and below the cap of [clause_estimate], since a count at the
-   cap stands for any count from it up.  A split over both allowances
-   leaves its node a leaf with the reason [Size].  An admitted split puts the
+   cap stands for any count from it up.  An admitted split puts the
    children at the end of the queue; otherwise the node is a leaf, and so
-   is a node with nothing to split ([stop]), and the children built are
-   dropped.  The charge of a node is the size and the clause estimate of
+   is a node with nothing to split, and the children built are dropped.  The charge of a node is the size and the clause estimate of
    its candidate; the root has no candidate and no charge.
 
    Where the work of a child or of a visit does not fit in what is left of
    [lm_work], or no work is left when a variable is to be offered to
    [co_split], the walk stops: the node being split and every node in the
-   queue are leaves, with the reason [Work], in queue order, and the
-   children of that split that were built are dropped.  A node in the queue
-   was visited when the split that made it was considered, so it keeps that
-   visit, and its reason is [Work] whether or not a survivor of it demands
-   a split: the walk did not come to it.  The one node that the work can
-   stop before its visit is the root, which is then the only leaf, not
-   visited and with no candidate.  So every leaf but the root has the visit
-   that its parent's split made, and no leaf is partial.  The ordinals are
-   given as the nodes become leaves, in breadth-first order.  Without
-   [lm_clauses] no split is made, and a node with a demanded variable
-   above the depth limit is a leaf with the reason [Clauses]. *)
+   queue are leaves, in queue order, and the children of that split that
+   were built are dropped.  A node in the queue was visited when the split
+   that made it was considered, so it keeps that visit.  The one node that
+   the work can stop before its visit is the root, which is then the only
+   leaf, with no candidate.  So every leaf but the root has the visit that
+   its parent's split made, and no leaf is partial.  The ordinals are given
+   as the nodes become leaves, in breadth-first order.  Without
+   [lm_clauses] no split is made. *)
 val walk_cover : limits -> ('n, 'c) cover_oracle -> 'n -> 'c cover
 
-(* The fields that the matches of the survivors of a candidate solve at
-   its targets, summed over the survivors: [sf_solved], every solved field,
-   whatever its solution; [sf_weaker], the fields of [weaker_guards] at the
-   solved fields whose solution is not a bare variable, the guards that the
-   rule states at a type that might compute at a constructor or another
-   term put for a field.  A field solved by a variable has its type at that
-   variable, at which it computes no further than at the field itself. *)
-type solved_fields = {
-  sf_solved : int;
-  sf_weaker : int;
-}
-
 (* The candidate rule of a leaf, as the translation keeps it: the leaf's
-   variables, with what the rule's antecedent states of them; the
-   constructors that survive at its targets, in constructor order; the
-   number of constructors eliminated, and of fields solved beyond those
-   that the simplified generic inverse solves; the fields that its
-   survivors solve ([solved_fields]); whether a survivor's match
+   variables, with what the rule's antecedent states of them; the number
+   of constructors eliminated, and of fields solved beyond those that the
+   simplified generic inverse solves; whether a survivor's match
    decomposed a constructor by dependent injectivity ([used]), which the
    rule then rests on; the occurrences of the mutual block in the
    alternatives of the survivors, in order ([alt_recursive]); whether the
@@ -1021,10 +962,8 @@ type solved_fields = {
    and the rule, a closed formula. *)
 type candidate = {
   cd_variables : formal list;
-  cd_survivors : string list;
   cd_eliminated : int;
   cd_solved : int;
-  cd_fields : solved_fields;
   cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;
