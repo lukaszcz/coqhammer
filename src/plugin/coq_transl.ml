@@ -603,44 +603,30 @@ let with_lift_dependencies ?reuses_lift make =
    with the speculation.  [commit_speculation] delivers what was held back, as
    if [make] had run outside the speculation: a speculation within another
    delivers to the enclosing one, which delivers it in turn when it is
-   committed.  [discard_speculation] drops it,
-   and the caller drops the result, so no axiom of the discarded translation is
-   emitted and none of its deliveries is made; it also gives back the
-   proof-case ordinals the translation consumed, so that the keys of the later
-   proof cases of the declaration do not depend on it, where no ordinal was
-   consumed since [make] returned, or every one consumed since was given
-   back: an ordinal that a later translation took is not given back.  The
-   ordinals of such a discarded translation stay taken, so the numbering
-   has a gap there and stays a function of what the declaration
-   translates.
+   committed.  [discard_speculation] drops it, and the caller drops the
+   result, so no axiom of the discarded translation is emitted and none of
+   its deliveries is made.
 
    What the discarded translation added to the translation caches stays: the
    cache entries, the registered lifts, the lift dependencies it recorded, of
    the symbols it minted and of the shared [$_arrow] of the arrow types it
    cached, and the [Defhash] definitions of its [$_let_] symbols.  They
    describe the symbols themselves and the cached arrow types, and a later
-   cache hit may serve such a symbol, so the fresh identifiers the
-   translation consumed are not given back either.  A later proof case of
-   the declaration at a given-back ordinal may hit a case lift the discarded
-   translation cached under it, as a proof case at the same ordinal in
-   another declaration may.  Two scopes are
-   exceptions.  A translation made within [Hashing.without_registrations]
-   keeps its cache entries but not its registered lifts: a later
-   translation may be served one of its symbols, and no later lift is
-   linked to one.  One made within [Hashing.tentative_lifts] keeps none of
-   the first three where its caller retracts it: its cache entries,
-   registered lifts and lift dependencies go, and no later translation is
-   served one of its symbols or delivered one of its dependencies. *)
+   cache hit may serve such a symbol.  Two scopes are exceptions.  A
+   translation made within [Hashing.without_registrations] keeps its cache
+   entries but not its registered lifts: a later translation may be served one
+   of its symbols, and no later lift is linked to one.  One made within
+   [Hashing.tentative_lifts] keeps none of the first three where its caller
+   retracts it: its cache entries, registered lifts and lift dependencies go,
+   and no later translation is served one of its symbols or delivered one of
+   its dependencies. *)
 type speculation = {
   spec_dependencies : string list;
   spec_effects : (Translation_effects.delivery * bool) list;
-  spec_proof_cases : int;
-  spec_proof_cases_after : int;
 }
 
 let speculate_translation make =
   let dependencies = ref [] in
-  let proof_cases = !proof_case_counter in
   let previous_collectors = !(Lift_dependencies.collectors) in
   Lift_dependencies.collectors := [dependencies];
   let (result, effects) =
@@ -650,9 +636,7 @@ let speculate_translation make =
   in
   (result,
    { spec_dependencies = Hhlib.sort_uniq String.compare !dependencies;
-     spec_effects = effects;
-     spec_proof_cases = proof_cases;
-     spec_proof_cases_after = !proof_case_counter })
+     spec_effects = effects })
 
 let discarded_speculations = ref 0
 let discarded_speculation_effects = ref 0
@@ -661,8 +645,6 @@ let discard_speculation speculation =
   if not (Translation_effects.unchanged speculation.spec_effects) then
     raise (Hammer_errors.HammerError
              "internal translation error: rejected schema candidate leaked effects");
-  if !proof_case_counter = speculation.spec_proof_cases_after then
-    proof_case_counter := speculation.spec_proof_cases;
   let count =
     List.length speculation.spec_dependencies +
     List.length speculation.spec_effects
@@ -955,18 +937,13 @@ let expanded_occurrence ?memoized ctx ty =
    let stands for a symbol minted at each conversion ([guard_leaf]). *)
 let expanding_guards = ref []
 
-(* The key of [ty] in [ctx] on [expanding_guards].  The canonical form
-   refreshes the binders of the type, which consumes fresh identifiers, and a
-   guard is looked up at every expanded occurrence whatever the switches, so
-   the key is computed with the identifiers returned: the numbering of a
-   problem does not depend on how often a guard is looked up.  The key holds
-   none of them, [Hashing.canonical] giving every binder a canonical name, and
-   a key is only compared; a false match would anyway make the guard the
-   typing atom, which states the same membership. *)
+(* The key of [ty] in [ctx] on [expanding_guards].  [Hashing.canonical]
+   gives every binder a canonical name, and a key is only compared; a false
+   match would anyway make the guard the typing atom, which states the same
+   membership. *)
 let guard_key ctx ty =
-  with_unique_ids_returned (fun () ->
-    let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
-    (Hashing.key_context key, Hashing.key_term key))
+  let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
+  (Hashing.key_context key, Hashing.key_term key)
 
 (* The [guard_key]s of the types whose membership bridge was asked for while
    the guard at the type was being expanded.  The bridge built there states
@@ -1002,17 +979,15 @@ let conjecture_name = "_HAMMER_GOAL"
 (* The number of alternatives of the guard of a binder at [ty] in [ctx] when
    [guard_leaf] expands it as an enumeration: one disjunct per constructor,
    the index equations of a constructor of an indexed type being conjuncts of
-   its disjunct.  The classification is read with the fresh identifiers
-   given back: the number holds none of them. *)
+   its disjunct. *)
 let enum_alternatives ctx ty =
   match ty with
   | Prod(_) -> None
   | _ ->
-     with_unique_ids_returned (fun () ->
-       match expanded_occurrence ctx ty with
-       | Some (_, _, Coq_erasure.CEnum enum) ->
-          Some (List.length enum.Coq_erasure.enum_constructors)
-       | _ -> None)
+     match expanded_occurrence ctx ty with
+     | Some (_, _, Coq_erasure.CEnum enum) ->
+        Some (List.length enum.Coq_erasure.enum_constructors)
+     | _ -> None
 
 (* A guarded binder of the leading prefix of a statement or of the type of an
    applied typing ([statement_prefix], [applied_prefix]): its name, its
@@ -1067,27 +1042,25 @@ let prefix_product links =
    constructor argument of the guard [guard_leaf] expands at [ty]
    ([expanded_occurrence]): the expansion states such an argument by the
    index, with no guard of its own.  No variable for a guard that is the
-   typing atom.  The class is read with the fresh identifiers given back and
-   without the memo, so that the guard at [ty], made after it, classifies
-   the type as it would alone. *)
+   typing atom.  The class is read without the memo, so that the guard at
+   [ty], made after it, classifies the type as it would alone. *)
 let solving_index_vars ctx ty =
-  with_unique_ids_returned (fun () ->
-    let (indices, positions) =
-      match expanded_occurrence ~memoized:false ctx ty with
-      | Some (_, indices, Coq_erasure.CEnum enum) ->
-         (indices,
-          List.concat_map
-            (fun ctor -> List.map snd ctor.Coq_erasure.enum_solved)
-            enum.Coq_erasure.enum_constructors)
-      | Some (_, indices, Coq_erasure.CSubset { solved; _ }) ->
-         (indices, List.map snd solved)
-      | Some (_, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
-                     Coq_erasure.CRegular))
-      | None ->
-         ([], [])
-    in
-    List.concat_map
-      (fun pos -> get_free_varnames (List.nth indices pos)) positions)
+  let (indices, positions) =
+    match expanded_occurrence ~memoized:false ctx ty with
+    | Some (_, indices, Coq_erasure.CEnum enum) ->
+       (indices,
+        List.concat_map
+          (fun ctor -> List.map snd ctor.Coq_erasure.enum_solved)
+          enum.Coq_erasure.enum_constructors)
+    | Some (_, indices, Coq_erasure.CSubset { solved; _ }) ->
+       (indices, List.map snd solved)
+    | Some (_, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
+                   Coq_erasure.CRegular))
+    | None ->
+       ([], [])
+  in
+  List.concat_map
+    (fun pos -> get_free_varnames (List.nth indices pos)) positions
 
 (* Whether Hammer InversionGuardOmission is in force: it omits guards only
    with dependent types. *)
@@ -4180,8 +4153,7 @@ let template_stages ctx indname instance =
      let data = not (prop_family indtype) in
      if not (List.for_all Defhash.mem constrs) ||
           (data &&
-             with_unique_ids_returned (fun () ->
-               skip_refinement_decl_axioms indname))
+             skip_refinement_decl_axioms indname)
      then
        None
      else
@@ -4358,8 +4330,8 @@ let inversion_switched_on indname ~prop =
    that [Coq_erasure.classify] finds regular at [params], not a subset at
    the declaration, and for a [Prop]-sorted family that gets an inverse
    with a branch; not where a constructor is missing, for [eq], or with
-   inversion axioms off for the sort.  The classification is not memoized,
-   and the fresh identifiers are given back. *)
+   inversion axioms off for the sort.  The classification is not
+   memoized. *)
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
@@ -4367,11 +4339,9 @@ let optional_scope ctx indname params =
        inversion_switched_on indname ~prop:true && constrs <> []
      else
        inversion_switched_on indname ~prop:false &&
-       not (with_unique_ids_returned (fun () ->
-              skip_refinement_decl_axioms indname)) &&
-       with_unique_ids_returned (fun () ->
-         Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
-           indname params) = Coq_erasure.CRegular
+       not (skip_refinement_decl_axioms indname) &&
+       Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
+         indname params = Coq_erasure.CRegular
   | _ -> false
 
 (******************************************************************************)
@@ -4507,9 +4477,7 @@ let inverse_formula stages tm =
 
 (* The formula of the generic inverse of the declaration [indname] that
    [add_inversion_axioms] states, assembled from its template [tm], or
-   [None] where it states none.  The first stage of the template draws
-   fresh identifiers, so a caller that only measures the formula gives them
-   back. *)
+   [None] where it states none. *)
 let generic_inverse indname tm =
   match template_stages [] indname declaration_instance with
   | Some ({ ts_empty = false; _ } as stages)
@@ -4574,17 +4542,15 @@ let informative_names variables =
    constructor pattern in the context of [node], with the node's
    informative variables and the fields as [varying]
    ([Coq_erasure.constructor_argument_mask]): the reading of the term that
-   the child of [c] holds ([cover_child]), with nothing translated and the
-   fresh identifiers given back. *)
+   the child of [c] holds ([cover_child]), with nothing translated. *)
 let split_represented node qs params_num c =
-  with_unique_ids_returned (fun () ->
-    let (_, fields) =
-      Coq_erasure.constructor_index_data ~siblings:index_siblings qs
-        params_num c
-    in
-    Coq_erasure.constructor_argument_mask ~siblings:index_siblings
-      ~varying:(informative_names node.nd_variables @ List.map fst fields)
-      (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None)
+  let (_, fields) =
+    Coq_erasure.constructor_index_data ~siblings:index_siblings qs
+      params_num c
+  in
+  Coq_erasure.constructor_argument_mask ~siblings:index_siblings
+    ~varying:(informative_names node.nd_variables @ List.map fst fields)
+    (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None
 
 (* The constructors of the type [I qs] of the variable [k] of [node], with
    the number of parameters of [I] and [qs], where [k] is at a stable data
@@ -4913,9 +4879,8 @@ let pattern_rule_emission ~targets candidate =
    ([declaration_template]) at the root, the informative index formals,
    walked ([Spec_rules.walk_cover]) under the limits of [Coq_transl_opts]:
    the allowances are the factors times the size and the clause estimate
-   of the generic inverse
-   ([generic_inverse], measured with its identifiers given back), no clause
-   allowance where that estimate is unknown.  The context of the root is
+   of the generic inverse ([generic_inverse]), no clause allowance where
+   that estimate is unknown.  The context of the root is
    [args] renamed to the formals of the template.  Every candidate is
    charged, so the cover is the same whichever switch of the pattern rules
    is set.  A split translates the constructor terms of its children and
@@ -4933,11 +4898,10 @@ let make_cover indname args =
   | Some tm ->
      let inverse =
        match
-         with_unique_ids_returned (fun () ->
-           Option.map
-             (fun inverse ->
-                (size inverse, clause_estimate Positive inverse))
-             (generic_inverse indname tm))
+         Option.map
+           (fun inverse ->
+              (size inverse, clause_estimate Positive inverse))
+           (generic_inverse indname tm)
        with
        | Some measures -> measures
        | None -> internal_error ("no generic inverse of " ^ indname)
@@ -5162,8 +5126,7 @@ let local_assumption name =
    unfolded.  [s] and [t] are the sides of the equation that the
    translation reads the type as, those of the axiom of [name].  The raw
    type is read first, so that no declaration is converted for a
-   hypothesis of another type, and the carrier is classified with the
-   fresh identifiers given back. *)
+   hypothesis of another type. *)
 let local_equality name =
   if not (local_assumption name) then None
   else
@@ -5171,9 +5134,8 @@ let local_equality name =
     | None -> None
     | Some (_, _, _, ty, _, _) ->
        match
-         with_unique_ids_returned (fun () ->
-           Option.map index_position
-             (Coq_convert.equality_carrier (peek_hhterm ty)))
+         Option.map index_position
+           (Coq_convert.equality_carrier (peek_hhterm ty))
        with
        | Some Data_position ->
           begin match coqdef_type (Defhash.find name) with
@@ -5195,52 +5157,50 @@ let context_equalities () =
      local_equalities := Some equalities;
      equalities
 
-(* The family of the type [ty] of the hypothesis [name] where its
-   translation states a local fact ([add_local_fact]): its name, its
-   constructors, the number of its parameters, its arity and whether it is
-   a data family; [None] otherwise.  It is decided on [name] and [ty]
-   alone, before anything is translated, with the fresh identifiers given
-   back.  Hammer LocalFacts is set; [name] is a local assumption
+(* The family of the type [ty] of the hypothesis [name] where its translation
+   states a local fact ([add_local_fact]): its name, its constructors, the
+   number of its parameters, its arity and whether it is a data family; [None]
+   otherwise.  It is decided on [name] and [ty] alone, before anything is
+   translated.  Hammer LocalFacts is set; [name] is a local assumption
    ([local_assumption]); [ty] is a saturated occurrence [I p u] of a family
-   ([Coq_erasure.saturated_occurrence]); [I] states its generic inverse at
-   [p] ([optional_scope]: it is not [eq], every constructor is among the
-   declarations, and a data family is regular at [p]: neither an
-   enumeration, a subset, a singleton nor empty there); its inverse says
-   something of its constructors, so it is no [Prop]-sorted family with no
-   parameter and no index ([inverse_states_nothing]); the arity telescope
-   that the template is built over ([Coq_typing.get_type_args]) is as long
-   as the one the occurrence is read by; an informative index at a type
-   comes with one at a stable data position ([informative_positions]); and
-   a family with no informative index has one constructor: there is no
-   index to specialize its inverse at, which for one constructor is its
-   full fact.  A connective that [Coq_convert] lowers to a formula is no
-   application of a family, and an assumption of [eq] has no inverse. *)
+   ([Coq_erasure.saturated_occurrence]); [I] states its generic inverse at [p]
+   ([optional_scope]: it is not [eq], every constructor is among the
+   declarations, and a data family is regular at [p]: neither an enumeration, a
+   subset, a singleton nor empty there); its inverse says something of its
+   constructors, so it is no [Prop]-sorted family with no parameter and no
+   index ([inverse_states_nothing]); the arity telescope that the template is
+   built over ([Coq_typing.get_type_args]) is as long as the one the occurrence
+   is read by; an informative index at a type comes with one at a stable data
+   position ([informative_positions]); and a family with no informative index
+   has one constructor: there is no index to specialize its inverse at, which
+   for one constructor is its full fact.  A connective that [Coq_convert]
+   lowers to a formula is no application of a family, and an assumption of [eq]
+   has no inverse. *)
 let local_fact_family name ty =
   if not (!opt_local_facts && local_assumption name) then None
   else
-    with_unique_ids_returned (fun () ->
-      match Coq_erasure.saturated_occurrence ty with
-      | None -> None
-      | Some (indname, params, _) ->
-         match Coq_erasure.get_inductive indname with
-         | Some (constrs, params_num, arity, _)
-              when optional_scope [] indname params ->
-            let args = Coq_typing.get_type_args arity in
-            let data = not (prop_family arity) in
-            if List.length args <> Coq_erasure.telescope_length arity ||
-                 not data && args = []
+    match Coq_erasure.saturated_occurrence ty with
+    | None -> None
+    | Some (indname, params, _) ->
+       match Coq_erasure.get_inductive indname with
+       | Some (constrs, params_num, arity, _)
+            when optional_scope [] indname params ->
+          let args = Coq_typing.get_type_args arity in
+          let data = not (prop_family arity) in
+          if List.length args <> Coq_erasure.telescope_length arity ||
+               not data && args = []
+          then
+            None
+          else
+            let positions = informative_positions args params_num in
+            if List.mem Type_index positions &&
+                 not (List.mem Data_position positions) ||
+               positions = [] && List.compare_length_with constrs 1 <> 0
             then
               None
             else
-              let positions = informative_positions args params_num in
-              if List.mem Type_index positions &&
-                   not (List.mem Data_position positions) ||
-                 positions = [] && List.compare_length_with constrs 1 <> 0
-              then
-                None
-              else
-                Some (indname, constrs, params_num, arity, data)
-         | _ -> None)
+              Some (indname, constrs, params_num, arity, data)
+       | _ -> None
 
 (* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
    states of [n] at [ty], [None] where it states none.  The translation is

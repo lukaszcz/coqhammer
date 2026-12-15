@@ -1743,13 +1743,13 @@ let walk_symbol_count = ref 0
    fixpoint, [prefix] being the prefix of the symbol the translation mints
    for it ([Coq_transl.remove_let], [Coq_transl.remove_cast],
    [Coq_transl.fix_lifting]): [prefix] followed by [$] and a number of a
-   supply of its own.  The walk consumes no fresh identifier of the
-   translation, and no symbol the translation mints under these prefixes
-   ends with [$] and a number: each ends with a number after [_], or with the
-   name of a binder, which holds no [$] but in [$Anonymous].  The walk
-   removes the definition of its symbol from [Defhash] when it leaves the
-   body of the let or the fixpoint, but a cache that outlives the walk and is
-   keyed by the names of constants may still hold the symbol -- that of
+   supply of its own, not the translation's, and no symbol the translation
+   mints under these prefixes ends with [$] and a number: each ends with a
+   number after [_], or with the name of a binder, which holds no [$] but in
+   [$Anonymous].  The walk removes the definition of its symbol from
+   [Defhash] when it leaves the body of the let or the fixpoint, but a cache
+   that outlives the walk and is keyed by the names of constants may still
+   hold the symbol -- that of
    [Coq_typing.is_constructor], and the [siblings] of the caller, which the
    classification consults; the walk writes neither the memo of [classify],
    nor [expansion_verdicts] at a node it reaches, nor any cache of [Hashing].
@@ -2439,17 +2439,14 @@ and declaration_verdict ~siblings key indname =
 
 (* [cls], the class of the instance [indname params] in [ctx] before the
    bounds, or [CRegular] when its [expansion_verdict] is a cycle or the
-   budget.  The walk refreshes binders, and a classification consumes no
-   fresh identifier beyond its own telescopes, so the verdict is computed
-   with the identifiers returned.  A walk that fails counts as bounded
+   budget.  A walk that fails counts as bounded
    ([expansion_verdict]), and unless the declaration is regular the
    translation then meets whatever the expansion meets. *)
 let bounded_class ~siblings ctx indname params cls =
   match cls with
   | CSubset _ | CEnum _ ->
       let verdict =
-        with_unique_ids_returned (fun () ->
-          expansion_verdict ~siblings ctx indname params cls)
+        expansion_verdict ~siblings ctx indname params cls
       in
       if verdict = Expansion_bounded then cls else CRegular
   | _ -> cls
@@ -2601,51 +2598,50 @@ let constructor_argument_mask ~siblings ~varying ctx cname args =
   if not (Defhash.mem cname && Coq_typing.is_constructor cname) then
     None
   else
-    with_unique_ids_returned (fun () ->
-      try
-        match split_constructor cname with
-        | Some (indname, params_num, ind_ty, _, telescope)
-             when List.compare_lengths args telescope = 0 ->
-            begin match get_inductive indname with
-            | Some (constrs, _, _, ind_sort)
-                 when not (is_prop_inductive ind_sort ind_ty) &&
-                      List.for_all Defhash.mem constrs ->
-                begin match
-                  classify ~memoized:false ~siblings ctx indname
-                    (Hhlib.take params_num args)
-                with
-                | CSubset _ | CPropSingleton | CEmpty -> None
-                | CEnum _ | CRegular ->
-                    let types = argument_types telescope args in
-                    let mask = mask_of_types ctx types in
-                    if
-                      List.for_all2
-                        (fun informative ty ->
-                           not informative ||
-                             informative_at_every_instance ~varying ty)
-                        (Hhlib.drop params_num mask)
-                        (Hhlib.drop params_num types)
-                    then
-                      Some (params_num, mask)
-                    else
-                      None
-                end
-            | _ -> None
-            end
-        | _ -> None
-      with Not_classifiable -> None)
+    try
+      match split_constructor cname with
+      | Some (indname, params_num, ind_ty, _, telescope)
+           when List.compare_lengths args telescope = 0 ->
+          begin match get_inductive indname with
+          | Some (constrs, _, _, ind_sort)
+               when not (is_prop_inductive ind_sort ind_ty) &&
+                    List.for_all Defhash.mem constrs ->
+              begin match
+                classify ~memoized:false ~siblings ctx indname
+                  (Hhlib.take params_num args)
+              with
+              | CSubset _ | CPropSingleton | CEmpty -> None
+              | CEnum _ | CRegular ->
+                  let types = argument_types telescope args in
+                  let mask = mask_of_types ctx types in
+                  if
+                    List.for_all2
+                      (fun informative ty ->
+                         not informative ||
+                           informative_at_every_instance ~varying ty)
+                      (Hhlib.drop params_num mask)
+                      (Hhlib.drop params_num types)
+                  then
+                    Some (params_num, mask)
+                  else
+                    None
+              end
+          | _ -> None
+          end
+      | _ -> None
+    with Not_classifiable -> None
 
 let family_argument_mask ctx family args =
   match get_inductive family with
   | Some (_, _, ind_ty, _) ->
-      with_unique_ids_returned (fun () ->
-        try
-          if List.compare_lengths args (Coq_typing.get_type_args ind_ty) <> 0
-          then None
-          else
-            Option.map (fun formals -> argument_mask ctx formals args)
-              (split_arity (List.length args) ind_ty)
-        with Not_classifiable -> None)
+      begin try
+        if List.compare_lengths args (Coq_typing.get_type_args ind_ty) <> 0
+        then None
+        else
+          Option.map (fun formals -> argument_mask ctx formals args)
+            (split_arity (List.length args) ind_ty)
+      with Not_classifiable -> None
+      end
   | None -> None
 
 let mutual_block =

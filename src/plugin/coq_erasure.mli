@@ -423,8 +423,7 @@ val constructor_argument_mask :
     type; nor is a field of type [nat -> A], [id A] or [forall n, P n],
     with [A] or [P] in [varying], or of a type [match b with true => True |
     false => nat end] with [b] in [varying]; a field of type [list A] is
-    data whatever [A] is, and is determined.  The fresh identifiers the
-    reading consumes are given back. *)
+    data whatever [A] is, and is determined. *)
 
 val family_argument_mask :
   coqcontext -> string -> coqterm list -> bool list option
@@ -435,8 +434,7 @@ val family_argument_mask :
     application, or when that is not decided.  The application is saturated
     when [args] are as many as the products of the evaluated arity
     ([Coq_typing.get_type_args]), which counts those of a definition the
-    arity ends in, as [relation A].  The fresh identifiers the reading
-    consumes are given back. *)
+    arity ends in, as [relation A]. *)
 
 val mutual_block : string -> string list
 (** [mutual_block indname] are the inductives of the mutual block of the
