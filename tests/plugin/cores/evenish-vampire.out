@@ -1,5 +1,0 @@
-% SZS status Theorem for evenish
-% SZS output start Proof for evenish
-  file('evenish.p','$_hinv_h$spec_replay.evenish$e')).
-  file('evenish.p','_HAMMER_GOAL')).
-% SZS output end Proof for evenish

@@ -1,5 +1,0 @@
-% A hand-written core, labelled synthetic in README.md: the global lemma
-% spec_replay.shadowed, whose last segment is also the name of a local,
-% and nothing else.
-% SZS status Theorem
-'spec_replay.shadowed'

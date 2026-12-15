@@ -99,6 +99,11 @@ cd tests/tactics && rocq c tactics_test.v
 
 `tests/plugin/*.v` require external ATPs to be installed since they actually run `hammer`.
 
+### Testing guidelines
+
+- Avoid brittle tests. Test user workflows, not implementation details.
+- Do NOT add heavy ungated validation or defensive assertions (defense-in-depth) to the code. Write appropriate tests instead. Defense-in-depth assertions are allowed ONLY if they are trivial preconditions or gated behind a test-only flag.
+
 ## Automation (`just`)
 
 The `justfile` wraps the build/release/branch workflow. Run `just` with no
@@ -134,7 +139,7 @@ File conventions: `.mlg` files are Rocq grammar extensions (VERNAC/TACTIC EXTEND
 
 ## Instructions
 
-- Do not edit CHANGES.md
+- Do not edit CHANGES.md or README.md
 - NEVER run `git clean`, never remove `.agent-files` or `_opam`
 - NEVER add files under `.agent-files` to the main repo
 - Do not include session links or coding agent attribution in commit messages

@@ -98,18 +98,3 @@ Proof. hammer. Qed.
 
 Lemma extraction_rsize_nil : rsize (Rose nil) = 1.
 Proof. hammer. Qed.
-
-From Stdlib.Init Require Import Byte Decimal.
-
-Inductive three_constructors := ThreeFirst | ThreeMiddle | ThreeLast.
-
-(* These constructor pairs go beyond the first two constructors. Restrict
-   Hammer to declarations reached from each goal to exercise discrimination. *)
-Lemma extraction_byte_discrim : Byte.x7f <> Byte.xff.
-Proof. hammer []. Qed.
-
-Lemma extraction_decimal_discrim (x : Decimal.uint) : Decimal.D9 x <> Decimal.Nil.
-Proof. hammer []. Qed.
-
-Lemma extraction_three_discrim : ThreeMiddle <> ThreeLast.
-Proof. hammer []. Qed.

@@ -1,5 +1,0 @@
-% SZS status Theorem for hinv-evn
-% SZS output start Proof for hinv-evn
-  file('hinv-evn.p','$_hinv_h$chain_defs.evn')).
-  file('hinv-evn.p','_HAMMER_GOAL')).
-% SZS output end Proof for hinv-evn

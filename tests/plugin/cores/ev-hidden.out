@@ -1,7 +1,0 @@
-% A hand-written core, labelled synthetic in README.md: the inverse of ev,
-% the typing of h, whose type is in ev behind two definitions, and the
-% conjecture.
-% SZS status Theorem
-'$_inversion_spec_defs.ev'
-'$_typeof_h'
-_HAMMER_GOAL

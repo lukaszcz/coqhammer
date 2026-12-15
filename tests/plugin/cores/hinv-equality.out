@@ -1,5 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('_HAMMER_GOAL', conjecture, cspec__defs_2eev___24a1(cm), file('ev-eq.p', '_HAMMER_GOAL')).
-fof('$_hinv_h$spec_defs.ev$e', axiom, cspec__defs_2eev___24a1(cm), file('ev-eq.p', '$_hinv_h$spec_defs.ev$e')).
-% SZS output end CNFRefutation

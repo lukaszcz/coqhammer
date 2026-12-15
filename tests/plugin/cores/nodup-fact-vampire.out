@@ -1,5 +1,0 @@
-% SZS status Theorem for nodup
-% SZS output start Proof for nodup
-  file('nodup.p','$_hinv_h$Stdlib.Lists.List.NoDup')).
-  file('nodup.p','_HAMMER_GOAL')).
-% SZS output end Proof for nodup

@@ -1,5 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('_HAMMER_GOAL', conjecture, cchain__defs_2eodd___24a1(cn), file('hinv-odd.p', '_HAMMER_GOAL')).
-fof('$_hinv_h$chain_defs.odd', axiom, (cCorelib_2eInit_2eDatatypes_2enat___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))&(cchain__defs_2eevn___24a1(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn))&(cchain__defs_2eodd___24a1(cn)&?[X1]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X1)&(cchain__defs_2eevn___24a1(X1)&cn=cCorelib_2eInit_2eDatatypes_2eS___24a1(X1))))))), file('hinv-odd.p', '$_hinv_h$chain_defs.odd')).
-% SZS output end CNFRefutation

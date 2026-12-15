@@ -1,8 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('$_inversion_spec_defs.fin', axiom, ![X995, X996]:((cspec__defs_2efin___24t(X995,X996)=>(?[X997]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X997)&(X995=cCorelib_2eInit_2eDatatypes_2eS___24a1(X997)&X996=cspec__defs_2eF1___24a1(X997))))|?[X998]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X998)&?[X999]:((cspec__defs_2efin___24t(X998,X999)&(X995=cCorelib_2eInit_2eDatatypes_2eS___24a1(X998)&X996=cspec__defs_2eFS___24a2(X998,X999))))))))), file('g08.p', '$_inversion_spec_defs.fin')).
-fof('$_discrim_spec_defs.F1$spec_defs.FS', axiom, ![X566, X567, X568]:(~(cspec__defs_2eF1___24a1(X566)=cspec__defs_2eFS___24a2(X567,X568))), file('g08.p', '$_discrim_spec_defs.F1$spec_defs.FS')).
-fof('$_inj_Corelib.Init.Datatypes.S', axiom, ![X580, X581]:((cCorelib_2eInit_2eDatatypes_2eS___24a1(X580)=cCorelib_2eInit_2eDatatypes_2eS___24a1(X581)=>X580=X581)), file('g08.p', '$_inj_Corelib.Init.Datatypes.S')).
-fof('$_typeof_x', axiom, cspec__defs_2efin___24t(cCorelib_2eInit_2eDatatypes_2eS___24a1(cn),cx), file('g08.p', '$_typeof_x')).
-fof('_HAMMER_GOAL', conjecture, (cx=cspec__defs_2eF1___24a1(cn)|?[X1321]:((cspec__defs_2efin___24t(cn,X1321)&cx=cspec__defs_2eFS___24a2(cn,X1321)))), file('g08.p', '_HAMMER_GOAL')).
-% SZS output end CNFRefutation

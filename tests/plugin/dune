@@ -8,23 +8,18 @@
 ; detect and report that case here rather than installing from within the
 ; rule: that would mean invoking `dune build`/`dune install` on this same
 ; workspace from inside one of its own build actions, which is unsound.
-; The copy keeps the layout of the source tree for canon-rules.py, which
-; reads the Python modules of eval/tools.
 (rule
  (alias runtest)
  (deps
   (sandbox none)
-  (source_tree .)
-  (source_tree ../../eval/tools))
+  (source_tree .))
  (action
   (bash "set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf \"$work\"' EXIT
-mkdir -p \"$work/tests\" \"$work/eval\"
-cp -LR . \"$work/tests/plugin\"
-cp -LR ../../eval/tools \"$work/eval/tools\"
-chmod -R u+w \"$work\"
-cd \"$work/tests/plugin\"
+cp -LR . \"$work/tests\"
+chmod -R u+w \"$work/tests\"
+cd \"$work/tests\"
 probe=hammer_install_probe
 printf '%s\\n' 'From Hammer Require Import Hammer.' >\"$probe.v\"
 if ! %{bin:rocq} c \"$probe.v\" >/dev/null 2>&1; then

@@ -44,15 +44,7 @@ let assert_clean dir problem metadata =
 let publish problem metadata write_problem write_metadata =
   Paired_output.write
     ~commit_path:problem ~write_commit:write_problem
-    ~companions:[(metadata, fun () oc -> write_metadata oc)]
-
-(* A problem with two companions, the second written from what the problem's
-   writer returns. *)
-let publish_two problem metadata provenance write_problem write_metadata write_provenance =
-  Paired_output.write
-    ~commit_path:problem ~write_commit:write_problem
-    ~companions:[(metadata, fun _ oc -> write_metadata oc);
-                 (provenance, write_provenance)]
+    ~companion_path:metadata ~write_companion:write_metadata
 
 let () =
   let marker = Filename.temp_file "paired-output-test-" "" in
@@ -60,7 +52,6 @@ let () =
   Sys.mkdir marker 0o700;
   let problem = Filename.concat marker "goal.p" in
   let metadata = Filename.concat marker "goal.meta" in
-  let provenance = Filename.concat marker "goal.prov" in
   let output contents oc = output_string oc contents in
   Fun.protect
     ~finally:(fun () ->
@@ -149,48 +140,5 @@ let () =
         publish missing_problem missing_metadata (output "problem") (output "metadata"));
       assert_true (not (Sys.file_exists missing_problem)) "problem survived failed open";
       assert_true (not (Sys.file_exists missing_metadata)) "metadata survived failed open";
-
-      let returned oc = output_string oc "problem"; "hash of problem" in
-      let output_returned value oc = output_string oc value in
-      write_string problem "stale problem";
-      write_string metadata "stale metadata";
-      write_string provenance "stale provenance";
-      publish_two problem metadata provenance returned (output "metadata")
-        (fun value oc ->
-           (* Both companions are written after the problem, and nothing is
-              published before every file is written. *)
-           assert_true (not (Sys.file_exists problem)) "problem published before its companions";
-           assert_true (not (Sys.file_exists metadata)) "companion published before the last was written";
-           output_returned value oc);
-      assert_true (read_string problem = "problem") "wrong published problem of two companions";
-      assert_true (read_string metadata = "metadata") "wrong first companion";
-      assert_true (read_string provenance = "hash of problem")
-        "the second companion did not receive what the problem's writer returned";
-      assert_true (not (has_pair_temporary marker)) "temporary survived publication of two companions";
-
-      expect_failure (fun () ->
-        publish_two problem metadata provenance returned (output "metadata")
-          (fun _ _ -> raise Injected));
-      assert_clean marker problem metadata;
-      assert_true (not (Sys.file_exists provenance)) "second companion survived failed publication";
-
-      write_string problem "stale problem";
-      write_string metadata "stale metadata";
-      write_string provenance "stale provenance";
-      expect_failure (fun () ->
-        publish_two problem metadata provenance (fun _ -> raise Injected)
-          (output "metadata") output_returned);
-      assert_clean marker problem metadata;
-      assert_true (not (Sys.file_exists provenance)) "stale second companion survived failed publication";
-
-      expect_failure (fun () ->
-        publish_two problem metadata provenance returned (output "metadata")
-          (fun value oc ->
-             output_returned value oc;
-             write_string provenance "other provenance"));
-      assert_clean marker problem metadata;
-      assert_true (read_string provenance = "other provenance")
-        "cleanup removed another writer's second companion";
-      Sys.remove provenance;
 
       print_endline "paired output tests passed")

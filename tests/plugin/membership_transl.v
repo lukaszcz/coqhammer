@@ -8,12 +8,9 @@
    inhabits its own type.  That fact is not decoration: a premise quantifying
    over a function is guarded by exactly that membership, so [q_all] below can
    be instantiated at [f] only if [$HasType f ($_arrow elt bool)] is available.
-   Pinned here: a function into an enum and one into a subset have the
-   membership as their typing axiom and the unfolding as their applied typing
-   axiom, and the two conjoined in the typing axiom with Hammer AppliedTyping
-   unset; a function with no erasable content has the bare membership and
-   nothing spurious beside it, and an applied typing axiom only with the
-   switch set.
+   Pinned here: the unfolding and the membership are conjoined for a function
+   into an enum and for one into a subset, and a function with no erasable
+   content still gets the bare membership and nothing spurious beside it.
 
    The other half concerns which direction a type-unfolding axiom is stated in.
    For a *product* it must stay a one-way implication: over an empty domain the
@@ -60,14 +57,3 @@ Hammer_transl "g".
 Hammer_transl "endo".
 Hammer_transl "e".
 Hammer_transl "q_all".
-
-(* The typing axioms of f, r and g once more, with Hammer AppliedTyping
-   unset.  The Makefile asserts on these lines apart from the rest of the
-   output. *)
-Goal True. idtac "membership_transl: applied typing off". exact I. Qed.
-
-Unset Hammer AppliedTyping.
-Hammer_cleanup.
-Hammer_transl "f".
-Hammer_transl "r".
-Hammer_transl "g".

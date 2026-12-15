@@ -1,5 +1,0 @@
-% A hand-written core, labelled synthetic in README.md: the generic inverse
-% of packet and the typing of h.
-% SZS status Theorem
-'$_inversion_spec_defs.packet'
-'$_typeof_h'

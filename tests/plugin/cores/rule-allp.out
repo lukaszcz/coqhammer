@@ -1,4 +1,0 @@
-% A hand-written core, labelled synthetic in README.md: the rule
-% of allp at cons, and nothing else.
-% SZS status Theorem
-'$_inversion_rule_invariance.allp$2'

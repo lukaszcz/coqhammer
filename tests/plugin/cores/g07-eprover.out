@@ -1,8 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('$_inversion_spec_defs.appf', axiom, ![X162, X163]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X162)=>(cspec__defs_2eappf___24t(X162,X163)=>?[X164]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X164)&?[X165]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X165)&?[X166]:((cspec__defs_2efin___24t(X164,X166)&?[X167]:((cspec__defs_2efin___24t(X165,X167)&(X162=cspec__defs_2ef___24a2(X164,X165)&X163=cspec__defs_2emkappf___24a4(X164,X165,X166,X167))))))))))))), file('g07.p', '$_inversion_spec_defs.appf')).
-fof('_HAMMER_GOAL', conjecture, ?[X52]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X52)&?[X58]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X58)&ck=cspec__defs_2ef___24a2(X52,X58))))), file('g07.p', '_HAMMER_GOAL')).
-fof('$adef_spec_defs.f_$a2', axiom, ![X231, X232]:(happ(happ(cspec__defs_2ef,X231),X232)=cspec__defs_2ef___24a2(X231,X232)), file('g07.p', '$adef_spec_defs.f_$a2')).
-fof('$_typeof_k', axiom, cCorelib_2eInit_2eDatatypes_2enat___24t(ck), file('g07.p', '$_typeof_k')).
-fof('$_typeof_h', axiom, cspec__defs_2eappf___24t(ck,ch), file('g07.p', '$_typeof_h')).
-% SZS output end CNFRefutation

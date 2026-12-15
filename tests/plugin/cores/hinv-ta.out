@@ -1,5 +1,0 @@
-% SZS status Theorem for hinv-ta
-% SZS output start Proof for hinv-ta
-  file('hinv-ta.p','$_hinv_h$chain_defs.ta')).
-  file('hinv-ta.p','_HAMMER_GOAL')).
-% SZS output end Proof for hinv-ta

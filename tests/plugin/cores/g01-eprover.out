@@ -1,7 +1,0 @@
-% SZS status Theorem
-% SZS output start CNFRefutation
-fof('$_inversion_spec_defs.packet', axiom, ![X266, X267]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X266)=>(cspec__defs_2epacket___24t(X266,X267)=>?[X268]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X268)&?[X269]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X269)&?[X270]:((cCorelib_2eInit_2eDatatypes_2enat___24t(X270)&(cspec__defs_2eP___24a1(X268)&(X266=X268&X267=cspec__defs_2epack___24a3(X268,X269,X270)))))))))))), file('g01.p', '$_inversion_spec_defs.packet')).
-fof('_HAMMER_GOAL', conjecture, cspec__defs_2eP___24a1(cn), file('g01.p', '_HAMMER_GOAL')).
-fof('$_typeof_h', axiom, cspec__defs_2epacket___24t(cn,ch), file('g01.p', '$_typeof_h')).
-fof('$_typeof_n', axiom, cCorelib_2eInit_2eDatatypes_2enat___24t(cn), file('g01.p', '$_typeof_n')).
-% SZS output end CNFRefutation
