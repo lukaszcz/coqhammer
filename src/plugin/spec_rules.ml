@@ -235,9 +235,6 @@ let refresh_template tm =
         (map_branch ~term:subst ~var:(fun x -> PVar (rename x)) ~name:rename)
         tm.tm_branches }
 
-let internal_error what =
-  raise (Hammer_errors.HammerError ("internal translation error: " ^ what))
-
 (* The substitution that puts [tm] at the parameters [params], one name per
    parameter formal, and at [targets], one per informative index formal, on
    terms and on the variables of patterns.  A parameter put at its own name
@@ -266,22 +263,6 @@ let instance_substitution tm ~params ~targets =
   in
   (term, var)
 
-(* The branch [br] under the substitution [(term, var)] of
-   [instance_substitution], after the check that no field of [br] occurs in
-   [targets] or is one of the names [names]. *)
-let branch_at (term, var) ~names ~targets br =
-  List.iter
-    (fun y ->
-       if List.exists (pat_mentions y) targets then
-         internal_error
-           ("a target that mentions the field " ^ y ^ " of " ^ br.br_ctor);
-       if List.mem y names then
-         internal_error
-           ("the field " ^ y ^ " of " ^ br.br_ctor ^ " among the variables \
-             of the instance"))
-    (field_names br);
-  map_branch ~term ~var ~name:Fun.id br
-
 (* [branch_at_targets tm ~targets br] is the branch [br] of the template
    [tm] with the targets in the place of the informative index formals of
    [tm], one target per formal, in order.  The terms of the targets, by
@@ -300,8 +281,7 @@ let branch_at (term, var) ~names ~targets br =
    of a cover, takes it through [template_at_targets].
 
    Inputs.  There is one target per informative index formal, and no field
-   of [br] occurs free in a target, as [match_indices] requires.  Both are
-   checked, and a violation raises [Hammer_errors.HammerError].
+   of [br] occurs free in a target, as [match_indices] requires.
 
    The atom of the family at the targets is the caller's, which [rule]
    takes apart from the alternatives: a branch holds no atom, and the atom
@@ -312,9 +292,8 @@ let branch_at (term, var) ~names ~targets br =
    to [alternative]. *)
 let branch_at_targets tm ~targets br =
   let params = List.map formal_name tm.tm_params in
-  branch_at
-    (instance_substitution tm ~params ~targets)
-    ~names:[] ~targets br
+  let (term, var) = instance_substitution tm ~params ~targets in
+  map_branch ~term ~var ~name:Fun.id br
 
 (* [template_at_targets tm ~params ~variables ~targets] is the template
    [tm] at a node of its own: at the parameters [params], one name per
@@ -337,12 +316,9 @@ let branch_at_targets tm ~targets br =
    Inputs.  There is one name per parameter formal and one target per
    informative index formal; no field of a branch occurs in a target; and
    no field is named as one of [params] or of [variables], which the
-   substitution would otherwise confuse with it.  Each is checked, and a
-   violation raises [Hammer_errors.HammerError]. *)
+   substitution would otherwise confuse with it. *)
 let template_at_targets tm ~params ~variables ~targets =
-  let (term, _) as substitution =
-    instance_substitution tm ~params ~targets
-  in
+  let (term, var) = instance_substitution tm ~params ~targets in
   let formal name = function
     | Informative (_, g) -> Informative (name, Option.map term g)
     | Proof (_, prop) -> Proof (name, term prop)
@@ -357,11 +333,7 @@ let template_at_targets tm ~params ~variables ~targets =
             | Informative _ -> None)
           tm.tm_formals;
     tm_atom = term tm.tm_atom;
-    tm_branches =
-      List.map
-        (branch_at substitution
-           ~names:(params @ List.map formal_name variables) ~targets)
-        tm.tm_branches }
+    tm_branches = List.map (map_branch ~term ~var ~name:Fun.id) tm.tm_branches }
 
 (* The value at which the counts of [clause_estimate] saturate: [max_int / 4].
    A count at the cap stands for every count from the cap up. *)
@@ -414,15 +386,13 @@ let patterns = {
 
 let pat_size = read_pat (sizes ~stuck:term_size)
 
-type local_equality = { le_name : string; le_sides : pat * pat }
-
 type local_equalities = {
   (* the replacement of each stuck term that has one, by its term, with
-     the equality that gives it *)
-  eqs_replacements : (coqterm, local_equality * pat) Hashtbl.t;
-  (* the first equality whose sides are the two terms, by the pair, in
-     both orientations *)
-  eqs_identifications : (coqterm * coqterm, local_equality) Hashtbl.t;
+     the name of the equality that gives it *)
+  eqs_replacements : (coqterm, string * pat) Hashtbl.t;
+  (* the name of the first equality whose sides are the two terms, by the
+     pair, in both orientations *)
+  eqs_identifications : (coqterm * coqterm, string) Hashtbl.t;
   (* the unfolded size of each stuck term that has a replacement *)
   eqs_unfolded : (coqterm, int) Hashtbl.t;
   (* the unfolded pattern of each stuck term that has a replacement, where
@@ -475,9 +445,7 @@ let rec stuck_terms acc p =
    is the first whose sides they are, in either orientation.  The cycles
    are found by a search from each term that has a replacement, which
    visits each stuck term once, so the whole is at most quadratic in the
-   total size of their sides.  The fields of a
-   branch are not known here; [match_indices] checks the sides of an
-   equality it consults. *)
+   total size of their sides. *)
 let prepare_local_equalities eqs =
   let add_first table key value =
     if not (Hashtbl.mem table key) then Hashtbl.add table key value
@@ -488,8 +456,7 @@ let prepare_local_equalities eqs =
   let ctor_sides = Hashtbl.create count in
   let identifications = Hashtbl.create count in
   List.iter
-    begin fun (le_name, l, r) ->
-      let eq = { le_name; le_sides = (l, r) } in
+    begin fun (eq, l, r) ->
       let lt = term_of_pat l and rt = term_of_pat r in
       (match r with PCtor _ -> add_first ctor_sides lt (eq, r) | _ -> ());
       (match l with PCtor _ -> add_first ctor_sides rt (eq, l) | _ -> ());
@@ -577,18 +544,14 @@ type used = { local_eqs : string list }
 
    Inputs.  There is one target per index.  The fields of [br] are the names
    of its [Field] items, and they are fresh: none occurs free in a target or
-   in a side of a local equality.  The targets are checked on every call,
-   and the two sides of a local equality each time the matcher consults it,
-   for a replacement or for an identification of parameters; a violation
-   raises [Hammer_errors.HammerError].  An equality that is not consulted
-   is not read.  A [PVar] on the pattern side that is not a field is rigid,
-   as the targets are, and a pattern may mention a variable of a target, as
-   the pieces of a template mention its index formals ([template]).  The
-   caller reads the callbacks from the declarations: [ctor_inductive d] is
-   the inductive of the constructor [d], and must answer for every
-   constructor name in the targets, the patterns and the local equalities.
-   [local_eqs] are unconditional equalities [(name, lhs, rhs)], prepared
-   ([prepare_local_equalities]).
+   in a side of a local equality.  A [PVar] on the pattern side that is not
+   a field is rigid, as the targets are, and a pattern may mention a
+   variable of a target, as the pieces of a template mention its index
+   formals ([template]).  The caller reads the callbacks from the
+   declarations: [ctor_inductive d] is the inductive of the constructor
+   [d], and must answer for every constructor name in the targets, the
+   patterns and the local equalities.  [local_eqs] are unconditional
+   equalities [(name, lhs, rhs)], prepared ([prepare_local_equalities]).
 
    Rules.  At a pair (target, pattern):
 
@@ -679,45 +642,16 @@ type used = { local_eqs : string list }
    largest of these.  A step walks its pair for the identity test, once
    more per pair compared that shares its hash, and once per field; a
    replacement and an identification of parameters look a term or a pair
-   up in a table of [local_eqs] and walk the sides of the equality found
-   once per field, so no step depends on the number of local equalities.
-   A solution walks the pairs and residuals it is substituted in.  So the
-   whole is polynomial in the inputs. *)
+   up in a table of [local_eqs], so no step depends on the number of local
+   equalities.  A solution walks the pairs and residuals it is substituted
+   in.  So the whole is polynomial in the inputs. *)
 let match_indices ~ctor_inductive ~local_eqs ~targets br =
   let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
-  let check_fresh where p =
-    match field_in p with
-    | Some y ->
-       raise (Hammer_errors.HammerError
-                ("internal translation error: the field " ^ y ^ " of "
-                 ^ br.br_ctor ^ " occurs in " ^ where))
-    | None -> ()
-  in
-  if List.compare_lengths targets br.br_indices <> 0 then
-    raise (Hammer_errors.HammerError
-             ("internal translation error: "
-              ^ string_of_int (List.length targets) ^ " targets for the "
-              ^ string_of_int (List.length br.br_indices) ^ " indices of "
-              ^ br.br_ctor));
-  List.iter (check_fresh "a target") targets;
-  (* the name of the local equality [eq], consulted, after the check that
-     no field occurs in its sides *)
-  let checked eq =
-    let (l, r) = eq.le_sides in
-    check_fresh ("the local equality " ^ eq.le_name) l;
-    check_fresh ("the local equality " ^ eq.le_name) r;
-    eq.le_name
-  in
   let consulted = ref [] in
   let clash = ref false in
   let consult e =
     if not (List.mem e !consulted) then consulted := e :: !consulted
-  in
-  (* the name of the first local equality whose two sides are [a] and [b] *)
-  let equality_between a b =
-    Option.map checked
-      (Hashtbl.find_opt local_eqs.eqs_identifications (a, b))
   in
   (* the local equalities that identify the target's parameters with the
      pattern's, pair by pair, if every pair is equal or identified *)
@@ -726,7 +660,7 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
     | [], [] -> Some (List.rev acc)
     | q1 :: qs1', q2 :: qs2' when q1 = q2 -> identify acc qs1' qs2'
     | q1 :: qs1', q2 :: qs2' ->
-       begin match equality_between q1 q2 with
+       begin match Hashtbl.find_opt local_eqs.eqs_identifications (q1, q2) with
        | Some e -> identify (e :: acc) qs1' qs2'
        | None -> None
        end
@@ -779,8 +713,8 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
      pair compared in its bucket, and once per field to search for it; a
      replacement and an identification of parameters look up a term or a
      pair of terms in a table of the prepared equalities, whatever their
-     number, and walk the sides of the equality they find once per field; a
-     solution walks the pairs and residuals it is substituted in. *)
+     number; a solution walks the pairs and residuals it is substituted
+     in. *)
   let compared = Hashtbl.create 64 in
   let rec walk solved residual pairs =
     match pairs with
@@ -820,7 +754,7 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
          | PStuck tm, PCtor _ ->
             begin match Hashtbl.find_opt local_eqs.eqs_replacements tm with
             | Some (eq, u) ->
-               consult (checked eq);
+               consult eq;
                walk solved residual ((u, p) :: rest)
             | None -> keep ()
             end
@@ -873,11 +807,9 @@ let is_identity t =
    [br] with the solutions substituted in their index patterns, as
    [subst_pat] substitutes, all at once, and in the terms of the patterns by
    the substitution of the guards.  The residuals are taken as given,
-   with no substitution.  As [match_indices] gives them, a solution holds no
-   field and the residuals are at the solution: a solution that mentions a
-   field of [br], which a witness would capture, and a residual that
-   mentions a solved field, which would stay free, raise
-   [Hammer_errors.HammerError].
+   with no substitution: as [match_indices] gives them, a solution holds no
+   field, which a witness would capture, and the residuals are at the
+   solution, with no solved field to stay free.
 
    The match that states every index equation, [Match ([], List.combine
    targets br.br_indices)], gives the alternative of the unsimplified
@@ -893,23 +825,6 @@ let is_identity t =
    equation of the subject; one with a spine and no subject raises
    [Hammer_errors.HammerError]. *)
 let alternative ~subject br solved residual =
-  let reject what =
-    raise (Hammer_errors.HammerError
-             ("internal translation error: " ^ what ^ " of " ^ br.br_ctor))
-  in
-  List.iter
-    (fun (y, p) ->
-       List.iter
-         (function
-           | Field (f, _) when pat_mentions f p ->
-              reject ("the solution of " ^ y ^ " mentions the field " ^ f)
-           | Field _ | Payload _ -> ())
-         br.br_telescope;
-       if List.exists (fun (t, q) -> pat_mentions y t || pat_mentions y q)
-            residual
-       then
-         reject ("a residual mentions the solved field " ^ y))
-    solved;
   let solutions = List.map (fun (y, p) -> (y, lazy (term_of_pat p))) solved in
   let substitute t =
     if List.exists (fun (y, _) -> var_occurs y t) solved then
