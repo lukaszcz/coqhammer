@@ -345,7 +345,7 @@ class ClassifyContradictoryTest(unittest.TestCase):
 
     def test_real_captures(self) -> None:
         # The ContradictoryAxioms cores E and Vampire found for x : fin 0 (see
-        # tests/plugin/cores/README.md), on a problem with the formulas they
+        # tests/plugin/fake_provers.v), on a problem with the formulas they
         # cite.
         captures = {
             "eprover": ("g05-eprover.contradictory.out", [

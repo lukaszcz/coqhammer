@@ -1372,10 +1372,7 @@ with 0 when there is no difference, 1 otherwise and 2 when it cannot read
 its arguments, when two directories hold no problem file `*.p` between
 them, or when a line begins as an inversion axiom and is not one record of
 one line. `tools/inversions.py` defines the forms of the minted numbers and
-the normal form. `tests/plugin/test-canon-rules.sh` of the repository,
-which `make test` runs here as `test-canon-rules` with neither Rocq nor a
-prover, checks `tests/plugin/canon-rules.py`, which reads these modules, on
-problems written by hand.
+the normal form.
 
 `tools/compare-inversions.py --whole-file LEFT RIGHT` compares two whole
 problem files. Every number the translation mints, in a constant, in a
