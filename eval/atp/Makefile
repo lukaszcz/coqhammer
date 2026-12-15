@@ -16,7 +16,10 @@ TIM=30
 # Only the backstop for a wedged process moves; no prover's search budget grows.
 KILLTIM=$$(($(TIM) + 5))
 
-all: eprover vampire z3 cvc4
+# extra cvc5 options, e.g. make cvc5 CVC5_OPTS=--enum-inst
+CVC5_OPTS=
+
+all: eprover vampire z3 cvc5
 
 eprover: $(patsubst i/f/%,o/eprover/%,$(FFILES))
 o/eprover/%: i/f/%
@@ -33,7 +36,10 @@ o/z3/%: i/f/%
 	@mkdir -p `dirname "$@"`
 	@htimeout $(KILLTIM) z3_tptp -c -t:$(TIM) "-file:$<" > "$@"
 
-cvc4: $(patsubst i/f/%,o/cvc4/%,$(FFILES))
-o/cvc4/%: i/f/%
+# CVC5 reads the SMT-LIB twin of each problem.  Its status line, or on --tlimit
+# expiry the timeout notice it prints to stderr, is rewritten to the SZS status
+# the rest of the harness reads; the unsat core lines from "(" on are kept as is.
+cvc5: $(patsubst i/f/%,o/cvc5/%,$(FFILES))
+o/cvc5/%.p: i/f/%.smt2
 	@mkdir -p `dirname "$@"`
-	@htimeout $(KILLTIM) cvc4 --tlimit $$(($(TIM) * 1000)) --dump-unsat-cores-full "$<" > "$@"
+	@htimeout $(KILLTIM) cvc5 --tlimit=$$(($(TIM) * 1000)) --dump-unsat-cores $(CVC5_OPTS) "$<" 2>&1 | sed -e '/^(/,$$!{' -e 's/^unsat$$/% SZS status Theorem/' -e 's/^sat$$/% SZS status CounterSatisfiable/' -e 's/^unknown$$/% SZS status GaveUp/' -e 's/^cvc5 interrupted by timeout\.$$/% SZS status Timeout/' -e '}' > "$@"
