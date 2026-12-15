@@ -30,7 +30,8 @@ let opt_inversion_guard_omission = ref true
    each conversion gets none: [T] or [G] would hold a symbol that no other
    formula mentions.  With Hammer MembershipBridge unset no bridge is
    emitted.  A bridge holds the expansion of the guard at its type, so the
-   switch can change the verdict of [opt_guard_expansion_bounds]: [L] of
+   switch can change the verdict of the bounds of a guard expansion
+   ([opt_guard_expansion_budget]): [L] of
    [Inductive L := l0 | l1 : inhabited L -> L], whose payload asks for its
    bridge, is on a cycle and regular with the switch set, and an enumeration
    with it unset. *)
@@ -193,8 +194,8 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-(* Bound the expansion of a guard at an enumeration or a subset type (that
-   of an empty type is [False]): an instance whose guard expansion is
+(* The bound of the expansion of a guard at an enumeration or a subset type
+   (that of an empty type is [False]): an instance whose guard expansion is
    cyclic, or holds more than [opt_guard_expansion_budget] symbols, takes
    the regular representation everywhere -- the typing atom at every guard,
    its constructors in terms, its matches and its structural axioms.  The
@@ -202,12 +203,11 @@ let opt_whnf_budget = 64
    of the switches Hammer MembershipBridge, ClosureGuards, IndexTerms and
    MutualFixpoints (Coq_erasure.bounded_class): [L] of
    [Inductive L := l0 | l1 : inhabited L -> L] is regular with Hammer
-   MembershipBridge set and an enumeration with it unset. *)
-let opt_guard_expansion_bounds = true
-(* Twice the largest guard expansion among the extraction test fixtures
+   MembershipBridge set and an enumeration with it unset.  The budget is
+   twice the largest guard expansion among the extraction test fixtures
    (tests/plugin/EXPECTED-extraction.md). *)
 let opt_guard_expansion_budget = 2048
-(* With [opt_guard_expansion_bounds] and Hammer MembershipBridge, the
+(* With Hammer MembershipBridge, the
    expanded enumeration guards in the leading binder prefix of one axiom --
    the outer binders of a statement other than the conjecture, the argument
    binders of an applied typing -- are stated by their typing atoms when the

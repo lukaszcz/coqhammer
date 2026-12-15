@@ -312,20 +312,14 @@ val classify :
     one the memo would serve, and a later classification of the instance
     finds the memo as this one found it.
 
-    With [opt_guard_expansion_bounds], an instance classified [CSubset] or
-    [CEnum] whose guard expansion is cyclic or holds more than
+    An instance classified [CSubset] or [CEnum] whose guard expansion is cyclic or holds more than
     [opt_guard_expansion_budget] symbols is [CRegular], and so is one whose
     declaration is at its formal parameters, when [classify_decl] classifies
     the declaration.  The verdict is decided before the class is memoized,
     by a symbolic walk of the expansion which reads the declarations and not
     the memo, so it is a function of the instance -- the declaration, its
     parameters and their context slice, up to the names of binders -- and of
-    [Defhash], and every consumer of the class sees it.  When the environment
-    variable [COQHAMMER_STAGE_R_LOG] names a file, the verdicts the bounds
-    change are appended to it, one line
-    [class<TAB>declaration<TAB>parameters<TAB>cycle] or [...<TAB>budget] per
-    instance and [Defhash] population; a line that cannot be written is
-    dropped, with a warning. *)
+    [Defhash], and every consumer of the class sees it. *)
 
 val guard_occurrence :
   (coqcontext -> string -> coqterm list -> ind_class) -> coqcontext ->

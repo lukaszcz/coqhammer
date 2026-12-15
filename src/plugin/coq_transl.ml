@@ -974,8 +974,7 @@ let guard_key ctx ty =
    expands its guard and asks for the bridge again, so the type is recorded
    as soon as its bridge exists, whichever occurrence asks for it first.
 
-   With [opt_guard_expansion_bounds] set, a type whose bridge its own
-   expansion asks for through the walk of [Coq_erasure.walk_expansion] is on
+   A type whose bridge its own expansion asks for through the walk of [Coq_erasure.walk_expansion] is on
    a cycle and regular: [L] of [Inductive L := l0 | l1 : inhabited L -> L]
    has the typing atom as its guard, and no bridge.  An entry is recorded
    there in two cases only.  The first is the re-entry that [expanding_guards]
@@ -985,9 +984,7 @@ let guard_key ctx ty =
    in its constructor tags alone, which hold no guard, so the enumerations
    that [membership_atom] asks about are never recorded so.  The second is a
    type that the walk could not read, whose failed walk answers bounded
-   ([Coq_erasure.expansion_verdict]).  With the bounds unset, every type that
-   occurs as a term in its own payload is recorded, [L] among them.  The
-   table is kept as a guard of [membership_atom] that does not depend on the
+   ([Coq_erasure.expansion_verdict]).  The table is kept as a guard of [membership_atom] that does not depend on the
    walk.  Kept with the cache of the bridges, [coqterm_hash], and bound
    tentatively as its entries are ([Hashing.bind_tentatively]): a dropped
    trial ([Hashing.tentative_lifts]) takes the types it recorded with it,
@@ -2687,16 +2684,15 @@ and guarded_binder ctx vname ty =
    a let, whose symbol [Defhash] unfolds, are the edges of that walk, and the
    bounds make the instances on a cycle regular, so that their guards are
    atoms.  A guard at a type as written is expanded at most once on any path
-   of the translation, by [expanding_guards].  With the bounds set, one
-   re-entry remains, which is no edge: the expansion substitutes the guarded
-   term for the carrier of the telescope, and a lift in a payload that closes
-   over that term guards it at the type being expanded -- the match of
+   of the translation, by [expanding_guards].  One re-entry remains, which
+   is no edge: the expansion substitutes the guarded term for the carrier of
+   the telescope, and a lift in a payload that closes over that term guards
+   it at the type being expanded -- the match of
    [{b : bool | if b then A else B}], lifted over the variable [x] whose
    guard is expanded, while the walk reads the carrier at [bool]
    (membership_bridge_transl.v, [q_self]).  The stack cuts it: a guard at a
    type on the stack is the typing atom [$HasType(x, T)], which states the
-   same membership as the expansion.  With the bounds unset nothing walks,
-   and the instance keeps its class; after a failed walk the instance takes
+   same membership as the expansion.  After a failed walk the instance takes
    the verdict of its declaration and otherwise keeps its class
    ([Coq_erasure.expansion_verdict]), its expansion then being cut only where
    [expanding_guards] cuts, on the cycles on which the guard at a type meets
@@ -2935,8 +2931,7 @@ and applied_prefix ctx ty x =
    applied typing of the axiom [axiom].  As antecedents, the expanded
    enumeration guards of the prefix multiply the clauses of the axiom by
    their numbers of alternatives.  When the product exceeds
-   [opt_guard_clause_factor], with [opt_guard_expansion_bounds] and Hammer
-   MembershipBridge, each of them is the typing atom ([membership_atom]),
+   [opt_guard_clause_factor], with Hammer MembershipBridge, each of them is the typing atom ([membership_atom]),
    whose meaning the membership bridge of the type gives; the axiom is then
    one clause with one literal per such binder.  Every other guard of the
    prefix is the one [make_guard] made -- that of a subset or another type,
@@ -2961,8 +2956,7 @@ and applied_prefix ctx ty x =
 and prefix_formula axiom prefix =
   prefix >>= fun (links, body) ->
   let product =
-    if opt_guard_expansion_bounds && !opt_membership_bridge &&
-       axiom <> conjecture_name
+    if !opt_membership_bridge && axiom <> conjecture_name
     then prefix_product links
     else 1
   in

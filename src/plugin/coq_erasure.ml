@@ -1444,9 +1444,7 @@ let lift_definition ctx name value ty =
    match of [{b : bool | if b then A else B}] is lifted with an inhabitation
    guard at its scrutinee, the guarded term, while the walk reads the
    carrier at its own type, [bool].  The atom states the membership that the
-   expansion states, and holds no expansion.  With
-   [opt_guard_expansion_bounds] unset the instance keeps its class; after a
-   failed walk ([expansion_verdict]) the instance takes the verdict of its
+   expansion states, and holds no expansion.  After a failed walk ([expansion_verdict]) the instance takes the verdict of its
    declaration and otherwise keeps its class, its expansion then being cut
    only where [expanding_guards] cuts: on a cycle on which a guard meets the
    guard at the same type as written, and not where a type reaches itself
@@ -2429,18 +2427,12 @@ and declaration_verdict ~siblings key indname =
    bounds, or [CRegular] when its [expansion_verdict] is a cycle or the
    budget.  The walk refreshes binders, and a classification consumes no
    fresh identifier beyond its own telescopes, so the verdict is computed
-   with the identifiers returned.  Nothing the walk builds escapes it but the
-   declarations it converts first, which [Defhash.find] keeps with their
-   identifiers: a problem whose verdicts the bounds do not change is the one
-   without them byte for byte, unless the walk is the first to convert a
-   declaration whose conversion mints identifiers, a primitive literal, and
-   then the two differ in the numbering of fresh identifiers only.  A walk
-   that fails counts as bounded ([expansion_verdict]), and unless the
-   declaration is regular the translation then meets whatever the expansion
-   meets, as without the bounds. *)
+   with the identifiers returned.  A walk that fails counts as bounded
+   ([expansion_verdict]), and unless the declaration is regular the
+   translation then meets whatever the expansion meets. *)
 let bounded_class ~siblings ctx indname params cls =
   match cls with
-  | (CSubset _ | CEnum _) when opt_guard_expansion_bounds ->
+  | CSubset _ | CEnum _ ->
       let verdict =
         with_unique_ids_returned (fun () ->
           expansion_verdict ~siblings ctx indname params cls)
