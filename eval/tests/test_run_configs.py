@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""The goals run-configs.py draws from a corpus, and the summary it computes
+from a runs.tsv; neither needs a prover or Rocq."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+DRIVER = Path(__file__).resolve().parents[1] / "run-configs.py"
+
+
+def driver(*args):
+    return subprocess.run([DRIVER, *map(str, args)], capture_output=True, text=True)
+
+
+def proof(name):
+    return f'Lemma {name} : True.\nProof.\n  hammer_hook "c" "{name}".\n  exact I.\nQed.\n'
+
+
+class RunConfigsTest(unittest.TestCase):
+    def test_goals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            (corpus / "problems" / "sub").mkdir(parents=True)
+            (corpus / "problems" / "a.v").write_text("".join(map(proof, ["g1", "g2", "g3", "g4"])))
+            # A later hook of a name is not a goal of its own.
+            (corpus / "problems" / "sub" / "b.v").write_text("".join(map(proof, ["g5", "g6", "g1"])))
+            result = driver("--corpus", corpus, "--goals")
+            self.assertEqual(result.stdout.split(), ["g1", "g2", "g3", "g4", "g5", "g6"])
+            draw = driver("--corpus", corpus, "--goals", "--sample", 4, "--cap", 2, "--seed", 7)
+            self.assertEqual(draw.stdout.split(), ["g1", "g2", "g4", "g6"])
+            again = driver("--corpus", corpus, "--goals", "--sample", 4, "--cap", 2, "--seed", 7)
+            self.assertEqual(again.stdout, draw.stdout)
+            short = driver("--corpus", corpus, "--goals", "--sample", 5, "--cap", 2, "--seed", 7)
+            self.assertNotEqual(short.returncode, 0)
+            self.assertIn("only 4 can be drawn", short.stderr)
+
+    def test_summary(self):
+        rows = ["round\tconfiguration\tgoal\tcell\tprover\tstatus\tcpu_seconds\treconstructed"]
+
+        def add(round, config, goal, cell, status, cpu, done):
+            rows.append(f"{round}\t{config}\t{goal}\t{cell}\teprover\t{status}\t{cpu}\t{done}")
+
+        for r in (1, 2):
+            # gain: reconstructed under new in both rounds, never under old.
+            add(r, "old", "gain", "knn-32", "GaveUp", 1.0, 0)
+            add(r, "new", "gain", "knn-32", "Theorem", 2.0, 1)
+            # loss: the reverse, in another cell.
+            add(r, "old", "loss", "knn-128", "Theorem", 3.0, 1)
+            add(r, "new", "loss", "knn-128", "-", "-", 0)
+            # flaky: reconstructed under new in round 1 only.
+            add(r, "old", "flaky", "knn-32", "Theorem", 4.0, 0)
+            add(r, "new", "flaky", "knn-32", "ContradictoryAxioms", 6.0, int(r == 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            tsv = Path(tmp) / "runs.tsv"
+            tsv.write_text("\n".join(rows) + "\n")
+            result = driver("--summarize", tsv, "--compare", "old", "new")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, """\
+goals reconstructed, of 3
+configuration\tround 1\tround 2
+old\t1\t1
+new\t2\t1
+
+goals reconstructed per cell, of 3
+configuration\tcell\tround 1\tround 2
+old\tknn-32\t0\t0
+old\tknn-128\t1\t1
+new\tknn-32\t2\t1
+new\tknn-128\t0\t0
+
+new against old
+stable gains: 1
+  gain
+stable losses: 1
+  loss
+intermittent: 1
+prover CPU seconds: old 16.0, new 16.0
+median CPU seconds on the 2 outputs proved under both: old 4.00, new 6.00
+""")
+
+
+if __name__ == "__main__":
+    unittest.main()

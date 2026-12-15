@@ -49,9 +49,12 @@ test-confirmation-option-probe:
 test-premise-summarizer:
 	python3 tests/test_summarize_premise_screening.py
 
+test-run-configs:
+	python3 tests/test_run_configs.py
+
 test: test-prepare-corpus test-grid-engine test-rebuild-config \
       test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-      test-confirmation-option-probe test-premise-summarizer
+      test-confirmation-option-probe test-premise-summarizer test-run-configs
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -94,5 +97,5 @@ clean-problems: clean-vo
 .PHONY: clean clean-vo clean-problems test test-prepare-corpus test-grid-engine \
         test-rebuild-config test-compile-supervisor test-atp-makefile test-premise-grid-spec \
         test-confirmation-option-probe \
-        test-premise-summarizer \
+        test-premise-summarizer test-run-configs \
         check atp reconstr prove init all
