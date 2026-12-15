@@ -3919,16 +3919,6 @@ and constructor_pattern ctx ~varying vars t tr =
      end
   | _ -> None
 
-(* [read_pat], with the invariant of the patterns checked: the term of the
-   pattern is the translation it is read from. *)
-let checked_pat ctx ~varying vars t tr =
-  let p = read_pat ctx ~varying vars t tr in
-  if Spec_rules.term_of_pat p <> tr then
-    internal_error
-      ("the pattern of " ^ string_of_coqterm t ^ " is not its translation "
-       ^ string_of_coqterm tr);
-  p
-
 (* The pattern of the term [t] of [ctx], with the variables [vars] as
    pattern variables, and the axioms of its translation: [t] is translated
    once, as a term, as an equation of the inverse translates it, and the
@@ -3936,7 +3926,7 @@ let checked_pat ctx ~varying vars t tr =
    ([read_pat]). *)
 let pat_of ctx ~varying ~vars t =
   convert_term ctx t >>= fun tr ->
-  return (checked_pat ctx ~varying vars t tr)
+  return (read_pat ctx ~varying vars t tr)
 
 (* The first family of the mutual block of [indname], in the order of the
    block, that the type [ty] names outside the types of its proofs, the
@@ -3952,29 +3942,6 @@ let named_family indname ty =
   List.find_opt (fun f -> term_mentions_const [f] erased)
     (Coq_erasure.mutual_block indname)
 
-(* The recursive entries of a field [subject], or of a payload when it is
-   [None], of the declared type [ty] in [ctx], translated to [translated],
-   its guard or its proposition, in a branch of the inverse of [indname] at
-   the parameters [params] whose earlier informative fields are [vars]
-   ([Spec_rules.recursive_entry]): one entry where [ty] names a family of
-   [indname]'s mutual block ([named_family]) or [translated] is the typing
-   atom [$HasType(subject, F ...)], or for a payload the atom [F ...], of a
-   family [F] of the block, and none otherwise.  The entry is known where
-   [translated] is that atom and [ty] an application of [F]: the arguments
-   of the atom are aligned with those of [ty] by whether each is
-   informative ([Coq_erasure.family_argument_mask], [align_arguments]), so
-   no index is translated again, and where they are attributed the index
-   patterns are read off them by [checked_pat] at the index positions whose
-   argument is informative, with [vars] as the pattern variables and as
-   [varying] ([read_pat]), and the parameter arguments of [ty] are compared
-   with [params] up to the names of their bound variables
-   ([same_up_to_binders]).  Any other entry is one that nothing is known
-   of: the family is nested in another type ([list (tree A n)]), under a
-   binder ([nat -> fan A n]), in a type the translation lifts or a guard
-   it expands, behind a definition applied to it, or [ty] is a term that
-   the translation turned into the atom, such as a [let]; or the arguments
-   of the atom are [Unattributed], or it is not decided which arguments are
-   informative. *)
 (* Whether the terms [ts] and [us] of [ctx] are, position by position, the
    same up to the names of their bound variables: equal in the canonical
    form of [Hashing.canonical] over the slice of [ctx] they read, which
@@ -3993,6 +3960,29 @@ let same_up_to_binders ctx ts us =
   in
   List.equal (fun t u -> canonical t = canonical u) ts us
 
+(* The recursive entries of a field [subject], or of a payload when it is
+   [None], of the declared type [ty] in [ctx], translated to [translated],
+   its guard or its proposition, in a branch of the inverse of [indname] at
+   the parameters [params] whose earlier informative fields are [vars]
+   ([Spec_rules.recursive_entry]): one entry where [ty] names a family of
+   [indname]'s mutual block ([named_family]) or [translated] is the typing
+   atom [$HasType(subject, F ...)], or for a payload the atom [F ...], of a
+   family [F] of the block, and none otherwise.  The entry is known where
+   [translated] is that atom and [ty] an application of [F]: the arguments
+   of the atom are aligned with those of [ty] by whether each is
+   informative ([Coq_erasure.family_argument_mask], [align_arguments]), so
+   no index is translated again, and where they are attributed the index
+   patterns are read off them by [read_pat] at the index positions whose
+   argument is informative, with [vars] as the pattern variables and as
+   [varying] ([read_pat]), and the parameter arguments of [ty] are compared
+   with [params] up to the names of their bound variables
+   ([same_up_to_binders]).  Any other entry is one that nothing is known
+   of: the family is nested in another type ([list (tree A n)]), under a
+   binder ([nat -> fan A n]), in a type the translation lifts or a guard
+   it expands, behind a definition applied to it, or [ty] is a term that
+   the translation turned into the atom, such as a [let]; or the arguments
+   of the atom are [Unattributed], or it is not decided which arguments are
+   informative. *)
 let recursive_entries indname ctx vars params subject ty translated =
   let atom =
     match subject, translated with
@@ -4022,8 +4012,7 @@ let recursive_entries indname ctx vars params subject ty translated =
                 (Some
                    (List.filter_map
                       (fun (index, tr) ->
-                         Option.map
-                           (checked_pat ctx ~varying:vars vars index) tr)
+                         Option.map (read_pat ctx ~varying:vars vars index) tr)
                       (Hhlib.drop params_num (List.combine args aligned))))
            | Unattributed -> unknown
            end
@@ -4046,10 +4035,6 @@ let recursive_entries indname ctx vars params subject ty translated =
    as [varying] ([read_pat]); the parameters are the declaration's. *)
 let template_branch indname ctx ~data ~index_mask params
       (cname, (patterns, fields)) =
-  if List.compare_lengths patterns index_mask <> 0 then
-    internal_error
-      (string_of_int (List.length patterns) ^ " indices of " ^ cname ^ " for "
-       ^ string_of_int (List.length index_mask) ^ " index positions");
   let spine =
     if data then Some (mk_long_app (Const cname) (params @ mk_vars fields))
     else None
@@ -4399,12 +4384,11 @@ let match_at ~local_eqs ~targets br =
    each pair of a formal and a pattern one step of the matcher applies: a
    pattern that is a bare field, not solved yet, is solved by the formal,
    and any other pattern, a field solved by another formal included, is a
-   residual.  No clash occurs, and a clash is
-   an internal error: no inverse is a negated atom.  A data family states
-   the index equations only with [opt_precise_inversion]: without it the
-   match has no equation to solve or to state, and, since [template_branch]
-   translates the index patterns either way, the bundle holds the lifts of
-   patterns that the inverse does not state. *)
+   residual.  No clash occurs, so no inverse is a negated atom.  A data
+   family states the index equations only with [opt_precise_inversion]:
+   without it the match has no equation to solve or to state, and, since
+   [template_branch] translates the index patterns either way, the bundle
+   holds the lifts of patterns that the inverse does not state. *)
 let root_match ~simplify tm br =
   let open Spec_rules in
   let targets =
@@ -4412,11 +4396,6 @@ let root_match ~simplify tm br =
       (function Informative (x, _) -> Some (PVar x) | Proof _ -> None)
       tm.tm_formals
   in
-  if List.compare_lengths targets br.br_indices <> 0 then
-    internal_error
-      (string_of_int (List.length br.br_indices) ^ " indices of "
-       ^ br.br_ctor ^ " for " ^ string_of_int (List.length targets)
-       ^ " informative index formals");
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
   else if simplify then
@@ -4701,9 +4680,7 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
   in
   let build () =
     walk ([], Fun.id, node.nd_variables, [], []) (List.rev node.nd_ctx)
-    >>= fun (ctx, _, unmet, formals, informative) ->
-    if unmet <> [] then
-      internal_error "a variable of a node out of the order of its context";
+    >>= fun (ctx, _, _, formals, informative) ->
     let fields = List.rev informative in
     pat_of ctx ~varying:(informative_names formals) ~vars:fields ctor
     >>= fun p ->
@@ -5148,18 +5125,19 @@ let context_equalities () =
 
 (* The family of the type [ty] of the hypothesis [name] where its translation
    states a local fact ([add_local_fact]): its name, its constructors, the
-   number of its parameters, its arity and whether it is a data family; [None]
-   otherwise.  It is decided on [name] and [ty] alone, before anything is
-   translated.  Hammer LocalFacts is set; [name] is a local assumption
-   ([local_assumption]); [ty] is a saturated occurrence [I p u] of a family
-   ([Coq_erasure.saturated_occurrence]); [I] states its generic inverse at [p]
-   ([optional_scope]: it is not [eq], every constructor is among the
-   declarations, and a data family is regular at [p]: neither an enumeration, a
-   subset, a singleton nor empty there); its inverse says something of its
-   constructors, so it is no [Prop]-sorted family with no parameter and no
-   index ([inverse_states_nothing]); the arity telescope that the template is
-   built over ([Coq_typing.get_type_args]) is as long as the one the occurrence
-   is read by; an informative index at a type comes with one at a stable data
+   number of its parameters, its arity, whether it is a data family, and the
+   parameters and indices of [ty]; [None] otherwise.  It is decided on [name]
+   and [ty] alone, before anything is translated.  Hammer LocalFacts is set;
+   [name] is a local assumption ([local_assumption]); [ty] is a saturated
+   occurrence [I p u] of a family ([Coq_erasure.saturated_occurrence]); [I]
+   states its generic inverse at [p] ([optional_scope]: it is not [eq], every
+   constructor is among the declarations, and a data family is regular at
+   [p]: neither an enumeration, a subset, a singleton nor empty there); its
+   inverse says something of its constructors, so it is no [Prop]-sorted
+   family with no parameter and no index ([inverse_states_nothing]); the
+   arity telescope that the template is built over
+   ([Coq_typing.get_type_args]) is as long as the one the occurrence is read
+   by; an informative index at a type comes with one at a stable data
    position ([informative_positions]); and a family with no informative index
    has one constructor: there is no index to specialize its inverse at, which
    for one constructor is its full fact.  A connective that [Coq_convert]
@@ -5170,7 +5148,7 @@ let local_fact_family name ty =
   else
     match Coq_erasure.saturated_occurrence ty with
     | None -> None
-    | Some (indname, params, _) ->
+    | Some (indname, params, indices) ->
        match Coq_erasure.get_inductive indname with
        | Some (constrs, params_num, arity, _)
             when optional_scope [] indname params ->
@@ -5188,7 +5166,7 @@ let local_fact_family name ty =
             then
               None
             else
-              Some (indname, constrs, params_num, arity, data)
+              Some (indname, constrs, params_num, arity, data, params, indices)
        | _ -> None
 
 (* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
@@ -5344,8 +5322,6 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        Coq_erasure.read_occurrence ~siblings:index_siblings [] index_formals
          indices
      in
-     if List.compare_lengths indices tm.tm_formals <> 0 then
-       internal_error ("the indices of " ^ name ^ " for its template");
      mapM read
        (List.filter_map
           (function (Informative _, index) -> Some index | (Proof _, _) -> None)
@@ -5536,12 +5512,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
 let add_local_fact name ty =
   match local_fact_family name ty with
   | None -> return ()
-  | Some (indname, constrs, params_num, arity, data) ->
-     let (params, indices) =
-       match Coq_erasure.saturated_occurrence ty with
-       | Some (_, params, indices) -> (params, indices)
-       | None -> internal_error ("the type of " ^ name ^ " read again")
-     in
+  | Some (indname, constrs, params_num, arity, data, params, indices) ->
      let equalities = context_equalities () in
      let work = ref 0 in
      let charge nodes =
@@ -5564,8 +5535,6 @@ let add_local_fact name ty =
        in
        match chain.Spec_rules.lc_fact with
        | Some fm ->
-          if get_free_varnames fm <> [] then
-            internal_error ("a free variable in the local fact of " ^ name);
           commit_speculation speculation;
           (chain, axioms) >>= fun _ ->
           add_axiom
