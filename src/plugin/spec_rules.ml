@@ -397,9 +397,9 @@ type outcome =
   | Clash
   | Match of (string * pat) list * (pat * pat) list
 
-type used = { local_eqs : string list; dependent_injectivity : bool }
+type used = { local_eqs : string list }
 
-let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
+let match_indices ~ctor_inductive ~local_eqs ~targets br =
   let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
   let check_fresh where p =
@@ -426,7 +426,6 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
     eq.le_name
   in
   let consulted = ref [] in
-  let dependent = ref false in
   let clash = ref false in
   let consult e =
     if not (List.mem e !consulted) then consulted := e :: !consulted
@@ -484,9 +483,8 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
      none is the pair itself.  A finished pair met again holds no solved
      field, so its comparison solved none, and no solution has changed its
      residuals, which hold only its fields.  The rules read nothing but the
-     pair and the inputs: its clash is flagged, its equalities recorded, its
-     use of dependent injectivity marked and its residuals kept, and
-     comparing it again would repeat just these.  Without the rule on
+     pair and the inputs: its clash is flagged, its equalities recorded and
+     its residuals kept, and comparing it again would repeat just these.  Without the rule on
      cycles there would be no measure, and a pair could be met again inside
      its own comparison.
 
@@ -532,7 +530,6 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
               begin match identify [] qs1 qs2 with
               | Some es when List.compare_lengths fs1 fs2 = 0 ->
                  List.iter consult es;
-                 if dependent_ctor d2 then dependent := true;
                  walk solved residual (List.combine fs1 fs2 @ rest)
               | _ -> keep ()
               end
@@ -551,7 +548,7 @@ let match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br =
     walk [] [] (List.combine targets br.br_indices)
   in
   ((if !clash then Clash else Match (solved, residual)),
-   { local_eqs = List.rev !consulted; dependent_injectivity = !dependent })
+   { local_eqs = List.rev !consulted })
 
 let consulted_equalities used =
   Hhlib.sort_uniq String.compare (List.concat_map (fun u -> u.local_eqs) used)
@@ -1158,7 +1155,6 @@ type candidate = {
   cd_variables : formal list;
   cd_eliminated : int;
   cd_solved : int;
-  cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;
   cd_side : bool;

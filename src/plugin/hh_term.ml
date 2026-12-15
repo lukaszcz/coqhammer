@@ -13,11 +13,9 @@ type kernel_facts =
   (* an inductive: the inductives of its mutual block, itself included, in
      the order of the block, and whether the block is inductive, not
      coinductive *)
-  | Constructor_facts of bool
-  (* a constructor: whether it has a field whose type depends on an earlier
-     field; its inductive is in its name term ([constructor_inductive]) *)
   | No_facts
-  (* any other declaration *)
+  (* any other declaration; the inductive of a constructor is in its name
+     term ([constructor_inductive]) *)
 
 type hhdef =
   hhterm (* "name" term; use get_hhdef_name to extract the name string *) *

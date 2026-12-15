@@ -2534,17 +2534,11 @@ let declared_facts what select =
 
 (* The inductive is read from the name term of the constructor's source in
    [Defhash], which is never delayed, so that asking it forces neither the
-   conversion of the entry nor its kernel facts: [Hh_term.Constructor_facts]
-   does not repeat it. *)
+   conversion of the entry nor its kernel facts. *)
 let ctor_inductive =
   kernel_record "constructor"
     (fun cname ->
        Option.bind (Defhash.source cname) Hh_term.constructor_inductive)
-
-let dependent_ctor =
-  declared_facts "constructor"
-    (function Hh_term.Constructor_facts dep -> Some dep
-            | Hh_term.Inductive_facts _ | Hh_term.No_facts -> None)
 
 (* The types of the arguments [args] of the telescope [telescope], each
    instantiated with the arguments before it. *)
@@ -2651,7 +2645,7 @@ let family_argument_mask ctx family args =
 let mutual_block =
   declared_facts "inductive"
     (function Hh_term.Inductive_facts { if_block; _ } -> Some if_block
-            | Hh_term.Constructor_facts _ | Hh_term.No_facts -> None)
+            | Hh_term.No_facts -> None)
 
 let same_mutual_block indname family =
   List.mem family (mutual_block indname)
@@ -2659,7 +2653,7 @@ let same_mutual_block indname family =
 let finite_inductive indname =
   match Defhash.kernel_facts indname with
   | Some (Hh_term.Inductive_facts { if_finite; _ }) -> if_finite
-  | Some (Hh_term.Constructor_facts _ | Hh_term.No_facts) | None -> false
+  | Some Hh_term.No_facts | None -> false
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer

@@ -436,14 +436,6 @@ val ctor_inductive : string -> string
     the name is asked of a constructor met in a pattern or a branch, whose
     declaration the caller has read. *)
 
-val dependent_ctor : string -> bool
-(** [dependent_ctor cname] is whether the constructor [cname] has a field
-    whose type depends on an earlier field, as the second field of [existT]
-    does, a proof field included ([evSS]), as the kernel records it with the
-    entry of [cname] in [Defhash]: [Hammer_main.has_dependent_field], the
-    notion on which reconstruction chooses the dependent tactics.  A name
-    with no such record raises [Hammer_errors.HammerError]. *)
-
 val constructor_argument_mask :
   siblings:fixpoint_siblings -> varying:string list -> coqcontext -> string ->
   coqterm list -> (int * bool list) option

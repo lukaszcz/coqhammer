@@ -4403,8 +4403,8 @@ let inverse_antecedent tm body =
    whether it clashes or not. *)
 let match_at ~local_eqs ~targets br =
   match
-    Spec_rules.match_indices ~dependent_ctor:Coq_erasure.dependent_ctor
-      ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs ~targets br
+    Spec_rules.match_indices ~ctor_inductive:Coq_erasure.ctor_inductive
+      ~local_eqs ~targets br
   with
   | (Spec_rules.Match (solved, residual), used) ->
      (Some (solved, residual), used)
@@ -4836,19 +4836,16 @@ let cover_visit tm root_solved node =
   let survivors =
     List.filter_map
       (fun (br, solved_at_root) ->
-         let (matched, used) =
-           match_at ~local_eqs:no_local_equalities ~targets:node.nd_targets
-             br
-         in
          Option.map
-           (fun (solved, residual) ->
-              (br, solved, residual, solved_at_root, used))
-           matched)
+           (fun (solved, residual) -> (br, solved, residual, solved_at_root))
+           (fst
+              (match_at ~local_eqs:no_local_equalities
+                 ~targets:node.nd_targets br)))
       (List.combine at.tm_branches root_solved)
   in
   let demands =
     List.concat_map
-      (fun (_, _, residual, _, _) ->
+      (fun (_, _, residual, _) ->
          List.filter_map
            (function (PVar k, PCtor _) -> Some k | _ -> None)
            residual)
@@ -4856,7 +4853,7 @@ let cover_visit tm root_solved node =
   in
   let alternatives =
     List.map
-      (fun (br, solved, residual, _, _) ->
+      (fun (br, solved, residual, _) ->
          alternative ~subject:at.tm_subject br solved residual)
       survivors
   in
@@ -4871,13 +4868,9 @@ let cover_visit tm root_solved node =
           List.length tm.tm_branches - List.length survivors;
         cd_solved =
           List.fold_left
-            (fun n (_, solved, _, solved_at_root, _) ->
+            (fun n (_, solved, _, solved_at_root) ->
                n + List.length solved - solved_at_root)
             0 survivors;
-        cd_dependent =
-          List.exists
-            (fun (_, _, _, _, used) -> used.dependent_injectivity)
-            survivors;
         cd_recursive =
           List.concat_map (fun alt -> alt.alt_recursive) alternatives;
         cd_states_nothing = (consequent = Nothing);

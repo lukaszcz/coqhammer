@@ -197,37 +197,6 @@ let hhproof_of env sigma c =
   | exception Not_found -> mk_id "$Axiom"
   end
 
-(* Whether one of the constructor field declarations [fields], given outermost
-   first, is a field whose type depends on an earlier field, as the second
-   field of [existT] does.  A let-in is not a field, but a field that uses a
-   let-in whose body or type depends on an earlier field depends on that
-   field. *)
-let has_dependent_field fields =
-  (* [marks]: one flag per earlier declaration, innermost first, telling
-     whether it is a field or a let-in that depends on one. *)
-  let rec check marks = function
-    | [] -> false
-    | decl :: rest ->
-       let uses c =
-         List.exists_i
-           (fun i is_field -> is_field && not (Vars.noccurn i c)) 1 marks
-       in
-       let ty = Rel.Declaration.get_type decl in
-       match Rel.Declaration.get_value decl with
-       | None -> uses ty || check (true :: marks) rest
-       | Some body -> check ((uses body || uses ty) :: marks) rest
-  in
-  check [] fields
-
-(* Whether the constructor [j], counted from 0, of the inductive body [mip]
-   has a field whose type depends on an earlier field ([has_dependent_field]),
-   read from its type in normal form. *)
-let ctor_has_dependent_field mip j =
-  has_dependent_field
-    (List.rev
-       (List.firstn mip.Declarations.mind_consnrealdecls.(j)
-          (fst mip.Declarations.mind_nf_lc.(j))))
-
 (* The facts the kernel records of the declaration [glob_ref]
    ([Hh_term.kernel_facts]), under the names of [hhterm_of_global]. *)
 let kernel_facts env glob_ref =
@@ -240,10 +209,9 @@ let kernel_facts env glob_ref =
              (fun k -> global_name (Names.GlobRef.IndRef (mind, k)));
          if_finite =
            mib.Declarations.mind_finite <> Declarations.CoFinite }
-  | Names.GlobRef.ConstructRef (ind, j) ->
-     let (_, mip) = Inductive.lookup_mind_specif env ind in
-     Hh_term.Constructor_facts (ctor_has_dependent_field mip (j - 1))
-  | Names.GlobRef.ConstRef _ | Names.GlobRef.VarRef _ -> Hh_term.No_facts
+  | Names.GlobRef.ConstructRef _ | Names.GlobRef.ConstRef _
+  | Names.GlobRef.VarRef _ ->
+     Hh_term.No_facts
 
 let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   let glob_ref = Globnames.canonical_gr glob_ref in
@@ -499,7 +467,7 @@ let block_hints env info hints =
     | Some (Names.GlobRef.IndRef _ as r) ->
        begin match kernel_facts env r with
        | Hh_term.Inductive_facts { if_block; _ } -> if_block
-       | Hh_term.Constructor_facts _ | Hh_term.No_facts -> []
+       | Hh_term.No_facts -> []
        end
     | _ -> []
   in

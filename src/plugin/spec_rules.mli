@@ -264,9 +264,8 @@ type outcome =
 
 (* What a trial of one branch rests on besides the family's inverse: the
    names of the local equalities it consulted, in the order of first use and
-   each once, and whether it decomposed a constructor with a field whose type
-   depends on an earlier field, whose injectivity holds by [eq_rect_eq]. *)
-type used = { local_eqs : string list; dependent_injectivity : bool }
+   each once. *)
+type used = { local_eqs : string list }
 
 (* Local equalities prepared for the matcher ([match_indices]).  A caller
    prepares the equalities it has once and passes them to every match. *)
@@ -316,7 +315,7 @@ val unfolded_size : local_equalities -> pat -> int
    charged: a walk of the result visits it whole. *)
 val unfolded_pattern : local_equalities -> pat -> pat
 
-(* [match_indices ~dependent_ctor ~ctor_inductive ~local_eqs ~targets br]
+(* [match_indices ~ctor_inductive ~local_eqs ~targets br]
    compares the targets with [br.br_indices], position by position from the
    left.
 
@@ -331,9 +330,7 @@ val unfolded_pattern : local_equalities -> pat -> pat
    the pieces of a template mention its index formals ([template]).  The
    caller reads the callbacks from the declarations: [ctor_inductive d] is
    the inductive of the constructor [d], and must answer for every
-   constructor name in the targets, the patterns and the local equalities;
-   [dependent_ctor d] says whether [d] has a field whose type depends on an
-   earlier field.
+   constructor name in the targets, the patterns and the local equalities.
    [local_eqs] are unconditional equalities [(name, lhs, rhs)], prepared
    ([prepare_local_equalities]).
 
@@ -347,10 +344,9 @@ val unfolded_pattern : local_equalities -> pat -> pat
      if they differ.  Equal constructors are decomposed, their fields
      compared pairwise in place of the pair, when they have as many fields
      and each pair of their parameters is either syntactically equal or the
-     two sides, in either orientation, of a local equality; [dependent_ctor
-     d] then marks the use of dependent injectivity.  Otherwise the pair is
-     a residual: equality of parameters is never inferred from equality of
-     the constructor terms;
+     two sides, in either orientation, of a local equality.  Otherwise the
+     pair is a residual: equality of parameters is never inferred from
+     equality of the constructor terms;
    - a stuck target against a constructor pattern is replaced by a
      constructor that a local equality gives it, if there is one;
    - a pair whose pattern side holds no field compares two rigid patterns,
@@ -432,7 +428,6 @@ val unfolded_pattern : local_equalities -> pat -> pat
    A solution walks the pairs and residuals it is substituted in.  So the
    whole is polynomial in the inputs. *)
 val match_indices :
-  dependent_ctor:(string -> bool) ->
   ctor_inductive:(string -> string) ->
   local_eqs:local_equalities ->
   targets:pat list -> branch -> outcome * used
@@ -950,9 +945,7 @@ val walk_cover : limits -> ('n, 'c) cover_oracle -> 'n -> 'c cover
 (* The candidate rule of a leaf, as the translation keeps it: the leaf's
    variables, with what the rule's antecedent states of them; the number
    of constructors eliminated, and of fields solved beyond those that the
-   simplified generic inverse solves; whether a survivor's match
-   decomposed a constructor by dependent injectivity ([used]), which the
-   rule then rests on; the occurrences of the mutual block in the
+   simplified generic inverse solves; the occurrences of the mutual block in the
    alternatives of the survivors, in order ([alt_recursive]); whether the
    rule states nothing ([pattern_consequent] is [Nothing]); whether the
    translation of the leaf's node, or of a node above it, added an axiom
@@ -964,7 +957,6 @@ type candidate = {
   cd_variables : formal list;
   cd_eliminated : int;
   cd_solved : int;
-  cd_dependent : bool;
   cd_recursive : recursive_entry list;
   cd_states_nothing : bool;
   cd_side : bool;
@@ -1012,8 +1004,6 @@ val descends :
      same parameters, of a family for which [finite] does not hold, or does
      not descend from the targets ([descends], a constructor [d] finite
      where [finite (ctor_inductive d)] holds).
-   A rule may rest on dependent injectivity ([cd_dependent]), which the
-   injectivity axioms of the constructors state too.
 
    The conditions read the same for a data family, whose alternatives each
    end with the equation of the subject with the constructor's spine
