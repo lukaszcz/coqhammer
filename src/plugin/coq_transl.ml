@@ -5295,7 +5295,12 @@ type sibling_trial = {
    template of its family through [Spec_rules.refresh_template], once its
    work is charged, so that its fields are fresh, and its targets are the
    index patterns of the entry, at which the fields of the layers above are
-   rigid; nothing is translated again.
+   rigid; nothing is translated again.  An entry has no layer where its
+   index patterns are not one per informative index formal of the
+   template: a formal whose type is a variable of type [Type] is
+   informative, and the entry's index there a proof where the variable is
+   a proposition, as at [L R p] for [L : forall A : Type, A -> Prop] and
+   [R : Prop].
 
    A recursive entry of another family of the mutual block is matched at
    the template of that family at [params], built where an entry of the
@@ -5439,6 +5444,10 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        match template_of re.re_family, re.re_indices with
        | Error (), _ -> Refused
        | Ok None, _ | _, None -> No_layer
+       | Ok (Some (_, tm)), Some targets
+            when List.compare_lengths targets
+                   (informative_names tm.tm_formals) <> 0 ->
+          No_layer
        | Ok (Some (data, tm)), Some targets ->
           let subject () =
             Option.map

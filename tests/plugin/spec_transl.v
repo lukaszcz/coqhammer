@@ -25,6 +25,11 @@ Inductive mixed : forall b, match b return Type with true => True | _ => nat end
 Definition refl0 : 0 = 0 := eq_refl.
 Inductive J (p : 0 = 0) : Set := jc : J p | jd : nat -> J p.
 Inductive at_refl : J refl0 -> Prop := ar : at_refl (jc eq_refl).
+Parameter R : Prop.
+Parameter r : R.
+Inductive tyidx : forall A : Type, A -> nat -> Prop :=
+| ti0 : forall A (a : A), tyidx A a 0
+| ti1 : forall p : R, tyidx R p 0 -> tyidx R p 1.
 
 Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
@@ -47,6 +52,12 @@ Proof.
   Unset Hammer AppliedTyping.
   hammer_dump "noapplied.p".
   Set Hammer AppliedTyping.
+Abort.
+
+Goal forall t : tyidx R r 1, False.
+Proof.
+  intros t.
+  hammer_dump "tyidx.p".
 Abort.
 
 Unset Hammer InversionGuardOmission.

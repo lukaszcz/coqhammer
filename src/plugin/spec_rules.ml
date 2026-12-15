@@ -240,23 +240,14 @@ let internal_error what =
 
 (* The substitution that puts [tm] at the parameters [params], one name per
    parameter formal, and at [targets], one per informative index formal, on
-   terms and on the variables of patterns, after both counts are checked;
-   [what] names the piece it is for in an error.  A parameter put at its own
-   name is no part of it. *)
-let instance_substitution tm ~params ~targets what =
-  let count things formals kind =
-    if List.compare_lengths things formals <> 0 then
-      internal_error
-        (string_of_int (List.length things) ^ " " ^ kind ^ " for the "
-         ^ string_of_int (List.length formals) ^ " formals of " ^ what)
-  in
+   terms and on the variables of patterns.  A parameter put at its own name
+   is no part of it. *)
+let instance_substitution tm ~params ~targets =
   let param_formals = List.map formal_name tm.tm_params in
   let formals =
     List.filter_map (function Informative (x, _) -> Some x | Proof _ -> None)
       tm.tm_formals
   in
-  count params param_formals "parameters";
-  count targets formals "targets";
   let solutions =
     List.filter
       (fun (x, p) -> p <> PVar x)
@@ -322,7 +313,7 @@ let branch_at (term, var) ~names ~targets br =
 let branch_at_targets tm ~targets br =
   let params = List.map formal_name tm.tm_params in
   branch_at
-    (instance_substitution tm ~params ~targets br.br_ctor)
+    (instance_substitution tm ~params ~targets)
     ~names:[] ~targets br
 
 (* [template_at_targets tm ~params ~variables ~targets] is the template
@@ -350,7 +341,7 @@ let branch_at_targets tm ~targets br =
    violation raises [Hammer_errors.HammerError]. *)
 let template_at_targets tm ~params ~variables ~targets =
   let (term, _) as substitution =
-    instance_substitution tm ~params ~targets "a template"
+    instance_substitution tm ~params ~targets
   in
   let formal name = function
     | Informative (_, g) -> Informative (name, Option.map term g)

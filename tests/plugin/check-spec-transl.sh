@@ -63,6 +63,9 @@ facts.p + ^fof\('\$_hinv_h[^']*', axiom, cspec__defs_2eev___24a1\(cn\)\)\.$
 facts.p + ^fof\('\$_hinv_x[^']*', axiom, p\(c_24False\)\)\.$
 facts.p + ^fof\('\$_hinv_y[^']*', axiom, \(\(cy = cspec__defs_2eF1___24a1\(cm\)\) [|]
 nofacts.p - ^fof\('\$_hinv_
+# The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
+# layer: t states its fact.
+tyidx.p + ^fof\('\$_hinv_t[^']*', axiom,
 # A family with eight or more constructors has constructor codes.
 d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 # A proof at an index whose type is a match returning Type: the inverse of
