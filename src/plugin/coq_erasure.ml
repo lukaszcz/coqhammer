@@ -363,7 +363,7 @@ let sibling_term siblings folded m =
                   (Option.flatten (List.nth_opt components m))
             | _ -> None
           in
-          (try block 0 (coqdef_value (Defhash.find c)) with Failure _ -> None)
+          block 0 (coqdef_value (Defhash.find c))
       end
   | _ -> None
 
@@ -2420,7 +2420,7 @@ let rec expansion_verdict ~siblings ctx indname params cls =
    [Expansion_bounded] when it has none or when [key], the instance asking,
    is the declaration at its formals. *)
 and declaration_verdict ~siblings key indname =
-  match (try declaration_formals indname with Failure _ -> None) with
+  match declaration_formals indname with
   | Some formals ->
       let ctx = List.rev formals in
       let params = mk_vars formals in
@@ -2515,33 +2515,16 @@ let classify_decl ~siblings indname =
      occurrence-independent subset only ([declaration_formals]). *)
   match declaration_formals indname with
   | Some formals ->
-      (try Some (classify ~siblings (List.rev formals) indname (mk_vars formals))
-       with Failure _ -> None)
+      Some (classify ~siblings (List.rev formals) indname (mk_vars formals))
   | None -> None
-
-(* What [read] finds of the kernel's declaration [name] in [Defhash]; an
-   internal error when it finds nothing. *)
-let kernel_record what read name =
-  match read name with
-  | Some record -> record
-  | None ->
-      raise (Hammer_errors.HammerError
-               ("internal translation error: no kernel record of the "
-                ^ what ^ " " ^ name))
-
-(* The facts the kernel records of the declaration [name] in [Defhash], when
-   [select] reads them; an internal error otherwise. *)
-let declared_facts what select =
-  kernel_record what
-    (fun name -> Option.bind (Defhash.kernel_facts name) select)
 
 (* The inductive is read from the name term of the constructor's source in
    [Defhash], which is never delayed, so that asking it forces neither the
    conversion of the entry nor its kernel facts. *)
-let ctor_inductive =
-  kernel_record "constructor"
-    (fun cname ->
-       Option.bind (Defhash.source cname) Hh_term.constructor_inductive)
+let ctor_inductive cname =
+  match Option.bind (Defhash.source cname) Hh_term.constructor_inductive with
+  | Some indname -> indname
+  | None -> assert false
 
 (* The types of the arguments [args] of the telescope [telescope], each
    instantiated with the arguments before it. *)
@@ -2644,10 +2627,10 @@ let family_argument_mask ctx family args =
       end
   | None -> None
 
-let mutual_block =
-  declared_facts "inductive"
-    (function Hh_term.Inductive_facts { if_block; _ } -> Some if_block
-            | Hh_term.No_facts -> None)
+let mutual_block indname =
+  match Defhash.kernel_facts indname with
+  | Some (Hh_term.Inductive_facts { if_block; _ }) -> if_block
+  | Some Hh_term.No_facts | None -> assert false
 
 let same_mutual_block indname family =
   List.mem family (mutual_block indname)

@@ -385,9 +385,8 @@ val ctor_inductive : string -> string
 (** [ctor_inductive cname] is the inductive of the constructor [cname], as
     the name term of the kernel's declaration of [cname] records it
     ([Defhash.source], [Hh_term.constructor_inductive]); asking it converts
-    nothing.  A name with no such record raises [Hammer_errors.HammerError]:
-    the name is asked of a constructor met in a pattern or a branch, whose
-    declaration the caller has read. *)
+    nothing.  The name is asked of a constructor met in a pattern or a
+    branch, whose declaration the caller has read. *)
 
 val constructor_argument_mask :
   siblings:fixpoint_siblings -> varying:string list -> coqcontext -> string ->
@@ -440,8 +439,8 @@ val mutual_block : string -> string list
 (** [mutual_block indname] are the inductives of the mutual block of the
     inductive [indname], [indname] included, in the order of the block, as
     the kernel records them with the entry of [indname] in [Defhash]
-    ([Hh_term.Inductive_facts]).  An [indname] with no such record raises
-    [Hammer_errors.HammerError]. *)
+    ([Hh_term.Inductive_facts]), which every inductive of the translation
+    has. *)
 
 val same_mutual_block : string -> string -> bool
 (** [same_mutual_block indname family] is whether the inductive [family] is
