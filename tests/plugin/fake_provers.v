@@ -1,0 +1,90 @@
+(* hammer with fake provers: run-fake-provers.sh puts fake-prover first on
+   PATH as vampire, eprover and cvc4, and each prover call prints the next
+   file of the "fake-output" lines below, in order.  The script then checks
+   the messages and the prover command lines.  Every prover is off and each
+   lemma turns on the one it tests; SAutoLimit 0 sends every goal to the
+   provers, GSMode 0 makes one call per hammer, and minimization is off
+   except where tested. *)
+
+From Hammer Require Import Hammer.
+From Stdlib Require Import Arith.PeanoNat.
+Require Import spec_defs.
+
+Set Hammer SAutoLimit 0.
+Set Hammer GSMode 0.
+Set Hammer ReconstrRetries 0.
+Set Hammer Predictions 128.
+Set Hammer MinimizationThreshold 1000.
+Unset Hammer Vampire.
+Unset Hammer Eprover.
+Unset Hammer Z3.
+Unset Hammer CVC4.
+
+Set Hammer Vampire.
+(* fake-output: cores/g01-vampire.out *)
+Lemma theorem : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
+
+(* Without OwnerRetention, h is cleared before reconstruction although the
+   proof uses its typing axiom. *)
+(* fake-output: cores/g01-vampire.out *)
+Unset Hammer OwnerRetention.
+Lemma unretained : forall n, packet n -> P n.
+Proof. intros n h. Fail hammer. Abort.
+Set Hammer OwnerRetention.
+
+(* fake-output: cores/g05-vampire.contradictory.out *)
+Lemma vampire_contradictory : forall x : fin 0, False.
+Proof. intros x. hammer. Qed.
+
+(* Minimization reruns the prover on the premises of the core: an answer with
+   fewer premises replaces the core, a timeout keeps it. *)
+Set Hammer MinimizationThreshold 1.
+(* fake-output: cores/g05-vampire.padded.out *)
+(* fake-output: cores/g05-vampire.contradictory-small.out *)
+Lemma minimize_accepted : forall x : fin 0, False.
+Proof. intros x. idtac "begin minimize_accepted". hammer. Qed.
+(* fake-output: cores/g05-vampire.padded.out *)
+(* fake-output: cores/g05-vampire.timeout.out *)
+Lemma minimize_fallback : forall x : fin 0, False.
+Proof. intros x. idtac "begin minimize_fallback". hammer. Qed.
+Set Hammer MinimizationThreshold 1000.
+Unset Hammer Vampire.
+
+Set Hammer Eprover.
+(* fake-output: cores/g05-eprover.contradictory.out *)
+Lemma eprover_contradictory : forall x : fin 0, False.
+Proof. intros x. hammer. Qed.
+
+(* fake-output: cores/g05-eprover.timeout.out *)
+Lemma eprover_timeout : forall x : fin 0, False.
+Proof. intros x. Fail hammer. Abort.
+(* fake-output: cores/g05-eprover.gaveup.out *)
+Lemma eprover_gaveup : forall x : fin 0, False.
+Proof. intros x. Fail hammer. Abort.
+
+(* A proof from the local fact of h alone. *)
+(* fake-output: cores/hinv.out *)
+Lemma local_fact : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
+Unset Hammer Eprover.
+
+Set Hammer CVC4.
+(* The time limit of CVC4 is in milliseconds. *)
+Set Hammer ATPLimit 3.
+(* fake-output: cores/g01-cvc4.out *)
+Lemma cvc4_limit : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
+Set Hammer ATPLimit 20.
+
+(* A failed reconstruction is followed by another ATP proof only when
+   ReconstrRetries allows it. *)
+Set Hammer GSMode 1.
+(* fake-output: cores/vec-inverse.out *)
+Lemma no_retry : forall n, packet n -> P n.
+Proof. intros n h. idtac "begin no_retry". Fail hammer. Abort.
+Set Hammer ReconstrRetries 1.
+(* fake-output: cores/vec-inverse.out *)
+(* fake-output: cores/g01-cvc4.out *)
+Lemma retry : forall n, packet n -> P n.
+Proof. intros n h. idtac "begin retry". hammer. Qed.

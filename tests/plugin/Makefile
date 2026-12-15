@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo spec_transl.vo fake_provers.vo hook_modes.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -16,22 +16,25 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # goal is an Equations-generated function, and coq-equations is not a test
 # dependency of coq-hammer; like extraction_deptypes.vo it is therefore reached
 # only through tests and tests-plugin.
+# spec_transl.vo asserts on the axioms the translation options emit;
+# fake_provers.vo runs hammer with fake provers in place of the real ones and
+# hook_modes.vo the evaluation hook on stored prover outputs.
 # Everything else either sets SAutoLimit to 0, which disables that phase and
 # hands the goal to the ATPs, or requires a file that does.  prover_selection.vo
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_transl.vo fake_provers.vo hook_modes.vo
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
 
 test-no-provers: $(NO_PROVER_VOS)
 
-test-extraction: $(EXTRACTION_VOS)
+test-extraction: $(EXTRACTION_VOS) spec_defs.vo
 	COQC="$(COQC)" ./check-consistency.sh
 
-test-consistency: extraction_deptypes.vo
+test-consistency: extraction_deptypes.vo spec_defs.vo
 	COQC="$(COQC)" ./check-consistency.sh
 
 transl.vo: transl.v
@@ -577,7 +580,25 @@ extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_depty
 	fi; \
 	rm -f extraction_transl.out
 
+spec_defs.vo: spec_defs.v
+	$(COQC) spec_defs.v
+
+spec_transl.vo: spec_transl.v spec_defs.vo check-spec-transl.sh
+	@set -e; \
+	rm -rf spec_transl.d; mkdir spec_transl.d; \
+	COQHAMMER_DUMP_DIR="$$PWD/spec_transl.d" $(COQC) spec_transl.v > spec_transl.d/log 2>&1 || { \
+	  cat spec_transl.d/log; rm -f spec_transl.vo; exit 1; }; \
+	./check-spec-transl.sh spec_transl.d || { rm -f spec_transl.vo; exit 1; }; \
+	rm -rf spec_transl.d
+
+fake_provers.vo: fake_provers.v spec_defs.vo run-fake-provers.sh fake-prover $(wildcard cores/*.out)
+	COQC="$(COQC)" ./run-fake-provers.sh || { rm -f fake_provers.vo; exit 1; }
+
+hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.out)
+	COQC="$(COQC)" ./run-hook-modes.sh
+	$(COQC) hook_modes.v
+
 clean:
-	-rm -f *.vo *.glob *.out .*.aux
+	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d
 
 .PHONY: all test-no-provers test-extraction test-consistency clean

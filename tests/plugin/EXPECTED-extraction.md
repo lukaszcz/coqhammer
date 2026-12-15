@@ -30,6 +30,9 @@ Passing end-to-end `hammer` goals in `extraction_matches.v`:
 - `extraction_list_map_cons`: stdlib `List.map` cons equation
 - `extraction_nat_eqb_refl`: `Nat.eqb 5 5 = true`
 - `extraction_rsize_nil`: nested-inductive/nested-fix fallback ground equation
+- `extraction_byte_discrim`, `extraction_decimal_discrim`,
+  `extraction_three_discrim`: distinct constructors past the first two, with
+  `hammer []`
 
 All match/fix goals in this section are unwrapped and enforced in the normal plugin test suite.
 
@@ -99,6 +102,16 @@ existing dump names enumerated by `check-consistency.sh`:
 Each group keeps its relevant definition/typing formulas as axioms, so replacing
 the conjecture by `$false` checks the emitted theory rather than merely deleting
 the exercised shape.
+
+The translation options have canaries of their own: one goal over `ev`,
+`vec`, `fin`, `packet` and a wrapper at a `Prop` parameter, dumped at the
+defaults (`consistency-options-default.p`), with every option that is off by
+default set (`consistency-options-on.p`) and with every option that is on by
+default unset (`consistency-options-off.p`); a goal over types whose guards
+nest past the bound of guard expansion (`consistency-guard-bound.p`); and the
+documented limit of `Hammer InversionGuardOmission`, whose axioms are
+consistent with the option unset (`omission-limit-off.p`) and contradictory
+with it set (`omission-limit-on.p`, which a prover must refute).
 
 ### Documented deviations
 

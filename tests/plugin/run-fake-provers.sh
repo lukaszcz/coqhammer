@@ -1,0 +1,37 @@
+#!/bin/bash
+# Compiles fake_provers.v with fake-prover first on PATH as vampire, eprover
+# and cvc4, serving the "fake-output" files in order, and checks what hammer
+# printed and how it ran the provers.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+read -r -a coqc <<< "${COQC:-rocq c}"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/coqhammer-fake.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin" "$tmp/state"
+for p in vampire eprover cvc4; do ln -s "$here/fake-prover" "$tmp/bin/$p"; done
+outputs=$(sed -n "s|^(\* fake-output: \(.*\) \*)\$|$here/\1|p" "$here/fake_provers.v")
+out=$tmp/out
+PATH=$tmp/bin:$PATH FAKE_OUTPUTS=$outputs FAKE_ARGV_LOG=$tmp/argv \
+  FAKE_STATE_DIR=$tmp/state "${coqc[@]}" -test-mode "$here/fake_provers.v" > "$out" 2>&1 ||
+  { cat "$out"; echo "fake_provers: rocq c failed" >&2; exit 1; }
+
+status=0
+fail() { echo "fake_provers assertion FAILED: $*" >&2; status=1; }
+# The tactic hammer prints after the line "begin <lemma>".
+tactic() {
+  awk -v b="begin $1" '$0 == b { on = 1 } on && /^Replace the hammer tactic with:/ { getline; print; exit }' "$out"
+}
+
+calls=$(wc -l < "$tmp/argv")
+[ "$calls" -eq "$(wc -w <<< "$outputs")" ] || fail "$calls prover calls"
+grep -q '^cvc4 --tlimit 3000 ' "$tmp/argv" || fail "the --tlimit of CVC4 at ATPLimit 3"
+[ -n "$(tactic minimize_accepted)" ] && [[ $(tactic minimize_accepted) != *use:* ]] ||
+  fail "minimize_accepted: $(tactic minimize_accepted)"
+[[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||
+  fail "minimize_fallback: $(tactic minimize_fallback)"
+retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
+[ "$(grep -cF "$retry_message" "$out")" -eq 1 ] || fail "one retry"
+awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |
+  grep -qF "Hammer failed: proof reconstruction failed." || fail "no_retry message"
+[ "$status" -eq 0 ] || cat "$out"
+exit $status

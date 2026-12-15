@@ -1,0 +1,7 @@
+% A hand-written CVC4 core for p01 as the introduced mode of hammer_hook
+% names its hypotheses (n H).
+% SZS status Theorem
+'$_inversion_spec_defs.ev'
+'$_typeof_n'
+'H'
+_HAMMER_GOAL

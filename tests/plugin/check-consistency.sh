@@ -547,10 +547,11 @@ assert_unprovable_problem() {
   fi
 }
 
+# Sets false_problem to a copy of the dumped problem $1 whose conjecture is
+# $false.
 check_index=0
-assert_unprovable() {
+make_false_problem() {
   source_problem=$1
-  timeout=$2
 
   [ -f "$source_problem" ] || fail "missing dumped problem $source_problem"
   false_problem=$tmpdir/false-$check_index.p
@@ -560,8 +561,11 @@ assert_unprovable() {
   [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_problem, found $conjectures"
   sed 's/^fof(.*,[[:space:]]*conjecture,[[:space:]]*.*$/fof(goal, conjecture, $false)./' \
     "$source_problem" >"$false_problem"
+}
 
-  assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
+assert_unprovable() {
+  make_false_problem "$1"
+  assert_unprovable_problem "$false_problem" "$2" "$1"
 }
 
 make_bad_successor_problem() {
@@ -656,6 +660,8 @@ COQHAMMER_DUMP_DIR="$tmpdir" $COQC consistency_canaries.v >"$tmpdir/gen.log" 2>&
   || { cat "$tmpdir/gen.log" >&2; fail "compiling consistency_canaries.v"; }
 
 assert_provable "$tmpdir/transport-tr-refl.p" "$TIMEOUT" "transport tr reflexivity"
+make_false_problem "$tmpdir/omission-limit-on.p"
+assert_provable "$false_problem" "$TIMEOUT" "the contradictory axioms of omission-limit-on.p"
 
 assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
@@ -684,6 +690,11 @@ assert_unprovable "$tmpdir/consistency-eq-rect.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-nat-add.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-prop-or-match.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-false-case-prop.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-options-default.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-options-on.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-options-off.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-guard-bound.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/omission-limit-off.p" "$TIMEOUT"
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs

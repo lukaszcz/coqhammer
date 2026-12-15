@@ -1,0 +1,96 @@
+(* The translation options, each at its default and flipped, on small
+   declarations.  Every Redirect writes the output of one command to
+   spec_transl.d/<name>.out and every hammer_dump a problem to spec_transl.d/
+   (COQHAMMER_DUMP_DIR); check-spec-transl.sh asserts on them.  Every flip is
+   followed by Hammer_cleanup, which empties the translation cache. *)
+
+From Hammer Require Import Hammer.
+Require Import spec_defs.
+Set Warnings "-default-output-directory".
+Set Hammer Predictions 16.
+
+Inductive tagged : nat -> Set := tg : forall n, tagged n.
+Fixpoint even (n : nat) : bool := match n with O => true | S k => odd k end
+with odd (n : nat) : bool := match n with O => false | S k => even k end.
+Inductive app3 : nat -> Set := mk3 : forall n m : nat, app3 (S n + m).
+Parameter Q : forall A : Type, A -> Prop.
+Axiom q_bool : Q bool true.
+Axiom q_empty : forall x : Empty_set, Q _ x.
+Inductive codes : Set :=
+| Code0 | Code1 | Code2 | Code3 | Code4 | Code5 | Code6 | Code7 | Code8 | Code9.
+
+Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
+Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
+Redirect "spec_transl.d/d_tagged" Hammer_transl "tagged".
+Redirect "spec_transl.d/d_S" Hammer_transl "S".
+Redirect "spec_transl.d/d_even" Hammer_transl "even".
+Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
+Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
+Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
+
+Goal forall n (h : ev (S (S n))) (x : fin 0) (g : nat -> nat) k m
+    (e : k = S m) (y : fin k), ev n.
+Proof.
+  intros n h x g k m e y.
+  hammer_dump "facts.p".
+  Unset Hammer LocalFacts.
+  hammer_dump "nofacts.p".
+  Set Hammer LocalFacts.
+  Unset Hammer AppliedTyping.
+  hammer_dump "noapplied.p".
+  Set Hammer AppliedTyping.
+Abort.
+
+Unset Hammer InversionGuardOmission.
+Hammer_cleanup.
+Redirect "spec_transl.d/guards_ev" Hammer_transl "ev".
+Set Hammer InversionGuardOmission.
+
+Set Hammer ClosureGuards.
+Hammer_cleanup.
+Redirect "spec_transl.d/closure_vec" Hammer_transl "vec".
+Unset Hammer ClosureGuards.
+
+Unset Hammer InversionSimplification.
+Hammer_cleanup.
+Redirect "spec_transl.d/unsimpl_tagged" Hammer_transl "tagged".
+Set Hammer InversionSimplification.
+
+Unset Hammer AppliedTyping.
+Hammer_cleanup.
+Redirect "spec_transl.d/unapplied_S" Hammer_transl "S".
+Set Hammer AppliedTyping.
+
+Unset Hammer MutualFixpoints.
+Hammer_cleanup.
+Redirect "spec_transl.d/unmutual_even" Hammer_transl "even".
+Set Hammer MutualFixpoints.
+
+Unset Hammer IndexTerms.
+Hammer_cleanup.
+Redirect "spec_transl.d/unindexed_app3" Hammer_transl "app3".
+Set Hammer IndexTerms.
+
+Set Hammer MembershipBridge.
+Hammer_cleanup.
+Redirect "spec_transl.d/bridge_q_bool" Hammer_transl "q_bool".
+Redirect "spec_transl.d/bridge_q_empty" Hammer_transl "q_empty".
+Unset Hammer MembershipBridge.
+
+Set Hammer PredicatePatternRules.
+Hammer_cleanup.
+Redirect "spec_transl.d/rules_ev" Hammer_transl "ev".
+Goal forall n (h : ev (S (S n))), ev n.
+Proof.
+  hammer_dump "rules16.p".
+  Set Hammer Predictions 128.
+  hammer_dump "rules128.p".
+  Set Hammer Predictions 16.
+Abort.
+Unset Hammer PredicatePatternRules.
+
+Set Hammer DataPatternRules.
+Hammer_cleanup.
+Redirect "spec_transl.d/drules_vec" Hammer_transl "vec".
+Redirect "spec_transl.d/drules_fin" Hammer_transl "fin".
+Unset Hammer DataPatternRules.
