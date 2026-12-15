@@ -9,9 +9,16 @@
 #   external-equations-> rocq-equations    (installed into the switch)
 #   equations-examples-> eval/_external/Coq-Equations/_build/default/examples
 #
-# rocq-equations is pinned to the local checkout, so one checkout serves both
-# the installed library and the examples corpus.  Stdlib ships with rocq-core;
-# it is not installed here.
+# rocq-equations is pinned (as rocq-equations.dev) to the local checkout, so
+# one checkout serves both the installed library and the examples corpus.
+# Stdlib ships with rocq-core; it is not installed here.
+#
+# The switch's Rocq, dune and OCaml versions never change: every opam install
+# names rocq-core, rocq-runtime, rocq-stdlib, dune and the OCaml compiler
+# packages at their installed versions, and runs only after opam's plan for
+# that very command shows nothing but new installs.  Any upgrade, downgrade,
+# recompile or removal aborts the script.  rocq-released is ranked below
+# default, whose package definitions it would otherwise override.
 #
 # The pinned versions match eval/artifacts/extraction-confirmation/provenance.env
 # (commit bf435563).  The script is idempotent: it skips a package already
@@ -33,7 +40,7 @@ dry_run=false
 case "${1:-}" in
   --dry-run) dry_run=true ;;
   -h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
     exit 0 ;;
   "" ) ;;
   * ) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -75,26 +82,73 @@ installed_version() {
   opam list --installed --short --columns=version "$1" 2>/dev/null | head -1
 }
 
+# Packages held at their installed versions on every opam install.
+for pkg in rocq-core dune ocaml; do
+  [ -n "$(installed_version "$pkg")" ] \
+    || { echo "$pkg is not installed in this switch." >&2; exit 1; }
+done
+# shellcheck disable=SC2046 # the package lists are meant to split
+mapfile -t held < <(opam list --installed --short --columns=package \
+  rocq-core rocq-runtime rocq-stdlib dune \
+  $(opam list --installed --short --recursive --required-by=ocaml 'ocaml*') \
+  $(opam list --installed --short --has-flag=compiler))
+log "holding: ${held[*]}"
+
+# Succeeds iff the opam plan on stdin (from --show-actions, with colour and
+# UTF-8 off) only installs new packages: every action line reads
+# "  - install ...", whereas upgrades, downgrades, recompiles and removals
+# read "  - upgrade ...", "  - recompile ..." and so on.
+plan_only_installs() {
+  awk '/^[[:space:]]+- / && $2 != "install" { bad = 1 } END { exit bad }'
+}
+
+# Install the given packages with the held packages pinned to their installed
+# versions, after checking opam's plan for exactly that command.
+held_install() {
+  local cmd=(opam install -y "$@" "${held[@]}") plan
+  if [ "$dry_run" = false ]; then
+    if ! plan=$(OPAMCOLOR=never OPAMUTF8=never "${cmd[@]}" --show-actions 2>&1) \
+       || ! plan_only_installs <<<"$plan"; then
+      echo "Refusing to run: ${cmd[*]}" >&2
+      echo "opam's plan changes installed packages (or failed):" >&2
+      printf '%s\n' "$plan" >&2
+      exit 1
+    fi
+  fi
+  run "${cmd[@]}"
+}
+
 install_pkg() {
   local pkg="$1" want="$2" have
   have=$(installed_version "$pkg")
   if [ "$have" = "$want" ]; then
     log "$pkg $want already installed; skipping"
   else
-    [ -n "$have" ] && log "$pkg $have installed, want $want; reinstalling"
-    run opam install -y "$pkg.$want"
+    held_install "$pkg.$want"
   fi
 }
 
-# --- 1. released repo ------------------------------------------------------
-repo_url=$(opam repo list --all 2>/dev/null | awk -v name="$RELEASED_REPO_NAME" '$1 == name { print $2 }')
+# --- 1. released repo, ranked below default --------------------------------
+repos=$(opam repo list --this-switch --color=never 2>/dev/null)
+read -r repo_rank repo_url < <(awk -v name="$RELEASED_REPO_NAME" \
+  '$2 == name { print $1, $3 }' <<<"$repos") || true
+default_rank=$(awk '$2 == "default" { print $1 }' <<<"$repos")
 if [ -z "$repo_url" ]; then
-  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
-elif [ "$repo_url" = "$RELEASED_REPO_URL" ]; then
-  log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
+  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --this-switch \
+    --rank="$(( ${default_rank:-0} + 1 ))"
 else
-  log "$RELEASED_REPO_NAME repo attached at $repo_url, want $RELEASED_REPO_URL; updating"
-  run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
+  if [ "$repo_url" = "$RELEASED_REPO_URL" ]; then
+    log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
+  else
+    log "$RELEASED_REPO_NAME repo attached at $repo_url, want $RELEASED_REPO_URL; updating"
+    run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
+  fi
+  if [ -n "$default_rank" ] && [ "$repo_rank" -lt "$default_rank" ]; then
+    log "$RELEASED_REPO_NAME ranked $repo_rank, above default; moving it below"
+    run opam repo priority "$RELEASED_REPO_NAME" "$default_rank" --this-switch
+  else
+    log "$RELEASED_REPO_NAME already ranked below default"
+  fi
 fi
 
 # --- 2. stdpp and CoLoR ----------------------------------------------------
@@ -118,12 +172,17 @@ else
 fi
 
 # --- 4. install rocq-equations from the checkout ---------------------------
-if [ "$(installed_version rocq-equations)" = dev ] \
-   && opam pin list 2>/dev/null | grep "rocq-equations.*$checkout" >/dev/null; then
-  log "rocq-equations already pinned to the checkout and installed"
+# Pin without installing, labelled dev (the checkout's opam file has no
+# version), then install through the held and plan-checked path.
+pin_url="git+file://$checkout#HEAD"
+if opam pin list --color=never 2>/dev/null | awk -v url="$pin_url" \
+     '$1 == "rocq-equations.dev" && index($0, " " url " ") { found = 1 }
+      END { exit !found }'; then
+  log "rocq-equations.dev already pinned to the checkout"
 else
-  run opam pin add -y rocq-equations "git+file://$checkout#HEAD"
+  run opam pin add -n -y rocq-equations.dev "$pin_url"
 fi
+install_pkg rocq-equations dev
 
 # --- 5. build the examples the equations-examples corpus reads --------------
 # --root . keeps dune inside the checkout: it is nested under the coqhammer
