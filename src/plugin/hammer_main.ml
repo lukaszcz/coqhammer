@@ -1440,39 +1440,12 @@ let atp_output_formats =
   [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
    ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
 
-(* [f ()] under the options the evaluation hook fixes for its own work,
-   whatever the file sets: Hammer Blacklist off and Hammer FilterProgram,
-   FilterClasses and FilterHurkens on; gen-atp sets Hammer Predictions and
-   Hammer PredictMethod for each cell inside [f].  The values these six
-   options had before are restored when [f] returns or raises, so that the
-   rest of the file sees the values it set. *)
-let with_hook_options f =
-  let blacklist = !Opt.search_blacklist
-  and program = !Opt.filter_program
-  and classes = !Opt.filter_classes
-  and hurkens = !Opt.filter_hurkens
-  and predictions = !Opt.predictions_num
-  and predict_method = !Opt.predict_method in
-  Fun.protect
-    ~finally:begin fun () ->
-      Opt.search_blacklist := blacklist;
-      Opt.filter_program := program;
-      Opt.filter_classes := classes;
-      Opt.filter_hurkens := hurkens;
-      Opt.predictions_num := predictions;
-      Opt.predict_method := predict_method
-    end
-    begin fun () ->
-      Opt.search_blacklist := false;
-      Opt.filter_program := true;
-      Opt.filter_classes := true;
-      Opt.filter_hurkens := true;
-      f ()
-    end
-
-(* The goal [gl], its hypotheses and the accessible definitions. *)
-let hook_goal_context gl =
-  get_goal_context (Proofview.Goal.env gl) (Proofview.Goal.sigma gl) gl
+(* The premise selections of the evaluation hook, each a selector and the
+   number of premises it selects, named [<selector>-<count>] in the
+   directories of the hook's files. *)
+let hook_premises =
+  [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
+   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
 
 (* Writes [line] and a newline to the file [fname], replacing what it held:
    a result line of the hook, written directly, so that the name of a goal
@@ -1481,14 +1454,20 @@ let write_hook_result fname line =
   Out_channel.with_open_text fname (fun oc -> output_string oc (line ^ "\n"))
 
 (* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
-   each of [cells], in order, the problem atp/problems/<cell>/<name>.p with
-   its selection metadata. *)
-let hook_gen_atp gl cells name =
-  let (goal, hyps, defs) = hook_goal_context gl in
+   each of [hook_premises], in order, the problem
+   atp/problems/<selector>-<count>/<name>.p with its selection metadata. *)
+let hook_gen_atp gl name =
+  Opt.search_blacklist := false;
+  Opt.filter_program := true;
+  Opt.filter_classes := true;
+  Opt.filter_hurkens := true;
+  let env = Proofview.Goal.env gl in
+  let sigma = Proofview.Goal.sigma gl in
+  let (goal, hyps, defs) = get_goal_context env sigma gl in
   let ctx = make_extraction_ctx hyps defs goal in
   List.iter
-    begin fun ((met, n) as cell) ->
-      let str = Hook_config.cell_name cell in
+    begin fun (met, n) ->
+      let str = met ^ "-" ^ string_of_int n in
       Msg.info ("Parameters: " ^ str);
       Opt.predictions_num := n;
       Opt.predict_method := met;
@@ -1518,23 +1497,24 @@ let hook_gen_atp gl cells name =
         ~write_companion:(fun oc ->
           write_selection_metadata oc metadata)
     end
-    cells;
+    hook_premises;
   Msg.info ("Done processing " ^ name ^ ".\n");
   Tacticals.tclIDTAC
 
 (* The evaluation hook's action in the mode reconstr on the goal [gl]: for
-   each of [cells], from the last to the first, and each prover of
+   each of [hook_premises], from the last to the first, and each prover of
    [atp_output_formats], from the last to the first, a reconstruction from
-   the ATP output atp/o/<prover>-<cell>/<name>.p, read in the prover's
-   format, when the output reports a status [Provers.read_status] accepts
-   and out/<prover>-<cell>/<name>.out, the result, does not exist yet.  Each
-   attempt runs in a child process, which writes the result. *)
-let hook_reconstr gl cells name =
+   the ATP output atp/o/<prover>-<selector>-<count>/<name>.p, read in the
+   prover's format, when the output reports a status [Provers.read_status]
+   accepts and out/<prover>-<selector>-<count>/<name>.out, the result, does
+   not exist yet.  Each attempt runs in a child process, which writes the
+   result. *)
+let hook_reconstr gl name =
   let rec hlp lst =
     match lst with
-    | (cell, (prover, extract)) :: lst2 ->
+    | ((prem_sel, prem_num), (prover, extract)) :: lst2 ->
        begin
-         let str = prover ^ "-" ^ Hook_config.cell_name cell
+         let str = prover ^ "-" ^ prem_sel ^ "-" ^ string_of_int prem_num
          in
          let dir = "atp/o/" ^ str
          and odir = "out/" ^ str
@@ -1587,7 +1567,7 @@ let hook_reconstr gl cells name =
     | [] ->
        Tacticals.tclIDTAC
   in
-  hlp (Hhlib.mk_all_pairs cells atp_output_formats)
+  hlp (Hhlib.mk_all_pairs hook_premises atp_output_formats)
 
 (* The evaluation hook's action in the mode prove: a proof attempt with
    [Tactics.fcrush] in a child process, which writes its result to
@@ -1639,48 +1619,26 @@ let hook_warn_on_sys_error f =
     Msg.notice ("Warning: " ^ s);
     Tacticals.tclIDTAC
 
+(* The modes of the evaluation hook, by the first line of coqhammer.opt
+   that selects them. *)
+let hook_modes = ["check"; "gen-atp"; "reconstr"; "prove"]
+
 (* The evaluation hook's action in [mode] on each goal.  An error the action
    raises is reported and leaves the goal unchanged. *)
-let hook_action mode cells name =
+let hook_action mode name =
   try_goal_tactic_nofail begin fun gl ->
     hook_warn_on_sys_error begin fun () ->
       match mode with
-      | Hook_config.Check -> Tacticals.tclIDTAC
-      | Hook_config.Gen_atp -> with_hook_options (fun () -> hook_gen_atp gl cells name)
-      | Hook_config.Reconstr -> hook_reconstr gl cells name
-      | Hook_config.Prove -> hook_prove name
+      | "gen-atp" -> hook_gen_atp gl name
+      | "reconstr" -> hook_reconstr gl name
+      | "prove" -> hook_prove name
+      | _ (* check *) -> Tacticals.tclIDTAC
     end
   end
 
-exception Hook_rollback
-
-(* Runs [tac] on what [Tactics.intros] leaves of the focused goals, then
-   restores the proof state as it was before [intros]: the goals, their
-   names and the existential variables.  What [tac] does outside the proof
-   state, such as writing files or printing, stays.  The branch always ends
-   with [Hook_rollback], whose failure restores the state; a failure of
-   [intros] or of [tac] itself is passed on. *)
-let rolled_back_after_intros tac =
-  Proofview.tclORELSE
-    (Proofview.tclTHEN
-       (Proofview.tclONCE (Proofview.tclTHEN Tactics.intros tac))
-       (Proofview.tclZERO Hook_rollback))
-    begin function
-      | (Hook_rollback, _) -> Proofview.tclUNIT ()
-      | (e, info) -> Proofview.tclZERO ~info e
-    end
-
 (* The evaluation hook.  At every call it reads its mode from the first line
-   of coqhammer.opt in the current directory ([Hook_config.parse_mode_line])
-   and its cells from the environment ([Hook_config.parse_cells]); a line or
-   a value they reject fails the call.  In the introduced mode the action
-   runs on the goal after [intros], whose fresh names depend on the goal, its
-   context, the global environment up to the hook and options such as
-   Mangle Names, so that a problem generated in that mode and the replay of
-   an output for it see the same names of hypotheses when both runs compile
-   the same files with the same preamble; the goal is then restored, so that
-   the proof script after the hook sees the goal it would see without the
-   hook. *)
+   of coqhammer.opt in the current directory, one of [hook_modes]; another
+   line fails the call. *)
 let hammer_hook_tac prefix name =
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
@@ -1692,10 +1650,11 @@ let hammer_hook_tac prefix name =
         in
         try_tactic
           begin fun () ->
-            let config = Hook_config.parse_mode_line line in
-            let cells = Hook_config.parse_cells (Sys.getenv_opt Hook_config.cells_variable) in
-            let action = hook_action config.Hook_config.mode cells name in
-            if config.Hook_config.introduced then rolled_back_after_intros action else action
+            if not (List.mem line hook_modes) then
+              raise (HammerError ("Unknown mode \"" ^ String.escaped line ^
+                                    "\" in coqhammer.opt; expected one of: " ^
+                                    String.concat ", " hook_modes ^ "."));
+            hook_action line name
           end
       else
         begin

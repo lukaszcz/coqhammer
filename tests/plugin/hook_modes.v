@@ -1,7 +1,5 @@
 (* The evaluation hook hammer_hook, which run-hook-modes.sh runs in each
-   mode of coqhammer.opt, each run in a directory of its own.  The proof after
-   the hook is the one for the goal as stated, so in an introduced mode it
-   goes through only if the hook restored the goal. *)
+   mode of coqhammer.opt, each run in a directory of its own. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
