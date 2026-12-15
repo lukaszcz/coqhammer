@@ -372,17 +372,6 @@ let template_at_targets tm ~params ~variables ~targets =
            ~names:(params @ List.map formal_name variables) ~targets)
         tm.tm_branches }
 
-(* The pattern in the form of the diagnostics: [PVar x], [PCtor(d; q1, ...;
-   f1, ...)] with the fields printed in turn, and [PStuck(t)], the terms as
-   [string_of_coqterm] prints them. *)
-let rec string_of_pat p =
-  match p with
-  | PVar x -> "PVar " ^ x
-  | PCtor (d, qs, fs) ->
-     "PCtor(" ^ d ^ "; " ^ String.concat ", " (List.map string_of_coqterm qs)
-     ^ "; " ^ String.concat ", " (List.map string_of_pat fs) ^ ")"
-  | PStuck t -> "PStuck(" ^ string_of_coqterm t ^ ")"
-
 (* The value at which the counts of [clause_estimate] saturate: [max_int / 4].
    A count at the cap stands for every count from the cap up. *)
 let clause_estimate_cap = max_int / 4

@@ -22,6 +22,9 @@ Inductive mixed : forall b, match b return Type with true => True | _ => nat end
   -> Prop :=
 | mixed0 : mixed false 0
 | mixed1 : forall p : True, mixed true p -> mixed true p.
+Definition refl0 : 0 = 0 := eq_refl.
+Inductive J (p : 0 = 0) : Set := jc : J p | jd : nat -> J p.
+Inductive at_refl : J refl0 -> Prop := ar : at_refl (jc eq_refl).
 
 Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
@@ -85,6 +88,7 @@ Unset Hammer MembershipBridge.
 Set Hammer PredicatePatternRules.
 Hammer_cleanup.
 Redirect "spec_transl.d/rules_ev" Hammer_transl "ev".
+Redirect "spec_transl.d/rules_at_refl" Hammer_transl "at_refl".
 Goal forall n (h : ev (S (S n))), ev n.
 Proof.
   hammer_dump "rules16.p".

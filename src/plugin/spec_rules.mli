@@ -117,9 +117,6 @@ val template_at_targets :
   template -> params:string list -> variables:formal list ->
   targets:pat list -> template
 
-(* The pattern in the form of the diagnostics. *)
-val string_of_pat : pat -> string
-
 type outcome =
   | Clash
   (* two distinct constructors of one data inductive meet: the branch is

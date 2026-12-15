@@ -4579,13 +4579,13 @@ let split_type node k =
    pattern records the parameters, fields and proofs of each constructor
    from its typed term and the translation of a term over variables
    commutes with substituting a translated term for a variable.  The
-   pattern of the constructor term is the constructor over the child's
-   informative fields, in order, or the split is an internal error: the
-   reading of the telescope at [qs], which says which fields are
-   informative, and the translation, which says which arguments the term
-   retains, agree, so a child's target holds the spine that the translation
-   writes for that term and for every term of that instance whose proof
-   arguments it drops ([pat_of]).
+   constructor term is represented, and there is a child, where its
+   pattern is the constructor over the child's informative fields, in
+   order; then a child's target holds the spine that the translation writes
+   for that term and for every term of that instance whose proof arguments
+   it drops ([pat_of]).  It is not where the translation keeps a proof
+   among [qs]: at [J lem], with [lem] a constant defined as [eq_refl], the
+   term [c lem] is stuck, though a target [c eq_refl] is a [PCtor].
 
    Where the candidates state the guards of the node's variables
    ([guards]), each field is a variable of the child, stated as the generic
@@ -4707,33 +4707,33 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
     let fields = List.rev informative in
     pat_of ctx ~varying:(informative_names formals) ~vars:fields ctor
     >>= fun p ->
-    begin match p with
-    | PCtor (d, _, args)
-         when d = cname && args = List.map (fun y -> PVar y) fields -> ()
-    | _ ->
-       internal_error
-         ("the constructor term " ^ string_of_coqterm ctor
-          ^ " of a split is read as " ^ string_of_pat p)
-    end;
     return
-      { nd_params = node.nd_params; nd_ctx = ctx;
-        nd_variables = List.rev formals;
-        nd_targets = List.map (subst_pat k p) node.nd_targets;
-        nd_side = node.nd_side }
+      (match p with
+       | PCtor (d, _, args)
+            when d = cname && args = List.map (fun y -> PVar y) fields ->
+          Some
+            { nd_params = node.nd_params; nd_ctx = ctx;
+              nd_variables = List.rev formals;
+              nd_targets = List.map (subst_pat k p) node.nd_targets;
+              nd_side = node.nd_side }
+       | _ -> None)
   in
   let ((child, axioms), _) =
     speculate_translation (fun () -> Hashing.without_registrations build)
   in
-  { child with
-    nd_side =
-      child.nd_side ||
-        List.exists (fun (name, _) -> not (delivered name)) (axioms []) }
+  Option.map
+    (fun child ->
+       { child with
+         nd_side =
+           child.nd_side ||
+             List.exists (fun (name, _) -> not (delivered name)) (axioms []) })
+    child
 
 (* The split of [node] at its variable [k] ([Spec_rules.cover_oracle]):
    [None] where [k] is at no type to split ([split_type]), and otherwise a
    child per constructor [c] of its type [I qs], in declaration order,
    whose builder gives [None] where the constructor term of [c] is not
-   represented ([split_represented]), and the child ([cover_child])
+   represented ([split_represented], [cover_child]), and the child
    otherwise.  The work of the child is in term nodes ([term_size]) of the
    declarations and of the node, counted with nothing translated or built:
    the nodes of the declared type of [c] (its parameters, fields and
@@ -4771,9 +4771,7 @@ let cover_split ~guards ~delivered node k =
                ch_build =
                  (fun () ->
                     if split_represented node qs params_num c then
-                      Some
-                        (cover_child ~guards ~delivered node k (params_num, qs)
-                           c)
+                      cover_child ~guards ~delivered node k (params_num, qs) c
                     else
                       None) })
           (List.to_seq constrs))

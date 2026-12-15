@@ -49,6 +49,10 @@ bridge_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [
 d_ev.out - ^\$_inversion_%Dev\$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Dev @ \(%NS @ \(%NS @ [^)]*\)\)\)\) @ .*\(%Dev @ [^)]*\)\)\)\)$
+# A split whose constructor term keeps a proof parameter, jc refl0 against
+# jc eq_refl, is not made: at_refl has its inverse and no rule.
+rules_at_refl.out + ^\$_inversion_%Mat_refl:
+rules_at_refl.out - ^\$_inversion_%Mat_refl\$
 # DataPatternRules: the inversion of vec at 0 and of fin at 0.
 d_vec.out - ^\$_inversion_%Dvec\$
 drules_vec.out + ^\$_inversion_%Dvec\$[0-9]+: .*\(%Dvec @ [^)]*\) @ %NO\)\)\) @ \([^ ]* = \(%Dvnil @
