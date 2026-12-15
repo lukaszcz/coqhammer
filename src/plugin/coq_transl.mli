@@ -127,12 +127,10 @@ val reinit : hhdef list -> unit
    facts of proof hypotheses of one type, or of two types that the
    equalities make the same, are stated once, by the outermost.  The fact
    of a data hypothesis names the hypothesis and is always stated.  Only
-   the fact axiom is left out of the problem and of its provenance
-   ([problem_provenance]), not out of the bundle of the hypothesis, and
-   the axioms of the template committed with it stay.  It is decided on
-   the problem, whatever the order of the translations, the caches and the
-   premises, and leaves no line in the decision log, which a problem
-   composed twice, for itself and for its provenance, would repeat. *)
+   the fact axiom is left out of the problem, not out of the bundle of the
+   hypothesis, and the axioms of the template committed with it stay.  It
+   is decided on the problem, whatever the order of the translations, the
+   caches and the premises, and leaves no line in the decision log. *)
 val register_hypotheses : string list -> unit
 
 val translate : string (* name *) -> fol_axioms (* axioms *)
@@ -450,20 +448,7 @@ val declaration_cover : string -> (family_cover, string) result axioms_monad
 val leaf_emission :
   Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
 
-(* The owners of every axiom of the problem [write_problem] writes for the
-   same names, the conjecture included: the declarations (the conjecture,
-   the dependencies and their structural declarations) whose translated
-   bundles hold the axiom.  An axiom in several bundles has all their owners.
-   The fixed background axioms of every translation are in no bundle and
-   have no owner.  The axioms come sorted by name and each owner list is
-   sorted and without duplicates, both by [String.compare].  The axioms the
-   TPTP writer adds itself (see [output_problem]) are not among them. *)
-val problem_provenance : string (* conjecture name *) ->
-  string list (* dependency names *) -> (string * string list) list
-(* Writes the problem through the output function; returns the names of the
-   axioms the TPTP writer adds itself (Tptp_out.write_fol_problem). *)
-val output_problem : (string -> unit) (* output function *) ->
-  string (* conjecture name *) -> string list (* dependency names *) ->
-  string list
+val output_problem : out_channel -> string (* conjecture name *) ->
+  string list (* dependency names *) -> unit
 val write_problem : string (* file name *) -> string (* conjecture name *) ->
   string list (* dependency names *) -> unit

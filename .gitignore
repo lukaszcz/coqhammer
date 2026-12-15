@@ -24,11 +24,9 @@ Makefile.coq.mathcomp.conf
 META
 .filestoinstall
 
-# Hammer_dump TPTP problem dumps and their provenance sidecars (the test
-# harness redirects these to a temp directory; this only catches
-# manual/default dumps run inside the tree).
+# Hammer_dump TPTP problem dumps (the test harness redirects these to a temp
+# directory; this only catches manual/default dumps run inside the tree).
 tests/plugin/*.p
-tests/plugin/*.prov
 tests/plugin/spec_transl.d/
 
 *.annot

@@ -260,10 +260,6 @@ let escape_thm s =
   else
     add_prime (escape_special_thm s)
 
-let formula_name s =
-  let atom = escape_thm s in
-  String.sub atom 1 (String.length atom - 2)
-
 (******************************************************************************)
 (* Writing *)
 
@@ -475,27 +471,23 @@ let write_mult_arity_axioms out =
         in
         hlp (vname :: lst) (n - 1)
     in
-    let name = "$adef_" ^ k in
     out "fof(";
-    out (escape_thm name);
+    out (escape_thm ("$adef_" ^ k));
     out ", axiom, ";
     hlp [] n;
-    out ").\n";
-    name
+    out ").\n"
   in
-  List.fold_left
-    begin fun names (k, (n, v)) ->
+  List.iter
+    begin fun (k, (n, v)) ->
       if opt_always_zero_arity && not (Hashtbl.mem tconst_hash v) then
-        do_write k v n 0 :: names
+        do_write k v n 0
       else
         let m = Hashtbl.find const_hash v
         in
         if n <> m then
-          do_write k v n m :: names
-        else
-          names
+          do_write k v n m
     end
-    [] (sorted_bindings mconst_hash)
+    (sorted_bindings mconst_hash)
 
 let write_type_axioms out =
   let rec hlp c lst n =
@@ -528,17 +520,15 @@ let write_type_axioms out =
       in
       hlp c (vname :: lst) (n - 1)
   in
-  List.fold_left
-    begin fun names (c, n) ->
-      let name = "$tdef_" ^ c in
+  List.iter
+    begin fun (c, n) ->
       out "fof(";
-      out (escape_thm name);
+      out (escape_thm ("$tdef_" ^ c));
       out ", axiom, ";
       hlp c [] n;
-      out ").\n";
-      name :: names
+      out ").\n"
     end
-    [] (sorted_bindings tconst_hash)
+    (sorted_bindings tconst_hash)
 
 let write_fol_problem out axioms thm =
   log 1 ("write_fol_problem: " ^ fst thm);
@@ -567,13 +557,16 @@ let write_fol_problem out axioms thm =
       build_pred_hash (snd thm)
     end;
   List.iter (write_fol "axiom" out) axioms;
-  let arity_axioms =
-    if opt_multiple_arity_optimization then write_mult_arity_axioms out else []
-  in
-  let type_axioms = if opt_hastype then write_type_axioms out else [] in
+  if opt_multiple_arity_optimization then
+    begin
+      write_mult_arity_axioms out
+    end;
+  if opt_hastype then
+    begin
+      write_type_axioms out
+    end;
   write_fol "conjecture" out thm;
   Hashtbl.clear tconst_hash;
   Hashtbl.clear mconst_hash;
   Hashtbl.clear const_hash;
-  Hashtbl.clear pred_hash;
-  arity_axioms @ type_axioms
+  Hashtbl.clear pred_hash

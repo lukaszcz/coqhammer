@@ -2,8 +2,7 @@
 # Asserts on the outputs spec_transl.v writes to spec_transl.d/.  Each row
 # names an output, + (some line matches) or - (no line matches), and an
 # extended regular expression in which %D, %M and %N stand for the module
-# prefixes spec_defs., spec_transl. and Corelib.Init.Datatypes., and %T for a
-# tab.
+# prefixes spec_defs., spec_transl. and Corelib.Init.Datatypes.
 set -eu
 dir=${1:-spec_transl.d}
 status=0
@@ -13,7 +12,6 @@ while read -r file sign regex; do
   regex=${regex//%D/spec_defs\\.}
   regex=${regex//%M/spec_transl\\.}
   regex=${regex//%N/Corelib\\.Init\\.Datatypes\\.}
-  regex=${regex//%T/$'\t'}
   if grep -Eq -- "$regex" "$dir/$file"; then found=+; else found=-; fi
   if [ "$found" != "$sign" ]; then
     echo "spec_transl assertion FAILED: $file $sign $regex" >&2
@@ -61,12 +59,6 @@ facts.p + ^fof\('\$_hinv_h[^']*', axiom, cspec__defs_2eev___24a1\(cn\)\)\.$
 facts.p + ^fof\('\$_hinv_x[^']*', axiom, p\(c_24False\)\)\.$
 facts.p + ^fof\('\$_hinv_y[^']*', axiom, \(\(cy = cspec__defs_2eF1___24a1\(cm\)\) [|]
 nofacts.p - ^fof\('\$_hinv_
-# The provenance sidecar of a dumped problem: the origins of each formula.
-facts.p.prov + ^_HAMMER_GOAL%Tgoal$
-facts.p.prov + ^\$_hinv_h[^%T]*%Thyp:h$
-facts.p.prov + ^\$_inversion_%Dev%Tglobal:%Dev$
-facts.p.prov + ^\$_arrow_[^%T]*%Tglobal:%NS,hyp:g$
-facts.p.prov + ^\$adef_[^%T]*%Tbackground$
 # A family with eight or more constructors has constructor codes.
 d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 EOF
@@ -76,11 +68,6 @@ EOF
 rules() { grep -F "fof('\$_inversion_spec_defs.ev" "$dir/$1" | sed 's/[0-9][0-9]*/N/g'; }
 if [ -z "$(rules rules16.p)" ] || [ "$(rules rules16.p)" != "$(rules rules128.p)" ]; then
   echo "spec_transl assertion FAILED: the rules of ev depend on the premises" >&2
-  status=1
-fi
-# The sidecar names exactly the formulas of the problem.
-if [ "$(cut -f1 "$dir/facts.p.prov")" != "$(sed -n "s/^fof('\([^']*\)'.*/\1/p" "$dir/facts.p" | LC_ALL=C sort)" ]; then
-  echo "spec_transl assertion FAILED: facts.p.prov does not name the formulas of facts.p" >&2
   status=1
 fi
 exit $status

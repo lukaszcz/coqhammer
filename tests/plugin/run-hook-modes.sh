@@ -38,7 +38,7 @@ hook none - -; ok; logs "Warning: coqhammer.opt: No such file or directory"; not
 hook check check -; ok; nothing
 for mode in gen-atp "gen-atp intros"; do
   hook "${mode// /_}" "$mode" knn-32; ok
-  has atp/problems/knn-32/p01.p; has atp/problems/knn-32/p01.prov; has atp/problems/knn-32/g05.meta
+  has atp/problems/knn-32/p01.p; has atp/problems/knn-32/g05.meta
 done
 grep -q "^fof('\$_typeof_n'" "$dir/gen-atp_intros/atp/problems/knn-32/p01.p" || fail "the introduced n"
 grep -q "^fof('\$_typeof_n'" "$dir/gen-atp/atp/problems/knn-32/p01.p" && fail "n introduced without intros"

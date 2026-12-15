@@ -41,14 +41,12 @@ let ensure_absent path =
   | None -> ()
   | Some _ -> failwith ("paired output target appeared during publication: " ^ path)
 
-let write ~commit_path ~write_commit ~companions =
-  (* A target and the ids it may be removed under: that of a stale file found
-     now, then that of the temporary renamed onto it.  [Stdlib.] because
-     Rocq's own [Option] shadows the standard one here. *)
-  let target path = (path, ref (Stdlib.Option.to_list (file_id path))) in
-  let commit_target = target commit_path in
-  let companion_targets = List.map (fun (path, _) -> target path) companions in
-  let targets = commit_target :: companion_targets in
+let write ~commit_path ~write_commit ~companion_path ~write_companion =
+  let stale_commit = file_id commit_path in
+  let stale_companion = file_id companion_path in
+  (* [Stdlib.] because Rocq's own [Option] shadows the standard one here. *)
+  let commit_ids = ref (Stdlib.Option.to_list stale_commit) in
+  let companion_ids = ref (Stdlib.Option.to_list stale_companion) in
   let temporaries = ref [] in
   let cleanup () =
     (* Close every channel before unlinking any of them, so no removal races a
@@ -58,41 +56,35 @@ let write ~commit_path ~write_commit ~companions =
       (fun temporary ->
          ignore_errors (fun () -> unlink_if_owned temporary.path [temporary.id]))
       !temporaries;
-    List.iter
-      (fun (path, ids) -> ignore_errors (fun () -> unlink_if_owned path !ids))
-      targets
-  in
-  let create (path, _) =
-    let temporary = make_temporary path in
-    temporaries := temporary :: !temporaries;
-    temporary
-  in
-  let publish (path, ids) temporary =
-    ensure_absent path;
-    ids := temporary.id :: !ids;
-    Unix.rename temporary.path path
+    ignore_errors (fun () -> unlink_if_owned commit_path !commit_ids);
+    ignore_errors (fun () -> unlink_if_owned companion_path !companion_ids)
   in
   try
-    (* A retry must not leave an old output looking like the result of this
-       run if creating or writing its replacement subsequently fails.  Should
-       one removal raise, [cleanup] reattempts the others. *)
-    List.iter (fun (path, ids) -> unlink_if_owned path !ids) targets;
-    List.iter (fun (path, _) -> ensure_absent path) targets;
-    let commit = create commit_target in
-    let companion_files = List.map create companion_targets in
-    let result = write_commit commit.channel in
+    (* A retry must not leave an old pair looking like the result of this run
+       if creating or writing its replacement subsequently fails.  Should the
+       first removal raise, [cleanup] reattempts the second. *)
+    unlink_if_owned commit_path !commit_ids;
+    unlink_if_owned companion_path !companion_ids;
+    ensure_absent commit_path;
+    ensure_absent companion_path;
+    let commit = make_temporary commit_path in
+    temporaries := commit :: !temporaries;
+    let companion = make_temporary companion_path in
+    temporaries := companion :: !temporaries;
+    write_commit commit.channel;
     close_out commit.channel;
-    List.iter2
-      (fun (_, write_companion) temporary ->
-         write_companion result temporary.channel;
-         close_out temporary.channel)
-      companions companion_files;
+    write_companion companion.channel;
+    close_out companion.channel;
     (* The problem/commit file is the publication marker. The pre-rename
        absence checks avoid silently replacing a concurrently published file;
        gen-atp's per-goal paths exclude a same-target race between the checks
        and renames. *)
-    List.iter2 publish companion_targets companion_files;
-    publish commit_target commit
+    ensure_absent companion_path;
+    companion_ids := companion.id :: !companion_ids;
+    Unix.rename companion.path companion_path;
+    ensure_absent commit_path;
+    commit_ids := commit.id :: !commit_ids;
+    Unix.rename commit.path commit_path
   with e ->
     cleanup ();
     raise e
