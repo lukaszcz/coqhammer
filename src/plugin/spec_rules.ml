@@ -849,11 +849,6 @@ type local_limits = {
   ll_clauses : int option;
 }
 
-type local_fact =
-  | Full_fact of coqterm
-  | Common_fact of string * coqterm
-  | No_fact of string
-
 type 'n layer = {
   ly_node : 'n;
   ly_targets : pat list;
@@ -869,32 +864,29 @@ type 'n offer =
   | Refused
 
 type 'n local_chain = {
-  lc_fact : local_fact;
+  lc_fact : coqterm option;
   lc_layers : 'n layer list;
   lc_equalities : string list;
-  lc_cut : string option;
 }
 
 (* A record of a local fact, by how it is read with an assembly: [None]
    where it states nothing. *)
 type record = { read_with : 'a. 'a assembly -> 'a option }
 
-(* Whether [record] is within [limits], measured from its conjuncts before
-   it is built, or why it is not. *)
+(* Whether [record] states something and is within [limits], measured from
+   its conjuncts before it is built. *)
 let measured limits record =
   match record.read_with sizes with
-  | None -> Error "says nothing"
-  | Some n when n > limits.ll_size -> Error "size"
+  | None -> false
+  | Some n when n > limits.ll_size -> false
   | Some _ ->
      let estimate =
        try record.read_with estimates with Not_estimable -> None
      in
      match limits.ll_clauses, estimate with
-     | Some allowance, Some (clauses, _)
-          when clauses <= allowance && clauses < clause_estimate_cap ->
-        Ok ()
-     | None, _ -> Error "estimate"
-     | Some _, _ -> Error "clauses"
+     | Some allowance, Some (clauses, _) ->
+        clauses <= allowance && clauses < clause_estimate_cap
+     | None, _ | Some _, None -> false
 
 let built record = Option.get (record.read_with formulas)
 
@@ -935,22 +927,22 @@ let record_of at = { read_with = (fun alg -> read_attached alg at) }
 
 (* What the decision of a local fact makes of a layer, before the
    allowances of the size and the clauses: the full record of its
-   survivors; the conjuncts common to them that the layer does not state,
-   with why there is no full record; or why there is neither. *)
+   survivors; the conjuncts common to them that the layer does not state;
+   or neither. *)
 type decision =
   | Full_record of alternative list
-  | Common_record of string * coqterm list
-  | No_record of string
+  | Common_record of coqterm list
+  | No_record
 
-(* The common conjuncts of [layer] with [why], the reason there is no full
-   record, or why there is none either. *)
-let common_record layer why =
+(* The common conjuncts of [layer] that it does not state, [None] where
+   there is none. *)
+let common_record layer =
   match
     List.filter (fun c -> not (List.mem c layer.ly_stated))
       (common_conjuncts (List.map fst layer.ly_survivors))
   with
-  | [] -> Error (why ^ "; no common conjunct")
-  | cs -> Ok (why, cs)
+  | [] -> None
+  | cs -> Some cs
 
 let decide limits layer =
   let alternatives = List.map fst layer.ly_survivors in
@@ -960,17 +952,17 @@ let decide limits layer =
       at_parent = None; at_below = [] }
   in
   let constructors = layer.ly_constructors in
-  let without_full why =
-    match common_record layer why with
-    | Ok (why, cs) -> Common_record (why, cs)
-    | Error why -> No_record why
+  let without_full () =
+    match common_record layer with
+    | Some cs -> Common_record cs
+    | None -> No_record
   in
-  if (record_of full).read_with sizes = None then No_record "says nothing"
-  else if survived > limits.ll_survivors then without_full "survivors"
+  if (record_of full).read_with sizes = None then No_record
+  else if survived > limits.ll_survivors then without_full ()
   else if not (constructors > survived || constructors = 1 ||
                  List.exists snd layer.ly_survivors)
   then
-    without_full "no simplification"
+    without_full ()
   else
     Full_record alternatives
 
@@ -1285,35 +1277,27 @@ let descending ~rigid ~finite ~ctor_inductive ~read ~targets re =
     | None -> false
 
 let emission ~finite ~ctor_inductive ~targets c =
-  if c.cd_side then Error "side axiom"
-  else if c.cd_eliminated = 0 && c.cd_solved = 0 then
-    Error "no simplification"
-  else if c.cd_states_nothing then Error "says nothing"
-  else if
-    not (List.for_all
-           (descending ~rigid:false ~finite ~ctor_inductive
-              ~read:(fun indices -> Some indices) ~targets)
-           c.cd_recursive)
-  then
-    Error "recursion"
-  else Ok ()
+  not c.cd_side && (c.cd_eliminated <> 0 || c.cd_solved <> 0) &&
+  not c.cd_states_nothing &&
+  List.for_all
+    (descending ~rigid:false ~finite ~ctor_inductive
+       ~read:(fun indices -> Some indices) ~targets)
+    c.cd_recursive
 
 let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
-  let chain fact layers cut =
+  let chain fact layers =
     { lc_fact = fact; lc_layers = layers;
       lc_equalities =
-        consulted_equalities (List.concat_map (fun l -> l.ly_used) layers);
-      lc_cut = cut }
+        consulted_equalities (List.concat_map (fun l -> l.ly_used) layers) }
   in
-  let no_fact why = chain (No_fact why) [] None in
+  let no_fact = chain None [] in
   let at_root record =
     { at_layer = root; at_record = record; at_parent = None; at_below = [] }
   in
-  let common_fact why cs =
+  let common_fact cs =
     let record = record_of (at_root (Conjuncts cs)) in
-    match measured limits record with
-    | Ok () -> chain (Common_fact (why, built record)) [root] None
-    | Error why_not -> no_fact (why ^ "; common " ^ why_not)
+    if measured limits record then chain (Some (built record)) [root]
+    else no_fact
   in
   let unfolded_sizes ps =
     List.fold_left (fun n p -> saturating_add n (unfolded_size local_eqs p))
@@ -1358,27 +1342,26 @@ let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
     | Some parent -> path parent @ [at.at_layer]
     | None -> [at.at_layer]
   in
-  if limits.ll_layers < 1 then no_fact "layers"
+  if limits.ll_layers < 1 then no_fact
   else
     match decide limits root with
-    | No_record why -> no_fact why
-    | Common_record (why, cs) -> common_fact why cs
+    | No_record -> no_fact
+    | Common_record cs -> common_fact cs
     | Full_record alternatives ->
        let top = at_root (Alternatives alternatives) in
        let whole = record_of top in
        (* the fact with the layers [attached], the latest first, and the
           entries [queue] to attach a layer at, breadth-first *)
        let rec walk attached queue =
-         let finish cut =
-           chain (Full_fact (built whole)) (List.rev attached) cut
+         let finish () =
+           chain (Some (built whole)) (List.rev attached)
          in
          match queue with
-         | [] -> finish None
-         | _ :: _ when List.length attached >= limits.ll_layers ->
-            finish (Some "layers")
+         | [] -> finish ()
+         | _ :: _ when List.length attached >= limits.ll_layers -> finish ()
          | (parent, re) :: rest ->
             match offer parent.at_layer.ly_node re with
-            | Refused -> finish (Some "work")
+            | Refused -> finish ()
             | No_layer -> walk attached rest
             | Layer layer ->
                let layer =
@@ -1395,34 +1378,32 @@ let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
                  let at = below record in
                  let before = parent.at_below in
                  parent.at_below <- before @ [at];
-                 match measured limits whole with
-                 | Ok () -> walk (layer :: attached) (rest @ descent at)
-                 | Error why ->
-                    parent.at_below <- before;
-                    finish (Some why)
+                 if measured limits whole then
+                   walk (layer :: attached) (rest @ descent at)
+                 else begin
+                   parent.at_below <- before;
+                   finish ()
+                 end
                in
                match decide limits layer with
-               | No_record _ -> walk attached rest
+               | No_record -> walk attached rest
                | Full_record [] ->
                   let falsity =
                     { read_with =
                         (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
                   in
-                  begin match measured limits falsity with
-                  | Ok () ->
-                     chain (Full_fact (built falsity))
-                       (path (below (Alternatives []))) None
-                  | Error why -> finish (Some why)
-                  end
+                  if measured limits falsity then
+                    chain (Some (built falsity))
+                      (path (below (Alternatives [])))
+                  else finish ()
                | Full_record alternatives -> attach (Alternatives alternatives)
-               | Common_record (_, cs) -> attach (Conjuncts cs)
+               | Common_record cs -> attach (Conjuncts cs)
        in
-       match measured limits whole with
-       | Ok () -> walk [root] (descent top)
-       | Error why ->
-          match common_record root why with
-          | Ok (why, cs) -> common_fact why cs
-          | Error why -> no_fact why
+       if measured limits whole then walk [root] (descent top)
+       else
+         match common_record root with
+         | Some cs -> common_fact cs
+         | None -> no_fact
 
 (* [x] without the prefix [var_] and the suffix [_<digits>] that
    [refresh_varname] adds, where it has both *)

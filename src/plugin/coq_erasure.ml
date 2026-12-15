@@ -2330,65 +2330,6 @@ let walk_expansion ~siblings ctx indname params cls =
       Expansion_bounded
   with Expansion_exhausted -> Expansion_over_budget
 
-(* The decision log: when the environment variable [COQHAMMER_STAGE_R_LOG]
-   names a file, [log_decision fields] appends to it one line of the
-   [fields ()], separated by tabs.  Several translations may append to one
-   file at once, so the file is opened in append mode for each line and the
-   line is written in one call.  The log changes nothing that is translated:
-   a line that cannot be written is dropped, with a warning on the first one
-   of the process.  The fields are computed only when the log is written.
-   [log_optional_decision fields] writes the line of [fields ()] where it is
-   [Some] and none where it is [None], for a line whose very existence takes
-   a computation. *)
-let decision_log_warned = ref false
-
-(* Appends the line of [fields] to the decision log [path]. *)
-let write_decision path fields =
-  let line = String.concat "\t" fields ^ "\n" in
-  try
-    let channel =
-      open_out_gen [Open_wronly; Open_append; Open_creat] 0o644 path
-    in
-    Fun.protect ~finally:(fun () -> close_out_noerr channel)
-      (fun () -> output_string channel line; close_out channel)
-  with Sys_error msg ->
-    if not !decision_log_warned then begin
-      decision_log_warned := true;
-      Msg.warning
-        ("the decision log COQHAMMER_STAGE_R_LOG=" ^ path ^
-         " cannot be written (" ^ msg ^ "); its lines are dropped")
-    end
-
-let log_optional_decision fields =
-  match Sys.getenv_opt "COQHAMMER_STAGE_R_LOG" with
-  | Some path when path <> "" ->
-      Option.iter (write_decision path) (fields ())
-  | _ -> ()
-
-let log_decision fields = log_optional_decision (fun () -> Some (fields ()))
-
-(* The line [class<TAB>declaration<TAB>parameters<TAB>kind] of the decision
-   log for every instance the bounds make regular, each time a walk decides
-   it -- once until [clear] -- the kind being [cycle] or [budget].  The
-   parameters are those of the canonical [key], with the context slice they
-   are typed in when it is not empty. *)
-let log_expansion_verdict indname (cctx, ctm) verdict =
-  match verdict with
-  | Expansion_cyclic | Expansion_over_budget ->
-      log_decision (fun () ->
-        let listed show items = "[" ^ String.concat ", " (List.map show items) ^ "]" in
-        let params = listed string_of_coqterm (snd (flatten_app ctm)) in
-        let slice =
-          match List.rev cctx with
-          | [] -> ""
-          | bindings ->
-              " in " ^
-              listed (fun (name, ty) -> name ^ " : " ^ string_of_coqterm ty) bindings
-        in
-        let kind = if verdict = Expansion_cyclic then "cycle" else "budget" in
-        ["class"; indname; params ^ slice; kind])
-  | Expansion_bounded -> ()
-
 (* The formal parameters of the declaration [indname] as [classify_decl]
    classifies it, or [None] for a declaration it leaves unclassified: one with
    a constructor field that mentions a parameter.  A formal parameter can later
@@ -2429,7 +2370,7 @@ let declaration_formals indname =
       with Failure _ -> None
 
 (* The verdict of the bounds on the instance [indname params] in [ctx] of
-   class [cls], computed once per [expansion_key] and logged then: that of
+   class [cls], computed once per [expansion_key]: that of
    its walk, or, when the walk finds the expansion bounded, that of the
    declaration at its [declaration_formals].  The structural axioms of a
    declaration are stated unless [classify_decl] classifies it as a subset,
@@ -2461,7 +2402,6 @@ let rec expansion_verdict ~siblings ctx indname params cls =
         | verdict -> verdict
       in
       Hashtbl.add expansion_verdicts key verdict;
-      log_expansion_verdict indname key verdict;
       verdict
 
 (* The verdict of the declaration [indname] at its [declaration_formals], or

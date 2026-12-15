@@ -700,13 +700,6 @@ type local_limits = {
   ll_clauses : int option;
 }
 
-(* What a hypothesis states: the full fact; the conjuncts common to every
-   survivor, with why there is no full fact; or nothing, with why. *)
-type local_fact =
-  | Full_fact of coqterm
-  | Common_fact of string * coqterm
-  | No_fact of string
-
 (* A layer of a local fact, as the translation offers it: its node, the
    translation's own; its targets; the number of constructors of its
    family; the formulas that the problem states otherwise, the typings of
@@ -735,20 +728,15 @@ type 'n offer =
   | No_layer
   | Refused
 
-(* The local fact of a hypothesis with the layers it states, the first
-   first and the others in the order they were attached; the names of the
-   local equalities that their trials consulted ([consulted_equalities]),
-   the equalities the fact rests on; and why the walk of the chain stopped
-   with entries left: "layers", where it holds [ll_layers] layers and
-   entries that could have a layer were not visited, which says nothing of
-   whether any of them would have had one; "work", "size" or "clauses",
-   where a layer was not attached for that bound; or [None] where no entry
-   was left. *)
+(* The local fact of a hypothesis, the full fact or the conjuncts common to
+   every survivor, [None] where it states nothing; the layers it states, the
+   first first and the others in the order they were attached; and the
+   names of the local equalities that their trials consulted, sorted and
+   each once: the equalities the fact rests on. *)
 type 'n local_chain = {
-  lc_fact : local_fact;
+  lc_fact : coqterm option;
   lc_layers : 'n layer list;
   lc_equalities : string list;
-  lc_cut : string option;
 }
 
 (* [local_fact limits ~finite ~ctor_inductive ~local_eqs offer root] is the
@@ -766,21 +754,16 @@ type 'n local_chain = {
    than constructors), the family has one constructor, or a survivor
    [simplifies].  Otherwise the record is the conjuncts of
    [common_conjuncts] of the survivors that are not stated, [c1 & ... &
-   cn], where there is one, with the reason there is no full record:
-   "survivors" or "no simplification".  Otherwise the layer has none: "says
-   nothing", where the full record states nothing, every conjunct of a
-   survivor being stated, so that no common conjunct is left either, or
-   "<reason>; no common conjunct".  Never both records.
+   cn], where there is one.  Otherwise the layer has none, as where the full
+   record states nothing, every conjunct of a survivor being stated.  Never
+   both records.
 
    The first layer.  Its full record is the fact where it is within the
    size and the clause allowances of [limits]; otherwise its common
-   conjuncts are the fact, as [Common_fact (why, c)], [why] "size" or
-   "clauses" or the reason of the record, where they are within the
-   allowances; otherwise there is [No_fact why]: the reason of the record,
-   "<reason>; common size" or "<reason>; common clauses".  Where
-   [ll_clauses] is [None] no record is within the clause allowance, there
-   being none, and the reason is "estimate" in place of "clauses".  With
-   [ll_layers] under one there is [No_fact "layers"].
+   conjuncts are the fact, where they are within the allowances; otherwise
+   there is none.  Where [ll_clauses] is [None] no record is within the
+   clause allowance, there being none.  With [ll_layers] under one there is
+   none.
 
    The chain.  Below a full record of one survivor, its recursive entries
    ([alt_recursive], at the solution) are visited, in telescope order,
@@ -1079,18 +1062,17 @@ val descends :
   finite_ctor:(string -> bool) -> pat list -> pat list -> bool
 
 (* [emission ~finite ~ctor_inductive ~targets c] is whether the rule of the
-   candidate [c] at the targets [targets] is emitted, [Ok ()], or why not,
-   the first condition that fails, in this order:
-   - "side axiom": the translation of the leaf's node, or of a node above
-     it, added something, which is dropped ([cd_side]), so that the rule
-     cannot be stated without it;
-   - "no simplification": no constructor is eliminated and no field solved
-     beyond the generic inverse;
-   - "says nothing": the rule states nothing ([cd_states_nothing]);
-   - "recursion": an occurrence of the block ([cd_recursive]) is not known,
-     not at the same parameters, of a family for which [finite] does not
-     hold, or does not descend from the targets ([descends], a constructor
-     [d] finite where [finite (ctor_inductive d)] holds).
+   candidate [c] at the targets [targets] is emitted: unless
+   - the translation of the leaf's node, or of a node above it, added
+     something, which is dropped ([cd_side]), so that the rule cannot be
+     stated without it;
+   - no constructor is eliminated and no field solved beyond the generic
+     inverse ("no simplification");
+   - the rule states nothing ([cd_states_nothing]);
+   - an occurrence of the block ([cd_recursive]) is not known, not at the
+     same parameters, of a family for which [finite] does not hold, or does
+     not descend from the targets ([descends], a constructor [d] finite
+     where [finite (ctor_inductive d)] holds).
    A rule may rest on dependent injectivity ([cd_dependent]), which the
    injectivity axioms of the constructors state too.
 
@@ -1108,7 +1090,7 @@ val descends :
    does, is an occurrence that nothing is known of ([recursive_entry]). *)
 val emission :
   finite:(string -> bool) -> ctor_inductive:(string -> string) ->
-  targets:pat list -> candidate -> (unit, string) result
+  targets:pat list -> candidate -> bool
 
 (* [refresh_cover cv] is [cv] with fresh names for every variable name in
    it, bound or free: a name [var_<stem>_<n>] gets [refresh_varname

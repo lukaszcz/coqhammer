@@ -113,9 +113,9 @@ val reinit : hhdef list -> unit
    axiom of a hypothesis among the solutions, which is always discarded.
    What it leaves besides is keyed by the symbols it minted, which no
    later translation meets, as the definitions of its [$_let_] symbols
-   are, or changes nothing that a translation reads: the lines of the
-   decision log, and the counters, which a translation reads, if at all,
-   only as differences over what it builds.  A later translation that
+   are, or changes nothing that a translation reads: the counters, which a
+   translation reads, if at all, only as differences over what it
+   builds.  A later translation that
    meets the term of one of its lifts mints the lift again, registers it,
    and links it as the translation with the switch unset does, and no link
    names a lift of the discarded template.
@@ -130,7 +130,7 @@ val reinit : hhdef list -> unit
    the fact axiom is left out of the problem, not out of the bundle of the
    hypothesis, and the axioms of the template committed with it stay.  It
    is decided on the problem, whatever the order of the translations, the
-   caches and the premises, and leaves no line in the decision log. *)
+   caches and the premises. *)
 val register_hypotheses : string list -> unit
 
 val translate : string (* name *) -> fol_axioms (* axioms *)
@@ -165,16 +165,6 @@ val speculation_stats : unit -> int * int
    as; [[]] where the value of [c] is no block of at least two components.
    It does not read Hammer MutualFixpoints. *)
 val fixpoint_siblings : string -> string option list
-
-(* [fixpoint_block_counts siblings] are the numbers of the components of
-   the block whose answer of [fixpoint_siblings] is [siblings], a block of
-   at least two components: all of them, those that are constants, the
-   definition asked about included, and the others.  The translation of a
-   definition whose value is such a block writes them to the decision log,
-   on the line [mutual_block<TAB><definition><TAB>components=<n><TAB>
-   with=<c><TAB>without=<o>], once for each of its translations and
-   whatever the setting of Hammer MutualFixpoints. *)
-val fixpoint_block_counts : string option list -> int * int * int
 
 (* The siblings that [Coq_erasure.read_constructor] binds the other
    components of a fixpoint block to: those the translation names the
@@ -303,19 +293,12 @@ val generic_inverse : string -> Spec_rules.template -> coqterm option
 
 (* [optional_scope ctx indname params] is whether optional output may be
    derived from the inverse of the family [indname] at [params] in [ctx]:
-   [Ok ()] for a data family that [Coq_erasure.classify] finds regular at
-   [params] and for a [Prop]-sorted predicate that gets an inverse with a
-   branch.  Otherwise it is [Error] with the reason: "enum", "subset" (a
-   subset at [params] or at the declaration), "singleton", "empty" (a class
-   with no inhabitant, or a predicate with no constructor) or "no inversion"
-   (a missing constructor, [eq], or inversion axioms switched off).  The
-   reason "singleton" is never given, since the class is read only of a data
-   family and [Coq_erasure.classify] finds [CPropSingleton] only of an
-   inductive in [Prop]; it stays for the exhaustiveness of the match.  The
-   classification is read with [~memoized:false] and the fresh identifiers
-   given back. *)
-val optional_scope :
-  coqcontext -> string -> coqterm list -> (unit, string) result
+   for a data family that [Coq_erasure.classify] finds regular at [params],
+   not a subset at the declaration, and for a [Prop]-sorted predicate that
+   gets an inverse with a branch; not where a constructor is missing, for
+   [eq], or with inversion axioms switched off.  The classification is read
+   with [~memoized:false] and the fresh identifiers given back. *)
+val optional_scope : coqcontext -> string -> coqterm list -> bool
 
 (* What an informative index position is, by its type at the declaration's
    formal parameters: a stable data position, a saturated application of a
@@ -339,12 +322,11 @@ type family_cover = {
 
 (* [declaration_cover indname] is the cover of the family [indname] of the
    declarations, at its own parameters, and the axioms of its translation,
-   or [Error] with the reason it has none: "not an inductive" where
-   [indname] is no inductive of the declarations, such as a constant or an
-   inductive that the search blacklist hides; those of [optional_scope] at
-   the formal parameters; "no index" for a family with no index; and "no
-   stable index" for one whose informative index positions are none of them a
-   stable data position or a type index.  A family with only type indices
+   or [None] where it has none: where [indname] is no inductive of the
+   declarations, such as a constant or an inductive that the search
+   blacklist hides; where [optional_scope] at the formal parameters does not
+   hold; for a family with no index; and for one whose informative index
+   positions are none of them a stable data position or a type index.  A family with only type indices
    has the root alone as its cover.
 
    The cover is grown from the root, the tuple of the informative index
@@ -427,11 +409,10 @@ type family_cover = {
    constructors and of the positions only, so the cover is a function of
    the declarations and of the settings, up to the fresh names, whatever
    was translated before. *)
-val declaration_cover : string -> (family_cover, string) result axioms_monad
+val declaration_cover : string -> family_cover option axioms_monad
 
-(* Whether a family states the rule of the leaf [lf] of its cover, [Ok ()],
-   or why not: "root" for the root, which has no candidate, and otherwise
-   [Spec_rules.emission] of the leaf's candidate at its targets, with the
+(* Whether a family states the rule of the leaf [lf] of its cover: never for
+   the root, which has no candidate, and otherwise [Spec_rules.emission] of the leaf's candidate at its targets, with the
    finiteness of the inductives and the inductives of the constructors as
    the kernel records them.  The answer is the same for a [Prop]-sorted
    family and for a data family, and does not read the switches of the
@@ -445,8 +426,7 @@ val declaration_cover : string -> (family_cover, string) result axioms_monad
    surviving constructor states the equation of the subject with the
    constructor's spine, the spine of the template of the declaration, at
    its formal parameters, with the solutions of the fields substituted. *)
-val leaf_emission :
-  Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
+val leaf_emission : Spec_rules.candidate Spec_rules.leaf -> bool
 
 val output_problem : out_channel -> string (* conjecture name *) ->
   string list (* dependency names *) -> unit

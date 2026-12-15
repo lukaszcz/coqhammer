@@ -278,34 +278,6 @@ let fixpoint_siblings name =
      Hashtbl.add fixpoint_siblings_memo name siblings;
      siblings
 
-let fixpoint_block_counts siblings =
-  let components = List.length siblings in
-  let constants = 1 + List.length (List.filter Option.has_some siblings) in
-  (components, constants, components - constants)
-
-(* The line
-   [mutual_block<TAB><name><TAB>components=<n><TAB>with=<c><TAB>without=<o>]
-   of the decision log where the value of the definition [name] is a
-   fixpoint or cofixpoint block of at least two components
-   ([fixpoint_siblings]), whatever the setting of Hammer MutualFixpoints:
-   its components, those that are constants and the others
-   ([fixpoint_block_counts]).  [is_value] says whether the block met is the
-   value of [name]; it is asked only when the log is written. *)
-let log_mutual_block name ~is_value =
-  Coq_erasure.log_optional_decision (fun () ->
-    if not (is_value ()) then None
-    else
-      match fixpoint_siblings name with
-      | [] -> None
-      | siblings ->
-         let (components, constants, others) =
-           fixpoint_block_counts siblings
-         in
-         Some ["mutual_block"; name;
-               "components=" ^ string_of_int components;
-               "with=" ^ string_of_int constants;
-               "without=" ^ string_of_int others])
-
 (* The siblings the reader of constructor result indices binds the other
    components of a block to: those of [fixpoint_siblings] with [Hammer
    MutualFixpoints] set, none with it unset, where a reading through another
@@ -1091,15 +1063,6 @@ let prefix_product links =
        | Prefix_binder _ | Prefix_premise _ -> product)
     1 links
 
-(* The line [atoms<TAB><axiom><TAB><product>] of the decision log for an
-   axiom whose leading prefix states guards by their typing atoms
-   ([prefix_formula]). *)
-let log_prefix_atoms axiom = function
-  | Some product ->
-     Coq_erasure.log_decision
-       (fun () -> ["atoms"; axiom; string_of_int product])
-  | None -> ()
-
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
 
@@ -1487,9 +1450,6 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
         dname = !translation_owner && Defhash.mem dname &&
         coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
       in
-      (* Such a block has its line in the decision log, once for each
-         translation of the definition, whatever the switch below. *)
-      log_mutual_block dname ~is_value;
       (* With Hammer MutualFixpoints, when the block is the value of the
          definition being translated, a component that has a sibling
          constant is named by it and not lifted: the sibling's own bundle
@@ -2976,8 +2936,7 @@ and applied_prefix ctx ty x =
      return ([], leaf)
 
 (* The formula of the leading prefix and body [prefix] of the statement or
-   applied typing of the axiom [axiom], paired with the [prefix_product] when
-   some guard of the prefix is its typing atom.  As antecedents, the expanded
+   applied typing of the axiom [axiom].  As antecedents, the expanded
    enumeration guards of the prefix multiply the clauses of the axiom by
    their numbers of alternatives.  When the product exceeds
    [opt_guard_clause_factor], with [opt_guard_expansion_bounds] and Hammer
@@ -3012,27 +2971,22 @@ and prefix_formula axiom prefix =
     else 1
   in
   if product <= opt_guard_clause_factor then
-    return (assemble_prefix links body, None)
+    return (assemble_prefix links body)
   else
     let rec atomize = function
-      | [] -> return ([], false)
+      | [] -> return []
       | Prefix_binder ({ binder_alternatives = lazy (Some _); _ } as binder)
         :: links ->
          membership_atom binder >>= fun atom ->
-         atomize links >>= fun (links, atoms) ->
-         begin match atom with
-         | Some atom ->
-            return
-              (Prefix_binder { binder with binder_guard = atom } :: links, true)
-         | None ->
-            return (Prefix_binder binder :: links, atoms)
-         end
+         atomize links >>= fun links ->
+         let guard = Option.default binder.binder_guard atom in
+         return (Prefix_binder { binder with binder_guard = guard } :: links)
       | link :: links ->
-         atomize links >>= fun (links, atoms) ->
-         return (link :: links, atoms)
+         atomize links >>= fun links ->
+         return (link :: links)
     in
-    atomize links >>= fun (links, atoms) ->
-    return (assemble_prefix links body, if atoms then Some product else None)
+    atomize links >>= fun links ->
+    return (assemble_prefix links body)
 
 (* The typing atom [$HasType(x, T)] for the guard of the binder [x] of a
    prefix at the enumeration [T], with the membership bridge of [T] among the
@@ -3633,28 +3587,21 @@ and add_typing_axiom name ty =
            let applied_name =
              if !opt_applied_typing then axname ^ "$applied" else axname
            in
-           applied_form applied_name >>= fun (applied, atoms) ->
+           applied_form applied_name >>= fun applied ->
            make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
            if !opt_applied_typing then
              add_axiom (mk_axiom axname memb) >>
              if concludes_its_antecedents applied then
                return ()
-             else begin
-               log_prefix_atoms applied_name atoms;
+             else
                add_axiom (mk_axiom applied_name applied)
-             end
-           else begin
-             log_prefix_atoms applied_name atoms;
+           else
              add_axiom (mk_axiom axname (mk_and memb applied))
-           end
         | _ ->
            begin
              if erasable then applied_form axname
-             else
-               make_guard [] ty (Const(name)) >>= fun guard ->
-               return (guard, None)
-           end >>= fun (guard, atoms) ->
-           log_prefix_atoms axname atoms;
+             else make_guard [] ty (Const(name))
+           end >>= fun guard ->
            add_axiom (mk_axiom axname guard)
       in
       if opt_dependent_types &&
@@ -4460,29 +4407,15 @@ let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
      if prop_family indtype then
-       if not (inversion_switched_on indname ~prop:true) then
-         Error "no inversion"
-       else if constrs = [] then Error "empty"
-       else Ok ()
-     else if not (inversion_switched_on indname ~prop:false) then
-       Error "no inversion"
-     else if with_unique_ids_returned (fun () ->
-               skip_refinement_decl_axioms indname)
-     then
-       Error "subset"
+       inversion_switched_on indname ~prop:true && constrs <> []
      else
-       begin match
-         with_unique_ids_returned (fun () ->
-           Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
-             indname params)
-       with
-       | Coq_erasure.CRegular -> Ok ()
-       | Coq_erasure.CEnum _ -> Error "enum"
-       | Coq_erasure.CSubset _ -> Error "subset"
-       | Coq_erasure.CPropSingleton -> Error "singleton"
-       | Coq_erasure.CEmpty -> Error "empty"
-       end
-  | _ -> Error "no inversion"
+       inversion_switched_on indname ~prop:false &&
+       not (with_unique_ids_returned (fun () ->
+              skip_refinement_decl_axioms indname)) &&
+       with_unique_ids_returned (fun () ->
+         Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
+           indname params) = Coq_erasure.CRegular
+  | _ -> false
 
 (******************************************************************************)
 (* The generic inverse and the axioms of a declaration *)
@@ -5141,37 +5074,37 @@ let informative_positions args params_num =
 
 let declaration_cover indname =
   match Coq_erasure.get_inductive indname with
-  | None -> return (Error "not an inductive")
+  | None -> return None
   | Some (_, params_num, arity, _) ->
      let args = Coq_typing.get_type_args arity in
      let param_formals = Hhlib.take params_num args in
      let index_formals = Hhlib.drop params_num args in
      let ctx = List.rev param_formals in
-     match optional_scope ctx indname (mk_vars param_formals) with
-     | Error reason -> return (Error reason)
-     | Ok () ->
-        let positions = informative_positions args params_num in
-        if index_formals = [] then
-          return (Error "no index")
-        else if List.for_all (( = ) Not_stable) positions then
-          return (Error "no stable index")
-        else
-          cached declaration_covers
-            (fun fc ->
-               { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
-            indname
-            (fun () ->
-               make_cover indname
-                 ~data:(not (prop_family arity))
-                 args positions)
-          >>= fun fc -> return (Ok fc)
+     if not (optional_scope ctx indname (mk_vars param_formals)) then
+       return None
+     else
+       let positions = informative_positions args params_num in
+       if index_formals = [] ||
+            List.for_all (( = ) Not_stable) positions
+       then
+         return None
+       else
+         cached declaration_covers
+           (fun fc ->
+              { fc with fc_cover = Spec_rules.refresh_cover fc.fc_cover })
+           indname
+           (fun () ->
+              make_cover indname
+                ~data:(not (prop_family arity))
+                args positions)
+         >>= fun fc -> return (Some fc)
 
 let leaf_emission lf =
   match lf.Spec_rules.lf_visit with
   | Some v ->
      pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
        v.Spec_rules.vs_candidate
-  | None -> Error "root"
+  | None -> false
 
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration
@@ -5217,12 +5150,12 @@ let add_inversion_axioms indname =
    none. *)
 let add_pattern_rules indname =
   declaration_cover indname >>= function
-  | Error _ -> return ()
-  | Ok fc ->
+  | None -> return ()
+  | Some fc ->
      List.fold_left
        (fun added lf ->
           match leaf_emission lf, lf.Spec_rules.lf_visit with
-          | Ok (), Some v ->
+          | true, Some v ->
              added >>
                add_axiom
                  (mk_axiom
@@ -5320,7 +5253,7 @@ let context_equalities () =
 (* The family of the type [ty] of the hypothesis [name] where its
    translation states a local fact ([add_local_fact]): its name, its
    constructors, the number of its parameters, its arity and whether it is
-   a data family; the reason otherwise.  It is decided on [name] and [ty]
+   a data family; [None] otherwise.  It is decided on [name] and [ty]
    alone, before anything is translated, with the fresh identifiers given
    back.  Hammer LocalFacts is set; [name] is a local assumption
    ([local_assumption]); [ty] is a saturated occurrence [I p u] of a family
@@ -5338,37 +5271,31 @@ let context_equalities () =
    full fact.  A connective that [Coq_convert] lowers to a formula is no
    application of a family, and an assumption of [eq] has no inverse. *)
 let local_fact_family name ty =
-  if not !opt_local_facts then Error "switched off"
-  else if not (local_assumption name) then Error "not a local assumption"
+  if not (!opt_local_facts && local_assumption name) then None
   else
     with_unique_ids_returned (fun () ->
       match Coq_erasure.saturated_occurrence ty with
-      | None -> Error "not a family"
+      | None -> None
       | Some (indname, params, _) ->
          match Coq_erasure.get_inductive indname with
-         | None -> Error "not a family"
-         | Some (constrs, params_num, arity, _) ->
-            match optional_scope [] indname params with
-            | Error why -> Error why
-            | Ok () ->
-               let args = Coq_typing.get_type_args arity in
-               let data = not (prop_family arity) in
-               if List.length args <> Coq_erasure.telescope_length arity then
-                 Error "arity"
-               else if not data && args = [] then
-                 Error "states nothing"
-               else
-                 let positions = informative_positions args params_num in
-                 if List.mem Type_index positions &&
-                      not (List.mem Data_position positions)
-                 then
-                   Error "type index"
-                 else if positions = [] &&
-                           List.compare_length_with constrs 1 <> 0
-                 then
-                   Error "no index"
-                 else
-                   Ok (indname, constrs, params_num, arity, data))
+         | Some (constrs, params_num, arity, _)
+              when optional_scope [] indname params ->
+            let args = Coq_typing.get_type_args arity in
+            let data = not (prop_family arity) in
+            if List.length args <> Coq_erasure.telescope_length arity ||
+                 not data && args = []
+            then
+              None
+            else
+              let positions = informative_positions args params_num in
+              if List.mem Type_index positions &&
+                   not (List.mem Data_position positions) ||
+                 positions = [] && List.compare_length_with constrs 1 <> 0
+              then
+                None
+              else
+                Some (indname, constrs, params_num, arity, data)
+         | _ -> None)
 
 (* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
    states of [n] at [ty], [None] where it states none.  The translation is
@@ -5592,7 +5519,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
          | None ->
             match Coq_erasure.get_inductive family with
             | Some (constrs, _, sibling_arity, _)
-                 when optional_scope [] family params = Ok () ->
+                 when optional_scope [] family params ->
                if not (charge (declaration_nodes constrs params)) then
                  Error ()
                else begin
@@ -5637,9 +5564,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
          layer_at indname tm ~fresh:false ~data
            ~subject:(fun () -> Some (Const name)) ~targets
        with
-       | None ->
-          { lc_fact = No_fact "work"; lc_layers = []; lc_equalities = [];
-            lc_cut = None }
+       | None -> { lc_fact = None; lc_layers = []; lc_equalities = [] }
        | Some root ->
           let limits =
             { ll_survivors = opt_spec_hyp_survivors;
@@ -5704,35 +5629,11 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    adds no axiom: a later translation of one of its terms mints the lifts
    of the term, and a later arrow type delivers the dependencies of
    [$_arrow], as it would with the switch unset ([register_hypotheses]).
-   The conjecture is not read.  With the decision log on
-   ([Coq_erasure.log_decision]) each registered hypothesis
-   that Hammer LocalFacts reads has a line "local_fact", its name, its
-   family, the record of the first layer ("full", "common" or "none") and
-   the reason, for a full fact whose chain a bound stopped "chain <bound>",
-   the bound "layers", "work", "size" or "clauses", and for a fact its
-   size, its clause estimate and its layers ("size=<n>", "clauses=<k>",
-   "layers=<l>"). *)
+   The conjecture is not read. *)
 let add_local_fact name ty =
-  let decide family record why fact =
-    Coq_erasure.log_decision (fun () ->
-      ["local_fact"; name; Option.default "-" family; record; why]
-      @ match fact with
-        | Some (fm, layers) ->
-           ["size=" ^ string_of_int (Spec_rules.size fm);
-            "clauses="
-            ^ (match Spec_rules.clause_estimate Positive fm with
-               | Some (clauses, _) -> string_of_int clauses
-               | None -> "-");
-            "layers=" ^ string_of_int layers]
-        | None -> [])
-  in
-  let none family why = decide family "none" why None in
   match local_fact_family name ty with
-  | Error why ->
-     if !opt_local_facts && Hashtbl.mem local_hypotheses name then
-       none None why;
-     return ()
-  | Ok (indname, constrs, params_num, arity, data) ->
+  | None -> return ()
+  | Some (indname, constrs, params_num, arity, data) ->
      let (params, indices) =
        match Coq_erasure.saturated_occurrence ty with
        | Some (_, params, indices) -> (params, indices)
@@ -5749,41 +5650,28 @@ let add_local_fact name ty =
          (params @ indices
           @ List.concat_map (fun (_, s, t) -> [s; t]) equalities)
      in
-     if not (charge declarations) then begin
-       none (Some indname) "work";
+     if not (charge declarations) then
        return ()
-     end else begin
+     else begin
        let (((chain, axioms), retract), speculation) =
          speculate_translation (fun () ->
            Hashing.tentative_lifts (fun () ->
              local_fact_build name ~charge ~data ~equalities indname arity
                params_num params indices))
        in
-       let layers = List.length chain.Spec_rules.lc_layers in
-       let emit record why fm =
-         decide (Some indname) record why (Some (fm, layers));
-         if get_free_varnames fm <> [] then
-           internal_error ("a free variable in the local fact of " ^ name);
-         commit_speculation speculation;
-         (chain, axioms) >>= fun _ ->
-         add_axiom
-           (mk_axiom
-              (Atp_names.hinv_name
-                 { Atp_names.hinv_owner = name; hinv_ind = indname;
-                   hinv_eqs = chain.lc_equalities })
-              fm)
-       in
-       match chain.lc_fact with
-       | Spec_rules.Full_fact fm ->
-          emit "full"
-            (match chain.lc_cut with
-             | Some bound -> "chain " ^ bound
-             | None -> "")
-            fm
-       | Spec_rules.Common_fact (why, fm) ->
-          emit "common" why fm
-       | Spec_rules.No_fact why ->
-          none (Some indname) why;
+       match chain.Spec_rules.lc_fact with
+       | Some fm ->
+          if get_free_varnames fm <> [] then
+            internal_error ("a free variable in the local fact of " ^ name);
+          commit_speculation speculation;
+          (chain, axioms) >>= fun _ ->
+          add_axiom
+            (mk_axiom
+               (Atp_names.hinv_name
+                  { Atp_names.hinv_owner = name; hinv_ind = indname;
+                    hinv_eqs = chain.lc_equalities })
+               fm)
+       | None ->
           discard_speculation speculation;
           retract ();
           return ()
@@ -5847,8 +5735,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
   | _ ->
      begin
        if srt = SortProp then
-         prefix_formula name (statement_prefix [] ty) >>= fun (r, atoms) ->
-         log_prefix_atoms name atoms;
+         prefix_formula name (statement_prefix [] ty) >>= fun r ->
          add_axiom (mk_axiom name r)
        else
          add_typing_axiom name ty >> add_def_eq_axiom def
