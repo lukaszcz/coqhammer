@@ -110,10 +110,6 @@ let declaration_covers :
         Hashtbl.t =
   Hashtbl.create 64
 
-(* The number of covers computed since it was last read
-   ([take_cover_count]). *)
-let covers_computed = ref 0
-
 (* The registered hypotheses, whose translations may state local facts
    ([register_hypotheses]), each with its position in the order of
    registration, the order of the context. *)
@@ -125,10 +121,6 @@ let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
    ([register_hypotheses], [reinit], [cleanup]) resets to [None]. *)
 let local_equalities : (string * coqterm * coqterm) list option ref =
   ref None
-
-(* The number of templates of local facts started since it was last read
-   ([take_hyp_template_count]). *)
-let hyp_templates_started = ref 0
 
 (* The raw definitions that [reinit] adds to [Defhash], by name, for
    [fixpoint_siblings].  A raw term is the kernel term with its primitive
@@ -4598,13 +4590,6 @@ let inverse_alternatives tm =
          residual)
     tm.Spec_rules.tm_branches
 
-let weaker_guard_count tm =
-  List.fold_left
-    (fun count br ->
-       let (solved, _) = root_match ~simplify:true tm br in
-       count + List.length (Spec_rules.weaker_guards br solved))
-    0 tm.Spec_rules.tm_branches
-
 (* The rule of the generic inverse of the template [tm] with the
    alternatives [alternatives]: their disjunction under the antecedent of
    the inverse ([inverse_antecedent]). *)
@@ -4774,16 +4759,10 @@ let split_type node k =
    of its terms is served the child's lift, and no later lift is linked to
    that lift, so with Hammer PredicatePatternRules or Hammer
    DataPatternRules set a problem can lack a link that the problem with
-   the switch unset states.  With both unset, the diagnostic
-   [Hammer_spec_cover] computes the cover all the same and keeps the
-   translation state, so a later [Hammer_dump_transl], [hammer_transl] or
-   [Hammer_spec_template] with no [Hammer_cleanup] between can be served
-   a child's lift and lack the link too; a problem that [hammer] or the
-   hook translates begins with the caches cleared ([begin_problem]) and is
-   not affected.  The child is side where it added an axiom that
-   is not among the axioms of the template of the family, [delivered] says
-   which are, and so is every node below a side one, whose targets hold its
-   node's. *)
+   the switch unset states.  The child is side where it added an axiom
+   that is not among the axioms of the template of the family, [delivered]
+   says which are, and so is every node below a side one, whose targets
+   hold its node's. *)
 let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let open Spec_rules in
   let casting = guards && not !opt_closure_guards in
@@ -5094,14 +5073,14 @@ let make_cover indname ~data args positions =
        | None -> internal_error ("no generic inverse of " ^ indname)
      in
      let limits =
-       { lm_depth = !opt_spec_depth;
-         lm_size = saturating_mul !opt_spec_family_size_factor (fst inverse);
+       { lm_depth = opt_spec_depth;
+         lm_size = saturating_mul opt_spec_family_size_factor (fst inverse);
          lm_clauses =
            Option.map
              (fun (clauses, _) ->
-                saturating_mul !opt_spec_family_clause_factor clauses)
+                saturating_mul opt_spec_family_clause_factor clauses)
              (snd inverse);
-         lm_work = !opt_spec_cover_work }
+         lm_work = opt_spec_cover_work }
      in
      let names = List.map formal_name (tm.tm_params @ tm.tm_formals) in
      let renaming =
@@ -5146,7 +5125,6 @@ let make_cover indname ~data args positions =
            co_split = cover_split ~guards ~delivered }
          root
      in
-     incr covers_computed;
      return { fc_data = data; fc_positions = positions; fc_cover = cover }
 
 (* The positions of the informative indices of a family whose arity
@@ -5194,11 +5172,6 @@ let leaf_emission lf =
      pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
        v.Spec_rules.vs_candidate
   | None -> Error "root"
-
-let take_cover_count () =
-  let count = !covers_computed in
-  covers_computed := 0;
-  count
 
 (* The generic inverse [$_inversion_<indname>] of the family [indname] of the
    declarations, assembled from the template at the declaration
@@ -5293,11 +5266,6 @@ let registered_hypotheses () =
     (List.sort compare
        (Hashtbl.fold (fun name position acc -> (position, name) :: acc)
           local_hypotheses []))
-
-let take_hyp_template_count () =
-  let count = !hyp_templates_started in
-  hyp_templates_started := 0;
-  count
 
 (* Whether [name] is a local assumption of the goal's context: a registered
    hypothesis ([register_hypotheses]) whose raw definition [Hammer_main]
@@ -5514,9 +5482,8 @@ type sibling_trial = {
    only where it states its generic inverse at [params]
    ([optional_scope]).  The nodes of the declared types of its
    constructors and of [params] are charged first, as the declarations of
-   the hypothesis are ([add_local_fact]), and the template is counted
-   ([take_hyp_template_count]) and built on trial in the trial of the
-   hypothesis ([speculate_translation]), with the lifts it registers and
+   the hypothesis are ([add_local_fact]), and the template is built on
+   trial in the trial of the hypothesis ([speculate_translation]), with the lifts it registers and
    the entries it adds to the caches of the translation kept tentatively
    ([Hashing.tentative_lifts]).  These templates are kept as a prefix of
    the order they were built in ([register_hypotheses]): up to the last one
@@ -5629,7 +5596,6 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                if not (charge (declaration_nodes constrs params)) then
                  Error ()
                else begin
-                 incr hyp_templates_started;
                  let (((sibling, axioms), retract), speculation) =
                    speculate_translation (fun () ->
                      Hashing.tentative_lifts (fun () ->
@@ -5676,14 +5642,14 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
             lc_cut = None }
        | Some root ->
           let limits =
-            { ll_survivors = !opt_spec_hyp_survivors;
-              ll_layers = !opt_spec_hyp_layers;
-              ll_size = !opt_spec_hyp_size;
+            { ll_survivors = opt_spec_hyp_survivors;
+              ll_layers = opt_spec_hyp_layers;
+              ll_size = opt_spec_hyp_size;
               ll_clauses =
                 Option.map
                   (fun (clauses, _) ->
-                     min !opt_spec_hyp_clause_cap
-                       (saturating_mul !opt_spec_hyp_clause_factor clauses))
+                     min opt_spec_hyp_clause_cap
+                       (saturating_mul opt_spec_hyp_clause_factor clauses))
                   (clause_estimate Positive
                      (inverse_rule tm (inverse_alternatives tm))) }
           in
@@ -5725,9 +5691,8 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    sides of every equality of the context, for reading and preparing them,
    is charged before anything is built ([register_hypotheses]), and over
    [opt_spec_hyp_work] no template is started.  A template that is started
-   is counted ([take_hyp_template_count]) and built on trial
-   ([speculate_translation]), with the lifts it registers and the entries
-   it adds to the caches of the translation kept tentatively
+   is built on trial ([speculate_translation]), with the lifts it registers
+   and the entries it adds to the caches of the translation kept tentatively
    ([Hashing.tentative_lifts]), and so is the reading of the equalities,
    which each hypothesis makes in its own trial.  It is committed together
    with the fact: what it delivers is delivered, its lifts stay registered
@@ -5777,7 +5742,7 @@ let add_local_fact name ty =
      let work = ref 0 in
      let charge nodes =
        work := !work + nodes;
-       !work <= !opt_spec_hyp_work
+       !work <= opt_spec_hyp_work
      in
      let declarations =
        declaration_nodes constrs
@@ -5788,7 +5753,6 @@ let add_local_fact name ty =
        none (Some indname) "work";
        return ()
      end else begin
-       incr hyp_templates_started;
        let (((chain, axioms), retract), speculation) =
          speculate_translation (fun () ->
            Hashing.tentative_lifts (fun () ->

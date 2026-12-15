@@ -286,17 +286,6 @@ val inverse_template :
    does. *)
 val declaration_template : string -> Spec_rules.template option axioms_monad
 
-(* [weaker_guard_count tm] counts the fields of the branches of the template
-   [tm] of a declaration whose guard the simplified inverse states at a
-   solved field and that a computation at the solution might strengthen
-   ([Spec_rules.weaker_guards]): the fields whose type is a function applied
-   to arguments that mention a field solved by matching the branch at the
-   informative index formals, and whose guard holds, anywhere in it, a
-   typing atom whose type argument mentions that field ([br_computed]).  The
-   count is that of the matches of Hammer InversionSimplification, whatever
-   its setting. *)
-val weaker_guard_count : Spec_rules.template -> int
-
 (* [generic_inverse indname tm] is the formula of the generic inverse
    [$_inversion_<indname>] that the translation states under the current
    settings, assembled from the template [tm] of the declaration [indname]
@@ -354,18 +343,17 @@ type family_cover = {
    declarations, at its own parameters, and the axioms of its translation,
    or [Error] with the reason it has none: "not an inductive" where
    [indname] is no inductive of the declarations, such as a constant or an
-   inductive that the search blacklist hides, which every caller sees, the
-   diagnostic [Hammer_spec_cover] included; those of [optional_scope] at the
-   formal parameters; "no index" for a family with no index; and "no stable
-   index" for one whose informative index positions are none of them a
+   inductive that the search blacklist hides; those of [optional_scope] at
+   the formal parameters; "no index" for a family with no index; and "no
+   stable index" for one whose informative index positions are none of them a
    stable data position or a type index.  A family with only type indices
    has the root alone as its cover.
 
    The cover is grown from the root, the tuple of the informative index
    formals of the template of the declaration ([declaration_template]), by
-   [Spec_rules.walk_cover] under the limits of [Coq_transl_opts]
-   ([Coq_transl_opts.spec_limits]): a node is a context of the formal
-   parameters and of its variables with the tuple of its target patterns,
+   [Spec_rules.walk_cover] under the limits of [Coq_transl_opts]: a node is
+   a context of the formal parameters and of its variables with the tuple
+   of its target patterns,
    every branch of the template is matched at them, and a variable at a
    stable data position is split into one child per constructor of its
    type, with fresh variables for the constructor's fields at the
@@ -413,8 +401,7 @@ type family_cover = {
    that the template translated is found in the caches of the translation
    by the child that translates the term again, so the mark is a function
    of the declarations and of the settings: it does not depend on what was
-   translated before, on whether the template was cached, or on whether
-   [Hammer_spec_cover] or the translation of a problem asks for the cover.
+   translated before or on whether the template was cached.
    The lifts that a child minted stay in the caches of the translation,
    with their axioms and dependencies, and a later translation that meets
    the term of one of them delivers them, as it does for any cached lift.
@@ -424,13 +411,7 @@ type family_cover = {
    translation of such a term is served the child's lift, and no later lift
    is linked to it: with Hammer PredicatePatternRules or Hammer
    DataPatternRules set, a problem can lack a link that the problem with
-   the switch unset states.  With both unset, the diagnostic
-   [Hammer_spec_cover] computes the cover all the same and keeps the
-   translation state, so a later [Hammer_dump_transl], [hammer_transl] or
-   [Hammer_spec_template] with no [Hammer_cleanup] between can be served
-   a child's lift and lack the link too; a problem that [hammer] or the
-   hook translates begins with the caches cleared ([begin_problem]) and is
-   not affected.
+   the switch unset states.
 
    The cover is computed only when this function is called, which the
    translation of a problem does for a family that it states the generic
@@ -468,17 +449,6 @@ val declaration_cover : string -> (family_cover, string) result axioms_monad
    its formal parameters, with the solutions of the fields substituted. *)
 val leaf_emission :
   Spec_rules.candidate Spec_rules.leaf -> (unit, string) result
-
-(* The number of covers computed since it was last taken, by
-   [declaration_cover]; taking it sets it to zero. *)
-val take_cover_count : unit -> int
-
-(* The number of templates of local facts started since it was last taken,
-   by the translations of the registered hypotheses whose types are
-   admitted ([register_hypotheses]), those of the other families of their
-   blocks included; taking it sets it to zero.  With Hammer
-   LocalFacts unset no template is started. *)
-val take_hyp_template_count : unit -> int
 
 (* The owners of every axiom of the problem [write_problem] writes for the
    same names, the conjecture included: the declarations (the conjecture,

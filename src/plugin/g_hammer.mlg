@@ -47,27 +47,6 @@ VERNAC COMMAND EXTEND Hammer_plugin_transl CLASSIFIED AS QUERY
 | [ "Hammer_transl" string(name) ] -> { hammer_transl name }
 END
 
-VERNAC COMMAND EXTEND Hammer_plugin_estimate_transl CLASSIFIED AS QUERY
-| [ "Hammer_estimate_transl" string(name) ] -> { hammer_estimate_transl name }
-END
-
-VERNAC COMMAND EXTEND Hammer_plugin_spec_template CLASSIFIED AS QUERY
-| [ "Hammer_spec_template" string(name) ] -> { hammer_spec_template name }
-END
-
-VERNAC COMMAND EXTEND Hammer_plugin_spec_cover CLASSIFIED AS QUERY
-| [ "Hammer_spec_cover" string(name) ] -> { hammer_spec_cover name }
-END
-
-VERNAC COMMAND EXTEND Hammer_plugin_spec_limits CLASSIFIED AS SIDEFF
-| [ "Hammer_spec_limits" string(name) integer(n) ] ->
-  { hammer_spec_limits name n }
-END
-
-VERNAC COMMAND EXTEND Hammer_plugin_spec_stats CLASSIFIED AS QUERY
-| [ "Hammer_spec_stats" ] -> { hammer_spec_stats () }
-END
-
 VERNAC COMMAND EXTEND Hammer_plugin_dump_transl CLASSIFIED AS QUERY
 | [ "Hammer_dump_transl" string(name) string(fname) ] ->
   { hammer_dump_transl name fname }

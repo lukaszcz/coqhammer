@@ -218,32 +218,24 @@ let opt_guard_expansion_budget = 2048
 let opt_guard_clause_factor = 8
 
 (* The bounds of the cover of a family's index patterns
-   (Coq_transl.declaration_cover, Spec_rules.walk_cover).  They are no
-   Hammer option: the diagnostic command Hammer_spec_limits sets them, by
-   the names of [spec_limits], for every cover computed after it in the
-   process.  The caches of the declarations keep a family's cover as it was
-   computed, so a bound or a switch set between two uses of the cover takes
-   effect for that family once those caches are cleared: by Hammer_cleanup,
-   or by the translation of a goal, which clears them.  Hammer_cleanup
-   leaves the bounds as they are.  A variable is split only
-   above [opt_spec_depth] constructor layers along its index path.  The
-   candidate rules of a family's leaves are charged against
+   (Coq_transl.declaration_cover, Spec_rules.walk_cover).  A variable is
+   split only above [opt_spec_depth] constructor layers along its index
+   path.  The candidate rules of a family's leaves are charged against
    [opt_spec_family_size_factor] times the size of its generic inverse and
    [opt_spec_family_clause_factor] times its clause estimate.  The walk
    visits at most [opt_spec_cover_work] term nodes.  Every candidate is
    charged, also one that no rule is emitted for. *)
-let opt_spec_depth = ref 2
-let opt_spec_family_size_factor = ref 4
-let opt_spec_family_clause_factor = ref 4
-let opt_spec_cover_work = ref 16384
+let opt_spec_depth = 2
+let opt_spec_family_size_factor = 4
+let opt_spec_family_clause_factor = 4
+let opt_spec_cover_work = 16384
 
 (* The bounds of the local fact of a hypothesis (Coq_transl.add_local_fact,
-   Spec_rules.local_fact), set as those of the cover are, and read by each
-   hypothesis translated after they are set.  A full record of a layer of
-   the fact holds at most [opt_spec_hyp_survivors] constructors, and the
-   fact at most [opt_spec_hyp_layers] layers, its first included, shared
-   by the recursive fields of every layer.  The whole fact, every layer of
-   it, is within [opt_spec_hyp_size] nodes, and within
+   Spec_rules.local_fact).  A full record of a layer of the fact holds at
+   most [opt_spec_hyp_survivors] constructors, and the fact at most
+   [opt_spec_hyp_layers] layers, its first included, shared by the
+   recursive fields of every layer.  The whole fact, every layer of it, is
+   within [opt_spec_hyp_size] nodes, and within
    [opt_spec_hyp_clause_factor] times the clause estimate of the generic
    inverse at the parameters of the hypothesis
    (Coq_transl.local_fact_build) and at most [opt_spec_hyp_clause_cap]
@@ -251,27 +243,12 @@ let opt_spec_cover_work = ref 16384
    the layers included, matching the constructors of every layer and
    reading the typings of the context visit at most [opt_spec_hyp_work]
    term nodes. *)
-let opt_spec_hyp_survivors = ref 2
-let opt_spec_hyp_layers = ref 8
-let opt_spec_hyp_work = ref 4096
-let opt_spec_hyp_size = ref 4096
-let opt_spec_hyp_clause_factor = ref 4
-let opt_spec_hyp_clause_cap = ref 256
-
-(* The bounds above by their names in Hammer_spec_limits, in the order it
-   prints them. *)
-let spec_limits = [
-  ("depth", opt_spec_depth);
-  ("family_size_factor", opt_spec_family_size_factor);
-  ("family_clause_factor", opt_spec_family_clause_factor);
-  ("cover_work", opt_spec_cover_work);
-  ("hyp_survivors", opt_spec_hyp_survivors);
-  ("hyp_layers", opt_spec_hyp_layers);
-  ("hyp_work", opt_spec_hyp_work);
-  ("hyp_size", opt_spec_hyp_size);
-  ("hyp_clause_factor", opt_spec_hyp_clause_factor);
-  ("hyp_clause_cap", opt_spec_hyp_clause_cap);
-]
+let opt_spec_hyp_survivors = 2
+let opt_spec_hyp_layers = 8
+let opt_spec_hyp_work = 4096
+let opt_spec_hyp_size = 4096
+let opt_spec_hyp_clause_factor = 4
+let opt_spec_hyp_clause_cap = 256
 
 (***************************************************************************************)
 (* Debugging *)

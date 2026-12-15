@@ -864,9 +864,6 @@ val local_fact :
    at the node or before it ([Work]). *)
 type stop = No_demand | Depth | Size | Clauses | Work
 
-(* "no demand", "depth", "size", "clauses" and "work". *)
-val string_of_stop : stop -> string
-
 (* The bounds of a walk: a variable is split only when fewer than
    [lm_depth] constructor layers stand above it along its index path, the
    variables of the root at layer zero and the fields of a split one layer

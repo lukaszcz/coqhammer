@@ -976,14 +976,6 @@ let decide limits layer =
 
 type stop = No_demand | Depth | Size | Clauses | Work
 
-let string_of_stop stop =
-  match stop with
-  | No_demand -> "no demand"
-  | Depth -> "depth"
-  | Size -> "size"
-  | Clauses -> "clauses"
-  | Work -> "work"
-
 type limits = {
   lm_depth : int;
   lm_size : int;
