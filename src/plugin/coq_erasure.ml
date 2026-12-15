@@ -205,6 +205,11 @@ let is_sort = function
   | SortProp | SortSet | SortType -> true
   | _ -> false
 
+(* For every position of an index telescope, whether the index there is a
+   term: its type is neither a proposition nor a sort.  It refines
+   [informative_index_mask], which holds a position informative when its
+   type is not a proposition, so that a position whose type is a sort, an
+   index that is a type, is informative there and not here. *)
 let term_index_mask ctx index_formals =
   List.map2
     (fun (_, ty) informative -> informative && not (is_sort ty))
@@ -2334,16 +2339,8 @@ let walk_expansion ~siblings ctx indname params cls =
    of the process.  The fields are computed only when the log is written.
    [log_optional_decision fields] writes the line of [fields ()] where it is
    [Some] and none where it is [None], for a line whose very existence takes
-   a computation.  [without_decision_log f] is [f ()] with no line written,
-   for the translations that write no problem. *)
+   a computation. *)
 let decision_log_warned = ref false
-
-let decision_log_muted = ref false
-
-let without_decision_log f =
-  let muted = !decision_log_muted in
-  decision_log_muted := true;
-  Fun.protect ~finally:(fun () -> decision_log_muted := muted) f
 
 (* Appends the line of [fields] to the decision log [path]. *)
 let write_decision path fields =
@@ -2364,7 +2361,7 @@ let write_decision path fields =
 
 let log_optional_decision fields =
   match Sys.getenv_opt "COQHAMMER_STAGE_R_LOG" with
-  | Some path when path <> "" && not !decision_log_muted ->
+  | Some path when path <> "" ->
       Option.iter (write_decision path) (fields ())
   | _ -> ()
 

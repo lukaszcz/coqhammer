@@ -27,8 +27,6 @@ src/plugin/tptp_out.mli
 src/plugin/tptp_out.ml
 src/plugin/coq_transl.mli
 src/plugin/coq_transl.ml
-src/plugin/goal_census.mli
-src/plugin/goal_census.ml
 src/plugin/opt.ml
 src/plugin/parallel.ml
 src/plugin/features.mli

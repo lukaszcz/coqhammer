@@ -49,9 +49,6 @@ starts out/eprover-knn-32/g05.out "Success g05 eprover-knn-32 "
 hook reconstr_intros "reconstr intros" knn-32 cvc4-knn-32/p01=p01-introduced.out; ok
 starts out/cvc4-knn-32/p01.out "Success p01 cvc4-knn-32 "
 hook prove prove -; ok; line out/g05.out "Success g05"
-hook census census -; ok
-[ "$(wc -l < "$dir/$run/census/g05.tsv")" -eq 2 ] && [ "$(sed -n '2s/\t.*//p' "$dir/$run/census/g05.tsv")" = g05 ] ||
-  fail "census/g05.tsv is not a header and the row of g05"
 hook bad_line "gen-atp intros now" -
 logs 'Malformed first line of coqhammer.opt: "gen-atp intros now"; expected "<mode>" or "<mode> intros".'
 hook bad_cell gen-atp "knn-32 knn-33"

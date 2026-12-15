@@ -1,7 +1,7 @@
 open Hammer_lib
 open Hammer_errors
 
-type mode = Check | Gen_atp | Reconstr | Prove | Census
+type mode = Check | Gen_atp | Reconstr | Prove
 
 type t = { mode : mode; introduced : bool }
 
@@ -15,8 +15,7 @@ let all_cells =
     ["knn"; "nbayes"]
 
 let modes =
-  [("check", Check); ("gen-atp", Gen_atp); ("reconstr", Reconstr); ("prove", Prove);
-   ("census", Census)]
+  [("check", Check); ("gen-atp", Gen_atp); ("reconstr", Reconstr); ("prove", Prove)]
 
 let words = Hhlib.words (function ' ' | '\t' | '\r' | '\n' -> true | _ -> false)
 

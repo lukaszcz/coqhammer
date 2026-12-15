@@ -119,19 +119,6 @@ let covers_computed = ref 0
    registration, the order of the context. *)
 let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
 
-type local_fact_decision = {
-  hd_family : string option;
-  hd_record : string;
-  hd_reason : string;
-  hd_fact : (coqterm * int) option;
-  hd_equalities : string list;
-}
-
-(* The decisions of [add_local_fact] on the registered hypotheses, by name,
-   cleared with them by [reinit] and [cleanup]. *)
-let local_fact_decisions : (string, local_fact_decision) Hashtbl.t =
-  Hashtbl.create 16
-
 (* The unconditional equalities among the registered hypotheses
    ([context_equalities]), collected on the first demand: a value derived
    from the registered hypotheses, which every function that changes them
@@ -215,7 +202,6 @@ let reinit (lst : hhdef list) =
   in
   log 1 "Reinitializing...";
   Hashtbl.clear local_hypotheses;
-  Hashtbl.clear local_fact_decisions;
   local_equalities := None;
   (* The declaration caches are keyed on names and occurrences, not on the
      [Defhash] entries they were read through, so they are valid for one
@@ -5313,16 +5299,6 @@ let take_hyp_template_count () =
   hyp_templates_started := 0;
   count
 
-let keeping_counts f =
-  let covers = !covers_computed in
-  let templates = !hyp_templates_started in
-  Fun.protect f
-    ~finally:(fun () ->
-      covers_computed := covers;
-      hyp_templates_started := templates)
-
-let local_fact_decision name = Hashtbl.find_opt local_fact_decisions name
-
 (* Whether [name] is a local assumption of the goal's context: a registered
    hypothesis ([register_hypotheses]) whose raw definition [Hammer_main]
    gives as opaque, with no body, where a local definition is transparent,
@@ -5770,14 +5746,12 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
    the reason, for a full fact whose chain a bound stopped "chain <bound>",
    the bound "layers", "work", "size" or "clauses", and for a fact its
    size, its clause estimate and its layers ("size=<n>", "clauses=<k>",
-   "layers=<l>"), the fields of its decision ([local_fact_decision]). *)
+   "layers=<l>"). *)
 let add_local_fact name ty =
-  let decide d =
-    Hashtbl.replace local_fact_decisions name d;
+  let decide family record why fact =
     Coq_erasure.log_decision (fun () ->
-      ["local_fact"; name; Option.default "-" d.hd_family;
-       d.hd_record; d.hd_reason]
-      @ match d.hd_fact with
+      ["local_fact"; name; Option.default "-" family; record; why]
+      @ match fact with
         | Some (fm, layers) ->
            ["size=" ^ string_of_int (Spec_rules.size fm);
             "clauses="
@@ -5787,10 +5761,7 @@ let add_local_fact name ty =
             "layers=" ^ string_of_int layers]
         | None -> [])
   in
-  let none family why =
-    decide { hd_family = family; hd_record = "none"; hd_reason = why;
-             hd_fact = None; hd_equalities = [] }
-  in
+  let none family why = decide family "none" why None in
   match local_fact_family name ty with
   | Error why ->
      if !opt_local_facts && Hashtbl.mem local_hypotheses name then
@@ -5826,9 +5797,7 @@ let add_local_fact name ty =
        in
        let layers = List.length chain.Spec_rules.lc_layers in
        let emit record why fm =
-         decide { hd_family = Some indname; hd_record = record;
-                  hd_reason = why; hd_fact = Some (fm, layers);
-                  hd_equalities = chain.lc_equalities };
+         decide (Some indname) record why (Some (fm, layers));
          if get_free_varnames fm <> [] then
            internal_error ("a free variable in the local fact of " ^ name);
          commit_speculation speculation;
@@ -6089,7 +6058,6 @@ let cleanup () =
   Defhash.clear ();
   Hashtbl.clear raw_defs;
   Hashtbl.clear local_hypotheses;
-  Hashtbl.clear local_fact_decisions;
   local_equalities := None;
   clear_declaration_caches ();
   Axhash.clear ();

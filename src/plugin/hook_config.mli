@@ -5,7 +5,7 @@
    exercised by a plain OCaml unit test (tests/unit).  Every parser raises
    [HammerError] with a message naming what it rejects. *)
 
-type mode = Check | Gen_atp | Reconstr | Prove | Census
+type mode = Check | Gen_atp | Reconstr | Prove
 
 (* With [introduced], the hook runs its action on the goal after [intros] and
    restores the goal afterwards. *)
@@ -22,8 +22,8 @@ val cell_name : cell -> string
 val all_cells : cell list
 
 (* The first line of coqhammer.opt: [<mode>] or [<mode> intros], the words
-   separated by blanks, with [<mode>] one of check, gen-atp, reconstr, prove
-   and census. *)
+   separated by blanks, with [<mode>] one of check, gen-atp, reconstr and
+   prove. *)
 val parse_mode_line : string -> t
 
 (* COQHAMMER_HOOK_CELLS *)

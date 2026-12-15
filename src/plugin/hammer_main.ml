@@ -2145,37 +2145,6 @@ let hook_prove name =
   else
     Tacticals.tclIDTAC
 
-(* The evaluation hook's action in the mode census on the goal [gl]: the
-   file census/<name>.tsv, holding the header of [Goal_census] and the row of
-   the goal, with [Defhash] populated as for the problems of gen-atp and
-   nothing selected.  The counts are read from the declarations as they
-   are; the second set from their translation with the pattern rules and
-   the local facts switched on ([Goal_census.census]), which leaves the
-   switches, the translation state and the decision log as a problem of
-   gen-atp after it expects them.  The file replaces an earlier one of that
-   name, as a problem of gen-atp does.  A goal whose census cannot be
-   computed at all, because the goal or its context cannot be read, gets
-   the row of [Goal_census.failed] and [Goal_census.spec_failed]. *)
-let hook_census gl name =
-  let (counts, spec) =
-    try
-      let (goal, hyps, defs) = hook_goal_context gl in
-      Goal_census.census (goal :: hyps @ defs) (Hh_term.get_hhdef_name goal)
-        (List.map Hh_term.get_hhdef_name hyps)
-    with e when not (Goal_census.critical e) ->
-      (Goal_census.failed, Goal_census.spec_failed)
-  in
-  ignore (Sys.command "mkdir -p census");
-  let fname = "census/" ^ name ^ ".tsv" in
-  let tmp = fname ^ ".tmp" ^ string_of_int (Unix.getpid ()) in
-  Out_channel.with_open_text tmp
-    (fun oc ->
-       output_string oc
-         (Goal_census.header ^ "\n"
-          ^ Goal_census.row name counts spec ^ "\n"));
-  Sys.rename tmp fname;
-  Tacticals.tclIDTAC
-
 (* [f ()], or, when it raises [Sys_error], a warning and no change: the hook
    carries on past a file it cannot read or write. *)
 let hook_warn_on_sys_error f =
@@ -2195,7 +2164,6 @@ let hook_action mode cells name =
       | Hook_config.Gen_atp -> with_hook_options (fun () -> hook_gen_atp gl cells name)
       | Hook_config.Reconstr -> hook_reconstr gl cells name
       | Hook_config.Prove -> hook_prove name
-      | Hook_config.Census -> with_hook_options (fun () -> hook_census gl name)
     end
   end
 

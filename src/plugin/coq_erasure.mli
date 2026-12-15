@@ -168,12 +168,13 @@ val read_occurrence :
     [indices] of an occurrence of a family in [ctx], whose index telescope at
     the occurrence's parameters is [index_formals] ([index_formals_of]), as
     [read_constructor] reads the result indices of a constructor: with
-    [Hammer IndexTerms] set, every index at a position of [term_index_mask]
-    is exposed as an index of a constructor is, and the others are read as
-    written; with it unset, every index is read as written.  So a pattern of
-    a constructor and an index of an occurrence, read at the same position,
-    have their constructor heads exposed alike.  Where the mask cannot be
-    decided, every index is read as written, as for a constructor. *)
+    [Hammer IndexTerms] set, every index at a position whose type is neither
+    a proposition nor a sort is exposed as an index of a constructor is, and
+    the others are read as written; with it unset, every index is read as
+    written.  So a pattern of a constructor and an index of an occurrence,
+    read at the same position, have their constructor heads exposed alike.
+    Where the positions cannot be decided, every index is read as written,
+    as for a constructor. *)
 
 val constructor_index_data :
   siblings:fixpoint_siblings -> coqterm list -> int -> string ->
@@ -205,14 +206,6 @@ val informative_index_mask : coqcontext -> index_formals -> bool list
 val is_sort : coqterm -> bool
 (** [is_sort ty] is whether [ty] is one of the sorts [Prop], [Set] and
     [Type]. *)
-
-val term_index_mask : coqcontext -> index_formals -> bool list
-(** [term_index_mask ctx index_formals] is, for every position of an index
-    telescope, whether the index there is a term: its type is neither a
-    proposition nor a sort.  It refines [informative_index_mask], which holds
-    a position informative when its type is not a proposition, so that a
-    position whose type is a sort, an index that is a type, is informative
-    there and not here. *)
 
 type forded_index = {
   ford_arg : string;
@@ -441,12 +434,6 @@ val log_optional_decision : (unit -> string list option) -> unit
     not exist: where the log is written, the line of [fields ()] when it is
     [Some], and no line when it is [None]; [fields] is not called
     otherwise. *)
-
-val without_decision_log : (unit -> 'a) -> 'a
-(** [without_decision_log f] is [f ()] with no line written to the decision
-    log, whether it returns or raises: for a translation that writes no
-    problem, whose decisions a log shared with written problems must not
-    hold. *)
 
 val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a
