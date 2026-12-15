@@ -8,9 +8,9 @@
    inhabits its own type.  That fact is not decoration: a premise quantifying
    over a function is guarded by exactly that membership, so [q_all] below can
    be instantiated at [f] only if [$HasType f ($_arrow elt bool)] is available.
-   Pinned here: the unfolding and the membership are conjoined for a function
-   into an enum and for one into a subset, and a function with no erasable
-   content still gets the bare membership and nothing spurious beside it.
+   Pinned here: a function into an enum and one into a subset have the
+   membership as their typing axiom and the unfolding as their applied typing
+   axiom, and a function with no erasable content has the bare membership.
 
    The other half concerns which direction a type-unfolding axiom is stated in.
    For a *product* it must stay a one-way implication: over an empty domain the

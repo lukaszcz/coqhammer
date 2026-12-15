@@ -170,6 +170,10 @@ structural assertions that hold with the current translator:
   the boolean index is not unfolded into a lifted fixpoint copy that no axiom
   relates back to the constant the definition axiom uses; that lifted copy is
   forbidden. Their old nominal `$HasType ... reflect` leaves are forbidden.
+- At the default options, inverses omit the typing guards of parameters and
+  indices, the unfolding of a function's type is its `$applied` typing axiom
+  beside the membership, and the equations of a mutual fixpoint name its
+  siblings by their constants.
 - Stdlib regression constants: split-equation checks for `Nat.add`, `List.app`,
   and `Streams.hd`; structural checks for `List.Forall`, `eq_rect`, `eq_ind_r`,
   `proj1`, `proj1_sig`, `Acc_rect`, `Nat.eq_dec`, `Nat.eqb_spec`, `sumbool`,

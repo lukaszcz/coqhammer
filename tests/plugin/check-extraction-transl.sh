@@ -117,19 +117,21 @@ forbid_pattern "definition axioms are disjunction-free" '^\$_def_.*[|]'
 # -----------------------------------------------------------------------------
 
 # SProp hypotheses are proof-like: the argument becomes a formula premise and is
-# pruned from the term-level definition equation.  The unfolding is conjoined
-# with the membership that states the constant inhabits its own type, as
-# membership_transl.v pins for every product with erasable content.  The type is
-# a lifted name rather than an [$_arrow] application because an SProp domain is
-# proof-like, and remove_type canonicalizes only informative domains.
-require_pattern "SProp argument is translated as a premise" '^\$_typeof_extraction_transl\.sprop_arg_term: \(\(& @ \(\(\$HasType @ extraction_transl\.sprop_arg_term\) @ \$_type_[0-9]+\)\) @ \(\(=> @ extraction_transl\.sflag\) @ \(\(\$HasType @ extraction_transl\.sprop_arg_term\) @ Corelib\.Init\.Datatypes\.nat\)\)\)'
+# pruned from the term-level definition equation.  The unfolding is the applied
+# typing axiom, beside the membership that states the constant inhabits its own
+# type, as membership_transl.v pins for every product with erasable content.
+# The type is a lifted name rather than an [$_arrow] application because an
+# SProp domain is proof-like, and remove_type canonicalizes only informative
+# domains.
+require_pattern "SProp argument has its membership" '^\$_typeof_extraction_transl\.sprop_arg_term: \(\(\$HasType @ extraction_transl\.sprop_arg_term\) @ \$_type_[0-9]+\)$'
+require_pattern "SProp argument is translated as a premise" '^\$_typeof_extraction_transl\.sprop_arg_term\$applied: \(\(=> @ extraction_transl\.sflag\) @ \(\(\$HasType @ extraction_transl\.sprop_arg_term\) @ Corelib\.Init\.Datatypes\.nat\)\)$'
 require_pattern "SProp proof argument is pruned from the definition" '^\$_def_extraction_transl\.sprop_arg_term: \(extraction_transl\.sprop_arg_term = extraction_transl\.sprop_consumer\)'
 forbid_pattern "SProp proof argument must not be applied as a term" '^\$_def_extraction_transl\.sprop_arg_term:.*sprop_consumer @'
 
 # A Prop premise must leave the extracted term unapplied across the implication
 # (proof argument pruned from arity).
-require_pattern "spec_pruned type axiom keeps pruned arity" '^\$_typeof_extraction_transl\.spec_pruned:.*\(=> @ \(var_0_n_[0-9]+ = var_0_n_[0-9]+\)\) @ \(\(& @ \(\(\$HasType @ \(extraction_transl\.spec_pruned @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_n_[0-9]+ = \(extraction_transl\.spec_pruned @ var_0_n_[0-9]+\)\)\)'
-forbid_pattern "spec_pruned proof premise must not be applied as a term" '^\$_typeof_extraction_transl\.spec_pruned:.*extraction_transl\.spec_pruned @ .*\$Proof'
+require_pattern "spec_pruned type axiom keeps pruned arity" '^\$_typeof_extraction_transl\.spec_pruned\$applied:.*\(=> @ \(var_0_n_[0-9]+ = var_0_n_[0-9]+\)\) @ \(\(& @ \(\(\$HasType @ \(extraction_transl\.spec_pruned @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_n_[0-9]+ = \(extraction_transl\.spec_pruned @ var_0_n_[0-9]+\)\)\)'
+forbid_pattern "spec_pruned proof premise must not be applied as a term" '^\$_typeof_extraction_transl\.spec_pruned(\$applied)?:.*extraction_transl\.spec_pruned @ .*\$Proof'
 
 # User constants with proof/transport basenames must remain ordinary constants.
 require_pattern "shadow eq_rect definition is not a fake transport definition" '^\$_def_extraction_transl\.ShadowTransport\.eq_rect:.*= 4_e\)'
@@ -152,7 +154,7 @@ require_pattern "box_arg_collision split keeps outer and constructor a distinct"
 # formal [F : A -> Type] is not.  The definition unboxes the carrier and the
 # occurrence guard expands to the carrier guard plus the predicate payload.
 require_pattern "depbox_project unboxes an instance-dependent user subset" '^\$_def_extraction_transl\.depbox_project:.*= 1_b\)'
-require_pattern "depbox_project type axiom expands the dependent package guard" '^\$_typeof_extraction_transl\.depbox_project:.*\(& @ \(\(\$HasType @ var_1_b_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_P_[0-9]+ @ var_1_b_[0-9]+\)'
+require_pattern "depbox_project type axiom expands the dependent package guard" '^\$_typeof_extraction_transl\.depbox_project\$applied:.*\(& @ \(\(\$HasType @ var_1_b_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_P_[0-9]+ @ var_1_b_[0-9]+\)'
 
 # A mutually recursive pair of apparent refinement carriers is not collapsible.
 # Translation must terminate and retain its ordinary nominal guard.  The guard
@@ -186,28 +188,28 @@ require_pattern "k aux case false equation" '^\$_case_Corelib\.Init\.Datatypes\.
 forbid_pattern "k aux case equations are unit/guard-free" '^\$_case_Corelib\.Init\.Datatypes\.bool[$][0-9]+[$].*(\$HasType|\?\[|[|])'
 
 # Mutual fixpoints: translating either body emits two equations for the result
-# name and two equations for the sibling under the $_fix_<id>_ prefix.
+# name, whose successor equation names the sibling by its constant, and no
+# fresh symbol for the sibling.
 require_pattern "even zero equation" '^\$_def_extraction_matches\.even[$]O:'
-require_pattern "even successor equation" '^\$_def_extraction_matches\.even[$]S:'
-require_pattern "even translation emits odd sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]O:'
-require_pattern "even translation emits odd sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_odd[$]S:'
+require_pattern "even successor equation names odd" '^\$_def_extraction_matches\.even[$]S:.*= \(extraction_matches\.odd @'
+forbid_pattern "even translation emits no fresh symbol for odd" '^\$_fix_[0-9]+_[0-9]+_odd[$]'
 require_pattern "odd zero equation" '^\$_def_extraction_matches\.odd[$]O:'
-require_pattern "odd successor equation" '^\$_def_extraction_matches\.odd[$]S:'
-require_pattern "odd translation emits even sibling zero equation" '^\$_fix_[0-9]+_[0-9]+_even[$]O:'
-require_pattern "odd translation emits even sibling successor equation" '^\$_fix_[0-9]+_[0-9]+_even[$]S:'
+require_pattern "odd successor equation names even" '^\$_def_extraction_matches\.odd[$]S:.*= \(extraction_matches\.even @'
+forbid_pattern "odd translation emits no fresh symbol for even" '^\$_fix_[0-9]+_[0-9]+_even[$]'
 
 # A subset constructor with a proof binder before the carrier must still erase
 # the constructor occurrence in the type axiom guard.
-require_pattern "proof-first subset type axiom expands the payload on the erased carrier" '^\$_typeof_extraction_transl\.proof_first_make:.*\(\(\$HasType @ \(extraction_transl\.proof_first_make @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\).*var_0_n_[0-9]+ = \(extraction_transl\.proof_first_make @ var_0_n_[0-9]+\)'
-forbid_pattern "proof-first subset type axiom must not keep the constructor application" '^\$_typeof_extraction_transl\.proof_first_make:.*extraction_transl\.proof_first_intro'
+require_pattern "proof-first subset type axiom expands the payload on the erased carrier" '^\$_typeof_extraction_transl\.proof_first_make\$applied:.*\(\(\$HasType @ \(extraction_transl\.proof_first_make @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\).*var_0_n_[0-9]+ = \(extraction_transl\.proof_first_make @ var_0_n_[0-9]+\)'
+forbid_pattern "proof-first subset type axiom must not keep the constructor application" '^\$_typeof_extraction_transl\.proof_first_make(\$applied)?:.*extraction_transl\.proof_first_intro'
 forbid_pattern "proof-first subset definition must erase proof payloads" '^\$_def_extraction_transl\.proof_first_make:.*(Corelib\.Init\.Logic\.(I|eq_refl)|extraction_transl\.proof_first_intro)'
 
-# The h example has exactly two axioms: a carrier-only program equation and a
-# specification axiom with nat guards plus the expanded equality payload.
-require_count_exact "h emits exactly its definition and type axioms" '^\$_(def|typeof)_extraction_deptypes\.h:' 2
+# The h example has exactly three axioms: a carrier-only program equation, its
+# membership, and a specification axiom, its applied typing, with nat guards
+# plus the expanded equality payload.
+require_count_exact "h emits exactly its definition, typing and applied typing axioms" '^\$_(def|typeof)_extraction_deptypes\.h(\$applied)?:' 3
 require_pattern "h has the carrier-only definition equation" '^\$_def_extraction_deptypes\.h: !\[0_x : \$Any\]: \(!\[1_y : \$Any\]: \(!\[2_z : \$Any\]: .*\(\(\(extraction_deptypes\.h @ 0_x\) @ 1_y\) @ 2_z\) = 2_z'
-require_pattern "h has the specification-extracted axiom shape" '^\$_typeof_extraction_deptypes\.h:.*\$HasType @ var_0_x_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_1_y_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_2_z_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*=> @ \(\(& @ \(var_0_x_[0-9]+ = var_1_y_[0-9]+\)\) @ \(var_1_y_[0-9]+ = var_2_z_[0-9]+\)\).*& @ \(\(\$HasType @ \(\(\(extraction_deptypes\.h @ var_0_x_[0-9]+\) @ var_1_y_[0-9]+\) @ var_2_z_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_x_[0-9]+ = \(\(\(extraction_deptypes\.h @ var_0_x_[0-9]+\) @ var_1_y_[0-9]+\) @ var_2_z_[0-9]+\)\)'
-forbid_pattern "h type axiom must not keep a sig HasType atom" '^\$_typeof_extraction_deptypes\.h:.*Corelib\.Init\.Specif\.sig'
+require_pattern "h has the specification-extracted axiom shape" '^\$_typeof_extraction_deptypes\.h\$applied:.*\$HasType @ var_0_x_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_1_y_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_2_z_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*=> @ \(\(& @ \(var_0_x_[0-9]+ = var_1_y_[0-9]+\)\) @ \(var_1_y_[0-9]+ = var_2_z_[0-9]+\)\).*& @ \(\(\$HasType @ \(\(\(extraction_deptypes\.h @ var_0_x_[0-9]+\) @ var_1_y_[0-9]+\) @ var_2_z_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_x_[0-9]+ = \(\(\(extraction_deptypes\.h @ var_0_x_[0-9]+\) @ var_1_y_[0-9]+\) @ var_2_z_[0-9]+\)\)'
+forbid_pattern "h type axiom must not keep a sig HasType atom" '^\$_typeof_extraction_deptypes\.h(\$applied)?:.*Corelib\.Init\.Specif\.sig'
 forbid_pattern "h output must not mention erased sig/exist/proj1_sig" '^.*extraction_deptypes\.h.*Corelib\.Init\.Specif\.(sig|exist|proj1_sig)'
 forbid_pattern "h singleton collapse must not leave generic case" '^.*extraction_deptypes\.h.*\$_generic_case'
 forbid_pattern "default extraction output contains no opaque generic case symbol" '\$_generic_case_'
@@ -218,8 +220,8 @@ require_count_at_least "safe_pred has split definition axioms" '^\$_def_extracti
 require_pattern "safe_pred zero branch remains dead-code fallback" '^\$_def_extraction_deptypes\.safe_pred[$]O:.*Corelib\.Init\.Logic\.False_rect'
 forbid_pattern "safe_pred zero branch must not leak the erased sig package" '^\$_def_extraction_deptypes\.safe_pred[$]O:.*Corelib\.Init\.Specif\.sig'
 require_pattern "safe_pred successor branch unboxes the subset result" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*= var_0_[$]Anonymous_[0-9]+\)'
-require_pattern "safe_pred type axiom expands the subset payload" '^\$_typeof_extraction_deptypes\.safe_pred:.*var_0_n_[0-9]+ = \(Corelib\.Init\.Datatypes\.S @ \(extraction_deptypes\.safe_pred @ var_0_n_[0-9]+\)\)'
-forbid_pattern "safe_pred type axiom must not keep a sig HasType atom" '^\$_typeof_extraction_deptypes\.safe_pred:.*Corelib\.Init\.Specif\.sig'
+require_pattern "safe_pred type axiom expands the subset payload" '^\$_typeof_extraction_deptypes\.safe_pred\$applied:.*var_0_n_[0-9]+ = \(Corelib\.Init\.Datatypes\.S @ \(extraction_deptypes\.safe_pred @ var_0_n_[0-9]+\)\)'
+forbid_pattern "safe_pred type axiom must not keep a sig HasType atom" '^\$_typeof_extraction_deptypes\.safe_pred(\$applied)?:.*Corelib\.Init\.Specif\.sig'
 forbid_pattern "safe_pred successor branch must not keep eq_refl" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*Corelib\.Init\.Logic\.eq_refl'
 forbid_pattern "safe_pred successor branch must not keep exist" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*Corelib\.Init\.Specif\.exist'
 
@@ -236,7 +238,7 @@ require_pattern "proj1_sig has an identity definition" '^\$_def_Corelib\.Init\.S
 # after subset-match collapse; its argument guard expands to the carrier and
 # positivity payload.
 require_pattern "pval has an identity definition" '^\$_def_extraction_deptypes\.pval:.*= 0_p\)'
-require_pattern "pval type axiom expands the posnat guard" '^\$_typeof_extraction_deptypes\.pval:.*\(& @ \(\(\$HasType @ var_0_p_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(\(Corelib\.Init\.Peano\.lt @ Corelib\.Init\.Datatypes\.O\) @ var_0_p_[0-9]+\)'
+require_pattern "pval type axiom expands the posnat guard" '^\$_typeof_extraction_deptypes\.pval\$applied:.*\(& @ \(\(\$HasType @ var_0_p_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(\(Corelib\.Init\.Peano\.lt @ Corelib\.Init\.Datatypes\.O\) @ var_0_p_[0-9]+\)'
 forbid_pattern "pval definition must not mention mkpos" '^\$_def_extraction_deptypes\.pval:.*extraction_deptypes\.mkpos'
 
 # beq: sumbool-driven definition links through an auxiliary case symbol for
@@ -245,24 +247,24 @@ forbid_pattern "pval definition must not mention mkpos" '^\$_def_extraction_dept
 require_count_at_least "beq has a linking definition axiom" '^\$_def_extraction_deptypes\.beq[$]link:' 1
 require_pattern "beq link mentions Nat.eq_dec" '^\$_def_extraction_deptypes\.beq[$]link:.*Nat\.eq_dec'
 require_pattern "beq aux case mentions sumbool constructors" '^\$_case_Corelib\.Init\.Specif\.sumbool[$][0-9]+[$].*Corelib\.Init\.Specif\.(left|right)'
-require_pattern "beq type axiom expands bool enum result" '^\$_typeof_extraction_deptypes\.beq:.*extraction_deptypes\.beq @ var_0_n_[0-9]+.*Corelib\.Init\.Datatypes\.true.*Corelib\.Init\.Datatypes\.false'
-require_pattern "Nat.eq_dec type axiom expands sumbool payloads" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec:.*var_0_n_[0-9]+ = var_1_m_[0-9]+.*~ @ \(var_0_n_[0-9]+ = var_1_m_[0-9]+\)'
-forbid_pattern "Nat.eq_dec type axiom must not keep a sumbool HasType atom" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec:.*Corelib\.Init\.Specif\.sumbool'
+require_pattern "beq type axiom expands bool enum result" '^\$_typeof_extraction_deptypes\.beq\$applied:.*extraction_deptypes\.beq @ var_0_n_[0-9]+.*Corelib\.Init\.Datatypes\.true.*Corelib\.Init\.Datatypes\.false'
+require_pattern "Nat.eq_dec type axiom expands sumbool payloads" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec\$applied:.*var_0_n_[0-9]+ = var_1_m_[0-9]+.*~ @ \(var_0_n_[0-9]+ = var_1_m_[0-9]+\)'
+forbid_pattern "Nat.eq_dec type axiom must not keep a sumbool HasType atom" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec(\$applied)?:.*Corelib\.Init\.Specif\.sumbool'
 
 # between: sig2 is declaration-level subset-like and erases to its carrier while
 # both payload propositions are expanded in the type axiom.
 require_pattern "between has an unboxed definition axiom" '^\$_def_extraction_deptypes\.between:.*= 0_n\)'
-require_pattern "between type axiom expands both sig2 payloads" '^\$_typeof_extraction_deptypes\.between:.*Corelib\.Init\.Peano\.le @ var_0_n_[0-9]+\) @ \(extraction_deptypes\.between @ var_0_n_[0-9]+\).*Corelib\.Init\.Peano\.le @ \(extraction_deptypes\.between @ var_0_n_[0-9]+\)\) @ \(Corelib\.Init\.Datatypes\.S @ var_0_n_[0-9]+\)'
+require_pattern "between type axiom expands both sig2 payloads" '^\$_typeof_extraction_deptypes\.between\$applied:.*Corelib\.Init\.Peano\.le @ var_0_n_[0-9]+\) @ \(extraction_deptypes\.between @ var_0_n_[0-9]+\).*Corelib\.Init\.Peano\.le @ \(extraction_deptypes\.between @ var_0_n_[0-9]+\)\) @ \(Corelib\.Init\.Datatypes\.S @ var_0_n_[0-9]+\)'
 forbid_pattern "between definition must not mention exist2" '^\$_def_extraction_deptypes\.between:.*Corelib\.Init\.Specif\.exist2'
-forbid_pattern "between type axiom must not keep a sig2 HasType atom" '^\$_typeof_extraction_deptypes\.between:.*Corelib\.Init\.Specif\.sig2'
+forbid_pattern "between type axiom must not keep a sig2 HasType atom" '^\$_typeof_extraction_deptypes\.between(\$applied)?:.*Corelib\.Init\.Specif\.sig2'
 
 # tag: prod-with-Prop is a per-instance subset; pair erases to the informative
 # first component and the result guard carries the equality payload.
 require_pattern "tag has an unboxed definition axiom" '^\$_def_extraction_deptypes\.tag:.*= 0_n\)'
-require_pattern "tag type axiom expands the prod payload" '^\$_typeof_extraction_deptypes\.tag:.*\(& @ \(\(\$HasType @ \(extraction_deptypes\.tag @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_n_[0-9]+ = var_0_n_[0-9]+\)'
+require_pattern "tag type axiom expands the prod payload" '^\$_typeof_extraction_deptypes\.tag\$applied:.*\(& @ \(\(\$HasType @ \(extraction_deptypes\.tag @ var_0_n_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(var_0_n_[0-9]+ = var_0_n_[0-9]+\)'
 forbid_pattern "tag definition must not mention pair" '^\$_def_extraction_deptypes\.tag:.*Corelib\.Init\.Datatypes\.pair'
 forbid_pattern "tag proof payload is erased" '^\$_def_extraction_deptypes\.tag:.*Corelib\.Init\.Logic\.eq_refl'
-forbid_pattern "tag type axiom must not keep a prod HasType atom" '^\$_typeof_extraction_deptypes\.tag:.*Corelib\.Init\.Datatypes\.prod'
+forbid_pattern "tag type axiom must not keep a prod HasType atom" '^\$_typeof_extraction_deptypes\.tag(\$applied)?:.*Corelib\.Init\.Datatypes\.prod'
 
 # Indexed-family match: vhead is a normal split-pattern equation over Vector.t;
 # it must not introduce existential case bodies in definition axioms.
@@ -361,29 +363,45 @@ parse_binders "breflect inversion" "$breflect_line" universal 3 breflect_binders
 breflect_p=${breflect_binders[0]}
 breflect_index=${breflect_binders[1]}
 breflect_value=${breflect_binders[2]}
-require_text "breflect inversion types its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
-require_text "breflect inversion admits exactly the boolean result indices" "$breflect_line" "((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+breflect_index_guard="((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+require_text "breflect inversion begins with the guard of its subject" "$breflect_line" "![$breflect_value : \$Any]: (((=> @ ((| @ ((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p)))"
+forbid_text "breflect inversion does not type its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
+forbid_text "breflect inversion does not guard its boolean index" "$breflect_line" "$breflect_index_guard"
 require_text_count_exact "breflect ReflectT forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))) @ ((& @ $breflect_p) @ ($breflect_index = Corelib.Init.Datatypes.true)))" 1
 require_text_count_exact "breflect ReflectT reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ $breflect_p) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))))" 1
 require_text_count_exact "breflect ReflectF forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))) @ ((& @ (~ @ $breflect_p)) @ ($breflect_index = Corelib.Init.Datatypes.false)))" 1
 require_text_count_exact "breflect ReflectF reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ (~ @ $breflect_p)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))))" 1
 
-tagged_line=$(get_unique_line "tagged inversion" '$_inversion_extraction_indexed.tagged:')
-parse_binders "tagged inversion outer" "$tagged_line" universal 2 tagged_outer_binders
-parse_binders "tagged inversion constructor" "$tagged_line" existential 1 tagged_constructor_binders
-tagged_index=${tagged_outer_binders[0]}
-tagged_value=${tagged_outer_binders[1]}
-tagged_n=${tagged_constructor_binders[0]}
-require_text "tagged inversion correlates its outer guard and constructor" "$tagged_line" "((=> @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = (extraction_indexed.tg @ $tagged_index))) @ \$True))"
-require_text_count_exact "tagged inversion correlates its solved index, RHS, and constructor typing" "$tagged_line" "?[$tagged_n : \$Any]: (((& @ ((\$HasType @ $tagged_n) @ Corelib.Init.Datatypes.nat)) @ ((& @ ($tagged_index = $tagged_n)) @ ($tagged_value = (extraction_indexed.tg @ $tagged_n))))" 1
+# The guard of the subject is expanded, and the index solves the argument of
+# tg in it, so the index keeps its guard, before that of the subject.  The
+# field of tg is the index, solved: it has no witness, and the consequent
+# states its guard and the constructor at the index.
+require_tagged_antecedent() {
+  tagged_line=$(get_unique_line "$1" '$_inversion_extraction_indexed.tagged:')
+  parse_binders "$1 outer" "$tagged_line" universal 2 tagged_outer_binders
+  tagged_index=${tagged_outer_binders[0]}
+  tagged_value=${tagged_outer_binders[1]}
+  require_text "$1 begins with the guards of its solved index and its subject" \
+    "$tagged_line" \
+    "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ "\
+"Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = "\
+"(extraction_indexed.tg @ $tagged_index))) @ \$True))"
+}
+require_tagged_antecedent "tagged inversion"
+parse_binders "tagged inversion constructor" "$tagged_line" existential 0 \
+  tagged_constructor_binders
+require_text_count_exact "tagged inversion states the field at its index" \
+  "$tagged_line" \
+  "@ ((& @ ((\$HasType @ $tagged_index) @ Corelib.Init.Datatypes.nat)) @ "\
+"($tagged_value = (extraction_indexed.tg @ $tagged_index)))" 1
 
 okp_line=$(get_unique_line "okp inversion" '$_inversion_extraction_indexed.okp:')
 parse_binders "okp inversion" "$okp_line" universal 2 okp_binders
 okp_n=${okp_binders[0]}
 okp_index=${okp_binders[1]}
-require_text "okp inversion types its parameter" "$okp_line" "\$HasType @ $okp_n) @ Corelib.Init.Datatypes.nat"
-require_text "okp inversion types its result index" "$okp_line" "\$HasType @ $okp_index) @ Corelib.Init.Datatypes.nat"
-require_text_count_exact "okp inversion correlates its family parameters and successor index" "$okp_line" "((=> @ ((extraction_indexed.okp @ $okp_n) @ $okp_index)) @ ($okp_index = (Corelib.Init.Datatypes.S @ $okp_n)))" 1
+forbid_text "okp inversion does not type its parameter" "$okp_line" "\$HasType @ $okp_n) @ Corelib.Init.Datatypes.nat"
+forbid_text "okp inversion does not type its result index" "$okp_line" "\$HasType @ $okp_index) @ Corelib.Init.Datatypes.nat"
+require_text_count_exact "okp inversion correlates its family parameters and successor index" "$okp_line" "![$okp_index : \$Any]: (((=> @ ((extraction_indexed.okp @ $okp_n) @ $okp_index)) @ ($okp_index = (Corelib.Init.Datatypes.S @ $okp_n)))" 1
 
 vec_line=$(get_unique_line "vec inversion" '$_inversion_extraction_indexed.vec:')
 parse_binders "vec inversion outer" "$vec_line" universal 3 vec_outer_binders
@@ -394,7 +412,9 @@ vec_value=${vec_outer_binders[2]}
 vec_n=${vec_constructor_binders[0]}
 vec_payload=${vec_constructor_binders[1]}
 vec_tail=${vec_constructor_binders[2]}
-require_text "vec inversion correlates its outer typing guards" "$vec_line" "((=> @ ((\$HasType @ $vec_a) @ Type)) @ ((=> @ ((\$HasType @ $vec_index) @ Corelib.Init.Datatypes.nat)) @ ((=> @ ((\$HasType @ $vec_value) @ ((extraction_indexed.vec @ $vec_a) @ $vec_index)))"
+require_text "vec inversion begins with the guard of its subject" "$vec_line" "![$vec_value : \$Any]: (((=> @ ((\$HasType @ $vec_value) @ ((extraction_indexed.vec @ $vec_a) @ $vec_index))) @ ((| @ "
+forbid_text "vec inversion does not type its parameter" "$vec_line" "(\$HasType @ $vec_a) @ Type)"
+forbid_text "vec inversion does not type its index" "$vec_line" "(\$HasType @ $vec_index) @ Corelib.Init.Datatypes.nat)"
 require_text_count_exact "vec inversion correlates its vnil parameter and zero index" "$vec_line" "((& @ ($vec_index = Corelib.Init.Datatypes.O)) @ ($vec_value = (extraction_indexed.vnil @ $vec_a)))" 1
 require_text "vec inversion types its vcons index" "$vec_line" "?[$vec_n : \$Any]: (((& @ ((\$HasType @ $vec_n) @ Corelib.Init.Datatypes.nat))"
 require_text "vec inversion types its payload at the exact family parameter" "$vec_line" "?[$vec_payload : \$Any]: (((& @ ((\$HasType @ $vec_payload) @ $vec_a))"
@@ -447,16 +467,20 @@ require_text_count_exact "istack_index fords its solved index to the scrutinee i
 forbid_pattern "an unrecognized indexed refinement emits no carrier-collapsed equation" '^\$_def_extraction_indexed\.istack_index_deep[$]'
 require_pattern "an unrecognized indexed refinement keeps its typing axiom" '^\$_typeof_extraction_indexed\.istack_index_deep:'
 
-ibval_typeof_line=$(get_unique_line "ibval typing axiom" '$_typeof_extraction_indexed.ibval:')
+ibval_typeof_line=$(get_unique_line "ibval typing axiom" '$_typeof_extraction_indexed.ibval$applied:')
 parse_binders "ibval typing axiom" "$ibval_typeof_line" universal 2 ibval_typeof_binders
 ibval_n=${ibval_typeof_binders[0]}
 ibval_b=${ibval_typeof_binders[1]}
 require_text "ibval typing axiom types its exact index binder" "$ibval_typeof_line" "((\$HasType @ $ibval_n) @ Corelib.Init.Datatypes.nat)"
 require_text_count_exact "ibval typing axiom correlates its carrier and bound" "$ibval_typeof_line" "((& @ ((\$HasType @ $ibval_b) @ Corelib.Init.Datatypes.nat)) @ ((Corelib.Init.Peano.lt @ $ibval_b) @ $ibval_n))" 1
 require_text_count_exact "ibval typing axiom correlates its result application" "$ibval_typeof_line" "((\$HasType @ ((extraction_indexed.ibval @ $ibval_n) @ $ibval_b)) @ Corelib.Init.Datatypes.nat)" 1
-forbid_pattern "ibval type axiom has no nominal ibounded leaf" '^\$_typeof_extraction_indexed\.ibval:.*\$HasType.*extraction_indexed\.ibounded'
+forbid_pattern "ibval type axiom has no nominal ibounded leaf" '^\$_typeof_extraction_indexed\.ibval(\$applied)?:.*\$HasType.*extraction_indexed\.ibounded'
 
 ibounded_typeof_line=$(get_unique_line "indexed subset typing axiom" '$_typeof_extraction_indexed.ibounded:')
+ibounded_applied_line=$(get_unique_line "indexed subset applied typing axiom" '$_typeof_extraction_indexed.ibounded$applied:')
+parse_binders "indexed subset applied typing axiom" "$ibounded_applied_line" universal 1 ibounded_applied_binders
+ibounded_n=${ibounded_applied_binders[0]}
+[ "$ibounded_applied_line" = "\$_typeof_extraction_indexed.ibounded\$applied: ![$ibounded_n : \$Any]: (((=> @ ((\$HasType @ $ibounded_n) @ Corelib.Init.Datatypes.nat)) @ ((\$HasType @ (extraction_indexed.ibounded @ $ibounded_n)) @ Type)))" ] || fail "indexed subset declaration has the wrong applied typing axiom"
 [ "$ibounded_typeof_line" = '$_typeof_extraction_indexed.ibounded: (($HasType @ extraction_indexed.ibounded) @ (($_arrow @ Corelib.Init.Datatypes.nat) @ Type))' ] || fail "indexed subset declaration has the wrong ordinary type axiom"
 forbid_pattern "indexed subset constructor injectivity is skipped by default" '^\$_inj_extraction_indexed\.IBounded:'
 forbid_pattern "indexed subset inversion is skipped by default" '^\$_inversion_extraction_indexed\.ibounded:'
@@ -477,7 +501,7 @@ ibpart_carrier=${ibpart_lam_binders[0]}
   fail "under-applied indexed subset constructor does not collapse to its carrier"
 
 ibpart_bound="(Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ (Corelib.Init.Datatypes.S @ Corelib.Init.Datatypes.O)))))"
-ibpart_typeof_line=$(get_unique_line "under-applied indexed subset constructor typing axiom" '$_typeof_extraction_indexed.ibpart:')
+ibpart_typeof_line=$(get_unique_line "under-applied indexed subset constructor typing axiom" '$_typeof_extraction_indexed.ibpart$applied:')
 parse_binders "under-applied indexed subset constructor typing axiom" "$ibpart_typeof_line" universal 1 ibpart_typeof_binders
 ibpart_k=${ibpart_typeof_binders[0]}
 require_text "under-applied indexed subset constructor types its exact residual binder" "$ibpart_typeof_line" "((\$HasType @ $ibpart_k) @ Corelib.Init.Datatypes.nat)"
@@ -505,7 +529,7 @@ fromok_m=${fromok_binders[1]}
 require_text_count_exact "fromok singleton match is unconditional" "$fromok_line" "((extraction_indexed.fromok @ $fromok_n) @ $fromok_m) = (Corelib.Init.Datatypes.S @ $fromok_n)" 1
 forbid_pattern "fromok definition has no index or proof premise" '^\$_def_extraction_indexed\.fromok:.*=> @'
 
-fromok_typeof_line=$(get_unique_line "fromok typing axiom" '$_typeof_extraction_indexed.fromok:')
+fromok_typeof_line=$(get_unique_line "fromok typing axiom" '$_typeof_extraction_indexed.fromok$applied:')
 parse_binders "fromok typing axiom" "$fromok_typeof_line" universal 2 fromok_typeof_binders
 fromok_n=${fromok_typeof_binders[0]}
 fromok_m=${fromok_typeof_binders[1]}
@@ -559,7 +583,7 @@ forbid_pattern "dheight2 successor equation is unconditional" '^\$_def_extractio
 isT_line=$(get_unique_line "isT inversion" '$_inversion_extraction_indexed.isT:')
 parse_binders "isT inversion" "$isT_line" universal 1 isT_binders
 isT_index=${isT_binders[0]}
-require_text_count_exact "isT inversion correlates its typing guard, premise, and index" "$isT_line" "((=> @ ((\$HasType @ $isT_index) @ Type)) @ ((=> @ (extraction_indexed.isT @ $isT_index)) @ ($isT_index = Corelib.Init.Datatypes.nat)))" 1
+require_text_count_exact "isT inversion correlates its premise and index" "$isT_line" "![$isT_index : \$Any]: (((=> @ (extraction_indexed.isT @ $isT_index)) @ ($isT_index = Corelib.Init.Datatypes.nat)))" 1
 
 fromisT_line=$(get_unique_line "fromisT definition" '$_def_extraction_indexed.fromisT:')
 parse_binders "fromisT definition" "$fromisT_line" universal 1 fromisT_binders
@@ -567,7 +591,7 @@ fromisT_t=${fromisT_binders[0]}
 require_text_count_exact "fromisT returns zero for its exact source binder" "$fromisT_line" "(extraction_indexed.fromisT @ $fromisT_t) = Corelib.Init.Datatypes.O" 1
 forbid_pattern "fromisT definition has no singleton premise" '^\$_def_extraction_indexed\.fromisT:.*=> @'
 
-fromisT_typeof_line=$(get_unique_line "fromisT typing axiom" '$_typeof_extraction_indexed.fromisT:')
+fromisT_typeof_line=$(get_unique_line "fromisT typing axiom" '$_typeof_extraction_indexed.fromisT$applied:')
 parse_binders "fromisT typing axiom" "$fromisT_typeof_line" universal 1 fromisT_typeof_binders
 fromisT_t=${fromisT_typeof_binders[0]}
 require_text_count_exact "fromisT typing correlates its type, premise, application, and result" "$fromisT_typeof_line" "((=> @ ((\$HasType @ $fromisT_t) @ Type)) @ ((=> @ (extraction_indexed.isT @ $fromisT_t)) @ ((\$HasType @ (extraction_indexed.fromisT @ $fromisT_t)) @ $fromisT_t)))" 1
@@ -576,7 +600,8 @@ istrue_line=$(get_unique_line "istrue inversion" '$_inversion_extraction_indexed
 parse_binders "istrue inversion" "$istrue_line" universal 1 istrue_binders
 istrue_index=${istrue_binders[0]}
 istrue_enum="((| @ ((& @ ($istrue_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($istrue_index = Corelib.Init.Datatypes.false)) @ \$True))"
-require_text_count_exact "istrue inversion correlates its enum guard, premise, and index" "$istrue_line" "((=> @ $istrue_enum) @ ((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
+require_text_count_exact "istrue inversion correlates its premise and index" "$istrue_line" "![$istrue_index : \$Any]: (((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
+forbid_text "istrue inversion does not guard its boolean index" "$istrue_line" "$istrue_enum"
 
 fromtrue_line=$(get_unique_line "fromtrue definition" '$_def_extraction_indexed.fromtrue:')
 parse_binders "fromtrue definition" "$fromtrue_line" universal 1 fromtrue_binders
@@ -584,7 +609,7 @@ fromtrue_b=${fromtrue_binders[0]}
 require_text_count_exact "fromtrue returns true for its exact source binder" "$fromtrue_line" "(extraction_indexed.fromtrue @ $fromtrue_b) = Corelib.Init.Datatypes.true" 1
 forbid_pattern "fromtrue definition has no singleton premise" '^\$_def_extraction_indexed\.fromtrue:.*=> @'
 
-fromtrue_typeof_line=$(get_unique_line "fromtrue typing axiom" '$_typeof_extraction_indexed.fromtrue:')
+fromtrue_typeof_line=$(get_unique_line "fromtrue typing axiom" '$_typeof_extraction_indexed.fromtrue$applied:')
 parse_binders "fromtrue typing axiom" "$fromtrue_typeof_line" universal 1 fromtrue_typeof_binders
 fromtrue_b=${fromtrue_typeof_binders[0]}
 fromtrue_guard="((| @ ((& @ ($fromtrue_b = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($fromtrue_b = Corelib.Init.Datatypes.false)) @ \$True))"
@@ -600,7 +625,7 @@ jmeq_y=${jmeq_binders[3]}
 require_text_count_exact "JMeq singleton match returns its exact source payload" "$jmeq_line" "((((extraction_indexed.jmeq_match @ $jmeq_a) @ $jmeq_b) @ $jmeq_x) @ $jmeq_y) = $jmeq_x)" 1
 forbid_pattern "JMeq match definition has no proof premise" '^\$_def_extraction_indexed\.jmeq_match:.*=> @'
 
-jmeq_typeof_line=$(get_unique_line "JMeq match typing axiom" '$_typeof_extraction_indexed.jmeq_match:')
+jmeq_typeof_line=$(get_unique_line "JMeq match typing axiom" '$_typeof_extraction_indexed.jmeq_match$applied:')
 parse_binders "JMeq match typing axiom" "$jmeq_typeof_line" universal 4 jmeq_typeof_binders
 jmeq_a=${jmeq_typeof_binders[0]}
 jmeq_b=${jmeq_typeof_binders[1]}
@@ -615,7 +640,7 @@ require_text_count_exact "JMeq typing correlates its premise and result applicat
 # Corpus-wide shallowness gates for the covered constants.  WF-gated idiv
 # definitions and explicit stdlib structural snapshots are checked separately.
 forbid_pattern "covered extraction definitions do not mention erased packages" '^\$_def_extraction_deptypes\.(h|safe_pred|pval|beq|between|tag|vhead)[:$].*Corelib\.Init\.Specif\.(sig|sig2|exist|exist2|proj1_sig)'
-forbid_pattern "covered extraction type axioms do not keep classified HasType leaves" '^\$_typeof_extraction_deptypes\.(h|safe_pred|pval|beq|between|tag):.*Corelib\.Init\.(Specif\.(sig|sig2|sumbool)|Datatypes\.prod)'
+forbid_pattern "covered extraction type axioms do not keep classified HasType leaves" '^\$_typeof_extraction_deptypes\.(h|safe_pred|pval|beq|between|tag)(\$applied)?:.*Corelib\.Init\.(Specif\.(sig|sig2|sumbool)|Datatypes\.prod)'
 
 # WF recursion: Program Fixpoint/Fix_sub idiv and the bare Fix/Fix_F fixtures
 # expose only premised unfolding equations.  The erased b <> 0 premise is
@@ -678,7 +703,7 @@ require_count_at_least "Nat.eq_dec has a definition axiom" '^\$_def_Stdlib\.Arit
 # budgeted head normalization as the case path, so it does not unfold the
 # boolean test into a lifted fixpoint copy that nothing relates back to the
 # constant the rest of the problem speaks of.
-nat_eqb_spec_line=$(get_unique_line "Nat.eqb_spec typing axiom" '$_typeof_Stdlib.Arith.PeanoNat.Nat.eqb_spec:')
+nat_eqb_spec_line=$(get_unique_line "Nat.eqb_spec typing axiom" '$_typeof_Stdlib.Arith.PeanoNat.Nat.eqb_spec$applied:')
 parse_binders "Nat.eqb_spec typing axiom" "$nat_eqb_spec_line" universal 2 nat_eqb_spec_binders
 nat_eqb_x=${nat_eqb_spec_binders[0]}
 nat_eqb_y=${nat_eqb_spec_binders[1]}
@@ -696,8 +721,8 @@ nat_eqb_false_branch="((& @ (((Stdlib.Arith.PeanoNat.Nat.eqb_spec @ $nat_eqb_x) 
 require_text_count_exact "Nat.eqb_spec true branch correlates its outer binders, tag proposition, payload, and boolean helper" "$nat_eqb_spec_line" "$nat_eqb_true_branch" 1
 require_text_count_exact "Nat.eqb_spec false branch correlates its outer binders, tag proposition, payload, and boolean helper" "$nat_eqb_spec_line" "$nat_eqb_false_branch" 1
 
-forbid_pattern "Nat.eqb_spec unfolds no boolean index into a lifted fixpoint" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eqb_spec:.*\$_fix_'
-forbid_pattern "Nat.eqb_spec has no nominal reflect guard" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eqb_spec:.*\$HasType.*Corelib\.Init\.Datatypes\.reflect'
+forbid_pattern "Nat.eqb_spec unfolds no boolean index into a lifted fixpoint" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eqb_spec(\$applied)?:.*\$_fix_'
+forbid_pattern "Nat.eqb_spec has no nominal reflect guard" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eqb_spec(\$applied)?:.*\$HasType.*Corelib\.Init\.Datatypes\.reflect'
 
 require_pattern "sumbool has an inversion axiom" '^\$_inversion_Corelib\.Init\.Specif\.sumbool:'
 introT_line=$(get_unique_line "introT formula" 'Corelib.ssr.ssrbool.introT:')
