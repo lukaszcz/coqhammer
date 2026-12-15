@@ -32,7 +32,7 @@ val get_cases : string list -> string list
 
 (* A local fact $_hinv_<h>$<ind>$<e1>...$<en>: the hypothesis [h] it inverts,
    the family [ind] of [h]'s type, and the local equalities [e1 ... en] that
-   matching used.  A name with an empty segment is dropped. *)
+   matching used. *)
 type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 val get_hinvs : string list -> hinv list
 

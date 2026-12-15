@@ -76,7 +76,7 @@ let get_hinvs lst =
        (fun s ->
           (* Hypothesis and inductive names contain no '$'. *)
           match String.split_on_char '$' s with
-          | owner :: ind :: eqs when not (List.mem "" (owner :: ind :: eqs)) ->
+          | owner :: ind :: eqs ->
              Some { hinv_owner = owner; hinv_ind = ind; hinv_eqs = eqs }
           | _ ->
              None)

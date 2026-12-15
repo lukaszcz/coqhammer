@@ -48,7 +48,7 @@ type atp_info = {
      equalities of [hinvs]; unreserved *)
   owners : string list;
   inversion_premises : string list; (* subjects of $_inversion_; unreserved *)
-  hinvs : Atp_names.hinv list; (* the $_hinv_ names with no empty segment; unfiltered *)
+  hinvs : Atp_names.hinv list; (* the $_hinv_ names; unfiltered *)
 }
 
 val prn_atp_info : atp_info -> string
