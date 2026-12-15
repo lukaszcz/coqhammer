@@ -582,27 +582,7 @@ let check_goal_prop gl =
 
 (***************************************************************************************)
 
-(* What one reconstruction attempt runs with: the arguments the tactics take
-   from the ATP core and the hypotheses cleared before they run. *)
-type reconstruction_args = {
-  ra_deps : EConstr.t list;
-  ra_defs : Constant.t list;
-  ra_inverts : inductive list;
-  ra_clear : Id.t list;
-}
-
-(* The reconstruction tactics, each with its name as it is written in a proof
-   script, without its arguments: the pretactics and the numbered batches,
-   in order the first batch, the general batches, the batch of the
-   "dep: on" tactics last among them, and the legacy batches. *)
-type reconstruction_tactics = {
-  rt_pretactics : (unit Proofview.tactic * string) list;
-  rt_batches : (unit Proofview.tactic * string) list list;
-}
-
-(* The reconstruction tactics for [args]: each uses the dependencies and is
-   given the definitions to unfold and the inversion hints. *)
-let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = inverts; _ } =
+let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
     let opts =
       if defs <> [] then { opts with s_unfolding = SSome defs } else opts
@@ -831,14 +811,12 @@ let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = invert
     [ (reauto, "srun (eauto)"); (rcongruence, "scongruence");
       (rtrivial, "strivial"); (rfirstorder, "sfirstorder") ]
   in
-  let first =
-    [ (rhauto, "hauto");
-      (rqauto, "qauto");
-      (rhfcrush, "hfcrush");
-      (rhlqauto, "hauto lq: on")
-    ]
-  in
-  let general = [
+  let tactics = [
+      [ (rhauto, "hauto");
+        (rqauto, "qauto");
+        (rhfcrush, "hfcrush");
+        (rhlqauto, "hauto lq: on")
+      ];
       [ (rhcrush, "hcrush");
         (rhbauto, "hauto brefl: on");
         (rhauto_lq_nodrew, "hauto lq: on drew: off");
@@ -869,45 +847,32 @@ let reconstruction_tactics { ra_deps = deps; ra_defs = defs; ra_inverts = invert
         (rhbauto_nodrew, "hauto brefl: on drew: off");
         (rhbauto_norew, "hauto brefl: on rew: off")
       ];
+      [ (rhdauto_lq_dep, "hauto lq: on dep: on");
+        (rhauto_dep, "hauto dep: on");
+        (rsdauto_lq_dep, "sauto lq: on dep: on");
+        (rsauto_dep, "sauto dep: on")
+      ];
   ]
   in
-  let dep_batch =
-    [ (rhdauto_lq_dep, "hauto lq: on dep: on");
-      (rhauto_dep, "hauto dep: on");
-      (rsdauto_lq_dep, "sauto lq: on dep: on");
-      (rsauto_dep, "sauto dep: on")
-    ]
-  in
-  (* The legacy batches need the Ltac tactics of Reconstr, and are left out
-     when they are not loaded. *)
-  let legacy =
+  let tactics =
     catch_errors
       begin fun () ->
-        [ [ (rreasy (), "srun (Reconstr.rreasy)");
-            (rrsimple (), "srun (Reconstr.rrsimple)");
-            (rrcrush (), "srun (Reconstr.rrcrush)");
-            (rryelles4 (), "srun (Reconstr.rryelles4)") ];
-          [ (rrblast (), "srun (Reconstr.rrblast)");
-            (rrscrush (), "srun (Reconstr.rrscrush)");
-            (rryreconstr (), "srun (Reconstr.rryreconstr)");
-            (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
-          [ (rryelles6 (), "srun (Reconstr.rryelles6)");
-            (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
-            (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
-            (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
+        tactics @
+          [ [ (rreasy (), "srun (Reconstr.rreasy)");
+              (rrsimple (), "srun (Reconstr.rrsimple)");
+              (rrcrush (), "srun (Reconstr.rrcrush)");
+              (rryelles4 (), "srun (Reconstr.rryelles4)") ];
+            [ (rrblast (), "srun (Reconstr.rrblast)");
+              (rrscrush (), "srun (Reconstr.rrscrush)");
+              (rryreconstr (), "srun (Reconstr.rryreconstr)");
+              (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
+            [ (rryelles6 (), "srun (Reconstr.rryelles6)");
+              (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
+              (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
+              (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
       end
-      (fun _ -> [])
+      (fun _ -> tactics)
   in
-  { rt_pretactics = pretactics;
-    rt_batches = first :: general @ [dep_batch] @ legacy }
-
-(* Runs the reconstruction tactics for [args] on the goal after clearing
-   [args.ra_clear]: the pretactics, then the numbered batches, the first,
-   the general and the legacy ones, each under [Opt.reconstr_timelimit],
-   until a tactic succeeds.  The callbacks are those of [reconstruct],
-   except that [on_success] receives the winning tactic only. *)
-let run_tactics args ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
-  let table = reconstruction_tactics args in
   let run limit tacs f_success f_failure =
     Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
@@ -932,56 +897,22 @@ let run_tactics args ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
     match lst with
     | [] -> Tacticals.tclZEROMSG (Pp.str "Every reconstruction batch failed.")
     | tacs :: ts ->
-       on_batch k;
-       run !Opt.reconstr_timelimit tacs on_success
+       msg_batch k;
+       run !Opt.reconstr_timelimit tacs msg_success
          begin fun () ->
            hlp (k + 1) ts
          end
   in
   (* The hypotheses are cleared once, before the first batch, so the workers
      of every batch start from the cleared goal.  When the clearing or every
-     batch fails, [on_failure] runs on the goal as it was before clearing. *)
+     batch fails, [msg_fail] runs on the goal as it was before clearing. *)
   Proofview.tclORELSE
-    ((if args.ra_clear = [] then Tacticals.tclIDTAC else Tactics.clear args.ra_clear) <*>
-       Proofview.Goal.enter
-         begin fun gl ->
-           on_cleared
-             (List.rev_map Named.Declaration.get_id (Proofview.Goal.hyps gl));
-           on_batches (List.length table.rt_batches);
-           run 1 table.rt_pretactics on_success
-             begin fun () ->
-               hlp 1 table.rt_batches
-             end
-         end)
-    (fun _ -> try_tactic on_failure)
-
-(* The winning tactic [tac] with the arguments it ran with, as it is written
-   in a proof script: [tac[ use: ...][ unfold: ...][ inv: ...]], without the
-   clearing of [args.ra_clear] and without a final period. *)
-let tactic_with_args sigma args tac =
-  tac ^
-    mk_lst_str " use:" (List.map (Utils.constr_to_string sigma) args.ra_deps) ^
-      mk_lst_str " unfold:" (List.map Utils.constant_to_string args.ra_defs) ^
-        mk_lst_str " inv:" (List.map Utils.inductive_to_string args.ra_inverts)
-
-(* One reconstruction attempt of the goal [gl] from the ATP output [info].
-   The interactive hammer and the evaluation replay both go through it, so
-   they cannot drift apart. [on_start] is called before the tactics run,
-   [on_cleared] with the named context of the goal, in context order, once
-   [args.ra_clear] is cleared and before the first batch, [on_batches] next
-   with the number of numbered batches the attempt has (batch 0, the
-   pretactics, not counted), [on_success] with the winning tactic,
-   [on_failure], on the goal as it was before clearing, when the clearing or
-   every batch failed, and [on_batch] before each numbered batch. *)
-let reconstruct env sigma gl info ~on_start ~on_cleared ~on_batches ~on_success ~on_failure ~on_batch =
-  let (deps, defs, inverts, used_ids) = get_tac_args env info in
-  let args =
-    { ra_deps = deps; ra_defs = defs; ra_inverts = inverts;
-      ra_clear = hyps_to_clear env sigma gl used_ids }
-  in
-  on_start args;
-  run_tactics args
-    ~on_cleared ~on_batches ~on_success:(on_success args) ~on_failure ~on_batch
+    ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
+     run 1 pretactics msg_success
+       begin fun () ->
+         hlp 1 tactics
+       end)
+    (fun _ -> try_tactic msg_fail)
 
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
    premises returned by its selection function. Each element of `seq`
@@ -1255,23 +1186,28 @@ let hammer_main_tac env sigma gl mode =
         once @
       List.filter (fun idx -> not (List.mem idx once)) preempted
     in
+    let (deps, defs, inverts, used_ids) = get_tac_args env info in
+    let clear_ids = hyps_to_clear env sigma gl used_ids in
+    let sdeps = List.map (Utils.constr_to_string sigma) deps
+    and sdefs = List.map Utils.constant_to_string defs
+    and sinverts = List.map Utils.inductive_to_string inverts
+    and sclear =
+      match clear_ids with
+      | [] -> ""
+      | _ -> "clear " ^ String.concat " " (List.map Id.to_string clear_ids) ^ ".\n\t"
+    in
+    Msg.info ("Reconstructing the proof...");
     let retry_exists = retry_available tried' in
     let can_retry = retry_exists && round < !Opt.reconstr_retries in
-    reconstruct env sigma gl info
-      ~on_start:(fun _ -> Msg.info ("Reconstructing the proof..."))
-      ~on_cleared:ignore
-      ~on_batches:ignore
-      ~on_success:begin fun args tac ->
-        let sclear =
-          match args.ra_clear with
-          | [] -> ""
-          | ids -> "clear " ^ String.concat " " (List.map Id.to_string ids) ^ ".\n\t"
-        in
+    run_tactics clear_ids deps defs inverts
+      begin fun tac ->
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
-                    tactic_with_args sigma args tac ^ ".")
+                    tac ^ mk_lst_str " use:" sdeps ^
+                      mk_lst_str " unfold:" sdefs ^
+                        mk_lst_str " inv:" sinverts ^ ".")
       end
-      ~on_failure:begin fun () ->
+      begin fun () ->
         if can_retry then
           begin
             Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
@@ -1287,7 +1223,7 @@ let hammer_main_tac env sigma gl mode =
           in
           raise (HammerFailure msg)
       end
-      ~on_batch:begin fun k ->
+      begin fun k ->
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
@@ -1449,27 +1385,19 @@ let hammer_transl_tac () =
       Tacticals.tclIDTAC
     end
 
-(* Writes the ATP problem of the goal [gl] with [write] to the dump path
-   [fname], with the premises [select goal hyps defs] picks from the
-   accessible objects [defs].  The goal is left unchanged. *)
-let dump_goal_problem gl fname select write =
-  let env = Proofview.Goal.env gl in
-  let sigma = Proofview.Goal.sigma gl in
-  let (goal, hyps, defs) = get_goal_context env sigma gl in
-  write (Opt.resolve_dump_path fname) (select goal hyps defs) hyps defs goal
-
 (* The problem "f.p" comes with its provenance sidecar "f.p.prov"
    (Provers.publish_atp). *)
 let hammer_dump_tac fname =
   try_goal_tactic
     begin fun gl ->
-      dump_goal_problem gl fname
-        begin fun goal hyps defs ->
-          let ctx = make_extraction_ctx hyps defs goal in
-          Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
-        end
-        (fun path ->
-           Provers.publish_atp ~problem:path ~provenance:(path ^ ".prov") ~companions:[]);
+      let env = Proofview.Goal.env gl in
+      let sigma = Proofview.Goal.sigma gl in
+      let (goal, hyps, defs) = get_goal_context env sigma gl in
+      let ctx = make_extraction_ctx hyps defs goal in
+      let defs1 = Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal) in
+      let path = Opt.resolve_dump_path fname in
+      Provers.publish_atp ~problem:path ~provenance:(path ^ ".prov") ~companions:[]
+        defs1 hyps defs goal;
       Tacticals.tclIDTAC
     end
 
@@ -1516,99 +1444,6 @@ let write_selection_metadata oc (metadata : Features.selection_metadata) =
 let atp_output_formats =
   [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
    ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
-
-(* What the fixed ATP output file [fname] in the format of the prover
-   [format] says the proof used, with the status it reports.  The file must
-   exist and report a status [Provers.read_status] accepts. *)
-let read_atp_output format fname =
-  let extract =
-    match List.assoc_opt format atp_output_formats with
-    | Some extract -> extract
-    | None ->
-       raise (HammerError ("Unknown ATP output format " ^ format ^ "; expected one of: " ^
-                             String.concat ", " (List.map fst atp_output_formats) ^ "."))
-  in
-  if not (Sys.file_exists fname) then
-    raise (HammerError ("ATP output file " ^ fname ^ " does not exist."));
-  match Provers.read_status fname with
-  | Some status -> extract status fname
-  | None ->
-     let accepted =
-       List.map Atp_names.string_of_szs_status Atp_names.szs_success_statuses
-     in
-     raise (HammerError ("No accepted SZS status (" ^
-                           String.concat " or " accepted ^ ") in " ^ fname ^ "."))
-
-(* Reconstructs the current goal from the fixed ATP output file [fname] in
-   the format of the prover [format], without running any prover: the
-   prover-free diagnostic for replaying a pinned core.  It closes the goal or
-   fails.  The test checkers read seven lines, each on its own and each
-   beginning with its prefix, space included, followed by its items
-   separated by single spaces (nothing follows the prefix when there is no
-   item):
-   - [hammer_replay: status <status>], once the file is read: the SZS status
-     the file reports, [Theorem] or [ContradictoryAxioms];
-   - [hammer_replay: cleared <id> ... <id>], before the tactics run: the
-     hypotheses cleared;
-   - [hammer_replay: inversions <ind> ... <ind>], before the tactics run: the
-     inductive types the tactics are given as inversion hints, as Rocq
-     prints them;
-   - [hammer_replay: context <id> ... <id>], once the hypotheses are cleared
-     and before the first batch: the named context of the goal the tactics
-     run on, in context order; not printed when the clearing fails;
-   - [hammer_replay: batches <n>], right after the context line: the number
-     of numbered batches of the attempt, which run after the pretactics and
-     are numbered 1 to <n>: the batches of [run_tactics], with the legacy
-     Reconstr batches when their tactics are loaded, the pretactics not
-     counted;
-   - [hammer_replay: batch <k>], on success: the winning batch, 0 being the
-     pretactics;
-   - [hammer_replay: tactic <tactic>], on success: the winning tactic with its
-     arguments as [tactic_with_args] writes it, without [clear] and without a
-     final period, so that it can follow the clearing of the cleared line in
-     a proof script. *)
-let hammer_replay_tac format fname =
-  try_goal_tactic
-    begin fun gl ->
-      let info = read_atp_output format fname in
-      let env = Proofview.Goal.env gl in
-      let sigma = Proofview.Goal.sigma gl in
-      let batch = ref 0 in
-      let print_line prefix items =
-        Msg.info ("hammer_replay: " ^ prefix ^ " " ^ String.concat " " items)
-      in
-      print_line "status" [Atp_names.string_of_szs_status info.Provers.status];
-      reconstruct env sigma gl info
-        ~on_start:begin fun args ->
-          print_line "cleared" (List.map Id.to_string args.ra_clear);
-          print_line "inversions" (List.map Utils.inductive_to_string args.ra_inverts)
-        end
-        ~on_cleared:(fun ids -> print_line "context" (List.map Id.to_string ids))
-        ~on_batches:(fun n -> print_line "batches" [string_of_int n])
-        ~on_success:begin fun args tac ->
-          Msg.info ("hammer_replay: batch " ^ string_of_int !batch);
-          Msg.info ("hammer_replay: tactic " ^ tactic_with_args sigma args tac)
-        end
-        ~on_failure:begin fun () ->
-          Tacticals.tclZEROMSG (Pp.str ("hammer_replay: reconstruction from " ^ fname ^ " failed."))
-        end
-        ~on_batch:(fun k -> batch := k)
-    end
-
-(* Writes to the dump path [out] the problem that one minimization step
-   ([Provers.minimize]) writes for the current goal when the ATP output is
-   the fixed file [fname] in the format of the prover [format]: the
-   hypotheses and the accessible objects the core names, chosen by the same
-   selector and written by the same writer.  It runs no prover and leaves the
-   goal unchanged. *)
-let hammer_replay_min_tac format fname out =
-  try_goal_tactic
-    begin fun gl ->
-      let info = read_atp_output format fname in
-      dump_goal_problem gl out (fun _ _ defs -> Provers.get_atp_deps defs info)
-        Provers.write_atp_file;
-      Tacticals.tclIDTAC
-    end
 
 (* [f ()] under the options the evaluation hook fixes for its own work,
    whatever the file sets: Hammer Blacklist off and Hammer FilterProgram,
@@ -1725,23 +1560,22 @@ let hook_reconstr gl cells name =
                    begin fun () ->
                      Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
                      let info = extract status fname in
-                     reconstruct env sigma gl info
-                       ~on_start:(fun _ -> ())
-                       ~on_cleared:ignore
-                       ~on_batches:ignore
-                       ~on_success:begin fun _ tac ->
+                     let (deps, defs, inverts, used_ids) = get_tac_args env info in
+                     let clear_ids = hyps_to_clear env sigma gl used_ids in
+                     run_tactics clear_ids deps defs inverts
+                       begin fun tac ->
                          let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
                          write_hook_result ofname msg;
                          Msg.info msg;
                          Unix._exit 0
                        end
-                       ~on_failure:begin fun () ->
+                       begin fun () ->
                          let msg = "Failure " ^ name ^ " " ^ str in
                          write_hook_result ofname msg;
                          Msg.info msg;
                          Unix._exit 1
                        end
-                       ~on_batch:(fun _ -> ())
+                       (fun _ -> ())
                    end
                    (fun p -> Feedback.msg_notice p; Unix._exit 1)
                with _ ->

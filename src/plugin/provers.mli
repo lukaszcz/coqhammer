@@ -23,8 +23,9 @@ open Hh_term
      [cases], the inversion hints, each of which must resolve to an
      inductive type, and [hinvs], each family of which it follows with the
      other families of its mutual block (Hammer_main.block_hints);
-   - [get_atp_deps], selecting a minimized problem: [deps], [defs],
-     [typings], [types] and [inversion_premises]; [minimize] and
+   - [minimize], selecting the accessible objects a minimized problem
+     keeps: [deps], [defs], [typings], [types] and [inversion_premises]
+     (the families of its [$_inversion_] axioms); [minimize] and
      Hammer_main.report_success compare the lengths of [deps] (and [defs]);
    - [prn_atp_info]: [deps], [defs], [inversions] and [cases], with Debug
      also [status], [owners], [inversion_premises] and [hinvs];
@@ -53,15 +54,10 @@ type atp_info = {
 
 val prn_atp_info : atp_info -> string
 
-(* The accessible objects a minimized problem keeps for the ATP output
-   [info]: those it names as dependencies, definitions, typings, types or
-   families of its [$_inversion_] axioms.  [minimize] selects with it. *)
-val get_atp_deps : hhdef list (* all deps *) -> atp_info -> hhdef list
-
 (* The first status of the ATP output file that [Atp_names.szs_success_of_line]
    accepts, if any.  A missing or unreadable file reports none.  This is the
    one gate between a prover's output and reconstruction, shared by the live
-   path, the evaluation hook and hammer_replay. *)
+   path and the evaluation hook. *)
 val read_status : string (* file name *) -> Atp_names.szs_status option
 
 (* What the proof in the output file used, recorded with the status the gate
