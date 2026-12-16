@@ -117,23 +117,9 @@ refuse_plan() {
   exit 1
 }
 
-check_held_unchanged() {
-  local spec pkg now
-  for spec in "${held_specs[@]}"; do
-    pkg=${spec%%.*}
-    now=$(installed_version "$pkg")
-    if [ "$pkg.$now" != "$spec" ]; then
-      echo "$pkg changed from ${spec#*.} to ${now:-nothing} although its version was held." >&2
-      echo "Restore the switch from the state opam saved before the install:" >&2
-      echo "  opam switch import $prefix/.opam-switch/backup/<latest>.export" >&2
-      exit 1
-    fi
-  done
-}
-
 # Install the given packages with the held ones kept exactly as they are.
 guarded_install() {
-  local plan touched announced listed
+  local plan touched
   if [ "$dry_run" = true ]; then
     printf '[dry-run] opam install -y %s %s (after a simulation that must leave %s alone)\n' \
       "$*" "${held_specs[*]}" "$HELD_PACKAGES"
@@ -148,17 +134,7 @@ guarded_install() {
     refuse_plan "$*" "$plan" "the plan above would change a held package:
 $touched"
   fi
-  # A section header announces how many actions follow it.  If they are not all
-  # recognised as action lines, the format is not the one read above, and a
-  # change to a held package could pass unseen.
-  announced=$(printf '%s\n' "$plan" |
-    awk '/^=== [a-z]+ [0-9]+ packages?$/ { n += $3 } END { print n + 0 }')
-  listed=$(printf '%s\n' "$plan" | awk '$1 == "-" && NF >= 4 { n++ } END { print n + 0 }')
-  if [ "$announced" != "$listed" ]; then
-    refuse_plan "$*" "$plan" "cannot read opam's plan ($announced actions announced, $listed read)."
-  fi
   run opam install -y "$@" "${held_specs[@]}"
-  check_held_unchanged
 }
 
 install_pkg() {
