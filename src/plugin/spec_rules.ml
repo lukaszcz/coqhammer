@@ -55,20 +55,13 @@ type item =
   | Field of string * coqterm
   | Payload of coqterm
 
-(* An occurrence is known where its translation is the family's atom, its
-   declared type is an application of that family, and the retained
-   arguments of the atom can be matched to the declared ones by their count
-   (every proof argument dropped, or every one kept).  Otherwise, as for a
-   family under a binder ([nat -> fan A n]), nested in another type
-   ([list rose]) or under a definition ([id (evi n)]), nothing is known of
-   it.  A sibling of the block at the parameters of the instance is at the
-   same parameters, since the sibling's template at that instance applies
-   to it; a non-uniform parameter ([nest (A * A)] in [nest A]) is not.
-
-   Nothing is unfolded, and Rocq admits no occurrence hidden in a
-   definition, which is declared before the block.  A missed occurrence
-   bears on the termination of proof search only, never on soundness: a
-   rule is a consequence of the generic inverse whatever its occurrences. *)
+(* [Coq_transl.recursive_entries] decides which occurrences are known.  A
+   sibling of the block at the parameters of the instance is at the same
+   parameters, since the sibling's template at that instance applies to it;
+   a non-uniform parameter ([nest (A * A)] in [nest A]) is not.  A missed
+   occurrence bears on the termination of proof search only, never on
+   soundness: a rule is a consequence of the generic inverse whatever its
+   occurrences. *)
 type recursive_entry = {
   re_family : string;
   re_subject : string option;
@@ -370,39 +363,22 @@ let unfolded_size eqs p =
 let unfolded_pattern eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded_patterns patterns p
 
-(* The fields of [br] are fresh: none occurs in a target or in a side of a
-   local equality.  A [PVar] on the pattern side that is not a field is
-   rigid, as the targets are.  [Coq_erasure.ctor_inductive] must answer for
-   every constructor in the inputs.  At a pair (target, pattern):
-
-   - a pattern equal to its target is deleted;
-   - a field [PVar y] is solved, [y := target];
-   - two constructors of one inductive clash if they differ.  Equal ones are
-     decomposed when they have as many fields and their parameters are
-     pairwise equal or the two sides of a local equality; otherwise the pair
-     is a residual, since equal constructor terms need not have equal
-     parameters;
-   - a stuck target against a constructor is replaced by the constructor
-     that a local equality gives it;
-   - a constructor target against a variable or a stuck pattern that holds
-     no field is exchanged, so that a stuck pattern can be replaced;
-   - any other pair is a residual.
-
-   A solution is applied to the pairs not yet compared and to the
-   residuals, and a residual it changes is compared again first.  A pair
-   met again is dropped, so each residual is kept once: [(n, n, n)] at
-   [(i, j, j)] solves [n := i] and leaves [j = i].
-
-   A field that three or more targets meet as a bare variable is compared
-   with the first of them only, so the outcome can depend on the order of
-   the positions: with [e : k = O], [(n, n, n)] at [(k, k', S m)] clashes
-   through [e], and at [(k', k, S m)] leaves [k = k'] and [k' = S m].
-
-   There is no reduction and no search, and each pair is compared once.
-   The sides of the pairs are sub-patterns of the targets, of the sides of
-   the local equalities and of the indices with the solutions substituted,
-   so the comparisons are polynomially many however long the chains of
-   replacements, and a step looks the equalities up in tables. *)
+(* The fields of [br] are fresh, in no target and no side of a local
+   equality; a [PVar] of the pattern side that is not a field is rigid, as
+   the targets are.  [Coq_erasure.ctor_inductive] must answer for every
+   constructor of the inputs.  At a pair (target, pattern): an equal pattern
+   is deleted; a field [PVar y] is solved, [y := target]; distinct
+   constructors of one inductive clash, and equal ones decompose where they
+   have as many fields and their parameters are equal or identified by a
+   local equality; a stuck target against a constructor is replaced by the
+   constructor a local equality gives it; a constructor target against a
+   variable or a stuck pattern with no field is exchanged; any other pair
+   is a residual.  A solution is applied to the pairs left and to the
+   residuals, a residual it changes being compared again first, and a pair
+   met again is dropped.  A field met as a bare variable by several targets
+   is compared with the first only, so the outcome can depend on the order
+   of the positions.  Every side is a sub-pattern of the inputs and each
+   pair is compared once, so the comparisons are polynomially many. *)
 let match_indices ~local_eqs ~targets br =
   let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
@@ -425,19 +401,12 @@ let match_indices ~local_eqs ~targets br =
     | _ -> None
   in
   (* [pairs] are still to compare, left to right; [solved] and [residual]
-     are in reverse order.  No target side holds a field: the targets and
-     the equalities hold none, a solution is substituted away, and only a
-     pair whose pattern side holds none is exchanged.  So a field met as
-     [PVar] is unsolved, and a solution holds no field.
-
-     Dropping a pair met again removes only a duplicate: its comparison is
-     finished, and a solution in it would have solved one of its own
-     fields, which no later pair holds; so it solved none, and no solution
-     changed its residuals.
-     The walk ends: an exchange and a replacement keep the total size of
-     the two sides at their unfolding, which is finite since no replacement
-     is cyclic, and a decomposition shrinks it.  Pairs are first-order, so
-     structural equality is their identity. *)
+     are in reverse order.  No target side holds a field, so a field met as
+     [PVar] is unsolved and a solution holds no field; a pair met again
+     solved nothing, and dropping it removes a duplicate.  The walk ends:
+     an exchange and a replacement keep the size of the two sides at their
+     unfolding, finite as no replacement is cyclic, and a decomposition
+     shrinks it. *)
   let compared = Hashtbl.create 64 in
   let rec walk solved residual pairs =
     match pairs with
@@ -650,11 +619,13 @@ let inverse_consequent alternatives =
      Implication
        (join_right mk_or (List.map formula_of_alternative alternatives))
 
+(* An assembly of alternatives: there is none, it is the formula, or it
+   states nothing. *)
+type 'a assembled = No_alternative | Assembled of 'a | Says_nothing
+
 (* The consequent of [pattern_consequent], read with [alg].  The parts
    [below] close each alternative; a caller gives them only to a single
    alternative, whose witnesses they may mention. *)
-type 'a assembled = No_alternative | Assembled of 'a | Says_nothing
-
 let assemble alg ~premises ~below alternatives =
   match alternatives with
   | [] -> No_alternative
@@ -879,9 +850,6 @@ let decide layer =
    constructor of its type.  The walk reaches the translation through an
    oracle. *)
 
-(* A variable is split only when fewer than [opt_spec_depth] constructor
-   layers stand above it, the variables of the root being at layer zero. *)
-
 type 'c visit = {
   vs_demands : string list;
   vs_size : int;
@@ -957,12 +925,13 @@ type ('n, 'c) split =
   | Out_of_work
 
 (* A node is split at its leftmost variable that a survivor demands, that
-   is above the depth limit and that [co_split] splits with every child
-   represented.  A child is built only once its work is charged, and visited only
-   once its visit's work is.  The split is atomic: it is admitted where
-   every child is visited and the charge of the family, the node's own
-   replaced by its children's, is within both allowances; otherwise the
-   node is a leaf and the children built are dropped.
+   stands below fewer than [opt_spec_depth] constructor layers (those of
+   the root at layer zero) and that [co_split] splits with every child
+   represented.  A child is built only once its work is charged, and
+   visited only once its visit's work is.  The split is atomic: it is
+   admitted where every child is visited and the charge of the family, the
+   node's own replaced by its children's, is within both allowances;
+   otherwise the node is a leaf and the children built are dropped.
 
    When the work runs out, the node being split and the queue become
    leaves; each of these was visited when its parent's split was admitted,
@@ -1168,27 +1137,18 @@ let emission ~targets c =
     (descending ~rigid:false ~read:(fun indices -> Some indices) ~targets)
     c.cd_recursive
 
-(* The first layer's full record is the fact where it is within the
-   allowances, else its common conjuncts where they are.
-
-   Below a full record of one survivor, the chain visits, breadth-first,
-   the recursive entries of that survivor that descend from the layer's
-   targets as [emission] asks of a rule, with two differences: a stuck
-   constant, a hypothesis, counts as a variable, and both tuples are
-   compared at their unfolding by the replacements of [local_eqs], so that
-   a layer matched through a replacement descends from what it exposes.
-   Nothing instantiates the constants of a chain, so the unfolded size of
-   the targets strictly decreases along it.  An equality that only this
-   measure reads is not among the fact's equalities, which are those that
-   the trials of its layers consulted.
-
-   A layer below the first stands inside the witnesses of the one
-   alternative of each layer above it, after its conjuncts, so these hold
-   there and count as stated.  A layer with a record is attached there as
-   one more conjunct, and one with no survivor makes the whole fact
-   [$False].  The walk stops at [opt_spec_hyp_layers] layers, where [offer]
-   refuses a layer, and where a layer would take the fact over an
-   allowance; that layer is left out, so a fact is never partial. *)
+(* The fact is the first layer's full record where it is within the
+   allowances, else its common conjuncts where they are.  Below a full
+   record of one survivor, the chain visits breadth-first the recursive
+   entries of the survivor that descend as for [emission], but with a stuck
+   constant (a hypothesis) counted as a variable and both tuples unfolded
+   by [local_eqs]; nothing instantiates the constants of a chain, so the
+   measure of the targets strictly decreases along it.  A layer is attached
+   as a conjunct inside the witnesses of the alternative above it, whose
+   conjuncts count as stated there; one with no survivor makes the fact
+   [$False].  The walk stops at [opt_spec_hyp_layers] layers, at a refused
+   layer, and before a layer that would exceed an allowance, so a fact is
+   never partial.  Its equalities are those that its trials consulted. *)
 let local_fact ~inverse_clauses ~local_eqs offer root =
   let open Coq_transl_opts in
   let measured =

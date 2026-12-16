@@ -468,8 +468,10 @@ let with_lift_dependencies ?reuses_lift make =
   result
 
 (* A translation made on trial: a schema application whose translated arity
-   decides whether it may be used, or a membership bridge, dropped when it
-   mints an unshared lift.  [speculate_translation make] runs [make] holding
+   decides whether it may be used, a membership bridge, dropped when it
+   mints an unshared lift, a local fact with the templates of the families
+   it reaches, a typing formula read for a local fact, or a child of a
+   cover.  [speculate_translation make] runs [make] holding
    back its structural dependencies and its ownership and case-dependency
    effects; [commit_speculation] delivers them (to the enclosing speculation,
    if any) and [discard_speculation] drops them with the result.  What the
@@ -2453,16 +2455,11 @@ and guarded_binder ctx vname ty =
 
 (* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
    function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
-   the expansion of a guard; the bounds make the instances on a cycle
-   regular, so that their guards are atoms.  [expanding_guards] cuts the one
-   re-entry that is no edge of the walk: a lift in a payload that closes over
-   the guarded term, as the match of [{b : bool | if b then A else B}],
-   guards it at the type being expanded.  The cut guard is the typing atom,
-   which states the same membership as the expansion.  The stack does not
-   cut a type that reaches itself through a let whose value is a type, such
-   as [Lt] of [lt1 : (let T := Lt in exists _ : T, True) -> Lt], as each
-   conversion of the let mints a new symbol: the walk cuts it, and an
-   instance whose walk fails is regular too
+   the expansion of a guard.  [expanding_guards] cuts, to the typing atom,
+   the one re-entry that is no edge of the walk: a payload lift closing over
+   the guarded term, as the match of [{b : bool | if b then A else B}].  A
+   type reaching itself through a let is not cut here, as each conversion
+   of the let mints a new symbol; the walk makes it regular
    ([Coq_erasure.expansion_verdict]). *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
@@ -2687,10 +2684,9 @@ and applied_prefix ctx ty x =
    [opt_guard_clause_factor], each such guard whose type gets a bridge is
    stated by the typing atom ([membership_atom]).  The conjecture is exempt:
    after negation its guards are asserted, and an asserted expansion is one
-   clause.  The bridges are asked for after the prefix is translated, so an
-   axiom that takes no atom consumes the same fresh identifiers as without
-   the switch.  The axioms added by a replaced expansion stay; the bridge
-   adds them too. *)
+   clause.  The bridges are asked for after the prefix is translated, so
+   that the prefix is translated as without the switch.  The axioms added
+   by a replaced expansion stay; the bridge adds them too. *)
 and prefix_formula axiom prefix =
   prefix >>= fun (links, body) ->
   let product =
@@ -3193,20 +3189,14 @@ and add_type_unfolding_axiom axname fvars ty subject =
 (* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
    [ty] that [Coq_erasure.has_membership_bridge] accepts, [G] the expansion
    of [guard_leaf] at [ty] and [fv] the free variables of the occurrence: the
-   unfolding axiom of a type that is not a product.  [T] is converted without
-   the bridge hook of [convert], which would ask for this bridge again.
-
-   One type instance has one bridge, cached under the type in the slice of
-   the context it depends on, so that a closed type is not quantified over
-   an unrelated variable.  The cached term is a marker the caller discards:
-   the bridge's symbol, whose [$_] head makes [with_lift_dependencies]
-   replay the bridge's structural dependencies on a cache hit, or the type
-   itself when it gets no bridge.
-
-   A type whose bridge mints an [unshared_lifts] symbol gets none: the bridge
-   would hold a symbol that no other formula mentions, as for
-   [{P x} + {~ P x}] or a type holding a [let].  The count is restored on
-   return, so that a nested bridge does not count for the enclosing one. *)
+   unfolding axiom of a type that is not a product, [T] converted without
+   the bridge hook of [convert].  One instance has one bridge, cached under
+   the type in the context slice it depends on.  The cached term tells the
+   caller whether there is a bridge: the bridge's symbol, whose [$_] head
+   makes [with_lift_dependencies] replay its dependencies on a cache hit,
+   or the type itself.  A bridge that mints an [unshared_lifts] symbol,
+   which no other formula would mention, is dropped; the count is restored
+   on return, so a nested bridge does not count for the enclosing one. *)
 and add_membership_bridge ctx ty =
   if !expanding_guards <> [] then begin
     let key = guard_key ctx ty in
@@ -3252,19 +3242,14 @@ and add_typing_axiom name ty =
           (applied_prefix [] (refresh_bvars ty) (Const(name)))
       in
       (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
-         erasable content.  A product under type lifting has two parts: the
-         membership of [name] in its lifted type, without which a premise
-         quantifying over a function cannot be instantiated at [name], and
-         the applied form, which spares the ATP the step through the
-         unfolding axiom at every application.  Both hold as [name] is
-         declared at [ty].  A product with erasable content has both parts
-         whatever its target; any other has the applied form only with a
-         target that is not a proposition, as the guard
-         [$HasType(c args, Prop)] would discharge nothing.  An applied form
-         that concludes only its own antecedents, as for the constructor of a
-         subset type, which is erased to its carrier, is a tautology and is
-         not emitted.  Any other type has one formula: its applied form if it
-         has erasable content, its membership otherwise. *)
+         erasable content.  A product under type lifting has the membership
+         of [name] in its lifted type, which lets a premise over functions
+         be instantiated at [name], and the applied form, which spares the
+         step through the unfolding axiom; with erasable content it has
+         both, otherwise the applied form only with a target that is not a
+         proposition.  An applied form that concludes only its antecedents,
+         as for a subset constructor, is not emitted.  Any other type has
+         its applied form if it has erasable content, else its membership. *)
       let add_typing_axioms erasable =
         match ty with
         | Prod(_) when opt_type_lifting &&
@@ -3781,19 +3766,14 @@ type template_stages = {
    instance that [instance params_num args] gives from the refreshed arity
    telescope [args], or [None] where no inverse is emitted: a constructor of
    [indname] is missing, [indname] is a data family that is a subset at the
-   declaration, or its arity does not unfold to a sort, as when it is a
-   definition outside the known ones, so that [args] is shorter than the
-   arguments its constructors apply.
-
-   The outer part states the formals and the subject as the generic inverse
-   does ([inverse_antecedent]): without ClosureGuards a proof variable is a
-   premise substituted by proof casts and an informative one has the guard
-   [inversion_keeps_guard] keeps; with it every variable is bound with its
-   guard.  The proof casts are made in two rounds, the second casting the
-   earlier proof variables in the types of the casts of the first; the
-   constructor readings take both, the outer part the second.  Fresh
-   identifiers are drawn for the arity telescope and subject, the readings
-   and the casts before any translation. *)
+   declaration, or its arity does not unfold to a sort.  The outer part
+   states the formals and the subject as [inverse_antecedent] does.
+   Without ClosureGuards a proof variable is a premise substituted by proof
+   casts, made in two rounds (the constructor readings take both, the outer
+   part the second), and an informative one has the guard that
+   [inversion_keeps_guard] keeps.  Fresh identifiers are drawn for the
+   telescope, the subject, the readings and the casts before any
+   translation. *)
 let template_stages indname instance =
   match Coq_erasure.get_inductive indname with
   | None -> internal_error ("no inductive declaration of " ^ indname)
@@ -4163,19 +4143,15 @@ let split_type node k =
   | _ -> None
 
 (* The child of [node] at its variable [k] for the constructor [cname] of
-   its type [I qs] ([split_type]).  The fields of [cname] at [qs], with
-   fresh names, take the place of [k] in the context, and [cname qs fields]
-   that of [k] in the types after it.  The constructor term is translated
-   once and its pattern substituted for [k] in the node's targets; this is
-   the pattern of the substituted index term, since translation commutes
-   with substituting a translated term for a variable.  There is a child
-   only where the term is represented by the constructor over the child's
-   informative fields.  With [guards] each field and each later variable
-   whose type mentions [k] is stated as the generic inverse states a
-   formal; without ClosureGuards the proofs are cast, the latest first.
-
-   The child is built on trial; its deliveries and lift registrations are
-   dropped but its cache entries stay, so with the pattern rules set a
+   its type [I qs] ([split_type]): the fresh fields of [cname] at [qs] take
+   the place of [k] in the context, and [cname qs fields] that of [k] in the
+   later types; the translated constructor term's pattern replaces [k] in
+   the targets, as translation commutes with substitution.  There is a
+   child only where that pattern is the constructor over the informative
+   fields.  With [guards] each field and each later variable whose type
+   mentions [k] is stated as the generic inverse states a formal; without
+   ClosureGuards the proofs are cast, the latest first.  The child is built
+   on trial: its cache entries stay, so with the pattern rules set a
    problem can lack a link between lifts that it states without them.  A
    child that added an axiom not in [delivered] is side. *)
 let cover_child ~guards ~delivered node k (params_num, qs) cname =
@@ -4720,28 +4696,17 @@ type sibling_trial = {
 (* What the hypothesis [name] of the family [indname] states of itself at
    [params] and [indices] ([Spec_rules.local_fact]), with the layers of its
    chain and the axioms of its translation.  The template is the inverse of
-   [indname] at [params]; the indices are read as constructor result
-   indices are, and the targets are the patterns of the informative ones.
-   The sides of [equalities] are read the same way, as written, within the
-   hypothesis's trial, so that a discarded trial leaves nothing.
-
-   A layer is the template of its family at its targets: a branch that
-   clashes there, with [equalities] as local equalities, is eliminated, and
-   each survivor gives its alternative, with the layer's subject in the
-   equation of the spine.  The first layer's subject is [name]; that of a
-   recursive entry's layer is the entry's field, or its solution.  A
-   recursive layer takes its template refreshed, once its work is charged,
-   with the entry's index patterns as targets.  An entry has no layer where
-   its index patterns are not one per informative index formal: a formal
-   of type [A : Type] is informative, though at [L R p], for
-   [L : forall A : Type, A -> Prop] and [R : Prop], its index is a proof.
-
-   A recursive entry of another family of the block is matched at that
-   family's template at [params], built on trial once for the hypothesis,
-   when first needed and only within [optional_scope].  The clause
-   allowance is relative to the generic inverse at [params], whose
-   universally quantified index formals stand for [indices].  A refused
-   charge at the first layer gives no fact, at a later one no layer. *)
+   [indname] at [params], and the targets are the patterns of the
+   informative indices, read as constructor result indices are; the sides
+   of [equalities] are read the same way within the hypothesis's trial, so
+   that a discarded trial leaves nothing.  A layer's subject is [name] at
+   the first layer, else the entry's field or its solution.  A recursive
+   layer takes its family's template, refreshed, once its work is charged;
+   the template of another family of the block is built on trial once, at
+   [params] and within [optional_scope].  An entry whose index patterns are
+   not one per informative formal gets no layer, as a formal of type
+   [A : Type] may hold a proof.  A refused charge at the first layer gives
+   no fact, at a later one no layer. *)
 let local_fact_build name ~charge ~data ~equalities indname arity params_num
       params indices =
   let open Spec_rules in

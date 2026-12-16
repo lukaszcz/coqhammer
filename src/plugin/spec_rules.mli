@@ -33,7 +33,8 @@ type item =
   (* a proof field, as its translated proposition *)
 
 (* An occurrence of the inductive's mutual block in a field or a payload of
-   a branch (see the implementation for which occurrences are known). *)
+   a branch ([Coq_transl.recursive_entries] says which occurrences are
+   known). *)
 type recursive_entry = {
   re_family : string;
   (* the family of the occurrence *)
@@ -208,8 +209,10 @@ type 'n layer = {
 }
 
 (* What the translation offers at a recursive entry: its layer; no layer,
-   where the family of the entry has no template; or nothing, where the work
-   of the layer is refused, which stops the chain. *)
+   where the family of the entry has no template, the entry's indices are
+   not read, or they do not match the template's informative formals in
+   number; or nothing, where the work of the layer is refused, which stops
+   the chain. *)
 type 'n offer =
   | Layer of 'n layer
   | No_layer

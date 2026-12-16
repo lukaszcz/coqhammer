@@ -1252,66 +1252,23 @@ let lift_definition ctx name value ty =
 (* Bounds on guard expansion
 
    A guard at an enumeration, a subset or an empty type is expanded at every
-   occurrence ([Coq_transl.guard_leaf]).  The payloads of an expansion are
-   formulas whose quantifiers are guarded in turn, so an expansion can hold
-   other expansions without bound: the guard at [loopE], whose constructor
-   [rollE : (exists _ : loopE, True) -> loopE] has a payload over [loopE],
-   expands into itself, and a chain of declarations with two payloads over
-   the previous one doubles at each link.  Before the class of an instance
-   is memoized, [bounded_class] walks the expansion of its guard
-   symbolically and makes the instance regular -- the typing atom at every
-   guard, its constructors in terms, its structural axioms -- when the
-   expansion is cyclic or holds more than [opt_guard_expansion_budget]
-   symbols.
-
-   The nodes of the walk are the instances whose guard is expanded, in the
-   canonical form of [expansion_key], and its edges are the guards at such
-   instances that an expansion holds.  The walk is Tarjan's depth-first
-   search for strongly connected components: the members of a component of
-   more than one node, and a node with an edge to itself, are cyclic.  A
-   node on no cycle counts the symbols of its own expansion and of its
-   targets, an edge to a cyclic node counting as the typing atom.
-
-   The walk follows the conversion of [Coq_transl.convert_term], [convert]
-   and [convert_unbridged] and the axioms of [Coq_transl.lambda_lifting],
-   [fix_lifting] and [case_lifting], deciding by the same predicates of this
-   module.  What it meets counts toward the node in [Counting] mode: the
-   expansion, and the lifts that the translation mints at each conversion
-   ([$_prop_], [$_let_], [$_cast_], a case on a proof or closing over a
-   proof variable, a lift keyed by such a minted symbol).  A lift that the
-   translation shares through its cache ([$_lam_], [$_fix_], a case closing
-   over no proof, [$_type_], a membership bridge) is emitted once per
-   problem: its occurrence counts, and its axioms are walked once per node
-   in [Shared] mode, for their edges and the indices of their occurrences.
-   Those edges matter: [L] of [Inductive L := l0 | l1 : inhabited L -> L]
-   is on a cycle through its membership bridge.
-
-   The count is an estimate.  It exceeds what is emitted where the walk does
-   not read what the translation decides by -- link equations, dropped
-   bridges, pruned branches, omitted cases, bounds converted once and
-   counted twice -- which only makes more instances regular.  It falls
-   short in one shape: a function that is an instance of a schema
-   ([Coq_transl.remove_lambda]) whose instantiating terms are converted
-   again at each meeting, so a chain of such functions holding two guards
-   at the previous link doubles with no verdict.
-
-   One re-entry remains, which [Coq_transl.expanding_guards] cuts to the
-   typing atom: the expansion substitutes the guarded term for a variable of
-   the telescope, and a lift in a payload that guards that term meets the
-   guard being expanded again.  The propositional match of
-   [{b : bool | if b then A else B}] is lifted with a guard at its
-   scrutinee, while the walk reads the carrier at [bool].  The atom states
-   the membership that the expansion states.
-
-   The walk reads the declarations and never the memo, so its verdict
-   depends only on the instance, [Defhash] and the switches it reads
-   (MembershipBridge, ClosureGuards, IndexTerms and, through
-   [fixpoint_siblings], MutualFixpoints), not on the order in which instances are met.  The
-   verdicts are cleared with the memo at every [Coq_transl.reinit], and the
-   switches change only between commands, each of which starts with a
-   [reinit].  Every counted symbol is also charged to one allowance of the
-   budget for the whole walk, and every visit charges at least one, so a
-   walk over many distinct instances ends over the budget too. *)
+   occurrence ([Coq_transl.guard_leaf]), and the payloads of an expansion
+   are guarded in turn, so an expansion can hold itself ([rollE :
+   (exists _ : loopE, True) -> loopE]) or double at each link of a chain of
+   declarations.  Before the class of an instance is memoized,
+   [bounded_class] walks the expansion of its guard symbolically, following
+   the conversion and the lifts of [Coq_transl] by the predicates of this
+   module, and makes the instance regular where the walk, Tarjan's search
+   over the instances whose guards are expanded, finds a cycle or more than
+   [opt_guard_expansion_budget] symbols.  The count is an estimate: it can
+   exceed what is emitted, which only makes more instances regular, and
+   falls short only for a schema instance whose terms are converted again
+   at each meeting.  The one re-entry the walk does not see, a payload lift
+   guarding the expanded term itself, is cut by
+   [Coq_transl.expanding_guards].  The verdict depends only on the
+   instance, [Defhash] and the switches the walk reads, never on the memo
+   or on the order in which instances are met; it is cleared with the memo
+   at every [Coq_transl.reinit]. *)
 
 exception Expansion_exhausted
 

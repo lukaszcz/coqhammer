@@ -10,8 +10,8 @@ let opt_lambda_guards = false
 (* should the generic inversion axiom of an inductive family omit the typing
    guards of its parameters and indices (Coq_transl.inversion_keeps_guard)?
    The axiom without guards does not follow from the one with them, so an
-   ATP proof may use it and fail to reconstruct.  Closure and lambda guards
-   take precedence. *)
+   ATP proof may use it and fail to reconstruct.  Closure guards take
+   precedence. *)
 let opt_inversion_guard_omission = ref true
 (* should every inductive enumeration, subset or empty type that occurs as a
    term, with no free variable standing for a type or a type family, get the
@@ -153,7 +153,7 @@ let opt_guard_expansion_budget = 2048
 let opt_guard_clause_factor = 8
 
 (* The bounds of the cover of a family's index patterns
-   (Spec_rules.walk_cover).  A variable is split only above
+   (Spec_rules.walk_cover).  A variable is split only below fewer than
    [opt_spec_depth] constructor layers along its index path.  All candidate
    rules of a family, emitted or not, are charged against the factors times
    the size and the clause estimate of its generic inverse.  The walk visits

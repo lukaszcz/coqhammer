@@ -5,8 +5,8 @@ open Coqterms
 (** Classification of an instantiated inductive type [I params].  The
     classification is used by the extraction-factored translation to decide which
     constructor arguments are computationally informative and which are erased
-    proofs.  The classifier itself only analyses existing definitions; it emits no
-    axioms and has no translation side effects. *)
+    proofs.  The classifier emits no axioms; the walk of a guard expansion
+    adds definitions of its own to [Defhash] and removes them when done. *)
 type index_eqs = (int * coqterm) list
 (** Residual constructor equations, pairing a zero-based index position with
     its forded constructor pattern. *)
@@ -273,8 +273,8 @@ val guard_occurrence :
 
 val proof_like_after_erasure : coqcontext -> coqterm -> bool
 (** Whether [Coq_transl.convert_term] converts [tm] in [ctx] to the erased
-    proof: a proof variable, or an application of [eq_refl], [eq_trans],
-    [eq_sym] or [JMeq_refl] to at least its parameters. *)
+    proof: a proof variable, or a full application, possibly to more
+    arguments, of [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl]. *)
 
 val lifts_proposition : coqcontext -> coqterm -> bool
 (** Whether the translation lifts [tm] in [ctx], when it is not
