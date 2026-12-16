@@ -114,13 +114,6 @@ let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
 let local_equalities : (string * coqterm * coqterm) list option ref =
   ref None
 
-(* The raw definitions that [reinit] adds to [Defhash], for
-   [fixpoint_siblings].  A raw term holds no fresh identifier, which only
-   its conversion mints, so two raw values are equal exactly when the
-   kernel terms agree but for what the translation does not tell apart
-   either. *)
-let raw_defs : (string, hhdef) Hashtbl.t = Hashtbl.create 1024
-
 (* The answers of [fixpoint_siblings], by the name of the definition. *)
 let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
   Hashtbl.create 64
@@ -158,10 +151,7 @@ let reinit (lst : hhdef list) =
     | h :: t ->
       let name = get_hhdef_name h in
       if not (Defhash.mem name) then
-        begin
-          Defhash.add_lazy ~source:h name (lazy (conv h));
-          Hashtbl.replace raw_defs name h
-        end;
+        Defhash.add_lazy ~source:h name (lazy (conv h));
       add_defs t
     | [] ->
         ()
@@ -184,12 +174,15 @@ let reinit (lst : hhdef list) =
   end;
   add_defs lst
 
-(* The raw value of the declaration [name], when it is a constant that is
-   neither opaque nor a proof and both its type and its value can be encoded
-   (a primitive string or array cannot).  [peek_hhterm] leaves the raw
-   definition as it found it. *)
+(* The raw value of the declaration [name] ([Defhash.source]), when it is a
+   constant that is neither opaque nor a proof and both its type and its
+   value can be encoded (a primitive string or array cannot).  [peek_hhterm]
+   leaves the raw definition as it found it.  A raw term holds no fresh
+   identifier, which only its conversion mints, so two raw values are equal
+   exactly when the kernel terms agree but for what the translation does not
+   tell apart either. *)
 let raw_value name =
-  match Hashtbl.find_opt raw_defs name with
+  match Defhash.source name with
   | Some (Comb(Id "$Const", Id _), false, kind, ty, value, _)
       when kind <> Comb(Id "$Sort", Id "$Prop") ->
      begin
@@ -4705,7 +4698,7 @@ let registered_hypotheses () =
    transparent). *)
 let local_assumption name =
   Hashtbl.mem local_hypotheses name &&
-    match Hashtbl.find_opt raw_defs name with
+    match Defhash.source name with
     | Some (_, opaque, _, _, _, _) -> opaque
     | None -> false
 
@@ -4716,7 +4709,7 @@ let local_assumption name =
 let local_equality name =
   if not (local_assumption name) then None
   else
-    match Hashtbl.find_opt raw_defs name with
+    match Defhash.source name with
     | None -> None
     | Some (_, _, _, ty, _, _) ->
        match
@@ -5270,7 +5263,6 @@ let get_axioms lst = compose_axioms (List.map snd (problem_bundles lst))
 
 let remove_def name =
   Defhash.remove name;
-  Hashtbl.remove raw_defs name;
   Axhash.remove name;
   Case_dependencies.remove name;
   (* Everything attributed to this declaration goes with it.  [remove_def] is
@@ -5295,7 +5287,6 @@ let cleanup () =
   discarded_speculations := 0;
   discarded_speculation_effects := 0;
   Defhash.clear ();
-  Hashtbl.clear raw_defs;
   Hashtbl.clear local_hypotheses;
   local_equalities := None;
   clear_declaration_caches ();
