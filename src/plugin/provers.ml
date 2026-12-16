@@ -357,9 +357,7 @@ let call_cvc5 infile outfile =
   in
   invoke_prover "cvc5" cmd outfile "^unsat$"
 
-(* The core is the block from a line ( to a line ) after the status line,
-   which is unsat, or an SZS status line where the evaluation harness rewrote
-   it. *)
+(* The unsat core is the block of names from the first line ( to the line ) *)
 let extract_cvc5_data outfile =
   try
     let ic = open_in outfile in

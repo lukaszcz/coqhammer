@@ -18,7 +18,8 @@ let const_hash = Hashtbl.create 100
 let pred_hash = Hashtbl.create 100
 let mconst_hash = Hashtbl.create 100
 let tconst_hash = Hashtbl.create 100
-(* the SMT-LIB signature (is a predicate, arity) of each symbol written *)
+(* the SMT-LIB signature (is a predicate, arity) of each symbol written, which
+   the preamble declares; the translation writes each name with one signature *)
 let smt_hash = Hashtbl.create 100
 
 (******************************************************************************)
@@ -233,10 +234,8 @@ let add_prime s =
    contains a tilde), and every other byte outside the safe printable-ASCII
    range is written ~ followed by two lowercase hex digits.  The safe range is
    0x20..0x7e minus the prime, the backslash and the tilde, all of which need
-   escaping in their own right, and minus the bar, which would close the
-   SMT-LIB quoted symbol |'...'| that carries the same atom.  provers.ml
-   reverses this with decode_thm_name when reading a name back out of a
-   proof. *)
+   escaping in their own right.  provers.ml reverses this with decode_thm_name
+   when reading a name back out of a proof. *)
 let escape_special_thm s =
   let buf = Buffer.create (String.length s) in
   String.iter
@@ -246,7 +245,7 @@ let escape_special_thm s =
       | '~' -> Buffer.add_string buf "~t"
       | _ ->
           let b = Char.code c in
-          if b >= 0x20 && b <= 0x7e && c <> '\\' && c <> '|' then Buffer.add_char buf c
+          if b >= 0x20 && b <= 0x7e && c <> '\\' then Buffer.add_char buf c
           else Buffer.add_string buf (Printf.sprintf "~%02x" b))
     s;
   Buffer.contents buf
@@ -264,15 +263,6 @@ let escape_thm s =
 (******************************************************************************)
 (* Concrete syntax *)
 
-(* TPTP tells symbols apart by arity and by being predicates, SMT-LIB by name
-   alone, so a name met again with another signature is suffixed with it ('.'
-   occurs in no escaped name). *)
-let rec smt_symbol f pred n =
-  match Hashtbl.find_opt smt_hash f with
-  | None -> Hashtbl.add smt_hash f (pred, n); f
-  | Some sg when sg = (pred, n) -> f
-  | Some _ -> smt_symbol (f ^ (if pred then ".p" else ".f") ^ string_of_int n) pred n
-
 (* f(a1,...,an), or f when n = 0; each argument is written by a thunk *)
 let write_app out ?(sep=",") pred f args =
   let n = List.length args in
@@ -286,7 +276,7 @@ let write_app out ?(sep=",") pred f args =
          out ")"
        end
   | Smtlib ->
-     let f = smt_symbol f pred n in
+     Hashtbl.replace smt_hash f (pred, n);
      if n = 0 then
        out f
      else

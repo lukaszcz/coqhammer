@@ -27,7 +27,7 @@ Requirements
 - [Rocq 9.2](https://rocq-prover.org/)
 - for `hammer`: automated provers
   ([Vampire](https://vprover.github.io/download.html),
-  [CVC4](http://cvc4.cs.stanford.edu/downloads/),
+  [cvc5](https://github.com/cvc5/cvc5/releases),
   [Eprover](http://www.eprover.org), and/or
   [Z3](https://github.com/Z3Prover/z3/releases))
 
