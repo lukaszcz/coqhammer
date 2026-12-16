@@ -2085,8 +2085,8 @@ let declaration_formals indname =
    an instance collapsed to its carrier beside them would equate distinct
    indices.  The converse is harmless: an instance made regular beside a
    subset declaration only lacks consequences of axioms not stated.  A walk
-   that fails with a noncritical error counts as bounded; the expansion is
-   then cut only where [Coq_transl.expanding_guards] cuts. *)
+   that fails with a noncritical error bounds nothing: the instance is
+   regular and its guard the typing atom. *)
 let rec expansion_verdict ~siblings ctx indname params cls =
   let key = expansion_key ctx indname params in
   match Hashtbl.find_opt expansion_verdicts key with
@@ -2095,7 +2095,7 @@ let rec expansion_verdict ~siblings ctx indname params cls =
       let verdict =
         match
           (try walk_expansion ~siblings ctx indname params cls
-           with e when CErrors.noncritical e -> Expansion_bounded)
+           with e when CErrors.noncritical e -> Expansion_over_budget)
         with
         | Expansion_bounded -> declaration_verdict ~siblings key indname
         | verdict -> verdict

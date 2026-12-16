@@ -870,9 +870,8 @@ let guard_key ctx ty =
    typing atom in place of the expansion, so the bridge is a tautology, and
    [membership_atom] states no atom for such a type.  This happens at the
    subject of a subset substituted into its payload, as in
-   [{b : bool | if b then True else False}], and at a type whose walk
-   failed.  Bound tentatively, as the bridge cache is, so that a dropped
-   trial takes its entries with it. *)
+   [{b : bool | if b then True else False}].  Bound tentatively, as the
+   bridge cache is, so that a dropped trial takes its entries with it. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
@@ -2545,12 +2544,12 @@ and guarded_binder ctx vname ty =
    re-entry that is no edge of the walk: a lift in a payload that closes over
    the guarded term, as the match of [{b : bool | if b then A else B}],
    guards it at the type being expanded.  The cut guard is the typing atom,
-   which states the same membership as the expansion.  After a failed walk
-   ([Coq_erasure.expansion_verdict]) only the stack cuts, and it does not cut
-   a type that reaches itself through a let whose value is a type, such as
-   [Lt] of [lt1 : (let T := Lt in exists _ : T, True) -> Lt]: each
-   conversion of the let mints a new symbol, and that expansion does not
-   end. *)
+   which states the same membership as the expansion.  The stack does not
+   cut a type that reaches itself through a let whose value is a type, such
+   as [Lt] of [lt1 : (let T := Lt in exists _ : T, True) -> Lt], as each
+   conversion of the let mints a new symbol: the walk cuts it, and an
+   instance whose walk fails is regular too
+   ([Coq_erasure.expansion_verdict]). *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
