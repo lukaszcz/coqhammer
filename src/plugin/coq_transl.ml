@@ -587,6 +587,32 @@ let collecting_dependencies make =
   in
   (result, !dependencies)
 
+(* The instances whose guards [guard_leaf] is expanding in place on trial,
+   innermost first. *)
+let expanding_guards = ref []
+
+(* The symbols of the expansion on trial so far, at least: each expansion
+   counts the components of its formula as they are built and, when it
+   returns, the whole formula. *)
+let expansion_symbols = ref 0
+
+(* Whether the guard being built is a component of the expansion on trial,
+   charged to it. *)
+let charged = ref false
+
+(* [make ()], the building of a lift, outside the expansion on trial, if
+   any: the lift states its body by axioms of its own and costs the formula
+   it occurs in only its symbol, so the guards of its body are not
+   components of the expansion and are decided on their own.  The
+   instances on [expanding_guards] stay, so that one met again through a
+   lift still stops its expansion. *)
+let outside_expansion make =
+  let symbols = !expansion_symbols and charging = !charged in
+  charged := false;
+  Fun.protect
+    ~finally:(fun () -> expansion_symbols := symbols; charged := charging)
+    make
+
 (* [make] sets [reuses_lift] when the value it returns reuses a lift symbol
    that is already registered -- a replayed cache entry, or a schema applied to
    a matching substitution -- instead of minting one of its own.  The
@@ -603,7 +629,9 @@ let collecting_dependencies make =
    [find] computes exactly that union, so one expression serves both and only
    the [add] is suppressed on reuse. *)
 let with_lift_dependencies ?reuses_lift make =
-  let (result, dependencies) = collecting_dependencies make in
+  let (result, dependencies) =
+    collecting_dependencies (fun () -> outside_expansion make)
+  in
   let reused =
     match reuses_lift with
     | Some flag -> !flag
@@ -972,15 +1000,6 @@ let guard_instance ctx indname params =
    whose guard is being expanded or defined, which makes it infinite. *)
 exception Expansion_exceeded
 
-(* The instances whose guards [guard_leaf] is expanding in place on trial,
-   innermost first. *)
-let expanding_guards = ref []
-
-(* The symbols of the expansion of the outermost guard on [expanding_guards]
-   so far, at least: each expansion counts the components of its formula as
-   they are built and, when it returns, the whole formula. *)
-let expansion_symbols = ref 0
-
 (* Counts [symbols] in the expansion on trial. *)
 let charge_expansion symbols =
   expansion_symbols := max !expansion_symbols symbols;
@@ -1021,12 +1040,15 @@ let tentatively make =
      unshared_lifts := unshared;
      None
 
-(* [Some (expand ())], an expansion on trial outside any other, or [None]
-   where it exceeds the budget. *)
+(* [Some (expand ())], an expansion on trial, charged from nothing, or
+   [None] where it exceeds the budget.  It is not charged to another: it is
+   met outside any expansion or in the body of a lift ([outside_expansion]). *)
 let on_trial expand =
   tentatively (fun () ->
     expansion_symbols := 0;
-    try Some (expand ()) with Expansion_exceeded -> None)
+    charged := true;
+    Fun.protect ~finally:(fun () -> charged := false) (fun () ->
+      try Some (expand ()) with Expansion_exceeded -> None))
 
 (* The instances whose membership definitions are being built, innermost
    first, each with the symbol of its definition, or with none where its
@@ -2721,11 +2743,15 @@ and guarded_binder ctx vname ty =
    so an expansion can meet its own instance again -- in a payload
    ([rollE : (exists _ : loopE, True) -> loopE]), through a lift closing over
    the guarded term (the match of [{b : bool | if b then A else B}]), or
-   through the variable of a let whose value is the type.  Such an expansion
-   is infinite, and so is one that meets an instance whose definition is
-   being built, since that instance reaches itself.  Met where its own
-   definition is being built, and not on trial, an instance has its atom,
-   which makes the definition recursive. *)
+   through the variable of a let whose value is the type.  Such an
+   expansion is infinite -- through a lift, it needs the lift it is
+   building -- and so is one that meets an instance whose definition is
+   being built, since that instance reaches itself: it is stopped.  The
+   other guards in the body of a lift met in an expansion are not its
+   components, since the lift costs it only its symbol, and are decided on
+   their own ([outside_expansion]).  Met where its own definition is being
+   built, and not on trial, an instance has its atom, which makes the
+   definition recursive. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -2737,9 +2763,9 @@ and guard_leaf ctx ty x =
          expand_guard_leaf ~charge ctx ty x occurrence)
      in
      let atom () = instance_atom ctx x instance indname params indices in
-     if !expanding_guards <> [] then
-       if List.mem instance !expanding_guards ||
-          List.mem_assoc instance !defining_guards
+     if List.mem instance !expanding_guards then raise Expansion_exceeded
+     else if !charged then
+       if List.mem_assoc instance !defining_guards
        then raise Expansion_exceeded
        else in_place ()
      else if List.mem_assoc instance !defining_guards then
@@ -3532,14 +3558,12 @@ and membership_definition instance =
              (fun cctx cty ->
                 let name = "$_member_" ^ unique_id () in
                 let trials = !expanding_guards
-                and symbols = !expansion_symbols
                 and defining = !defining_guards in
                 expanding_guards := [];
                 defining_guards := (instance, Some name) :: defining;
                 Fun.protect
                   ~finally:(fun () ->
                     expanding_guards := trials;
-                    expansion_symbols := symbols;
                     defining_guards := defining)
                   (fun () -> add_membership_axiom name cctx cty) >>
                 return (Const(name)))))
