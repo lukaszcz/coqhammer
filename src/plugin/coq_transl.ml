@@ -948,9 +948,9 @@ let expanded_occurrence ctx ty =
 let expanding_guards = ref []
 
 (* The symbols of the expansion of the outermost guard on [expanding_guards]
-   so far, at least: each expansion counts one when it starts and, when it
-   returns, at least the symbols of its formula beyond the count it started
-   at. *)
+   so far, at least: each expansion counts the symbols of its type when it
+   starts and, when it returns, at least the symbols of its formula beyond
+   the count it started at. *)
 let expansion_symbols = ref 0
 
 (* The key on [expanding_guards] of the instance [indname params] in [ctx]:
@@ -2652,7 +2652,10 @@ and guarded_binder ctx vname ty =
    each link of a chain of declarations.  The guard at an instance on
    [expanding_guards], or met when the outermost expansion holds more than
    [opt_guard_expansion_budget] symbols, is the typing atom [$HasType(x, T)],
-   which states the same membership as the expansion. *)
+   which states the same membership as the expansion.  An expansion counts
+   its type as it starts, before its payloads are guarded, so that a family
+   that meets itself at a growing parameter, [G (S n)] in a payload of
+   [G n], exhausts the budget along the nesting. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -2666,7 +2669,7 @@ and guard_leaf ctx ty x =
        expand_guard_leaf ctx ty x None
      else begin
        let start = !expansion_symbols in
-       incr expansion_symbols;
+       expansion_symbols := start + term_size ty;
        expanding_guards := key :: outer;
        let (guard, _) as expansion =
          Fun.protect ~finally:(fun () -> expanding_guards := outer)

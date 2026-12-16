@@ -95,6 +95,9 @@ sj.p + ^fof\('_HAMMER_GOAL', conjecture,
 # A type that reaches itself through the variable of a let: the guard of the
 # conjecture stops at the typing atom of that variable.
 lt.p + ^fof\('_HAMMER_GOAL', conjecture, .*__let__var__0__T__[0-9_]*___24t\(
+# A family that meets itself at a growing parameter: the typing of gr is
+# stated, its guard cut at the typing atom of a deeper Grow.
+gr.p + ^fof\('\$_typeof_%Mgr', axiom, .*cspec__transl_2eGrow___24t\(
 EOF
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to

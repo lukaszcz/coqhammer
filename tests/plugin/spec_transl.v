@@ -148,3 +148,11 @@ Proof.
   intros n h.
   hammer_dump "sj.p".
 Abort.
+
+(* The guard of Grow n meets Grow (S n) in a payload: the expansion of the
+   guard of gr stops at the typing atom along the growing parameter. *)
+Inductive Grow (n : nat) : Set :=
+| grow0 : Grow n
+| grow1 : (exists _ : Grow (S n), True) -> Grow n.
+Parameter gr : Grow 0.
+Hammer_dump_transl "gr" "gr.p".
