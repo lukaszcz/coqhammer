@@ -8,132 +8,74 @@ let opt_closure_guards = ref false
 (* should guards be generated from types of lambda-bound variables? *)
 let opt_lambda_guards = false
 (* should the generic inversion axiom of an inductive family omit the typing
-   guards of its parameters and indices?  The axiom keeps the guard of its
-   subject (the family atom, or its expansion at an enumeration or subset
-   instance), its propositional premises and its whole consequent.  When the
-   guard of the subject is expanded, an index that solves a constructor
-   argument of the expansion keeps its guard: the axiom without it would
-   derive the guard of that argument of every object.  This is an ATP
-   heuristic: the axiom without its guards is not implied by the axiom with
-   them, so an ATP proof may rely on it and fail to reconstruct; unsetting
-   Hammer InversionGuardOmission restores the guards.  Closure guards and
-   lambda guards take precedence. *)
+   guards of its parameters and indices (Coq_transl.inversion_keeps_guard)?
+   The axiom without guards does not follow from the one with them, so an
+   ATP proof may use it and fail to reconstruct.  Closure and lambda guards
+   take precedence. *)
 let opt_inversion_guard_omission = ref true
 (* should every inductive enumeration, subset or empty type that occurs as a
-   term, with no free variable that stands for a type or a type family, get a
-   membership bridge?  A guard at such a type is stated by its expansion, so
-   without the bridge nothing relates the expansion to the atom
-   [$HasType(x, T)] that a polymorphic guard instantiated at [T] produces.  The
-   bridge is the axiom [forall fv x. $HasType(x, T) <=> G(x, T)], with [G] the
-   expanded guard; it is shared by every declaration that mentions the type
-   instance.  A type whose bridge lifts a subterm to a symbol of its own at
-   each conversion gets none: [T] or [G] would hold a symbol that no other
-   formula mentions.  With Hammer MembershipBridge unset no bridge is
-   emitted.  A bridge holds the expansion of the guard at its type, so the
-   switch can change the verdict of the bounds of a guard expansion
-   ([opt_guard_expansion_budget]): [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L], whose payload asks for its
-   bridge, is on a cycle and regular with the switch set, and an enumeration
-   with it unset. *)
+   term, with no free variable standing for a type or a type family, get the
+   membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)], [G] its
+   expanded guard?  A guard at such a type is stated by its expansion, and
+   without the bridge nothing relates it to the atom [$HasType(x, T)] of a
+   polymorphic guard instantiated at [T] (Coq_transl.add_membership_bridge).
+   The switch can change the verdict of [opt_guard_expansion_budget]. *)
 let opt_membership_bridge = ref false
 (* should a constant whose type is a product with a target that is not a
-   proposition also have its type stated applied?  Its typing axiom
-   $_typeof_<c> is the membership [$HasType(c, T)] in the lifted type [T],
-   and the axiom $_typeof_<c>$applied is the applied form [forall args.
-   guards -> $HasType(c args, R)], which has a guard for every argument, a
-   premise for every proof argument and the result type [R].  The membership
-   and the unfolding axiom of the lifted type imply the applied form; stating
-   it saves the ATP the step through the lifted type, which a proof that uses
-   the typing of [c args] needs at every application.  A product type with
-   erasable content has both parts whatever its target: with the switch set
-   they are the same two axioms, and unset, their conjunction under the name
-   $_typeof_<c>.  An applied form whose conclusion is a conjunction of its
-   own premises, as for the constructor of a subset type, is a tautology and
-   is not emitted.
-   Unsetting Hammer AppliedTyping emits no $applied axiom. *)
+   proposition also have its type stated applied, as $_typeof_<c>$applied
+   [forall args. guards -> $HasType(c args, R)]
+   (Coq_transl.add_typing_axiom)?  Unset, a product type with erasable
+   content has the two parts conjoined under $_typeof_<c>. *)
 let opt_applied_typing = ref true
 (* should the other components of a fixpoint block be named by their own
-   constants?  A definition [c] whose value is [fun xs => fix ... with ...]
-   at component [k], declared by [Fixpoint ... with ...] (or by
-   [CoFixpoint ... with ...], with [cofix]), has its equations
-   stated over [c] and, for every other component [j], over the constant [s]
-   whose value is the same block at [j]: [even(S(x)) = odd(x)].  Without it,
-   each such component is a fresh symbol with equations of its own in [c]'s
-   bundle, which nothing identifies with [s].  A component is named only when
-   [s] is found in [c]'s module under the name of the component's binder and
-   its value is, as the kernel term, the block at [j], and only when neither
-   [c] nor [s] is opaque or a proof.  A problem holding [c] also holds the
-   bundles of all its named siblings and their structural dependencies.
-   Unsetting Hammer MutualFixpoints names every other component by a fresh
-   symbol and delivers no sibling. *)
+   constants?  The equations of [c], whose value is [fun xs => fix ... with
+   ...] (or [cofix]), then state each other component [j] by the constant
+   [s] whose value is the same block at [j], [even(S(x)) = odd(x)], instead
+   of a fresh symbol that nothing identifies with [s].  [s] must be in [c]'s
+   module under the name of the component's binder, and neither [c] nor [s]
+   opaque or a proof.  A problem holding [c] also holds the bundles of its
+   named siblings and their structural dependencies. *)
 let opt_mutual_fixpoints = ref true
 (* should the result indices of a constructor be read with their constructor
-   heads exposed and their stuck terms kept as the declaration wrote them?
-   The declared type is split as written, and each index at a position that
-   is neither a proposition nor a sort is head-reduced: a constructor keeps
-   its head and has its arguments read the same way, a variable is the
-   index, and anything else is the index as written.  A named fixpoint stays
-   named: [st : stepv (n * m) (S n + m)] has the inverse [i = mul(n,m) & j =
-   S(add(n,m))].  A let is zeta-reduced and a cast dropped on the way.  Each
-   reduction has the fuel [opt_whnf_budget] and an index at most 256 exposed
-   nodes; an index that exhausts either, or whose exposure holds a form the
-   translation lifts -- an abstraction, a case, a fixpoint -- that the index
-   as written lacks, is read as written.  The inversion axioms, the
-   classification and its index equations and the case branches read the
-   exposed indices; the constructor's own axioms keep its declared type.
-   Unsetting Hammer IndexTerms evaluates the declared result type to normal
-   form instead. *)
+   heads exposed and their stuck terms kept as written?  Each index that is
+   neither a proposition nor a sort is head-reduced, and so on under the
+   constructors exposed; a named fixpoint stays named, so
+   [st : stepv (n * m) (S n + m)] has the inverse [i = mul(n,m) & j =
+   S(add(n,m))].  An index that exhausts [opt_whnf_budget] or 256 exposed
+   nodes, or whose exposure holds a lifted form (an abstraction, a case, a
+   fixpoint) that the written index lacks, is read as written.  The
+   constructor's own axioms keep its declared type.  Unset, the declared
+   result type is evaluated to normal form instead. *)
 let opt_index_terms = ref true
 (* should the generic inversion axiom of an inductive family solve the
-   constructor fields that are bare result indices?  A field [n] that a
-   constructor's result index is, at an informative position, is solved by
-   the index formal [i] of that position: the axiom states [i] in place of
-   [n], with no witness for [n] and no equation [i = n], and the guard of
-   [n] at [i], so that [pack : forall n, nat -> nat -> P n -> packet n]
-   gives [Nat(i) & ?[x]: (Nat(x) & ?[y]: (Nat(y) & (P(i) & X = pack(i,x,y))))]
-   under [$HasType(X, packet(i))].  A field met at a second position leaves
-   the equation of the two formals, and every other index its equation.
-   This is the one-point rule [(?[y]: (y = t & F(y))) <=> F(t)], so the
-   axiom is equivalent to the one with the witnesses and the equations, and
-   it is the only inversion axiom of the family either way.  Unsetting Hammer
-   InversionSimplification states every field as a witness and every index
-   by its equation. *)
+   constructor fields that are bare result indices?  Such a field [n] at an
+   informative position is replaced by the index formal [i] of that
+   position, with no witness and no equation [i = n]; a field met at a
+   second position leaves the equation of the two formals.  By the one-point
+   rule [(?[y]: (y = t & F(y))) <=> F(t)] the axiom is equivalent to the
+   one with the witnesses and the equations. *)
 let opt_inversion_simplification = ref true
 (* should a [Prop]-sorted inductive family state its inverse at the patterns
    of the leaves of its cover?  Each leaf whose rule is emitted
-   (Spec_rules.emission) gives the axiom [$_inversion_<family>$<n>], [n]
-   the ordinal of the leaf, after the generic inverse in the family's
-   bundle: the inverse at the leaf's index patterns, as [ev(S(S(k))) =>
-   Nat(k) & ev(k)] at the leaf [S(S(k))] of [ev], or the negated atom
-   where no constructor survives, as [~ev(S(O))].  With Hammer
-   PredicatePatternRules unset no cover of a [Prop]-sorted family is
-   computed. *)
+   (Spec_rules.emission) gives the axiom [$_inversion_<family>$<n>]: the
+   inverse at the leaf's index patterns, as [ev(S(S(k))) => Nat(k) &
+   ev(k)], or the negated atom where no constructor survives, as
+   [~ev(S(O))]. *)
 let opt_predicate_pattern_rules = ref false
 (* should a regular data family state its inverse at the patterns of the
-   leaves of its cover?  As for a [Prop]-sorted family under Hammer
-   PredicatePatternRules, each leaf whose rule is emitted gives the axiom
-   [$_inversion_<family>$<n>] after the generic inverse: the inverse at the
-   leaf's index patterns, over the subject [w] of the family atom, each
-   surviving constructor stating the equation of [w] with its spine, as
-   [$HasType(w, vec(A, S(k))) => Nat(k) & ?[x, u]: (... & w = vcons(A, k,
-   x, u))], or the negated atom where no constructor survives, as
-   [~$HasType(w, fin(O))].  With Hammer DataPatternRules unset no cover of
-   a data family is computed. *)
+   leaves of its cover?  As [opt_predicate_pattern_rules], with each
+   surviving constructor stating the equation of the subject [w] with its
+   spine: [$HasType(w, vec(A, S(k))) => Nat(k) & ?[x, u]: (... & w =
+   vcons(A, k, x, u))]. *)
 let opt_data_pattern_rules = ref false
 (* should a hypothesis of the goal's context state the inverse of its type at
-   its actual indices?  A local assumption [h : I p u] of an inductive
-   family [I] that states its generic inverse gets, after its own axiom and
-   in its own bundle, the closed fact [$_hinv_<h>$<I>], followed by the
-   names of the equalities of the context it consulted: the constructors
-   of [I] that survive at [u], matched with the unconditional equalities
-   of the context, each with its unsolved fields as witnesses and, for a
-   data family, the equation of [h] with its spine, as [h = F1(n) | ?[y]:
-   ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)], or for
-   [h : fin k] next to [e : k = S n] as [$_hinv_h$fin$e], or [$false]
-   where none survives (Coq_transl.add_local_fact).  A problem states the
-   fact of a proof hypothesis only where no earlier proof hypothesis has
-   the same fact (Coq_transl.without_repeated_facts).  With Hammer LocalFacts
-   unset no hypothesis is read for it. *)
+   its actual indices?  For [h : I p u], [I] a family with a generic
+   inverse, the fact [$_hinv_<h>$<I>] (suffixed with the names of the
+   context equalities it used) is the disjunction of the constructors of [I]
+   that survive at [u], each with its unsolved fields as witnesses and, for
+   a data family, the equation of [h] with its spine: [h = F1(n) | ?[y]:
+   ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)]
+   (Coq_transl.add_local_fact). *)
 let opt_local_facts = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false
@@ -194,55 +136,39 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-(* The bound of the expansion of a guard at an enumeration or a subset type
-   (that of an empty type is [False]): an instance whose guard expansion is
-   cyclic, or holds more than [opt_guard_expansion_budget] symbols, takes
-   the regular representation everywhere -- the typing atom at every guard,
-   its constructors in terms, its matches and its structural axioms.  The
-   verdict is a function of the instance, of the declarations it reads and
-   of the switches Hammer MembershipBridge, ClosureGuards, IndexTerms and
+(* The bound of the guard expansion at an enumeration or a subset type: an
+   instance whose expansion is cyclic or holds more than this many symbols
+   takes the regular representation everywhere.  The verdict also depends
+   on the switches MembershipBridge, ClosureGuards, IndexTerms and
    MutualFixpoints (Coq_erasure.bounded_class): [L] of
    [Inductive L := l0 | l1 : inhabited L -> L] is regular with Hammer
-   MembershipBridge set and an enumeration with it unset.  The budget is
-   twice the largest guard expansion among the extraction test fixtures
-   (tests/plugin/EXPECTED-extraction.md). *)
+   MembershipBridge set and an enumeration with it unset. *)
 let opt_guard_expansion_budget = 2048
-(* With Hammer MembershipBridge, the
-   expanded enumeration guards in the leading binder prefix of one axiom --
-   the outer binders of a statement other than the conjecture, the argument
-   binders of an applied typing -- are stated by their typing atoms when the
-   product of their numbers of alternatives exceeds this factor: as
-   antecedents, each multiplies the clauses of the axiom by its number of
-   alternatives, and the membership bridge of the type gives the atom its
-   meaning (Coq_transl.prefix_formula). *)
+(* With Hammer MembershipBridge, the expanded enumeration guards in the
+   leading binder prefix of an axiom other than the conjecture are stated by
+   their typing atoms when the product of their numbers of alternatives
+   exceeds this factor: each multiplies the clauses of the axiom by its
+   number of alternatives, and the bridge gives the atom its meaning
+   (Coq_transl.prefix_formula). *)
 let opt_guard_clause_factor = 8
 
 (* The bounds of the cover of a family's index patterns
-   (Coq_transl.declaration_cover, Spec_rules.walk_cover).  A variable is
-   split only above [opt_spec_depth] constructor layers along its index
-   path.  The candidate rules of a family's leaves are charged against
-   [opt_spec_family_size_factor] times the size of its generic inverse and
-   [opt_spec_family_clause_factor] times its clause estimate.  The walk
-   visits at most [opt_spec_cover_work] term nodes.  Every candidate is
-   charged, also one that no rule is emitted for. *)
+   (Spec_rules.walk_cover).  A variable is split only above
+   [opt_spec_depth] constructor layers along its index path.  All candidate
+   rules of a family, emitted or not, are charged against the factors times
+   the size and the clause estimate of its generic inverse.  The walk visits
+   at most [opt_spec_cover_work] term nodes. *)
 let opt_spec_depth = 2
 let opt_spec_family_size_factor = 4
 let opt_spec_family_clause_factor = 4
 let opt_spec_cover_work = 16384
 
-(* The bounds of the local fact of a hypothesis (Coq_transl.add_local_fact,
-   Spec_rules.local_fact).  A full record of a layer of the fact holds at
-   most [opt_spec_hyp_survivors] constructors, and the fact at most
-   [opt_spec_hyp_layers] layers, its first included, shared by the
-   recursive fields of every layer.  The whole fact, every layer of it, is
-   within [opt_spec_hyp_size] nodes, and within
-   [opt_spec_hyp_clause_factor] times the clause estimate of the generic
-   inverse at the parameters of the hypothesis
-   (Coq_transl.local_fact_build) and at most [opt_spec_hyp_clause_cap]
-   estimated clauses.  Reading the declarations, those of the families of
-   the layers included, matching the constructors of every layer and
-   reading the typings of the context visit at most [opt_spec_hyp_work]
-   term nodes. *)
+(* The bounds of the local fact of a hypothesis (Spec_rules.local_fact): a
+   full record of a layer holds at most [opt_spec_hyp_survivors]
+   constructors; the fact has at most [opt_spec_hyp_layers] layers, at most
+   [opt_spec_hyp_size] nodes, and at most [opt_spec_hyp_clause_cap] and
+   [opt_spec_hyp_clause_factor] times the generic inverse's estimated
+   clauses; building it visits at most [opt_spec_hyp_work] term nodes. *)
 let opt_spec_hyp_survivors = 2
 let opt_spec_hyp_layers = 8
 let opt_spec_hyp_work = 4096

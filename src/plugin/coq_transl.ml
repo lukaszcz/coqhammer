@@ -83,10 +83,9 @@ let constructor_formals cname =
      Hashtbl.add constructor_formals_hash cname cargs;
      cargs
 
-(* The templates of the inverses of the declarations at their own parameters
-   ([declaration_template]), by the name of the inductive: the template, the
-   axioms of its translation, compacted, and the inductives whose structural
-   theory that translation collected, which every use delivers again. *)
+(* [declaration_template] by inductive name: the template, the axioms of its
+   translation, and the inductives whose structural theory that translation
+   collected, which every use delivers again. *)
 let declaration_templates :
       (string,
        Spec_rules.template option * (fol_axioms -> fol_axioms) * string list)
@@ -97,10 +96,7 @@ let declaration_templates :
    formal parameters ([index_position]). *)
 type index_position = Data_position | Type_index | Not_stable
 
-(* The covers of the families of the declarations ([declaration_cover]), by
-   the name of the inductive, kept as the templates are: the cover, the
-   axioms of its translation, compacted, and the inductives whose
-   structural theory that translation collected. *)
+(* [declaration_cover] by inductive name, kept as the templates are. *)
 let declaration_covers :
       (string,
        Spec_rules.candidate Spec_rules.cover * (fol_axioms -> fol_axioms)
@@ -108,54 +104,34 @@ let declaration_covers :
         Hashtbl.t =
   Hashtbl.create 64
 
-(* The registered hypotheses, whose translations may state local facts
-   ([register_hypotheses]), each with its position in the order of
-   registration, the order of the context. *)
+(* The hypotheses whose translations may state local facts, each with its
+   position in the context. *)
 let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
 
 (* The unconditional equalities among the registered hypotheses
-   ([context_equalities]), collected on the first demand: a value derived
-   from the registered hypotheses, which every function that changes them
-   ([register_hypotheses], [reinit], [cleanup]) resets to [None]. *)
+   ([context_equalities]), collected on demand; reset to [None] wherever the
+   hypotheses change. *)
 let local_equalities : (string * coqterm * coqterm) list option ref =
   ref None
 
-(* The raw definitions that [reinit] adds to [Defhash], by name, for
-   [fixpoint_siblings].  A raw term is the kernel term with its primitive
-   projections expanded, its universes dropped and Prop and SProp merged, as
-   [Hammer_main] encodes it, and holds no fresh identifier, which only its
-   conversion mints: two raw values are equal exactly when the kernel terms
-   agree but for what the translation does not tell apart either.  The table
-   keeps alive the raw definitions of the entries already converted, which
-   the callers of the prover path hold in their lists of premises anyway;
-   [cleanup] drops it with [Defhash]. *)
+(* The raw definitions that [reinit] adds to [Defhash], for
+   [fixpoint_siblings].  A raw term holds no fresh identifier, which only
+   its conversion mints, so two raw values are equal exactly when the
+   kernel terms agree but for what the translation does not tell apart
+   either. *)
 let raw_defs : (string, hhdef) Hashtbl.t = Hashtbl.create 1024
 
 (* The answers of [fixpoint_siblings], by the name of the definition. *)
 let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
   Hashtbl.create 64
 
-(* Everything remembered about the declarations rather than about the terms
-   being translated: the erasure verdicts, the siblings of fixpoint blocks,
-   [Coq_typing]'s constructorhood bits, the constructor telescopes, and the
-   templates of the inverses and the covers of the families above.  None of
-   the six records which [Defhash] entries it was read from -- an erasure
-   verdict is keyed by occurrence, the
-   siblings of a definition are a function of its raw definition and of its
-   candidates' (an absent candidate is rejected), a constructorhood bit is a
-   function of both the name's entry and its inductive's, a telescope is a
-   function of the name's entry, and a template or a cover is read from the
-   entries of the inductive, its constructors and every declaration their
-   types mention -- so none of them can be invalidated selectively, and all
-   six are dropped whole wherever the [Defhash] population changes: [reinit],
-   [remove_def] and [cleanup].  They are cheap to rebuild and each is rebuilt
-   lazily, on the first query that misses.
-
-   Keeping any of them across such a change is not merely a stale answer: a
-   constructorhood bit answered `no' because premise selection had not admitted
-   the inductive yet, or a telescope of a declaration whose type a
-   re-translation replaces, both feed rigid-clash pruning, where a wrong answer
-   can prune a reachable branch. *)
+(* The caches of facts about declarations.  None records which [Defhash]
+   entries it was read from, so all are dropped whole wherever the [Defhash]
+   population changes ([reinit], [remove_def], [cleanup]) and rebuilt
+   lazily.  A stale entry is unsound, not merely stale: a constructorhood
+   bit answered `no' before the inductive was admitted, or the telescope of
+   a re-translated declaration, feeds rigid-clash pruning, which may then
+   prune a reachable branch. *)
 let clear_declaration_caches () =
   Coq_erasure.clear ();
   Coq_typing.clear_constructor_hash ();
@@ -193,15 +169,10 @@ let reinit (lst : hhdef list) =
   log 1 "Reinitializing...";
   Hashtbl.clear local_hypotheses;
   local_equalities := None;
-  (* The declaration caches are keyed on names and occurrences, not on the
-     [Defhash] entries they were read through, so they are valid for one
-     population of [Defhash] only.  [reinit] is where that population is
-     established -- after [cleanup] for the prover path, but also on its own
-     for the [Hammer_transl] diagnostics, which keep the translation caches
-     across goals.  Two goals of one session may bind a hypothesis of the same
-     name at different types, and a constant absent from the first goal's
-     premises is classified as informative, and is not a constructor, until
-     selection admits it. *)
+  (* Two goals may bind a hypothesis of the same name at different types,
+     and a constant absent from one goal's premises is classified as
+     informative and not a constructor, so the declaration caches do not
+     survive a new population. *)
   clear_declaration_caches ();
   let hastype_type = mk_fun_ty (Const("$Any")) (mk_fun_ty SortType SortProp) in
   begin
@@ -213,14 +184,10 @@ let reinit (lst : hhdef list) =
   end;
   add_defs lst
 
-(* The raw value of the declaration [name] of the population, when it is a
-   constant that is neither opaque nor a proof and both its type and its
-   value can be encoded: encoding a primitive string or array raises, and the
-   declared type of a constant whose value is a block of the owner's may hold
-   one that the block does not, on which its conversion would raise.  Both
-   are read with [peek_hhterm], so a lookup leaves the raw definition as it
-   found it, its terms released by [Features.extract] or forced by a
-   conversion. *)
+(* The raw value of the declaration [name], when it is a constant that is
+   neither opaque nor a proof and both its type and its value can be encoded
+   (a primitive string or array cannot).  [peek_hhterm] leaves the raw
+   definition as it found it. *)
 let raw_value name =
   match Hashtbl.find_opt raw_defs name with
   | Some (Comb(Id "$Const", Id _), false, kind, ty, value, _)
@@ -236,18 +203,13 @@ let raw_value name =
   | _ ->
      None
 
-(* [fixpoint_siblings c] are the constants defined as the other components of
-   the fixpoint block that [c] is defined as, by component, or [[]] when the
-   raw value of [c] is not [fun xs => fix_k B], or the same with [cofix], with
-   at least two components in [B].  Component [k] is [None], and so is every
-   component [j] that has no sibling.  The sibling at [j] is the constant that
-   [Fixpoint c ... with s ...] declares, in [c]'s module under the name [s]
-   that [B] binds at [j], and it is accepted only when its raw value is
-   [fun xs => fix_j B], the raw value of [c] with [j] in place of [k] and
-   nothing else differing.  Neither of the two is opaque or a proof.  Nothing
-   is inferred from a name alone: a block written inside one definition has
-   no sibling, and a constant only named like a binder is rejected.  A
-   function of [raw_defs], memoized in [fixpoint_siblings_memo]. *)
+(* [fixpoint_siblings c] are, by component, the constants defined as the
+   other components of the fixpoint block that [c] is defined as, or [[]]
+   when the raw value of [c] is not [fun xs => fix_k B] (or [cofix]) with at
+   least two components.  Component [k], and every component without a
+   sibling, is [None].  The sibling at [j] is the constant of [c]'s module
+   named as [B]'s binder at [j], accepted only when its raw value is that of
+   [c] with [j] in place of [k]; a name alone is not enough. *)
 let fixpoint_siblings name =
   let find () =
     match Option.bind (raw_value name) Coq_convert.fixpoint_block with
@@ -276,17 +238,13 @@ let fixpoint_siblings name =
      Hashtbl.add fixpoint_siblings_memo name siblings;
      siblings
 
-(* The siblings the reader of constructor result indices binds the other
-   components of a block to: those of [fixpoint_siblings] with [Hammer
-   MutualFixpoints] set, none with it unset, where a reading through another
-   component falls back to the index as written. *)
+(* The siblings for reading constructor result indices; without them a
+   reading through another component falls back to the index as written. *)
 let index_siblings name =
   if !opt_mutual_fixpoints then fixpoint_siblings name else []
 
-(* Whether the inductive whose arity is [arity] is a [Prop]-sorted family:
-   the dispatch of its translation ([add_def_axioms]) between the axioms of
-   a [Prop]-sorted family and those of a data family, which its generic
-   inverse, its cover, its rules and the local facts in it follow. *)
+(* Whether the inductive of arity [arity] is a [Prop]-sorted family rather
+   than a data family. *)
 let prop_family arity = Coq_typing.check_type_target_is_prop arity
 
 (* Raises the error of a broken invariant of the translation. *)
@@ -386,12 +344,9 @@ let coqterm_hash = Hashing.create ~compact:compact_axioms lift
 let translation_owner = ref ""
 
 (* The number of lifts minted so far whose symbol is not determined by the
-   canonical form of the lifted term in its context, so that two conversions
-   of one term need not give one symbol: a proposition in term position, a
-   [let] and a cast are lifted to a symbol of their own at every conversion,
-   and a case over a proof, or with a free proof variable, is cached under a
-   key of its occurrence ([case_occurrence_key]).  [add_membership_bridge]
-   reads it. *)
+   lifted term in its context, so that two conversions of one term may give
+   two symbols: a proposition in term position, a [let], a cast, and a case
+   cached under a key of its occurrence ([case_occurrence_key]). *)
 let unshared_lifts = ref 0
 
 let unshared_lift_name prefix =
@@ -473,9 +428,8 @@ module Lift_dependencies = struct
     | dependencies :: _ -> dependencies := indname :: !dependencies
     | [] -> ()
   let find name = try Hashtbl.find table name with Not_found -> []
-  (* bound tentatively ([Hashing.bind_tentatively]): a dropped trial
-     ([Hashing.tentative_lifts]) takes the dependencies it added with it,
-     those it added to a shared symbol such as [$_arrow] included *)
+  (* bound tentatively, so that a dropped trial takes the dependencies it
+     added with it, also those of a shared symbol such as [$_arrow] *)
   let add name dependencies =
     let previous = find name in
     Hashing.bind_tentatively table name
@@ -530,9 +484,8 @@ module Translation_effects = struct
       effects
 end
 
-(* Delivers the structural theory of the inductives [dependencies] with what
-   is being translated: to the declaration being translated, and to the lift
-   being built around it, if any. *)
+(* Delivers the structural theory of [dependencies] to the declaration being
+   translated and to the lift being built around it, if any. *)
 let deliver_dependencies dependencies =
   List.iter
     (fun dependency ->
@@ -540,9 +493,8 @@ let deliver_dependencies dependencies =
        Lift_dependencies.record dependency)
     dependencies
 
-(* [make ()] with the inductives whose structural theory it delivers, which
-   the lifts it builds record ([deliver_dependencies]), collected rather than
-   passed on. *)
+(* [make ()] with the dependencies it delivers, collected rather than passed
+   on. *)
 let collecting_dependencies make =
   let dependencies = ref [] in
   let previous_collectors = !(Lift_dependencies.collectors) in
@@ -584,8 +536,6 @@ let with_lift_dependencies ?reuses_lift make =
          Hhlib.sort_uniq String.compare
            (dependencies @ Lift_dependencies.find name)
        else begin
-         (* [add] stores the sorted union with what the symbol already had,
-            so its entry is the union this occurrence must deliver. *)
          if dependencies <> [] then
            Lift_dependencies.add name dependencies;
          Lift_dependencies.find name
@@ -596,30 +546,15 @@ let with_lift_dependencies ?reuses_lift make =
   result
 
 (* A translation made on trial: a schema application whose translated arity
-   decides whether it may be used, or a membership bridge, which is dropped
-   when building it mints an unshared lift.  [speculate_translation make]
-   runs [make] with the structural dependencies it collects and the ownership
-   and case-dependency effects it records held back, and returns its result
-   with the speculation.  [commit_speculation] delivers what was held back, as
-   if [make] had run outside the speculation: a speculation within another
-   delivers to the enclosing one, which delivers it in turn when it is
-   committed.  [discard_speculation] drops it, and the caller drops the
-   result, so no axiom of the discarded translation is emitted and none of
-   its deliveries is made.
-
-   What the discarded translation added to the translation caches stays: the
-   cache entries, the registered lifts, the lift dependencies it recorded, of
-   the symbols it minted and of the shared [$_arrow] of the arrow types it
-   cached, and the [Defhash] definitions of its [$_let_] symbols.  They
-   describe the symbols themselves and the cached arrow types, and a later
-   cache hit may serve such a symbol.  Two scopes are exceptions.  A
-   translation made within [Hashing.without_registrations] keeps its cache
-   entries but not its registered lifts: a later translation may be served one
-   of its symbols, and no later lift is linked to one.  One made within
-   [Hashing.tentative_lifts] keeps none of the first three where its caller
-   retracts it: its cache entries, registered lifts and lift dependencies go,
-   and no later translation is served one of its symbols or delivered one of
-   its dependencies. *)
+   decides whether it may be used, or a membership bridge, dropped when it
+   mints an unshared lift.  [speculate_translation make] runs [make] holding
+   back its structural dependencies and its ownership and case-dependency
+   effects; [commit_speculation] delivers them (to the enclosing speculation,
+   if any) and [discard_speculation] drops them with the result.  What the
+   discarded translation added to the translation caches stays, since it
+   describes the symbols themselves, except what [Hashing.tentative_lifts]
+   retracts and the lifts [Hashing.without_registrations] does not
+   register. *)
 type speculation = {
   spec_dependencies : string list;
   spec_effects : (Translation_effects.delivery * bool) list;
@@ -908,78 +843,43 @@ let erase_transport_head tm =
   else
     None
 
-(* The occurrence parameters, indices and class of a type [ty] at which
-   [guard_leaf] expands a guard, or [None] for a type it states by the typing
-   atom: the [Coq_erasure.guard_occurrence] of [classify], which
-   [Coq_erasure.walk_expansion] reads with the class before the bounds.  An
-   inductive, constructor or telescope which is unavailable or malformed
-   simply carries no refinement structure, and such a leaf legitimately
-   degrades to plain typing.  [Coq_erasure.saturated_occurrence] decides exact
-   saturation, which the case path reads too: a partial family application is
-   a type former and must retain its complete ordinary typing atom.  It fixes
-   the siblings through which [classify] reads constructor indices to
+(* The parameters, indices and class of the type [ty] at which [guard_leaf]
+   expands a guard, or [None] where it states the typing atom, as for an
+   unavailable or malformed inductive.  The siblings are fixed to
    [index_siblings], so that [guard_leaf], [enum_alternatives] and
-   [add_membership_bridge] read one class of an occurrence.  [memoized] is
-   passed to [Coq_erasure.classify]. *)
+   [add_membership_bridge] read one class of an occurrence. *)
 let expanded_occurrence ?memoized ctx ty =
   Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
     (Coq_erasure.guard_occurrence
        (Coq_erasure.classify ?memoized ~siblings:index_siblings) ctx ty)
 
-(* The stack of the types whose guards [guard_leaf] is expanding, innermost
-   first, each as the canonical form of the type in the slice of the context
-   it depends on.  [guard_leaf] pushes a type before it expands the guard and
-   pops it when the expansion returns or raises, so the stack is empty
-   whenever no guard is being expanded, and in particular between two
-   translations.  The type is the one written at the guard: without the
-   bounds, a type that reaches itself through a let whose value is a type,
-   in its own payload, is not cut by the stack, since the variable of the
-   let stands for a symbol minted at each conversion ([guard_leaf]). *)
+(* The types whose guards [guard_leaf] is expanding, innermost first, as
+   [guard_key]s.  It does not cut a type that reaches itself through a let
+   whose value is a type, as the let's variable stands for a symbol minted
+   at each conversion; the bounds of the expansion cut that. *)
 let expanding_guards = ref []
 
-(* The key of [ty] in [ctx] on [expanding_guards].  [Hashing.canonical]
-   gives every binder a canonical name, and a key is only compared; a false
-   match would anyway make the guard the typing atom, which states the same
-   membership. *)
+(* The key of [ty] in [ctx] on [expanding_guards].  A false match would only
+   make the guard the typing atom, which states the same membership. *)
 let guard_key ctx ty =
   let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
   (Hashing.key_context key, Hashing.key_term key)
 
 (* The [guard_key]s of the types whose membership bridge was asked for while
-   the guard at the type was being expanded.  The bridge built there states
-   the membership by the typing atom that [expanding_guards] puts in place of
-   the expansion, and the bridge of the type is that tautology whenever it is
-   first asked for there.  Every building of the bridge of such a type
-   expands its guard and asks for the bridge again, so the type is recorded
-   as soon as its bridge exists, whichever occurrence asks for it first.
-
-   A type whose bridge its own expansion asks for through the walk of
-   [Coq_erasure.walk_expansion] is on a cycle and regular: [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L] has the typing atom as its
-   guard, and no bridge.  An entry is recorded there in two cases only.  The
-   first is the re-entry that [expanding_guards] cuts, at the guarded term
-   substituted into a payload, which is the subject of a subset: the lifted
-   match of [{b : bool | if b then True else False}] converts the type of
-   its scrutinee.  The subject of an enumeration occurs in its constructor
-   tags alone, which hold no guard, so the enumerations that
-   [membership_atom] asks about are never recorded so.  The second is a
-   type that the walk could not read, whose failed walk answers bounded
-   ([Coq_erasure.expansion_verdict]).  The table is kept as a guard of
-   [membership_atom] that does not depend on the walk.  Kept with the cache
-   of the bridges, [coqterm_hash], and bound tentatively as its entries are
-   ([Hashing.bind_tentatively]): a dropped trial ([Hashing.tentative_lifts])
-   takes the types it recorded with it, so that a later [membership_atom]
-   at such a type builds the bridge as the problem without the trial
-   does. *)
+   their own guard was being expanded.  There [expanding_guards] puts the
+   typing atom in place of the expansion, so the bridge is a tautology, and
+   [membership_atom] states no atom for such a type.  This happens at the
+   subject of a subset substituted into its payload, as in
+   [{b : bool | if b then True else False}], and at a type whose walk
+   failed.  Bound tentatively, as the bridge cache is, so that a dropped
+   trial takes its entries with it. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
 let conjecture_name = "_HAMMER_GOAL"
 
-(* The number of alternatives of the guard of a binder at [ty] in [ctx] when
-   [guard_leaf] expands it as an enumeration: one disjunct per constructor,
-   the index equations of a constructor of an indexed type being conjuncts of
-   its disjunct. *)
+(* The number of alternatives of the guard at [ty] in [ctx] when
+   [guard_leaf] expands it as an enumeration: one per constructor. *)
 let enum_alternatives ctx ty =
   match ty with
   | Prod(_) -> None
@@ -989,14 +889,11 @@ let enum_alternatives ctx ty =
         Some (List.length enum.Coq_erasure.enum_constructors)
      | _ -> None
 
-(* A guarded binder of the leading prefix of a statement or of the type of an
-   applied typing ([statement_prefix], [applied_prefix]): its name, its
-   context, which holds it, its type, the guard [make_guard] made for it,
-   whether making that guard minted a lift that the cache does not share
-   ([unshared_lifts]), and the [enum_alternatives] of the guard.  The
-   alternatives are read only when [prefix_formula] asks for them, after the
-   guard is made, so that the classification is the one the guard read,
-   which its memo serves. *)
+(* A guarded binder of the leading prefix of a statement or of an applied
+   typing.  Its context holds it.  [binder_unshared] tells whether making
+   its guard minted an unshared lift ([unshared_lifts]).  The alternatives
+   are read lazily, after the guard is made, so that they come from the
+   classification the guard read. *)
 type prefix_binder = {
   binder_name : string;
   binder_context : coqcontext;
@@ -1038,12 +935,11 @@ let prefix_product links =
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
 
-(* The variables of the indices of the type [ty] in [ctx] that solve a
-   constructor argument of the guard [guard_leaf] expands at [ty]
-   ([expanded_occurrence]): the expansion states such an argument by the
-   index, with no guard of its own.  No variable for a guard that is the
-   typing atom.  The class is read without the memo, so that the guard at
-   [ty], made after it, classifies the type as it would alone. *)
+(* The variables of the indices of [ty] in [ctx] that solve a constructor
+   argument of the guard [guard_leaf] expands at [ty]; the expansion states
+   such an argument by the index, with no guard of its own.  The class is
+   read without the memo, so that the guard at [ty], made after it,
+   classifies the type as it would alone. *)
 let solving_index_vars ctx ty =
   let (indices, positions) =
     match expanded_occurrence ~memoized:false ctx ty with
@@ -1067,14 +963,12 @@ let solving_index_vars ctx ty =
 let inversion_omits_guards () =
   !opt_inversion_guard_omission && opt_dependent_types
 
-(* Whether an inversion axiom in [ctx] over the variables [vars], the
-   subject last, states the guard of the informative variable [name] of
-   [vars]: the subject's always, and without Hammer InversionGuardOmission
-   any other.  With it, only the guard of an index that solves an argument in
-   the expanded guard of the subject ([solving_index_vars]): the expansion
-   reads the index as typed and the consequent states the guard of the
-   argument, so the axiom without that guard would derive it of every
-   object.  A variable of propositional type is always a premise. *)
+(* Whether an inversion axiom in [ctx] over [vars], the subject last, states
+   the guard of the informative variable [name].  With guard omission only
+   the subject's and those of the indices that solve an argument of the
+   subject's expanded guard: the consequent states the guard of that
+   argument, so without the index's guard the axiom would derive it of every
+   object. *)
 let inversion_keeps_guard ctx vars =
   if inversion_omits_guards () then
     let kept =
@@ -2350,14 +2244,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
 
 (* Invariant: there is no variable covering in `tm'; the variables
    from ctx are pairwise distinct and they do not occur bound in `tm'.
-   An [is_membership_candidate] is translated by [convert_unbridged] as any
-   other term, and the axioms of its membership bridge, if it gets one, are
-   added to that translation.  The operands of [>>] are evaluated right to
-   left, so the type is converted before the bridge is built.  The order is
-   immaterial: the bridge converts the type again, and the two conversions
-   share their lifts through the cache whichever runs first, since a type
-   whose bridge mints a lift that the cache does not share gets no bridge
-   ([add_membership_bridge]). *)
+   An [is_membership_candidate] is translated as any other term, with the
+   axioms of its membership bridge added.  The order of the two conversions
+   of the type is immaterial: they share their lifts through the cache,
+   since a type whose bridge mints an unshared lift gets no bridge. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when Coq_erasure.is_membership_candidate tm ->
@@ -2621,10 +2511,8 @@ and prop_to_formula ctx tm =
   statement_prefix ctx tm >>= fun (links, body) ->
   return (assemble_prefix links body)
 
-(* The leading prefix of the proposition [tm] in [ctx] and the formula of its
-   body, of which [prop_to_formula] is the [assemble_prefix]: its outer
-   products, a proposition being a premise and any other domain a guarded
-   binder, whatever premises stand between two binders. *)
+(* The leading prefix of the proposition [tm] in [ctx], its premises and
+   guarded binders, and the formula of its body. *)
 and statement_prefix ctx tm =
   debug 3 (fun () -> print_header "prop_to_formula" tm ctx);
   match tm with
@@ -2652,32 +2540,17 @@ and guarded_binder ctx vname ty =
 
 (* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
    function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
-   the expansion of a guard: the guards an expansion holds, those of the
-   axioms of the lifts it mints, and those it reaches through the variable of
-   a let, whose symbol [Defhash] unfolds, are the edges of that walk, and the
-   bounds make the instances on a cycle regular, so that their guards are
-   atoms.  A guard at a type as written is expanded at most once on any path
-   of the translation, by [expanding_guards].  One re-entry remains, which
-   is no edge: the expansion substitutes the guarded term for the carrier of
-   the telescope, and a lift in a payload that closes over that term guards
-   it at the type being expanded -- the match of
-   [{b : bool | if b then A else B}], lifted over the variable [x] whose
-   guard is expanded, while the walk reads the carrier at [bool]
-   (membership_bridge_transl.v, [q_self]).  The stack cuts it: a guard at a
-   type on the stack is the typing atom [$HasType(x, T)], which states the
-   same membership as the expansion.  After a failed walk the instance takes
-   the verdict of its declaration and otherwise keeps its class
-   ([Coq_erasure.expansion_verdict]), its expansion then being cut only where
-   [expanding_guards] cuts, on the cycles on which the guard at a type meets
-   the guard at the same type as written: [loopE] of
-   [loopE : (exists _ : loopE, True) -> loopE], and [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L], whose bridge, asked for by
-   its payload, is built while its guard is expanded and meets that guard
-   again.  It does not cut a type that reaches itself through a let whose
-   value is a type, in its own payload: [Lt] of
-   [lt1 : (let T := Lt in exists _ : T, True) -> Lt] meets its guard again at
-   the [$_let_] symbol that each conversion of the let mints anew, which no
-   key on the stack matches, and its expansion does not end. *)
+   the expansion of a guard; the bounds make the instances on a cycle
+   regular, so that their guards are atoms.  [expanding_guards] cuts the one
+   re-entry that is no edge of the walk: a lift in a payload that closes over
+   the guarded term, as the match of [{b : bool | if b then A else B}],
+   guards it at the type being expanded.  The cut guard is the typing atom,
+   which states the same membership as the expansion.  After a failed walk
+   ([Coq_erasure.expansion_verdict]) only the stack cuts, and it does not cut
+   a type that reaches itself through a let whose value is a type, such as
+   [Lt] of [lt1 : (let T := Lt in exists _ : T, True) -> Lt]: each
+   conversion of the let mints a new symbol, and that expansion does not
+   end. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -2694,13 +2567,12 @@ and guard_leaf ctx ty x =
   | None ->
      expand_guard_leaf ctx ty x None
 
-(* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of [ty],
-   or the typing atom when that is [None].  The type of the atom is converted
-   without the hook of [convert].  A type that is not expanded would get no
-   bridge from it; for a type on [expanding_guards], the hook would build its
-   bridge, whose expansion meets the type on the stack and converts it again,
-   without end.  A type gets its bridge where it occurs as a term.
-   [Coq_erasure.walk_expansion] follows this function (see [guard_leaf]). *)
+(* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of
+   [ty], or the typing atom when that is [None].  The type of the atom is
+   converted without the bridge hook of [convert]: for a type on
+   [expanding_guards] the hook would build its bridge, which converts the
+   type again, without end.  A type gets its bridge where it occurs as a
+   term.  [Coq_erasure.walk_expansion] follows this function. *)
 and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
     convert_unbridged ctx ty >>= fun ty1 ->
@@ -2775,9 +2647,6 @@ and expand_guard_leaf ctx ty x occurrence =
            (prepare_term formals indices env pattern))
       eqs
   in
-  (* The shape of the guard is decided before any formula is built.  Payload
-     translation is kept outside, so a bug in it surfaces instead of quietly
-     weakening the guard. *)
   match occurrence with
     | None ->
        fallback ()
@@ -2878,8 +2747,7 @@ and type_to_guard ctx ty x =
   return (assemble_prefix links leaf)
 
 (* The leading prefix of the type [ty] in [ctx] of [x], its argument binders
-   and premises, and the guard of the leaf, of which [type_to_guard] is the
-   [assemble_prefix]. *)
+   and premises, and the guard of the leaf. *)
 and applied_prefix ctx ty x =
   debug 3 (fun () -> print_header_nonl "type_to_guard" ty ctx; print_coqterm x; print_newline ());
   match ty with
@@ -2900,32 +2768,16 @@ and applied_prefix ctx ty x =
      guard_leaf ctx ty x >>= fun leaf ->
      return ([], leaf)
 
-(* The formula of the leading prefix and body [prefix] of the statement or
-   applied typing of the axiom [axiom].  As antecedents, the expanded
-   enumeration guards of the prefix multiply the clauses of the axiom by their
-   numbers of alternatives.  When the product exceeds
-   [opt_guard_clause_factor], with Hammer MembershipBridge, each of them is the
-   typing atom ([membership_atom]), whose meaning the membership bridge of the
-   type gives; the axiom is then one clause with one literal per such binder.
-   Every other guard of the prefix is the one [make_guard] made -- that of a
-   subset or another type, and an enumeration guard whose type gets no bridge,
-   which keeps its expansion -- and so is every guard within a premise or the
-   body.  The product counts every enumeration guard of the prefix, so it is a
-   function of the axiom as [prop_to_formula] or [type_to_guard] states it.
-   The conjecture is exempt: after negation the guards of its binders are
-   asserted, and an asserted expansion is one clause.
-
-   The prefix is translated as [prop_to_formula] and [type_to_guard] translate
-   it, and the bridges are asked for after it, for the types that may get one
-   ([membership_atom]): an axiom that takes no atom is their formula, made by
-   the same calls in the same order, and consumes the same fresh identifiers,
-   so that the numbering of a problem changes only from its first axiom that
-   takes an atom.  The formula of an expansion that an atom replaces is
-   dropped; the axioms its translation added stay with the axiom, and the
-   bridge, which expands the same type, adds them as well.  An expansion that
-   mints a lift the cache does not share is never dropped: the bridge of its
-   type would mint one too and be rejected ([add_membership_bridge]), so its
-   bridge is not asked for. *)
+(* The formula of the prefix and body [prefix] of the statement or applied
+   typing of [axiom].  With Hammer MembershipBridge, when the product of the
+   alternatives of its expanded enumeration guards exceeds
+   [opt_guard_clause_factor], each such guard whose type gets a bridge is
+   stated by the typing atom ([membership_atom]).  The conjecture is exempt:
+   after negation its guards are asserted, and an asserted expansion is one
+   clause.  The bridges are asked for after the prefix is translated, so an
+   axiom that takes no atom consumes the same fresh identifiers as without
+   the switch.  The axioms added by a replaced expansion stay; the bridge
+   adds them too. *)
 and prefix_formula axiom prefix =
   prefix >>= fun (links, body) ->
   let product =
@@ -2951,17 +2803,12 @@ and prefix_formula axiom prefix =
     atomize links >>= fun links ->
     return (assemble_prefix links body)
 
-(* The typing atom [$HasType(x, T)] for the guard of the binder [x] of a
-   prefix at the enumeration [T], with the membership bridge of [T] among the
-   axioms, or [None] when [T] gets no bridge: a type definition, which is no
-   [is_membership_candidate], a type whose context slice binds a type, a type
-   whose expansion minted a lift that the cache does not share, a candidate
-   that [add_membership_bridge] rejects otherwise, or a type in
-   [reentrant_memberships], whose bridge may be a tautology.  A guard is
-   stated by its atom only together with the bridge that gives the atom its
-   meaning.  The bridge is asked for only when the type may get one as far as
-   the guard already made tells, so that an axiom whose prefix takes no atom
-   asks for no bridge that the rule alone would build. *)
+(* The typing atom [$HasType(x, T)] for the guard of the prefix binder [x] at
+   the enumeration [T], with the membership bridge of [T] among the axioms,
+   or [None] when [T] gets no bridge or its bridge may be a tautology
+   ([reentrant_memberships]).  An atom is never stated without the bridge
+   that gives it its meaning.  The checks that need no bridge come first, so
+   that no bridge is built for nothing. *)
 and membership_atom binder =
   let ctx = binder.binder_context and ty = binder.binder_type in
   if not (Coq_erasure.is_membership_candidate ty) || binder.binder_unshared ||
@@ -3431,39 +3278,22 @@ and add_type_unfolding_axiom axname fvars ty subject =
   add_axiom (mk_axiom axname r)
 
 (* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
-   [ty] that [Coq_erasure.has_membership_bridge] accepts at the
-   [expanded_occurrence] of [ty], or nothing for another
-   [is_membership_candidate]: [G] is the expansion of [guard_leaf] at [ty], and
-   [fv] are the free variables of the occurrence.  It is the unfolding axiom
-   of a type that is not a product, an equivalence.  [T] is converted without
-   the hook of [convert], which would ask for this bridge again.
+   [ty] that [Coq_erasure.has_membership_bridge] accepts, [G] the expansion
+   of [guard_leaf] at [ty] and [fv] the free variables of the occurrence: the
+   unfolding axiom of a type that is not a product.  [T] is converted without
+   the bridge hook of [convert], which would ask for this bridge again.
 
-   One type instance has one bridge, shared through the hash-consing of
-   lifted types, and the cached axioms travel with every declaration that
-   mentions the instance.  The key is the type in the slice of the context it
-   depends on: [Hashing.canonical_key] would keep a variable that occurs only
-   in the type of an unrelated binder, and a closed type would then get a
-   second bridge, quantified over that variable.  The verdict depends on the
-   key alone, so it is cached as well, and each type in each slice is
-   classified once: a type that gets no bridge is cached with no axioms.  The
-   cached term is a marker which the caller discards: the bridge's own symbol,
-   or the type itself when it gets none.  The [$_] head of the symbol is what
-   makes [with_lift_dependencies] record the structural dependencies collected
-   while the bridge was built under that symbol, so that a cache hit delivers
-   them as the miss did.
+   One type instance has one bridge, cached under the type in the slice of
+   the context it depends on, so that a closed type is not quantified over
+   an unrelated variable.  The cached term is a marker the caller discards:
+   the bridge's symbol, whose [$_] head makes [with_lift_dependencies]
+   replay the bridge's structural dependencies on a cache hit, or the type
+   itself when it gets no bridge.
 
-   A type whose bridge mints an [unshared_lifts] symbol gets no bridge
-   either: the bridge would hold a symbol that the occurrence's own
-   translation, minted apart, does not, and that no other formula mentions,
-   so it would relate nothing -- [{P x} + {~ P x}], whose propositions are
-   lifted per conversion, a type holding a [let], or a subset type whose
-   predicate holds a proposition in term position, which the expansion [G]
-   lifts.  The verdict reads the count of such symbols around the building of
-   the whole bridge, the conversion of [T] and its expansion [G], so it
-   follows whatever either lifts; the count is restored on return, so that a
-   bridge built within the bridge of an enclosing type does not count for it.
-   The bridge is built as a speculation ([speculate_translation]): no axiom
-   of a dropped bridge is emitted. *)
+   A type whose bridge mints an [unshared_lifts] symbol gets none: the bridge
+   would hold a symbol that no other formula mentions, as for
+   [{P x} + {~ P x}] or a type holding a [let].  The count is restored on
+   return, so that a nested bridge does not count for the enclosing one. *)
 and add_membership_bridge ctx ty =
   if !expanding_guards <> [] then begin
     let key = guard_key ctx ty in
@@ -3509,38 +3339,18 @@ and add_typing_axiom name ty =
       in
       (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
          erasable content.  A product under type lifting has two parts: the
-         membership [make_guard] of [name] in its lifted type, and the applied
-         form [type_to_guard] of [ty] at [name], which says how [name] behaves
-         when applied: every argument guarded, every proof argument a premise,
-         the saturated application in the result type.  A premise quantifying
-         over a function is guarded by the membership, so without it the
-         premise cannot be instantiated at [name] at all; the applied form
-         spares the ATP the step through the unfolding axiom of the lifted
-         type at every application.  Both are true by construction, [name]
-         being declared at [ty].
-         A product with erasable content has both parts whatever its target, a
-         proposition included ([prop_case_only : prop_case_box -> Prop], whose
-         applied form expands the enumeration of its argument).  A product
-         without erasable content has the applied form only with Hammer
-         AppliedTyping set and a target that is not a proposition: the guard
-         [$HasType(c args, Prop)] it would conclude discharges nothing.  With
-         the switch set the two parts are the axioms [$_typeof_<name>] and
-         [$_typeof_<name>$applied], each a formula an ATP can use alone;
-         unset, a product with erasable content has their conjunction under
-         the first name, and any other product its membership alone.  An
-         applied form that concludes nothing but its own antecedents
-         ([concludes_its_antecedents]) is a tautology and is not emitted: the
-         application of the constructor of a subset type is erased to its
-         carrier, and its applied form concludes the guard of the carrier and
-         the predicate, both premises of its own.  So a product with
-         erasable content has the axiom [$_typeof_<name>$applied] with the
-         switch set exactly when, unset, its applied form is a conjunct of
-         [$_typeof_<name>] that is not such a tautology.  Every other type
-         has one formula: its applied form if it has erasable content, which
-         expands the payload (for a leaf type the two guards coincide, and
-         under subset erasure [name] denotes its carrier), and its membership
-         otherwise.  The guards of the argument binders of an applied form
-         are those of [prefix_formula]. *)
+         membership of [name] in its lifted type, without which a premise
+         quantifying over a function cannot be instantiated at [name], and
+         the applied form, which spares the ATP the step through the
+         unfolding axiom at every application.  Both hold as [name] is
+         declared at [ty].  A product with erasable content has both parts
+         whatever its target; any other has the applied form only with a
+         target that is not a proposition, as the guard
+         [$HasType(c args, Prop)] would discharge nothing.  An applied form
+         that concludes only its own antecedents, as for the constructor of a
+         subset type, which is erased to its carrier, is a tautology and is
+         not emitted.  Any other type has one formula: its applied form if it
+         has erasable content, its membership otherwise. *)
       let add_typing_axioms erasable =
         match ty with
         | Prod(_) when opt_type_lifting &&
@@ -3837,20 +3647,12 @@ and add_constructor_discrimination indname num_constructors available =
 (* The template of a family's inverse *)
 
 (* How the arguments [retained] of the translation of an application line
-   up with its arguments, given by whether each is informative ([mask]).
-   The translation of an application drops an argument that it converts to
-   [$Proof] and keeps any other ([convert_unbridged]): a proof that is a
-   variable is dropped, and one that is a constant or a lemma application is
-   kept.  Which proof is kept is read off the count of [retained] alone, so
-   the arguments are attributed only where the count leaves no choice:
-   [Dropped aligned] when [retained] has one argument for each informative
-   one, every proof dropped, and [Kept aligned] when it has one for each
-   argument and some argument is a proof, every proof kept, where [aligned]
-   has [None] for a proof and the translation of any other argument.  Any
-   other count is [Unattributed]: one strictly between, some proof kept and
-   some dropped, and one below the informative arguments, where the
-   translation drops a proof whose declared type the mask does not read as
-   a proposition, such as a [match] that returns [Type]. *)
+   up with its arguments, given which are informative ([mask]).  The
+   translation drops a proof that is a variable and keeps one that is a
+   constant or a lemma application, so the arguments are attributed only
+   where the count of [retained] leaves no choice: [Dropped] when it has one
+   argument per informative one, [Kept] when it has one per argument.
+   [aligned] has [None] for a proof.  Any other count is [Unattributed]. *)
 type alignment =
   | Dropped of coqterm option list
   | Kept of coqterm option list
@@ -3877,14 +3679,10 @@ let align_arguments mask retained =
   else
     Unattributed
 
-(* The pattern of the term [t] of [ctx], whose translation is [tr], with the
-   variables [vars] as pattern variables: [pat_of] on a term already
-   translated.  The typed term decides the reading and the translation gives
-   its pieces, aligned argument by argument.  A constructor application is a
-   [PCtor] only when the mask of its fields is determined at every instance
-   of the variables [varying] ([Coq_erasure.constructor_argument_mask]) and
-   its translation drops every proof argument ([align_arguments]); any other
-   is stuck. *)
+(* The pattern of the term [t] of [ctx], translated to [tr], with [vars] as
+   pattern variables.  A constructor application is a [PCtor] only when the
+   mask of its fields is fixed at every instance of [varying] and its
+   translation drops every proof argument; any other term is stuck. *)
 let rec read_pat ctx ~varying vars t tr =
   match t, tr with
   | Var x, Var x' when x = x' && List.mem x vars -> Spec_rules.PVar x
@@ -3919,19 +3717,15 @@ and constructor_pattern ctx ~varying vars t tr =
      end
   | _ -> None
 
-(* The pattern of the term [t] of [ctx], with the variables [vars] as
-   pattern variables, and the axioms of its translation: [t] is translated
-   once, as a term, as an equation of the inverse translates it, and the
-   pattern is read off the typed term and its translation together
-   ([read_pat]). *)
+(* [read_pat] of [t], translated once as an equation of the inverse
+   translates it, with the axioms of that translation. *)
 let pat_of ctx ~varying ~vars t =
   convert_term ctx t >>= fun tr ->
   return (read_pat ctx ~varying vars t tr)
 
-(* The first family of the mutual block of [indname], in the order of the
-   block, that the type [ty] names outside the types of its proofs, the
-   casts that replace its proof variables ([subst_proof]), which the
-   translation erases; nothing is unfolded. *)
+(* The first family of [indname]'s mutual block that [ty] names outside the
+   types of its proof casts, which the translation erases; nothing is
+   unfolded. *)
 let named_family indname ty =
   let erased =
     map_coqterm
@@ -3942,15 +3736,9 @@ let named_family indname ty =
   List.find_opt (fun f -> term_mentions_const [f] erased)
     (Coq_erasure.mutual_block indname)
 
-(* Whether the terms [ts] and [us] of [ctx] are, position by position, the
-   same up to the names of their bound variables: equal in the canonical
-   form of [Hashing.canonical] over the slice of [ctx] they read, which
-   renames the variables of the slice and the bound variables alike.  The
-   telescope of a constructor is read with its binders refreshed
-   ([constructor_formals]), so an abstraction among the parameters that a
-   field's type repeats is written there with other bound names than in
-   [params].  Terms equal as written are the same with no canonical form
-   built, whose substitutions draw fresh names. *)
+(* Whether [ts] and [us] of [ctx] are, position by position, equal up to the
+   names of their bound variables, as they may differ in a constructor
+   telescope read with refreshed binders ([constructor_formals]). *)
 let same_up_to_binders ctx ts us =
   List.equal (=) ts us ||
   let slice = Coq_erasure.context_slice ctx (ts @ us) in
@@ -3960,29 +3748,17 @@ let same_up_to_binders ctx ts us =
   in
   List.equal (fun t u -> canonical t = canonical u) ts us
 
-(* The recursive entries of a field [subject], or of a payload when it is
-   [None], of the declared type [ty] in [ctx], translated to [translated],
-   its guard or its proposition, in a branch of the inverse of [indname] at
-   the parameters [params] whose earlier informative fields are [vars]
-   ([Spec_rules.recursive_entry]): one entry where [ty] names a family of
-   [indname]'s mutual block ([named_family]) or [translated] is the typing
-   atom [$HasType(subject, F ...)], or for a payload the atom [F ...], of a
-   family [F] of the block, and none otherwise.  The entry is known where
-   [translated] is that atom and [ty] an application of [F]: the arguments
-   of the atom are aligned with those of [ty] by whether each is
-   informative ([Coq_erasure.family_argument_mask], [align_arguments]), so
-   no index is translated again, and where they are attributed the index
-   patterns are read off them by [read_pat] at the index positions whose
-   argument is informative, with [vars] as the pattern variables and as
-   [varying] ([read_pat]), and the parameter arguments of [ty] are compared
-   with [params] up to the names of their bound variables
-   ([same_up_to_binders]).  Any other entry is one that nothing is known
-   of: the family is nested in another type ([list (tree A n)]), under a
-   binder ([nat -> fan A n]), in a type the translation lifts or a guard
-   it expands, behind a definition applied to it, or [ty] is a term that
-   the translation turned into the atom, such as a [let]; or the arguments
-   of the atom are [Unattributed], or it is not decided which arguments are
-   informative. *)
+(* The recursive entries ([Spec_rules.recursive_entry]) of the field
+   [subject], or of a payload when it is [None], of type [ty] in [ctx] and
+   translated to [translated], in a branch of the inverse of [indname] at
+   [params] whose earlier informative fields are [vars]: one entry where
+   [ty] names a family [F] of [indname]'s mutual block or [translated] is
+   the atom of [F], and none otherwise.  The entry is known only where
+   [translated] is that atom, [ty] an application of [F] and their arguments
+   attributed ([align_arguments]); its index patterns are then read with
+   [vars] as variables and its parameters compared with [params].  A
+   family nested in another type, under a binder or behind a definition
+   gives an entry with nothing known. *)
 let recursive_entries indname ctx vars params subject ty translated =
   let atom =
     match subject, translated with
@@ -4025,14 +3801,11 @@ let recursive_entries indname ctx vars params subject ty translated =
      | None -> []
 
 (* The branch of the constructor [cname] in the template of [indname] in
-   [ctx], from the instantiated [fields] and index [patterns] of its reading;
-   [params] are the parameters and [index_mask] the informative index
-   positions.  Each field is classified, guarded and substituted away as
-   [convert_quant] does for an existential; then the index patterns are
-   translated, the last position first, and the spine, in the order of the
-   equations of the inverse ([Spec_rules.alternative] at [root_match]).  An
-   index pattern is read with the informative fields as its variables and
-   as [varying] ([read_pat]); the parameters are the declaration's. *)
+   [ctx], from the instantiated [fields] and index [patterns] of its
+   reading.  Each field is classified, guarded and substituted away as
+   [convert_quant] does for an existential; then the informative index
+   patterns are translated, the last first, and the spine, in the order of
+   the equations of the inverse. *)
 let template_branch indname ctx ~data ~index_mask params
       (cname, (patterns, fields)) =
   let spine =
@@ -4080,14 +3853,10 @@ let template_branch indname ctx ~data ~index_mask params
   in
   walk ctx fields patterns spine [] [] []
 
-(* How the template of the inverse of a family is built, in two stages: the
-   first decides whether the family is a data family, whether it has no
-   constructor and whether it has no parameter and no index, and the second
-   builds the template from the variables drawn in the first
-   ([template_stages]).  [ts_build ~branches:false] is the outer part alone,
-   with no constructor read and no branch; [ts_build ~branches:true] has the
-   branches of every constructor.  The second stage is run once, since it
-   reuses the binder names drawn by the first. *)
+(* The template of the inverse of a family, built in two stages: the first
+   decides the flags and draws the variables, and [ts_build] builds the
+   template from them, with no branch or with every branch.  [ts_build] is
+   run once, since it reuses the names the first stage drew. *)
 type template_stages = {
   ts_data : bool;
   ts_empty : bool;
@@ -4097,31 +3866,19 @@ type template_stages = {
 
 (* The stages of the template of the inverse of [indname] in [ctx] at the
    instance that [instance params_num args] gives from the refreshed arity
-   telescope [args]: the formal parameters, the parameters and the index
-   formals.  [None] where no inverse is emitted: a constructor of [indname]
-   is missing from the declarations, or [indname] is a data family that is a
-   subset at the declaration ([add_def_axioms]).  Otherwise the first stage
-   draws the arity telescope and the subject's name [X<id>], and [ts_build]
-   reads the constructors, every one or none, and translates.
+   telescope [args], or [None] where no inverse is emitted: a constructor of
+   [indname] is missing, or [indname] is a data family that is a subset at
+   the declaration.
 
-   The outer part is what the generic inverse states of its variables, the
-   formals and the subject, under the current setting of Hammer
-   ClosureGuards ([inverse_antecedent]).  The subject's type mentions every
-   formal.  Without ClosureGuards a variable that is a proof is a premise
-   and is substituted by proof casts, and an informative one has the guard
-   that [inversion_keeps_guard] keeps, or none; with it every variable is
-   bound with its guard ([binder_guards]), and nothing is substituted.  The
-   proof casts are made in two rounds, each over the variables in order:
-   the readings of the constructors take the first round and then the
-   second, which casts the earlier proof variables in the types of the
-   casts of the first, and the types of the outer part take the second.
-
-   The fresh identifiers are drawn in this order: the arity telescope with
-   the subject's name, the reading of every constructor, the proof casts of
-   the two rounds, and only then the translations: the premises and the
-   guards of the outer part in the order of the variables, the subject's
-   last, and then the branches in constructor order, each in the context of
-   all the variables ([template_branch]). *)
+   The outer part states the formals and the subject as the generic inverse
+   does ([inverse_antecedent]): without ClosureGuards a proof variable is a
+   premise substituted by proof casts and an informative one has the guard
+   [inversion_keeps_guard] keeps; with it every variable is bound with its
+   guard.  The proof casts are made in two rounds, the second casting the
+   earlier proof variables in the types of the casts of the first; the
+   constructor readings take both, the outer part the second.  Fresh
+   identifiers are drawn for the arity telescope and subject, the readings
+   and the casts before any translation. *)
 let template_stages ctx indname instance =
   match Coq_erasure.get_inductive indname with
   | None -> internal_error ("no inductive declaration of " ^ indname)
@@ -4254,12 +4011,10 @@ let declaration_instance params_num args =
   let param_formals = Hhlib.take params_num args in
   (param_formals, mk_vars param_formals, Hhlib.drop params_num args)
 
-(* The value of [name] in [table], one of the caches of the declarations,
-   with the value built by [make ()] where [table] has none: the first use
-   is the value as built, and a later one the cached value under [refresh].
-   Every use adds the axioms of the translation and delivers its structural
-   dependencies and the ownership of its lifts to what is being translated,
-   as a cached lift does. *)
+(* The value of [name] in [table], built by [make ()] on a miss and
+   refreshed by [refresh] on a hit.  Every use adds the axioms and delivers
+   the dependencies and the lift ownership of the translation, as a cached
+   lift does. *)
 let cached table refresh name make =
   match Hashtbl.find_opt table name with
   | Some (value, axioms, dependencies) ->
@@ -4281,19 +4036,17 @@ let cached_template indname make =
   cached declaration_templates (Option.map Spec_rules.refresh_template)
     indname make
 
-(* The template of the inverse of [indname] at its own parameters, which are
-   the formals of [tm_params], built once for the population of the
-   declarations ([cached]): a later use is refreshed, so that no two
-   formulas share a binder name. *)
+(* The template of the inverse of [indname] at its own parameters, built
+   once; a later use is refreshed, so that no two formulas share a binder
+   name. *)
 let declaration_template indname =
   cached_template indname (fun () ->
     make_template [] indname declaration_instance)
 
-(* Whether the declarations state the generic inverse of the family
-   [indname], [Prop]-sorted with [prop], where it has a constructor, every
-   one among the declarations, and, for a data family, it is not a subset at
-   the declaration ([add_def_axioms]): inversion axioms are on for its sort,
-   and it is not [eq]. *)
+(* Whether the generic inverse of [indname], [Prop]-sorted with [prop], is
+   switched on: inversion axioms are on for its sort and it is not [eq].
+   The callers check that every constructor is declared and that a data
+   family is not a subset at the declaration. *)
 let inversion_switched_on indname ~prop =
   if prop then
     opt_prop_inversion_axioms &&
@@ -4301,13 +4054,10 @@ let inversion_switched_on indname ~prop =
   else
     opt_inversion_axioms
 
-(* Whether optional output, the cover and the local facts, may be derived
-   from the inverse of [indname] at [params] in [ctx]: for a data family
-   that [Coq_erasure.classify] finds regular at [params], not a subset at
-   the declaration, and for a [Prop]-sorted family that gets an inverse
-   with a branch; not where a constructor is missing, for [eq], or with
-   inversion axioms off for the sort.  The classification is not
-   memoized. *)
+(* Whether the cover and the local facts may be derived from the inverse of
+   [indname] at [params] in [ctx]: for a data family regular at [params]
+   and not a subset at the declaration, or a [Prop]-sorted family with an
+   inverse that has a branch. *)
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
@@ -4323,13 +4073,10 @@ let optional_scope ctx indname params =
 (******************************************************************************)
 (* The generic inverse and the axioms of a declaration *)
 
-(* The antecedent of the generic inverse of the family of the template [tm]
-   applied to [body], what follows the last premise, the statement of the
-   subject ([Spec_rules.rule]).  Without Hammer ClosureGuards every
-   informative variable is universally quantified, in the order of the
-   variables, the subject last, over the premises and the guards the template
-   states, in the same order; with it each variable is quantified in turn
-   over its guard, and the subject over [body]. *)
+(* The antecedent of the generic inverse of the template [tm] over [body].
+   Without Hammer ClosureGuards every informative variable, the subject
+   last, is quantified over the premises and guards the template states;
+   with it each variable is quantified in turn over its guard. *)
 let inverse_antecedent tm body =
   let open Spec_rules in
   let variables =
@@ -4370,25 +4117,14 @@ let match_at ~local_eqs ~targets br =
      (Some (solved, residual), used)
   | (Spec_rules.Clash, used) -> (None, used)
 
-(* The match of the index patterns of the branch [br] of the template [tm]
-   at its informative index formals, the targets, as the solutions and the
-   residuals of a [Spec_rules.Match]: with [simplify] those that
-   [Spec_rules.match_indices] gives, and otherwise those of the match that
-   states every index equation.  The formals are distinct rigid variables.
-   A pattern can mention them inside the translated terms of a stuck index
-   or of a constructor's parameters, where the translation applies a lifted
-   symbol to them ([Spec_rules.template]), but no pattern is a bare formal,
-   since an index of a constructor mentions only the parameters and its
-   fields, and the matcher compares a translated term only as a whole, with
-   the term of the other side, which for a formal is the formal.  So at
-   each pair of a formal and a pattern one step of the matcher applies: a
-   pattern that is a bare field, not solved yet, is solved by the formal,
-   and any other pattern, a field solved by another formal included, is a
-   residual.  No clash occurs, so no inverse is a negated atom.  A data
-   family states the index equations only with [opt_precise_inversion]:
-   without it the match has no equation to solve or to state, and, since
-   [template_branch] translates the index patterns either way, the bundle
-   holds the lifts of patterns that the inverse does not state. *)
+(* The match of the index patterns of the branch [br] of [tm] at its
+   informative index formals: with [simplify] that of
+   [Spec_rules.match_indices], otherwise every index equation a residual.
+   No pattern is a bare formal, as a constructor's index mentions only the
+   parameters and its fields, and a translated term is compared only as a
+   whole; so a bare unsolved field is solved by the formal and any other
+   pattern is a residual, and no clash occurs.  A data family states the
+   index equations only with [opt_precise_inversion]. *)
 let root_match ~simplify tm br =
   let open Spec_rules in
   let targets =
@@ -4433,11 +4169,9 @@ let inverse_rule tm alternatives =
    outer part alone ([add_inversion_axioms]). *)
 let inverse_states_nothing stages = not stages.ts_data && stages.ts_nullary
 
-(* The formula of the generic inverse of the family of the stages [stages]
-   from its template [tm]: under the antecedent of the inverse
-   ([inverse_antecedent]), the rule of one alternative that states nothing
-   where [inverse_states_nothing], and otherwise of the alternatives of the
-   branches of [tm] ([inverse_alternatives]). *)
+(* The formula of the generic inverse from its template [tm]: one empty
+   alternative where [inverse_states_nothing], and otherwise those of the
+   branches. *)
 let inverse_formula stages tm =
   inverse_rule tm
     (if inverse_states_nothing stages then
@@ -4467,12 +4201,10 @@ let inductive_application ty =
      Option.map (fun decl -> (decl, args)) (Coq_erasure.get_inductive c)
   | _ -> None
 
-(* The position of an index whose type, at the declaration's formal
-   parameters, is [ty]: a stable data position where [ty] is a saturated
-   application of a data inductive, one outside [Prop] and [SProp], whose
-   informativeness is then the same at every instance of the parameters; a
-   type index where [ty] is a sort; and not stable otherwise, a parameter
-   variable or any other term. *)
+(* The position of an index whose type at the declaration's formal
+   parameters is [ty]: a data position where [ty] is a saturated application
+   of a data inductive, whose informativeness is then the same at every
+   instance of the parameters. *)
 let index_position ty =
   if Coq_erasure.is_sort ty then
     Type_index
@@ -4484,15 +4216,12 @@ let index_position ty =
        Data_position
     | _ -> Not_stable
 
-(* A node of the cover of a family: the names of the declaration's formal
-   parameters; the context of those parameters and of the node's variables,
-   proofs included, the innermost first; its variables in the order of the
-   context, each with what the candidate's antecedent states of it: the
-   informative ones, and the proofs of the fields of its splits where the
-   candidates state guards ([cover_child]); its target patterns, one per
-   informative index position; and whether building it, or a node above
-   it, added an axiom that the template does not deliver
-   ([cover_child]). *)
+(* A node of the cover of a family.  [nd_ctx] binds the declaration's formal
+   parameters and the node's variables, proofs included, innermost first;
+   [nd_variables] are its variables in context order with what the
+   candidate's antecedent states of each; [nd_targets] has one pattern per
+   informative index position; [nd_side] tells whether building it, or a
+   node above it, added an axiom that the template does not deliver. *)
 type cover_node = {
   nd_params : string list;
   nd_ctx : coqcontext;
@@ -4507,12 +4236,9 @@ let informative_names variables =
     (function Spec_rules.Informative (x, _) -> Some x | Proof _ -> None)
     variables
 
-(* Whether the constructor term [c qs fields] of the constructor [c] of
-   [I qs], at the fields [fields] of [c] at [qs], is represented by a
-   constructor pattern in the context of [node], with the node's
-   informative variables and the fields as [varying]
-   ([Coq_erasure.constructor_argument_mask]): the reading of the term that
-   the child of [c] holds ([cover_child]), with nothing translated. *)
+(* Whether the constructor term [c qs fields] is represented by a
+   constructor pattern in the context of [node] ([cover_child]), decided
+   with nothing translated. *)
 let split_represented node qs params_num c =
   let (_, fields) =
     Coq_erasure.constructor_index_data ~siblings:index_siblings qs
@@ -4523,16 +4249,11 @@ let split_represented node qs params_num c =
     (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None
 
 (* The constructors of the type [I qs] of the variable [k] of [node], with
-   the number of parameters of [I] and [qs], where [k] is at a stable data
-   position ([index_position]) of a non-indexed inductive; [None] where it
-   is not.  The constructors are all among the declarations: [k] is split
-   where a target holds a [PCtor] of [I] at it ([cover_visit]), which
-   [read_pat] reads only then, and the declarations only grow until the
-   caches that hold the patterns are cleared.  Only the declarations are
-   read: whether the constructor term of each constructor is represented
-   ([split_represented]: not at [box A], whose constructor is
-   [wrap : A -> box A], with [A] a variable of the node) is asked by its
-   child ([cover_split]). *)
+   the number of parameters of [I] and [qs], where [k] is at a data position
+   of a non-indexed inductive; [None] otherwise.  The constructors are all
+   declared: [k] is split only where a target holds a [PCtor] of [I], and
+   the declarations only grow until the caches holding the patterns are
+   cleared. *)
 let split_type node k =
   match List.assoc_opt k node.nd_ctx with
   | Some ty when index_position ty = Data_position ->
@@ -4545,55 +4266,21 @@ let split_type node k =
   | _ -> None
 
 (* The child of [node] at its variable [k] for the constructor [cname] of
-   its type [I qs], whose number of parameters is [params_num]
-   ([split_type]).  The fields of [cname] at the parameters [qs], read
-   with fresh names ([Coq_erasure.constructor_index_data]), take the place
-   of [k] in the context, and [cname qs fields] that of [k] in the types of
-   the variables after it.  The constructor term is translated once, by
-   [pat_of] with the informative fields as [vars], and the child's targets
-   are the node's with that pattern substituted for [k] ([Spec_rules.
-   subst_pat]): a target is the pattern of an index term over the node's
-   variables, and the pattern of that term with [k] replaced is the pattern
-   of the term with the pattern of the replacement substituted, since a
-   pattern records the parameters, fields and proofs of each constructor
-   from its typed term and the translation of a term over variables
-   commutes with substituting a translated term for a variable.  The
-   constructor term is represented, and there is a child, where its
-   pattern is the constructor over the child's informative fields, in
-   order; then a child's target holds the spine that the translation writes
-   for that term and for every term of that instance whose proof arguments
-   it drops ([pat_of]).  It is not where the translation keeps a proof
-   among [qs]: at [J lem], with [lem] a constant defined as [eq_refl], the
-   term [c lem] is stuck, though a target [c eq_refl] is a [PCtor].
+   its type [I qs] ([split_type]).  The fields of [cname] at [qs], with
+   fresh names, take the place of [k] in the context, and [cname qs fields]
+   that of [k] in the types after it.  The constructor term is translated
+   once and its pattern substituted for [k] in the node's targets; this is
+   the pattern of the substituted index term, since translation commutes
+   with substituting a translated term for a variable.  There is a child
+   only where the term is represented by the constructor over the child's
+   informative fields.  With [guards] each field and each later variable
+   whose type mentions [k] is stated as the generic inverse states a
+   formal; without ClosureGuards the proofs are cast, the latest first.
 
-   Where the candidates state the guards of the node's variables
-   ([guards]), each field is a variable of the child, stated as the generic
-   inverse states a formal ([template_stages]): an informative field with
-   its guard, and a proof with its proposition as a premise.  Without
-   Hammer ClosureGuards a proof is no bound variable, so the proofs of the
-   context are replaced by proof casts ([subst_proof]) in the types that
-   are translated, the latest first, so that the cast of a proof whose
-   type mentions an earlier one is cast in turn; with it the proposition is
-   the proof's guard ([binder_guards]), with the proof bound, and nothing is
-   cast.  A later variable whose type mentions [k] is stated again, at its
-   type with [k] replaced, where it has a guard or is a proof.  Where the
-   guards are omitted only the informative fields are variables, with
-   none.  So the only translation of a child is that of its constructor
-   term and of what its variables state.  The context is walked once, from
-   the outermost entry in, and the node's variables alongside it, in the
-   same order.
-
-   The child is built on trial ([speculate_translation]) and what its
-   translation delivers is dropped ([declaration_cover]), the lifts it
-   registers included ([Hashing.without_registrations]).  The entries it
-   adds to the caches of the translation stay: a later translation of one
-   of its terms is served the child's lift, and no later lift is linked to
-   that lift, so with Hammer PredicatePatternRules or Hammer
-   DataPatternRules set a problem can lack a link that the problem with
-   the switch unset states.  The child is side where it added an axiom
-   that is not among the axioms of the template of the family, [delivered]
-   says which are, and so is every node below a side one, whose targets
-   hold its node's. *)
+   The child is built on trial; its deliveries and lift registrations are
+   dropped but its cache entries stay, so with the pattern rules set a
+   problem can lack a link between lifts that it states without them.  A
+   child that added an axiom not in [delivered] is side. *)
 let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let open Spec_rules in
   let casting = guards && not !opt_closure_guards in
@@ -4707,20 +4394,11 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
     child
 
 (* The split of [node] at its variable [k] ([Spec_rules.cover_oracle]):
-   [None] where [k] is at no type to split ([split_type]), and otherwise a
-   child per constructor [c] of its type [I qs], in declaration order,
-   whose builder gives [None] where the constructor term of [c] is not
-   represented ([split_represented], [cover_child]), and the child
-   otherwise.  The work of the child is in term nodes ([term_size]) of the
-   declarations and of the node, counted with nothing translated or built:
-   the nodes of the declared type of [c] (its parameters, fields and
-   conclusion, which the reading of [c] instantiates at [qs], which the
-   representation check reads, and whose field types the guards of the
-   fields translate), the nodes of [qs] (which the constructor term
-   [c qs fields] holds and [pat_of] translates), and the nodes of the types
-   of the variables of [node] after [k] that mention [k] (in which that
-   term replaces [k], and whose guards are translated again); the last two
-   are summed once per split and charged with every child. *)
+   [None] where [k] has no type to split, and otherwise a child per
+   constructor [c] of its type [I qs], in declaration order.  The work of a
+   child is counted in term nodes with nothing translated: the declared type
+   of [c], plus [qs] and the types after [k] that mention [k], which are
+   summed once per split and charged with every child. *)
 let cover_split ~guards ~delivered node k =
   match split_type node k with
   | None -> None
@@ -4754,25 +4432,13 @@ let cover_split ~guards ~delivered node k =
           (List.to_seq constrs))
 
 (* The visit of [node] of the cover of the family of the template [tm],
-   whose branches solve [root_solved] fields each at the root
-   ([root_match]).  The template is refreshed for the visit
-   ([Spec_rules.refresh_template]), so that the fields and the subject of
-   no two candidates share a name, and put at the node: at its parameters,
-   its variables and its targets ([Spec_rules.template_at_targets]).  Every
-   branch is matched at the node's targets, with no local equality: a
-   branch that clashes is eliminated, and each survivor contributes its
-   alternative.  The candidate is the rule of the alternatives under the
-   antecedent of the template at the node ([inverse_antecedent]), the
-   negated atom where nothing survives, with the consequent of a rule at a
-   pattern ([Spec_rules.pattern_consequent]), whose premises are the guards
-   and the propositions that the antecedent states: it states nothing that
-   the antecedent states, and the conjuncts that all its alternatives share
-   once, hoisted out of them, while the generic inverse is assembled as it
-   is, so that it states what the inverse it replaces stated.  The
-   candidate is the axiom that the family states at the leaf, where the
-   rule is emitted ([add_pattern_rules]).  A survivor demands a split of
-   [k] where it leaves the residual [k = d(...)] of a variable [k] of the
-   targets and a constructor. *)
+   whose branches solve [root_solved] fields each at the root.  The
+   template is refreshed, so that no two candidates share a name, and put
+   at the node; each branch that does not clash at the node's targets
+   contributes its alternative.  The candidate is their rule, the negated
+   atom where none survives; its consequent states nothing that its
+   antecedent states and hoists the conjuncts all alternatives share.  A
+   survivor that leaves a residual [k = d(...)] demands a split of [k]. *)
 let cover_visit tm root_solved node =
   let open Spec_rules in
   let at =
@@ -4828,35 +4494,19 @@ let cover_visit tm root_solved node =
         cd_side = node.nd_side;
         cd_rule = rule } }
 
-(* Whether the candidate [candidate] at the targets [targets] of a cover
-   is emitted: the conditions of [Spec_rules.emission], with the finiteness
-   and the constructors' inductives that the kernel records, the same for a
-   [Prop]-sorted family and for a data family.  They do not read the
-   switches of the pattern rules, which select only the families whose
-   rules the translation states ([pattern_rules_switched_on]).  A family
-   has a cover only where it states the generic inverse
-   ([optional_scope]). *)
+(* Whether the candidate at [targets] is emitted ([Spec_rules.emission]),
+   alike for a [Prop]-sorted and a data family; the switches of the pattern
+   rules only select the families whose rules are stated. *)
 let pattern_rule_emission ~targets candidate =
   Spec_rules.emission ~finite:Coq_erasure.finite_inductive
     ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
 
 (* The cover of the family [indname], whose arity telescope is [args],
-   parameters first: the template of the declaration
-   ([declaration_template]) at the root, the informative index formals,
-   walked ([Spec_rules.walk_cover]) under the limits of [Coq_transl_opts]:
-   the allowances are the factors times the size and the clause estimate
-   of the generic inverse ([generic_inverse]), no clause allowance where
-   that estimate is unknown.  The context of the root is
-   [args] renamed to the formals of the template.  Every candidate is
-   charged, so the cover is the same whichever switch of the pattern rules
-   is set.  A split translates the constructor terms of its children and
-   what their variables state ([cover_child]): the variables are stated as
-   the generic inverse states its formals, the guards omitted where Hammer
-   InversionGuardOmission omits them, and the visits translate nothing.
-   The axioms that the template delivers, against which a child is side,
-   are those of its entry in [declaration_templates], which the template
-   has once [declaration_template] returns.  What the cover adds to the
-   translation is the template's ([declaration_cover]). *)
+   walked from the declaration's template at the root under the limits of
+   [Coq_transl_opts], relative to the size and clause estimate of the
+   generic inverse.  Every candidate is charged, so the cover is the same
+   whichever pattern-rule switch is set.  A child is side against the
+   axioms of the template's entry in [declaration_templates]. *)
 let make_cover indname args =
   let open Spec_rules in
   declaration_template indname >>= function
@@ -4937,23 +4587,14 @@ let informative_positions args params_num =
        (Coq_erasure.informative_index_mask
           (List.rev (Hhlib.take params_num args)) index_formals))
 
-(* The cover of the family [indname] of the declarations ([make_cover]), or
-   [None]: where [indname] is no inductive of the declarations, where
-   [optional_scope] does not hold at its formal parameters, where it has no
-   index, and where none of its informative index positions is stable or a
-   type index.  A family with only type indices has the root alone.
-
-   A cover delivers nothing beyond its template: what a child adds is
-   dropped, and a child that adds an axiom the template does not deliver is
-   side ([cover_child]), as is every node below it, whose rule is not
-   emitted.  A child whose axioms the template has uses only lifts that the
-   template uses, and the template delivers their dependencies and
-   ownership with its axioms.  The template is built before any child, and
-   the walk follows the order of the constructors and of the positions
-   only, so the cover is a function of the declarations and of the
-   settings, up to the fresh names.  It is kept with the caches of the
-   declarations, refreshed at a later use, and keeps the limits and the
-   settings it was computed under until those caches are cleared. *)
+(* The cover of the family [indname] ([make_cover]), or [None] where
+   [optional_scope] does not hold at its formal parameters, it has no index,
+   or none of its informative index positions is stable or a type index.
+   A cover delivers nothing beyond its template: a child that adds an axiom
+   the template does not deliver is side, and the rule of a side node is not
+   emitted.  The walk follows only the order of the constructors and of the
+   positions, so the cover is a function of the declarations and the
+   settings, up to fresh names. *)
 let declaration_cover indname =
   match Coq_erasure.get_inductive indname with
   | None -> return None
@@ -4975,26 +4616,14 @@ let declaration_cover indname =
            (fun () -> make_cover indname args)
          >>= fun cover -> return (Some cover)
 
-(* The generic inverse [$_inversion_<indname>] of the family [indname] of the
-   declarations, assembled from the template at the declaration
-   ([declaration_template]): the rule of the alternatives of its branches
-   ([inverse_alternatives]) under its antecedent ([inverse_antecedent]), in
-   place, the only inverse of the family whatever the setting of Hammer
-   InversionSimplification.  There is no inverse unless every constructor is
-   among the declarations: search filters can omit a constructor
-   independently of its inductive, and exhaustiveness over a partial list of
-   constructors would be unsound.  Two shapes are decided from the first
-   stage of the template, before anything is translated ([template_stages]):
-   a family with no constructor has no inverse, and a [Prop]-sorted family
-   with no parameter and no index that has a constructor has the inverse
-   [$True] under its antecedent, one alternative that states nothing, with
-   the outer part built alone and no constructor read ([inverse_formula]).
-   The inverse of any other family is assembled from the template as built
-   by the stages of this call where no use of the template precedes the
-   inverse since the caches of the declarations were last cleared, and
-   otherwise from the cached template refreshed, with its axioms delivered
-   again; the identifiers that the first stage drew here, the arity
-   telescope and the subject's name [X<id>], then go unused. *)
+(* The generic inverse [$_inversion_<indname>], assembled from the
+   declaration's template; the only inverse of the family whatever the
+   setting of Hammer InversionSimplification.  There is none unless every
+   constructor is declared: search filters can omit a constructor
+   independently of its inductive, and exhaustiveness over a partial list
+   of constructors would be unsound.  A family with no constructor has no
+   inverse, and a [Prop]-sorted family with no parameter and no index has
+   [$True] under its antecedent, built without reading the constructors. *)
 let add_inversion_axioms indname =
   debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
   let axiom stages tm =
@@ -5042,12 +4671,9 @@ let add_pattern_rules indname =
 let pattern_rules_switched_on ~prop =
   if prop then !opt_predicate_pattern_rules else !opt_data_pattern_rules
 
-(* The generic inverse of the family [indname], [Prop]-sorted with [prop],
-   followed, where its switch is set ([pattern_rules_switched_on]), by its
-   rules at the patterns of its cover ([add_pattern_rules]).  The inverse
-   is built first: building the cover takes the template from the cache of
-   the declarations, refreshed, and the inverse is assembled from the
-   template as built where nothing asked for it before. *)
+(* The generic inverse of [indname], followed, where its switch is set, by
+   its pattern rules.  The inverse comes first, so that it is assembled from
+   the template as built rather than from the refreshed cache. *)
 let add_inverse_and_pattern_rules indname ~prop =
   add_inversion_axioms indname >>= fun () ->
   if pattern_rules_switched_on ~prop then add_pattern_rules indname
@@ -5057,9 +4683,7 @@ let add_inverse_and_pattern_rules indname ~prop =
 (* The local facts of the hypotheses *)
 
 (* Registers the hypotheses [names] of the goal's context, outermost first,
-   whose translations may state local facts ([add_local_fact]), after those
-   registered since [reinit] or [cleanup] cleared them.  A name translated
-   with no registration states no local fact. *)
+   as those whose translations may state local facts. *)
 let register_hypotheses names =
   local_equalities := None;
   List.iter
@@ -5076,23 +4700,18 @@ let registered_hypotheses () =
           local_hypotheses []))
 
 (* Whether [name] is a local assumption of the goal's context: a registered
-   hypothesis ([register_hypotheses]) whose raw definition [Hammer_main]
-   gives as opaque, with no body, where a local definition is transparent,
-   with its value. *)
+   hypothesis whose raw definition is opaque (a local definition is
+   transparent). *)
 let local_assumption name =
   Hashtbl.mem local_hypotheses name &&
     match Hashtbl.find_opt raw_defs name with
     | Some (_, opaque, _, _, _, _) -> opaque
     | None -> false
 
-(* The equality that the hypothesis [name] states, as [(name, s, t)], where
-   it is a local assumption ([local_assumption]) whose type is [@eq A s t]
-   at a data position ([index_position]): [A] is a saturated application of
-   a data inductive, outside [Prop] and [SProp], as written, nothing
-   unfolded.  [s] and [t] are the sides of the equation that the
-   translation reads the type as, those of the axiom of [name].  The raw
-   type is read first, so that no declaration is converted for a
-   hypothesis of another type. *)
+(* The equality [(name, s, t)] that the local assumption [name] states,
+   where its type is [@eq A s t] with [A] at a data position as written;
+   [s] and [t] are the sides the translation reads.  The raw type is read
+   first, so that no declaration is converted for another hypothesis. *)
 let local_equality name =
   if not (local_assumption name) then None
   else
@@ -5123,26 +4742,16 @@ let context_equalities () =
      local_equalities := Some equalities;
      equalities
 
-(* The family of the type [ty] of the hypothesis [name] where its translation
-   states a local fact ([add_local_fact]): its name, its constructors, the
-   number of its parameters, its arity, whether it is a data family, and the
-   parameters and indices of [ty]; [None] otherwise.  It is decided on [name]
-   and [ty] alone, before anything is translated.  Hammer LocalFacts is set;
-   [name] is a local assumption ([local_assumption]); [ty] is a saturated
-   occurrence [I p u] of a family ([Coq_erasure.saturated_occurrence]); [I]
-   states its generic inverse at [p] ([optional_scope]: it is not [eq], every
-   constructor is among the declarations, and a data family is regular at
-   [p]: neither an enumeration, a subset, a singleton nor empty there); its
-   inverse says something of its constructors, so it is no [Prop]-sorted
-   family with no parameter and no index ([inverse_states_nothing]); the
-   arity telescope that the template is built over
-   ([Coq_typing.get_type_args]) is as long as the one the occurrence is read
-   by; an informative index at a type comes with one at a stable data
-   position ([informative_positions]); and a family with no informative index
-   has one constructor: there is no index to specialize its inverse at, which
-   for one constructor is its full fact.  A connective that [Coq_convert]
-   lowers to a formula is no application of a family, and an assumption of [eq]
-   has no inverse. *)
+(* The family of the type [ty] of the hypothesis [name] where its
+   translation states a local fact: its name, constructors, number of
+   parameters, arity, whether it is a data family, and the parameters and
+   indices of [ty]; [None] otherwise, decided before anything is
+   translated.  It needs a local assumption at a saturated occurrence
+   [I p u] within [optional_scope] whose inverse states something of its
+   constructors, an informative index at a type to come with one at a data
+   position, and a family with no informative index to have one
+   constructor: there is no index to specialize at, and for one constructor
+   the inverse is the full fact. *)
 let local_fact_family name ty =
   if not (!opt_local_facts && local_assumption name) then None
   else
@@ -5169,12 +4778,9 @@ let local_fact_family name ty =
               Some (indname, constrs, params_num, arity, data, params, indices)
        | _ -> None
 
-(* The formula of the typing axiom [$_typeof_<n>] that [add_typing_axiom]
-   states of [n] at [ty], [None] where it states none.  The translation is
-   made on trial and dropped ([speculate_translation]), with the lifts it
-   registers and the entries it adds to the caches of the translation
-   ([Hashing.tentative_lifts]), since the axiom belongs to the bundle of
-   [n]. *)
+(* The formula of the typing axiom [$_typeof_<n>] of [n] at [ty], or [None].
+   It is translated on trial and retracted with its lifts and cache entries,
+   since the axiom belongs to the bundle of [n]. *)
 let typing_formula n ty =
   let ((((), axioms), retract), speculation) =
     speculate_translation (fun () ->
@@ -5184,11 +4790,9 @@ let typing_formula n ty =
   retract ();
   List.assoc_opt ("$_typeof_" ^ n) (axioms [])
 
-(* The typing axioms of the hypotheses that are solutions in [solved], each
-   once, in the order of their names ([typing_formula]): a guard at such a
-   solution that is one of them is stated by the problem already.  The
-   nodes of each type are charged with [charge] before it is translated,
-   and where [charge] refuses them there is [None]. *)
+(* The typing axioms of the hypotheses among the solutions [solved], each
+   once; a guard at such a solution is stated by the problem already.
+   [None] where [charge] refuses the nodes of a type. *)
 let stated_typings ~charge solved =
   List.fold_left
     (fun stated n ->
@@ -5227,11 +4831,9 @@ type fact_node = {
   fn_solved : (string * Spec_rules.pat) list;
 }
 
-(* The template of the family [family] of the mutual block of a hypothesis
-   at the parameters of the hypothesis, built on trial in the trial of the
-   hypothesis ([local_fact_build]): whether the family is a data family,
-   the template, with the axioms of its translation, and the trial, kept
-   or dropped with the fact. *)
+(* The template of a family of the mutual block of a hypothesis at its
+   parameters, with whether it is a data family, built on trial within the
+   hypothesis's trial and kept or dropped with the fact. *)
 type sibling_trial = {
   sb_family : string;
   sb_template : (bool * Spec_rules.template) option;
@@ -5240,73 +4842,31 @@ type sibling_trial = {
   sb_speculation : speculation;
 }
 
-(* What the hypothesis [name] of a family [indname], data with [data],
-   states of itself at the parameters [params] and the indices [indices] of
-   its type ([Spec_rules.local_fact]), with the layers of its chain, and
-   the axioms of its translation.
-   The template is that of the inverse of [indname] at [params]
-   ([inverse_template]), whose index formals stand for [indices]; the
-   indices are read as the result indices of a constructor are
-   ([Coq_erasure.read_occurrence]), and the targets are the patterns of the
-   informative ones ([pat_of], with no pattern variable).  The sides of the
-   equalities [equalities] are read by [pat_of] in the same way, as
-   written, with no exposure: their translations are those of the axioms of
-   the equalities, and prepared once for the matches of every layer
-   ([Spec_rules.prepare_local_equalities]).  They are read for each
-   hypothesis, in its trial, and not once for the goal: a discarded trial
-   must leave nothing, and a reading shared by the hypotheses would
-   outlive the trial that made it.
+(* What the hypothesis [name] of the family [indname] states of itself at
+   [params] and [indices] ([Spec_rules.local_fact]), with the layers of its
+   chain and the axioms of its translation.  The template is the inverse of
+   [indname] at [params]; the indices are read as constructor result
+   indices are, and the targets are the patterns of the informative ones.
+   The sides of [equalities] are read the same way, as written, within the
+   hypothesis's trial, so that a discarded trial leaves nothing.
 
-   A layer is the template of its family at its targets: each branch is put
-   at the targets ([Spec_rules.branch_at_targets]) and matched there with
-   those equalities as the local equalities ([match_at]): a branch that
-   clashes is eliminated, and a survivor gives its alternative
-   ([Spec_rules.alternative]), with the subject of the layer in the place
-   of the subject of a data family in the equation of its spine, and
-   whether its match simplifies the generic branch
-   ([Spec_rules.simplifies]).  The subject of the first layer is [name];
-   that of a layer of a recursive entry is the field of the entry, or its
-   solution where the layer above solved it.  A layer of a [Prop]-sorted
-   family has no subject, and its alternatives have no such equation.  The
-   typings that the problem states are those of the hypotheses among the
-   solutions ([stated_typings]).  A layer of a recursive entry takes the
-   template of its family through [Spec_rules.refresh_template], once its
-   work is charged, so that its fields are fresh, and its targets are the
-   index patterns of the entry, at which the fields of the layers above are
-   rigid; nothing is translated again.  An entry has no layer where its
-   index patterns are not one per informative index formal of the
-   template: a formal whose type is a variable of type [Type] is
-   informative, and the entry's index there a proof where the variable is
-   a proposition, as at [L R p] for [L : forall A : Type, A -> Prop] and
-   [R : Prop].
+   A layer is the template of its family at its targets: a branch that
+   clashes there, with [equalities] as local equalities, is eliminated, and
+   each survivor gives its alternative, with the layer's subject in the
+   equation of the spine.  The first layer's subject is [name]; that of a
+   recursive entry's layer is the entry's field, or its solution.  A
+   recursive layer takes its template refreshed, once its work is charged,
+   with the entry's index patterns as targets.  An entry has no layer where
+   its index patterns are not one per informative index formal: a formal
+   of type [A : Type] is informative, though at [L R p], for
+   [L : forall A : Type, A -> Prop] and [R : Prop], its index is a proof.
 
-   A recursive entry of another family of the mutual block is matched at
-   the template of that family at [params], built where an entry of the
-   family is first offered a layer, at most once for the hypothesis, and
-   only where it states its generic inverse at [params]
-   ([optional_scope]).  The nodes of the declared types of its
-   constructors and of [params] are charged first, as the declarations of
-   the hypothesis are ([add_local_fact]), and the template is built on
-   trial in the trial of the hypothesis ([speculate_translation]), with the lifts it registers and
-   the entries it adds to the caches of the translation kept tentatively
-   ([Hashing.tentative_lifts]).  These templates are kept as a prefix of
-   the order they were built in ([register_hypotheses]): up to the last one
-   that a layer of the fact is matched at, each trial is committed into
-   that of the hypothesis, in that order, and its axioms are among those of
-   the fact; the trials built after it are discarded, the last first, and
-   their lifts and cache entries retracted.
-
-   The bounds are those of [Coq_transl_opts]; the clause allowance is
-   relative to the clause estimate of the generic inverse at [params]
-   ([inverse_rule]), whose index formals, universally quantified, count
-   the clauses of its instance at [indices], and there is none where that
-   estimate is unknown.  The work of the matches of every layer
-   ([Spec_rules.visit_work], which counts the targets at their unfolding by
-   the equalities) and of the typings is charged with [charge] before they
-   are made, and where it is refused at the first layer there is no fact,
-   and at a later one the layer is refused ([Spec_rules.local_fact]); the
-   work of reading and preparing the equalities is the caller's
-   ([add_local_fact]). *)
+   A recursive entry of another family of the block is matched at that
+   family's template at [params], built on trial once for the hypothesis,
+   when first needed and only within [optional_scope].  The clause
+   allowance is relative to the generic inverse at [params], whose
+   universally quantified index formals stand for [indices].  A refused
+   charge at the first layer gives no fact, at a later one no layer. *)
 let local_fact_build name ~charge ~data ~equalities indname arity params_num
       params indices =
   let open Spec_rules in
@@ -5481,34 +5041,15 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
      >>= fun () ->
      return chain
 
-(* The local fact of the hypothesis [name] of the type [ty]: where the type
-   is admitted ([local_fact_family]), the fact of the chain of
-   [local_fact_build], [Spec_rules.local_fact], at the unconditional
-   equalities of the context ([context_equalities]), collected at the
-   first hypothesis admitted, out of any trial, since collecting them
-   converts declarations and translates nothing, as the axiom
-   [$_hinv_<name>$<indname>$<e1>...$<en>] ([Atp_names.hinv_name]),
-   [e1 ... en] the equalities that the trials of the layers of the fact
-   consulted, sorted, a closed formula with no antecedent.  The work of
-   reading the declarations, the nodes of the declared type of every
-   constructor, of the parameters and the indices of [ty] and of the two
-   sides of every equality of the context, for reading and preparing them,
-   is charged before anything is built ([register_hypotheses]), and over
-   [opt_spec_hyp_work] no template is started.  A template that is started
-   is built on trial ([speculate_translation]), with the lifts it registers
-   and the entries it adds to the caches of the translation kept tentatively
-   ([Hashing.tentative_lifts]), and so is the reading of the equalities,
-   which each hypothesis makes in its own trial.  It is committed together
-   with the fact: what it delivers is delivered, its lifts stay registered
-   and its cache entries stay, and its axioms, those of every branch, join
-   the bundle with the fact, as do those of the templates of the other
-   families of the block that it keeps ([local_fact_build]).  Where there
-   is no fact it is discarded, its lifts, its cache entries and the
-   structural dependencies it recorded for lift symbols retracted, and it
-   adds no axiom: a later translation of one of its terms mints the lifts
-   of the term, and a later arrow type delivers the dependencies of
-   [$_arrow], as it would with the switch unset ([register_hypotheses]).
-   The conjecture is not read. *)
+(* The local fact [$_hinv_<name>$<indname>$<e1>...$<en>] of the hypothesis
+   [name] of type [ty], where [local_fact_family] admits it: a closed
+   formula, [e1 ... en] the context equalities its layers consulted.  The
+   equalities are collected outside any trial, since that converts
+   declarations and translates nothing.  The work of reading the
+   declarations is charged before anything is built.  The fact is built on
+   trial and committed with its axioms; where there is none the trial is
+   discarded, with its lifts, cache entries and lift dependencies
+   retracted, so that later translations are as with the switch unset. *)
 let add_local_fact name ty =
   match local_fact_family name ty with
   | None -> return ()
@@ -5664,10 +5205,8 @@ let named_siblings lst =
   else
     []
 
-(* The local fact of the registered proof hypothesis [owner], one whose
-   type is a proposition, in its bundle [bundle], with the position of
-   [owner] in the order of registration: the axiom named after [owner]
-   ([Atp_names.hinv_name]). *)
+(* The local fact of the registered proof hypothesis [owner] in its bundle,
+   with the position of [owner] in the context. *)
 let proof_fact (owner, bundle) =
   match owner with
   | Some name when Hashtbl.mem local_hypotheses name ->
@@ -5686,9 +5225,8 @@ let proof_fact (owner, bundle) =
 
 (* The bundles [bundles] without the local facts of the proof hypotheses
    that repeat the fact of a proof hypothesis earlier in the order of
-   registration, up to the names of the bound variables
-   ([Hashing.canonical]).  Only the fact axiom is left out: the bundle in
-   [Axhash] and the other axioms of the bundle are as they were. *)
+   registration, up to the names of the bound variables.  [Axhash] is not
+   changed. *)
 let without_repeated_facts bundles =
   match List.filter_map proof_fact bundles with
   | [] | [_] -> bundles
@@ -5708,14 +5246,11 @@ let without_repeated_facts bundles =
              bundle))
        bundles
 
-(* The bundles a problem of the declarations [lst] composes, each with the
-   declaration that owns it: the fixed background axioms, which no
-   declaration owns, then the bundles of [lst], of the siblings of their
-   fixpoint blocks and of the structural (case-dependency) declarations of
-   both.  Every sibling of a block is added, whether a body calls it or not,
-   so this is one level, and a problem without such a block is unchanged.
-   With Hammer LocalFacts set, a local fact that repeats that of an earlier
-   proof hypothesis is left out ([without_repeated_facts]). *)
+(* The bundles a problem of the declarations [lst] composes, each with its
+   owner: the background axioms, owned by none, then the bundles of [lst],
+   of the siblings of their fixpoint blocks and of the structural
+   declarations of both.  Every sibling of a block is added, called or not,
+   so one level suffices.  Repeated local facts are left out. *)
 let problem_bundles lst =
   let siblings = named_siblings lst in
   retranslate siblings;

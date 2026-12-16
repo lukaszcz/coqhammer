@@ -3,9 +3,9 @@
 open Hh_term
 open Coqterms
 
-(* The name of the declaration of the goal, the conjecture of a problem.  Its
-   statement keeps the expanded guards of its binders, which the negated
-   conjecture asserts, whatever the product of their alternatives. *)
+(* The name of the declaration of the goal.  Its binders keep their expanded
+   guards, which the negated conjecture asserts, however many alternatives
+   they have. *)
 val conjecture_name : string
 val reinit : hhdef list -> unit
 
@@ -16,19 +16,14 @@ val get_axioms : string list (* definition names *) -> fol_axioms
 val remove_def : string (* name *) -> unit
 val cleanup : unit -> unit
 
-(* [begin_problem defs hyps] begins the translation state of a problem
-   whose declarations are [defs] and whose goal has the hypotheses named
-   [hyps], innermost first, as [Hammer_main] gives them: everything of an
-   earlier translation cleared ([cleanup]), then [reinit_problem]. *)
+(* [begin_problem defs hyps] clears all translation state ([cleanup]), then
+   calls [reinit_problem defs hyps]. *)
 val begin_problem : hhdef list -> string list -> unit
 
 (* [reinit_problem defs hyps] adds the declarations [defs] ([reinit]) and
-   registers the hypotheses named [hyps], given innermost first, in the
-   order of the context, outermost first, whose translations may state
-   local facts (Hammer LocalFacts), keeping
-   the caches that [reinit] keeps.  [Hammer_transl] begins its translation
-   so, after removing the goal and the hypotheses ([remove_def]) instead of
-   clearing everything, so that its caches persist across calls. *)
+   registers the hypotheses [hyps], given innermost first, as those whose
+   translations may state local facts.  It keeps the caches that [reinit]
+   keeps. *)
 val reinit_problem : hhdef list -> string list -> unit
 val speculation_stats : unit -> int * int
 val output_problem : out_channel -> string (* conjecture name *) ->
