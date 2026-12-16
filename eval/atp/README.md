@@ -7,7 +7,8 @@ to determine which problems ATPs are able to solve within a given time.
 The input files need to be in subdirectories of `i`:
 
 * `i/f` should contain all the FOF files to evaluate, each `*.p` with its
-  SMT-LIB counterpart `*.smt2` for CVC5.
+  SMT-LIB counterpart `*.smt2` for CVC5 (targets `cvc5` and `cvc5max`, the
+  latter with `--enum-inst --trigger-sel=max`).
 * `i/h` may contain all the THF files to evaluate.
 * `i/w` may contain all the Why3 files to evaluate.
 

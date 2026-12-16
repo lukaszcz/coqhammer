@@ -1306,7 +1306,8 @@ let hammer_hook_tac prefix name =
   let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
                   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
   and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
-                 ("z3", Provers.extract_z3_data); ("cvc5", Provers.extract_cvc5_data)]
+                 ("z3", Provers.extract_z3_data); ("cvc5", Provers.extract_cvc5_data);
+                 ("cvc5max", Provers.extract_cvc5_data)]
   in
   let premise_prover_lst = Hhlib.mk_all_pairs premises provers
   in

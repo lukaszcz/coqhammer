@@ -23,7 +23,7 @@ PREMISES = (
     "nbayes-256",
     "nbayes-1024",
 )
-PROVERS = ("eprover", "vampire", "z3", "cvc5")
+PROVERS = ("eprover", "vampire", "z3", "cvc5", "cvc5max")
 CONSISTENCY_PROVERS = ("eprover", "vampire")
 CORPORA = (
     "stdlib-regression",
@@ -394,7 +394,7 @@ def write_analysis(rows: list[dict[str, object]], root: Path, out: Path) -> None
         "# Extraction confirmation analysis",
         "",
         f"Rows summarized: {len(rows)}.",
-        f"Grid: {{knn,nbayes}} x {{32,64,128,256,1024}} x {{E prover,Vampire,Z3,CVC5}} over {len(corpus_names)} extraction corpora ({', '.join(corpus_names)}).",
+        f"Grid: {{knn,nbayes}} x {{32,64,128,256,1024}} x {{E prover,Vampire,Z3,CVC5,CVC5 with `--enum-inst --trigger-sel=max` (cvc5max)}} over {len(corpus_names)} extraction corpora ({', '.join(corpus_names)}).",
         f"Consistency hits: {consistency_hits}.",
         "Consistency scope: the lemmas listed in each corpus's consistency-lemmas.txt, run with E prover and Vampire after rewriting the conjecture to `$false`. The list is curated rather than exhaustive because a vacuously true lemma is refutable however faithful the translation is: the rewritten problem keeps the goal's own hypotheses as axioms, so only lemmas with satisfiable hypotheses can distinguish a sound translation from an unsound one.",
         "",

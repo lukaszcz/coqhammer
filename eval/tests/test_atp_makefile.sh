@@ -25,4 +25,12 @@ for pair in eprover:goal.p vampire:goal.p z3_tptp:goal.p cvc5:goal.smt2; do
   fi
 done
 
+# cvc5max runs cvc5 with its option set; the plain cvc5 run keeps the defaults.
+if ! printf '%s\n' "$output" | grep -F '> "o/cvc5max/nested/goal.p"' |
+     grep -F -- '--enum-inst --trigger-sel=max "i/f/nested/goal.smt2"' >/dev/null ||
+   printf '%s\n' "$output" | grep -F '> "o/cvc5/nested/goal.p"' | grep -F -- '--trigger-sel' >/dev/null; then
+  echo "ATP Makefile did not run cvc5max, and only it, with its options" >&2
+  exit 1
+fi
+
 echo "ATP Makefile input test passed"
