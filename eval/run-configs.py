@@ -81,9 +81,11 @@ BINARIES = {"eprover": ["eprover"], "vampire": ["vampire", "htimeout"],
 COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
            "cpu_seconds", "reconstructed"]
 # The limit of the compilation of one file, and what a compilation in the mode
-# reconstr gets in addition for each output it replays: twice the hook's
-# bound on one replay, twelve batches of 1 s of pretactics and the 5 s of
-# ReconstrLimit.
+# reconstr gets in addition for each output it replays: twice the longest one
+# replay takes, 2 * (1 + 11 * 5 + 5) = 122 seconds.  The replay runs the batch
+# of pretactics for 1 s, then each of at most 11 batches of reconstruction
+# tactics (8, and 3 of the legacy Reconstr when it is loaded) for the 5 s of
+# ReconstrLimit, then the tactic that succeeded once more, for up to 5 s.
 COMPILE_SECONDS = 5400
 REPLAY_SECONDS = 122
 
@@ -220,13 +222,13 @@ def generate(config, out, cells, jobs):
             env=dict(config.env, COQHAMMER_HOOK_PREAMBLE=config.vernacular))
     make(work, "gen-atp", "atp", jobs, COMPILE_SECONDS, config.env)
     digests = {}
+    made = sorted(path.name for path in (work / "atp" / "problems").glob("*"))
     for cell in cells:
         (work / "cells" / cell).parent.mkdir(exist_ok=True)
         generated = work / "atp" / "problems" / cell
-        if generated.is_dir():
-            generated.rename(work / "cells" / cell)
-        else:
-            (work / "cells" / cell).mkdir()
+        if not any(generated.glob("*.p")):
+            fail(f"no problem of the cell {cell} under {config.name}; the hook made: {' '.join(made)}")
+        generated.rename(work / "cells" / cell)
         for path in (work / "cells" / cell).glob("*.p"):
             digests[path.stem, cell] = hashlib.sha256(path.read_bytes()).hexdigest()
     shutil.rmtree(work / "atp")
@@ -250,7 +252,7 @@ def prove(work, prover, goal, atp_time):
         fail(f"no output of {prover} for {work}/i/f/{goal}.p:\n{result.stdout}")
     status = SZS.search(output.read_text(errors="replace"))
     cpu = sum(float(x) for x in timing.read_text().splitlines()[-1].split())
-    return (status.group(1) if status else "none"), cpu
+    return (status.group(1) if status else "none"), cpu, result.stdout
 
 
 def run_round(number, configs, goal_names, digests, goal_file, args, out):
@@ -284,12 +286,20 @@ def run_round(number, configs, goal_names, digests, goal_file, args, out):
         futures = {pool.submit(prove, out / "rounds" / f"r{number}" / members[0] / cell, prover, goal,
                                args.atp_time): (cell, goal, prover, members)
                    for _, cell, goal, prover, members in jobs}
+        statuses, silent = defaultdict(set), {}
         for future in concurrent.futures.as_completed(futures):
             cell, goal, prover, members = futures[future]
+            status, cpu, log = future.result()
+            statuses[prover].add(status)
+            if status == "none":
+                silent[prover] = f"{out}/rounds/r{number}/{members[0]}/{cell}/i/f/{goal}.p:\n{log}"
             for name in members:
-                results[name, goal, cell, prover] = (*future.result(), members[0])
+                results[name, goal, cell, prover] = (status, cpu, members[0])
     finally:
         pool.shutdown(cancel_futures=True)
+    for prover, example in silent.items():
+        if statuses[prover] == {"none"}:
+            fail(f"{prover} gave no SZS status on any problem, for one {example}")
     rows = []
     for config in order:
         replayed = replay(config, number, results, goal_file, args.jobs, out)
@@ -430,6 +440,9 @@ def main():
         print("\n".join(sorted(names)))
         return
     configs = read_configs(args.configs)
+    unknown = [name for name in args.compare or [] if name not in (c.name for c in configs)]
+    if unknown:
+        fail(f"--compare: no configuration {unknown[0]} in {args.configs}")
     missing = [binary for prover in args.provers for binary in BINARIES[prover] + ["make"]
                if shutil.which(binary) is None]
     if missing:
