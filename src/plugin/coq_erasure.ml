@@ -2136,7 +2136,7 @@ let bounded_class ctx indname params cls =
       if expansion_verdict ctx indname params cls then cls else CRegular
   | _ -> cls
 
-let classify ?(memoized = true) ctx indname params =
+let classify ctx indname params =
   try
     match classifiable_instance indname params with
     | None -> CRegular
@@ -2147,7 +2147,7 @@ let classify ?(memoized = true) ctx indname params =
            every premise type.  It is therefore reached only when the memo
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
-        begin match if memoized then Hashtbl.find_opt memo key else None with
+        begin match Hashtbl.find_opt memo key with
         | Some { memo_erasable = false; _ } ->
             (* The validated verdict was [CRegular], whatever the shape:
                [MRegular], or a shape [validate_subset]/[validate_enum], the
@@ -2164,9 +2164,8 @@ let classify ?(memoized = true) ctx indname params =
         | None ->
             let (shape, cls) = unbounded_class ctx indname instance in
             let cls = bounded_class ctx indname params cls in
-            if memoized then
-              Hashtbl.add memo key
-                { memo_shape = shape; memo_erasable = is_erasable_class cls };
+            Hashtbl.add memo key
+              { memo_shape = shape; memo_erasable = is_erasable_class cls };
             cls
         end
   with Not_classifiable | Failure _ -> CRegular
@@ -2276,7 +2275,7 @@ let constructor_argument_mask ~varying ctx cname args =
                 not (is_prop_inductive ind_sort ind_ty) &&
                 List.for_all Defhash.mem constrs ->
           begin match
-            classify ~memoized:false ctx indname (Hhlib.take params_num args)
+            classify ctx indname (Hhlib.take params_num args)
           with
           | CSubset _ | CPropSingleton | CEmpty -> None
           | CEnum _ | CRegular ->

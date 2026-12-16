@@ -769,10 +769,9 @@ let erase_transport_head tm =
 (* The parameters, indices and class of the type [ty] at which [guard_leaf]
    expands a guard, or [None] where it states the typing atom, as for an
    unavailable or malformed inductive. *)
-let expanded_occurrence ?memoized ctx ty =
+let expanded_occurrence ctx ty =
   Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
-    (Coq_erasure.guard_occurrence
-       (Coq_erasure.classify ?memoized) ctx ty)
+    (Coq_erasure.guard_occurrence Coq_erasure.classify ctx ty)
 
 (* The types whose guards [guard_leaf] is expanding, innermost first, as
    [guard_key]s.  It does not cut a type that reaches itself through a let
@@ -857,12 +856,10 @@ let prefix_product links =
 
 (* The variables of the indices of [ty] in [ctx] that solve a constructor
    argument of the guard [guard_leaf] expands at [ty]; the expansion states
-   such an argument by the index, with no guard of its own.  The class is
-   read without the memo, so that the guard at [ty], made after it,
-   classifies the type as it would alone. *)
+   such an argument by the index, with no guard of its own. *)
 let solving_index_vars ctx ty =
   let (indices, positions) =
-    match expanded_occurrence ~memoized:false ctx ty with
+    match expanded_occurrence ctx ty with
     | Some (_, indices, Coq_erasure.CEnum enum) ->
        (indices,
         List.concat_map
@@ -3958,7 +3955,7 @@ let optional_scope ctx indname params =
      else
        inversion_switched_on indname ~prop:false &&
        not (skip_refinement_decl_axioms indname) &&
-       Coq_erasure.classify ~memoized:false ctx indname params =
+       Coq_erasure.classify ctx indname params =
          Coq_erasure.CRegular
   | _ -> false
 
