@@ -30,12 +30,17 @@ Parameter r : R.
 Inductive tyidx : forall A : Type, A -> nat -> Prop :=
 | ti0 : forall A (a : A), tyidx A a 0
 | ti1 : forall p : R, tyidx R p 0 -> tyidx R p 1.
+Inductive huge : nat -> Prop :=
+| huge0 : huge 0
+| huge1 : forall n, huge n -> huge (S n)
+| huge2 : huge 4000.
 
 Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
 Redirect "spec_transl.d/d_tagged" Hammer_transl "tagged".
 Redirect "spec_transl.d/d_S" Hammer_transl "S".
 Redirect "spec_transl.d/d_even" Hammer_transl "even".
+Hammer_dump_transl "even" "even.p".
 Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
 Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
@@ -58,6 +63,12 @@ Goal forall t : tyidx R r 1, False.
 Proof.
   intros t.
   hammer_dump "tyidx.p".
+Abort.
+
+Goal forall n (h : huge (S n)) (g : ev (S (S n))), False.
+Proof.
+  intros n h g.
+  hammer_dump "huge.p".
 Abort.
 
 Unset Hammer InversionGuardOmission.
@@ -100,6 +111,7 @@ Set Hammer PredicatePatternRules.
 Hammer_cleanup.
 Redirect "spec_transl.d/rules_ev" Hammer_transl "ev".
 Redirect "spec_transl.d/rules_at_refl" Hammer_transl "at_refl".
+Redirect "spec_transl.d/rules_huge" Hammer_transl "huge".
 Goal forall n (h : ev (S (S n))), ev n.
 Proof.
   hammer_dump "rules16.p".

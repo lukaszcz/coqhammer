@@ -34,10 +34,11 @@ d_S.out + ^\$_typeof_%NS\$applied:
 unapplied_S.out - ^\$_typeof_%NS\$applied:
 facts.p + ^fof\('\$_typeof_g\$applied', axiom,
 noapplied.p - ^fof\('\$_typeof_g\$applied', axiom,
-# MutualFixpoints: the equations of even call the global odd, and a fresh
-# copy of odd when unset.
+# MutualFixpoints: the equations of even call the global odd, whose
+# equations the problem of even states, and a fresh copy of odd when unset.
 d_even.out + ^\$_def_%Meven\$S: .* = \(%Modd @
 unmutual_even.out + ^\$_def_%Meven\$S: .* = \(\$_fix_[^ ]*odd @
+even.p + ^fof\('\$_def_%Modd\$S',
 # IndexTerms: a computed constructor index stays a term.
 d_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
 unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
@@ -53,6 +54,10 @@ rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Dev @ \(%NS
 # jc eq_refl, is not made: at_refl has its inverse and no rule.
 rules_at_refl.out + ^\$_inversion_%Mat_refl:
 rules_at_refl.out - ^\$_inversion_%Mat_refl\$
+# The declared type of huge2 is over the work of a split below the first:
+# huge has the rule at S x and none deeper.
+rules_huge.out + ^\$_inversion_%Mhuge\$2:
+rules_huge.out - ^\$_inversion_%Mhuge\$3:
 # DataPatternRules: the inversion of vec at 0 and of fin at 0.
 d_vec.out - ^\$_inversion_%Dvec\$
 drules_vec.out + ^\$_inversion_%Dvec\$[0-9]+: .*\(%Dvec @ [^)]*\) @ %NO\)\)\) @ \([^ ]* = \(%Dvnil @
@@ -66,6 +71,10 @@ nofacts.p - ^fof\('\$_hinv_
 # The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
 # layer: t states its fact.
 tyidx.p + ^fof\('\$_hinv_t[^']*', axiom,
+# The declarations of huge are over the work of a local fact: h states none,
+# g its own.
+huge.p - ^fof\('\$_hinv_h
+huge.p + ^fof\('\$_hinv_g
 # A family with eight or more constructors has constructor codes.
 d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 # A proof at an index whose type is a match returning Type: the inverse of
