@@ -5,12 +5,12 @@ Coq_transl_opts
 Atp_names
 Coq_stdnames
 Coqterms
-Spec_rules
 Defhash
 Coq_typing
 Hashing
 Coq_convert
 Coq_erasure
+Spec_rules
 Lift_stats
 Tptp_out
 Coq_transl

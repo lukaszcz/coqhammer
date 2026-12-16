@@ -9,8 +9,6 @@ src/plugin/coq_transl_opts.ml
 src/plugin/coq_stdnames.mli
 src/plugin/coq_stdnames.ml
 src/plugin/coqterms.ml
-src/plugin/spec_rules.mli
-src/plugin/spec_rules.ml
 src/plugin/defhash.mli
 src/plugin/defhash.ml
 src/plugin/coq_typing.mli
@@ -19,6 +17,8 @@ src/plugin/coq_convert.mli
 src/plugin/coq_convert.ml
 src/plugin/coq_erasure.mli
 src/plugin/coq_erasure.ml
+src/plugin/spec_rules.mli
+src/plugin/spec_rules.ml
 src/plugin/hashing.mli
 src/plugin/hashing.ml
 src/plugin/lift_stats.mli

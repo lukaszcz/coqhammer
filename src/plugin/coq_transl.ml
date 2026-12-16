@@ -4025,8 +4025,7 @@ let inverse_antecedent tm body =
    whether it clashes or not. *)
 let match_at ~local_eqs ~targets br =
   match
-    Spec_rules.match_indices ~ctor_inductive:Coq_erasure.ctor_inductive
-      ~local_eqs ~targets br
+    Spec_rules.match_indices ~local_eqs ~targets br
   with
   | (Spec_rules.Match (solved, residual), used) ->
      (Some (solved, residual), used)
@@ -4407,13 +4406,6 @@ let cover_visit tm root_solved node =
         cd_side = node.nd_side;
         cd_rule = rule } }
 
-(* Whether the candidate at [targets] is emitted ([Spec_rules.emission]),
-   alike for a [Prop]-sorted and a data family; the switches of the pattern
-   rules only select the families whose rules are stated. *)
-let pattern_rule_emission ~targets candidate =
-  Spec_rules.emission ~finite:Coq_erasure.finite_inductive
-    ~ctor_inductive:Coq_erasure.ctor_inductive ~targets candidate
-
 (* The cover of the family [indname], whose arity telescope is [args],
    walked from the declaration's template at the root under the limits of
    [Coq_transl_opts], relative to the size and clause estimate of the
@@ -4556,9 +4548,9 @@ let add_inversion_axioms indname =
 
 (* The rules at the patterns of the family [indname], [Prop]-sorted or
    data: for each leaf of its cover ([declaration_cover]) whose candidate
-   is emitted ([pattern_rule_emission]), the axiom
-   [$_inversion_<indname>$<n>] of its rule, [n] the leaf's ordinal.  The
-   root has no candidate, and a family that has no cover has no rule. *)
+   is emitted ([Spec_rules.emission], alike for both kinds of family), the
+   axiom [$_inversion_<indname>$<n>] of its rule, [n] the leaf's ordinal.
+   The root has no candidate, and a family that has no cover has no rule. *)
 let add_pattern_rules indname =
   declaration_cover indname >>= function
   | None -> return ()
@@ -4567,7 +4559,7 @@ let add_pattern_rules indname =
        (fun added lf ->
           match lf.Spec_rules.lf_visit with
           | Some v
-               when pattern_rule_emission ~targets:lf.Spec_rules.lf_targets
+               when Spec_rules.emission ~targets:lf.Spec_rules.lf_targets
                       v.Spec_rules.vs_candidate ->
              added >>
                add_axiom
@@ -4929,8 +4921,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                   (clause_estimate Positive
                      (inverse_rule tm (inverse_alternatives tm))) }
           in
-          local_fact limits ~finite:Coq_erasure.finite_inductive
-            ~ctor_inductive:Coq_erasure.ctor_inductive ~local_eqs offer root
+          local_fact limits ~local_eqs offer root
      in
      (* the templates of the other families, the last built first: those
         built after the last one a layer of the fact is matched at are

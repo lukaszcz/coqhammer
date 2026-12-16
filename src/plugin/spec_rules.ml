@@ -386,8 +386,8 @@ type used = { local_eqs : string list }
 
 (* The fields of [br] are fresh: none occurs in a target or in a side of a
    local equality.  A [PVar] on the pattern side that is not a field is
-   rigid, as the targets are.  [ctor_inductive] must answer for every
-   constructor in the inputs.  At a pair (target, pattern):
+   rigid, as the targets are.  [Coq_erasure.ctor_inductive] must answer for
+   every constructor in the inputs.  At a pair (target, pattern):
 
    - a pattern equal to its target is deleted;
    - a field [PVar y] is solved, [y := target];
@@ -417,7 +417,7 @@ type used = { local_eqs : string list }
    the local equalities and of the indices with the solutions substituted,
    so the comparisons are polynomially many however long the chains of
    replacements, and a step looks the equalities up in tables. *)
-let match_indices ~ctor_inductive ~local_eqs ~targets br =
+let match_indices ~local_eqs ~targets br =
   let fields = field_names br in
   let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
   let consulted = ref [] in
@@ -473,7 +473,8 @@ let match_indices ~ctor_inductive ~local_eqs ~targets br =
             walk ((y, t) :: solved) kept
               (List.rev_map apply changed @ List.map apply rest)
          | PCtor (d1, qs1, fs1), PCtor (d2, qs2, fs2)
-           when ctor_inductive d1 = ctor_inductive d2 ->
+           when Coq_erasure.ctor_inductive d1 =
+                  Coq_erasure.ctor_inductive d2 ->
             if d1 <> d2 then
               begin
                 (* the walk goes on, so that the equalities it consults do
@@ -1139,12 +1140,16 @@ type candidate = {
 
 type side = Antecedent | Consequent
 
+(* Whether [d] is a constructor of an inductive, not a coinductive, type. *)
+let finite_ctor d =
+  Coq_erasure.finite_inductive (Coq_erasure.ctor_inductive d)
+
 (* The size of the tuple [ps] and the occurrences of its variables, one per
    occurrence.  An opaque part counts one with no occurrence in an
    antecedent, the least a term counts, and gives [None] in a consequent.
    With [rigid], a stuck constant that is a pattern itself counts as a
    variable, its occurrence the term [Const c]. *)
-let tuple_measure side ~finite_ctor ~rigid ps =
+let tuple_measure side ~rigid ps =
   let opaque () =
     match side with Antecedent -> Some (1, []) | Consequent -> None
   in
@@ -1185,14 +1190,14 @@ let tuple_measure side ~finite_ctor ~rigid ps =
    terms.  A substitution adds the size of its term less one per
    occurrence, so a smaller consequent in which no variable occurs more
    often than in the antecedent stays smaller.  Stuck terms, terms that are
-   not first-order and constructors that [finite_ctor] rejects are opaque:
+   not first-order and constructors of a coinductive type are opaque:
    the equations of a function can rewrite a stuck term, and an equation
    such as [s = cons a s] is consistent for a coinductive type.  The tuples
    may be of different lengths, as for two families of one mutual block. *)
-let measured_descent ~rigid ~finite_ctor antecedent consequent =
+let measured_descent ~rigid antecedent consequent =
   match
-    tuple_measure Antecedent ~finite_ctor ~rigid antecedent,
-    tuple_measure Consequent ~finite_ctor ~rigid consequent
+    tuple_measure Antecedent ~rigid antecedent,
+    tuple_measure Consequent ~rigid consequent
   with
   | Some (a, xs), Some (c, ys) ->
      let count x zs = List.length (List.filter (( = ) x) zs) in
@@ -1201,20 +1206,17 @@ let measured_descent ~rigid ~finite_ctor antecedent consequent =
 
 (* Whether [re] is known, at the same parameters, of a finite family, and
    its indices, as [read] gives them, descend from [targets]. *)
-let descending ~rigid ~finite ~ctor_inductive ~read ~targets re =
-  re.re_same_params && finite re.re_family &&
+let descending ~rigid ~read ~targets re =
+  re.re_same_params && Coq_erasure.finite_inductive re.re_family &&
     match Option.bind re.re_indices read with
-    | Some indices ->
-       measured_descent ~rigid
-         ~finite_ctor:(fun d -> finite (ctor_inductive d)) targets indices
+    | Some indices -> measured_descent ~rigid targets indices
     | None -> false
 
-let emission ~finite ~ctor_inductive ~targets c =
+let emission ~targets c =
   not c.cd_side && (c.cd_eliminated <> 0 || c.cd_solved <> 0) &&
   not c.cd_states_nothing &&
   List.for_all
-    (descending ~rigid:false ~finite ~ctor_inductive
-       ~read:(fun indices -> Some indices) ~targets)
+    (descending ~rigid:false ~read:(fun indices -> Some indices) ~targets)
     c.cd_recursive
 
 (* The first layer's full record is the fact where it is within the
@@ -1238,7 +1240,7 @@ let emission ~finite ~ctor_inductive ~targets c =
    [$False].  The walk stops at [ll_layers] layers, where [offer] refuses a
    layer, and where a layer would take the fact over an allowance; that
    layer is left out, so a fact is never partial. *)
-let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
+let local_fact limits ~local_eqs offer root =
   let chain fact layers =
     { lc_fact = fact; lc_layers = layers;
       lc_equalities =
@@ -1274,9 +1276,7 @@ let local_fact limits ~finite ~ctor_inductive ~local_eqs offer root =
        let targets = List.map (unfolded_pattern local_eqs) targets in
        List.filter_map
          (fun re ->
-            if descending ~rigid:true ~finite ~ctor_inductive ~read ~targets
-                 re
-            then Some (at, re)
+            if descending ~rigid:true ~read ~targets re then Some (at, re)
             else None)
          alt.alt_recursive
     | Alternatives _ | Conjuncts _ -> []

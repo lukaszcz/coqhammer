@@ -134,12 +134,11 @@ val prepare_local_equalities : (string * pat * pat) list -> local_equalities
 (* No local equality. *)
 val no_local_equalities : local_equalities
 
-(* [match_indices ~ctor_inductive ~local_eqs ~targets br] compares the
-   targets with [br.br_indices], position by position, with no reduction and
-   no search; [ctor_inductive d] is the inductive of the constructor [d].
+(* [match_indices ~local_eqs ~targets br] compares the targets with
+   [br.br_indices], position by position, with no reduction and no
+   search.
    [used] holds every equality that the trial consulted, past a clash. *)
 val match_indices :
-  ctor_inductive:(string -> string) ->
   local_eqs:local_equalities ->
   targets:pat list -> branch -> outcome * used
 
@@ -250,14 +249,13 @@ type 'n local_chain = {
   lc_equalities : string list;
 }
 
-(* [local_fact limits ~finite ~ctor_inductive ~local_eqs offer root] is the
+(* [local_fact limits ~local_eqs offer root] is the
    fact a hypothesis states at its first layer [root], with the layers of
    its chain that [offer] gives below a single survivor, at its recursive
    entries that descend; [local_eqs] are the local equalities its layers
    were matched with.  A fact is within [limits], and never partial. *)
 val local_fact :
-  local_limits -> finite:(string -> bool) ->
-  ctor_inductive:(string -> string) -> local_eqs:local_equalities ->
+  local_limits -> local_eqs:local_equalities ->
   ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
 
 (* The bounds of a walk of a cover: the depth of the constructor layers
@@ -338,14 +336,12 @@ type candidate = {
   cd_rule : coqterm;
 }
 
-(* [emission ~finite ~ctor_inductive ~targets c] is whether the rule of the
+(* [emission ~targets c] is whether the rule of the
    candidate [c] at [targets] is emitted: it is not side, it simplifies the
    generic inverse, it states something, and every occurrence of the block
    in it is known, at the same parameters, of a finite family, and descends
    from the targets. *)
-val emission :
-  finite:(string -> bool) -> ctor_inductive:(string -> string) ->
-  targets:pat list -> candidate -> bool
+val emission : targets:pat list -> candidate -> bool
 
 (* The cover with every variable name, bound or free, renamed injectively
    to a fresh name. *)
