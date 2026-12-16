@@ -324,13 +324,14 @@ let lifts_proposition ctx tm =
   | App _ -> false
   | _ -> Coq_typing.check_prop ctx tm
 
-(* A proposition gets no bridge: its inhabitants are erased proofs.  Nor
-   does the statement of a proof whose head is such a type (as [wrap True],
-   a proposition by template polymorphism), which
-   [prop_to_formula] converts without the hook of [convert]; nor
-   a type definition, whose unfolding axiom already relates its membership
-   to the guard at its body.  The head is read as written, before any
-   reduction, so the bridge cache is consulted for inductive types only. *)
+(* A type whose occurrence as a term asks for its membership definition,
+   with Hammer MembershipBridge.  A proposition does not: its inhabitants
+   are erased proofs.  Nor does the statement of a proof whose head is such
+   a type (as [wrap True], a proposition by template polymorphism), which
+   [prop_to_formula] converts without the hook of [convert]; nor a type
+   definition, whose unfolding axiom already relates its membership to the
+   guard at its body.  The head is read as written, before any reduction,
+   so that only inductive types are classified for it. *)
 let is_membership_candidate ty =
   !opt_membership_bridge &&
   match flatten_app ty with
@@ -626,11 +627,11 @@ let with_lift_dependencies ?reuses_lift make =
   result
 
 (* A translation made on trial: a schema application whose translated arity
-   decides whether it may be used, a membership bridge, dropped when it
-   mints an unshared lift, a local fact with the templates of the families
-   it reaches, a typing formula read for a local fact, or a child of a
-   cover.  [speculate_translation make] runs [make] holding
-   back its structural dependencies and its ownership and case-dependency
+   decides whether it may be used, a guard expansion or the type of a
+   membership atom ([tentatively]), a local fact with the templates of the
+   families it reaches, a typing formula read for a local fact, or a child
+   of a cover.  [speculate_translation make] runs [make] holding back its
+   structural dependencies and its ownership and case-dependency
    effects; [commit_speculation] delivers them (to the enclosing speculation,
    if any) and [discard_speculation] drops them with the result.  What the
    discarded translation added to the translation caches stays, since it
@@ -943,60 +944,99 @@ let expanded_occurrence ctx ty =
   else
     None
 
-(* The instances whose guards [guard_leaf] is expanding, innermost first, as
-   [guard_key]s. *)
+(* The instance at which [guard_leaf] states a guard at an occurrence of the
+   inductive [indname] at [params] in [ctx]: the family at [params] applied
+   to fresh index variables, canonical in the context slice it depends on, so
+   that one instance stands for every occurrence at those parameters,
+   whatever its indices and however its type is written -- through the
+   variable of a let it is a symbol minted at each conversion of the let.
+   The membership definition of an instance quantifies over its index
+   variables, so it speaks for every occurrence. *)
+let guard_instance ctx indname params =
+  let formals =
+    match Coq_erasure.get_inductive indname with
+    | Some (_, params_num, ind_ty, _) ->
+       Coq_erasure.index_formals_of (Coq_typing.get_type_args ind_ty) params
+         params_num
+    | None -> internal_error "guard instance of an unavailable inductive"
+  in
+  let ty = mk_long_app (Const indname) (params @ mk_vars formals) in
+  let key =
+    Hashing.canonical_key
+      (Coq_erasure.context_slice (List.rev_append formals ctx) [ty]) ty
+  in
+  (Hashing.key_context key, Hashing.key_term key)
+
+(* Raised where the expansion of a guard in place is not small: it holds
+   more than [opt_guard_expansion_budget] symbols, or it meets an instance
+   whose guard is being expanded or defined, which makes it infinite. *)
+exception Expansion_exceeded
+
+(* The instances whose guards [guard_leaf] is expanding in place on trial,
+   innermost first. *)
 let expanding_guards = ref []
 
 (* The symbols of the expansion of the outermost guard on [expanding_guards]
-   so far, at least: each expansion counts the symbols of its type when it
-   starts and, when it returns, at least the symbols of its formula beyond
-   the count it started at. *)
+   so far, at least: each expansion counts the components of its formula as
+   they are built and, when it returns, the whole formula. *)
 let expansion_symbols = ref 0
 
-(* Whether the guard at the instance [key] is the typing atom, while a guard
-   is being expanded: [key] is on [expanding_guards], or the outermost
-   expansion holds more than [opt_guard_expansion_budget] symbols. *)
-let guard_cut key =
-  List.mem key !expanding_guards ||
-  !expansion_symbols > opt_guard_expansion_budget
+(* Counts [symbols] in the expansion on trial. *)
+let charge_expansion symbols =
+  expansion_symbols := max !expansion_symbols symbols;
+  if !expansion_symbols > opt_guard_expansion_budget then
+    raise Expansion_exceeded
 
-(* The key on [expanding_guards] of the instance [indname params] in [ctx]:
-   its canonical form in the context slice it depends on, whatever its
-   indices and however the type is written -- through the variable of a let
-   it is a symbol minted at each conversion of the let.  A false match would
-   only make the guard the typing atom, which states the same membership. *)
-let guard_key ctx indname params =
-  let ty = mk_long_app (Const indname) params in
-  let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
-  (Hashing.key_context key, Hashing.key_term key)
+(* The expansion [build charge] of a guard at [instance] in place, on
+   trial: [charge] counts the symbols of its components so far.  The trial
+   is stopped where the outermost expansion exceeds the budget. *)
+let expand_on_trial instance build =
+  let start = !expansion_symbols in
+  let outer = !expanding_guards in
+  expanding_guards := instance :: outer;
+  let (guard, _) as expansion =
+    Fun.protect ~finally:(fun () -> expanding_guards := outer)
+      (fun () -> build (fun symbols -> charge_expansion (start + symbols)))
+  in
+  charge_expansion (start + term_size guard);
+  expansion
 
-(* The [guard_key] of the instance at which [guard_leaf] expands a guard at
-   [ty] in [ctx], if any. *)
-let expanded_key ctx ty =
-  Option.map (fun (indname, params, _, _) -> guard_key ctx indname params)
-    (expanded_occurrence ctx ty)
+(* [make ()], a translation on trial, kept where it is [Some _].  What a
+   trial that gives [None] did is retracted: the lifts it registered and the
+   cache entries it bound, membership definitions among them
+   ([Hashing.tentative_lifts]), its structural effects
+   ([discard_speculation]) and its count of unshared lifts. *)
+let tentatively make =
+  let unshared = !unshared_lifts in
+  let ((result, retract), speculation) =
+    speculate_translation (fun () -> Hashing.tentative_lifts make)
+  in
+  match result with
+  | Some _ ->
+     commit_speculation speculation;
+     result
+  | None ->
+     discard_speculation speculation;
+     retract ();
+     unshared_lifts := unshared;
+     None
 
-(* No bridge when a variable of the slice stands for a type or a type
-   family.  The class is decided at the sort that [ctx] gives the variable
-   ([wrap R] for [R : Prop] is an enumeration), but the bridge quantifies
-   the variable over every object, so it would speak for [wrap nat] too,
-   where [Wrap 0] and [Wrap 1] differ; and a variable [A : Type] may stand
-   for a proposition too.  A variable of a data type, as [n] in
-   [{m : nat | m < n}], does not decide the class, and the bridge is closed
-   over it. *)
-let has_membership_bridge ctx ty =
-  not (slice_binds_type ctx ty) && expanded_occurrence ctx ty <> None
+(* [Some (expand ())], an expansion on trial outside any other, or [None]
+   where it exceeds the budget. *)
+let on_trial expand =
+  tentatively (fun () ->
+    expansion_symbols := 0;
+    try Some (expand ()) with Expansion_exceeded -> None)
 
-(* The [guard_key]s of the instances whose membership bridge was asked for
-   where [guard_cut] holds for them.  There [guard_leaf] puts the typing
-   atom in place of the expansion, so a bridge built there is a tautology,
-   and [membership_atom] states no atom for such a type.  This happens at
-   the subject of a subset substituted into its payload, as in
-   [{b : bool | if b then True else False}], and at a type that occurs as a
-   term deep in a large expansion.  Bound
-   tentatively, as the bridge cache is, so that a dropped trial takes its
-   entries with it. *)
-let reentrant_memberships = Hashtbl.create 17
+(* The instances whose membership definitions are being built, innermost
+   first. *)
+let defining_guards = ref []
+
+(* By instance, the instances whose atoms its membership definition states
+   while their own definitions are being built: they are not among the
+   axioms the definition carries, and wherever it is stated they have to be
+   stated too.  Bound tentatively, as the definitions are. *)
+let definition_needs = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
 let conjecture_name = "_HAMMER_GOAL"
@@ -1013,16 +1053,14 @@ let enum_alternatives ctx ty =
      | _ -> None
 
 (* A guarded binder of the leading prefix of a statement or of an applied
-   typing.  Its context holds it.  [binder_unshared] tells whether making
-   its guard minted an unshared lift ([unshared_lifts]).  The alternatives
-   are read lazily, after the guard is made, so that they come from the
-   classification the guard read. *)
+   typing.  Its context holds it.  The alternatives are read lazily, after
+   the guard is made, so that they come from the classification the guard
+   read. *)
 type prefix_binder = {
   binder_name : string;
   binder_context : coqcontext;
   binder_type : coqterm;
   binder_guard : fol;
-  binder_unshared : bool;
   binder_alternatives : int option Lazy.t;
 }
 
@@ -2362,9 +2400,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
 (* Invariant: there is no variable covering in `tm'; the variables
    from ctx are pairwise distinct and they do not occur bound in `tm'.
    An [is_membership_candidate] is translated as any other term, with the
-   axioms of its membership bridge added.  The order of the two conversions
-   of the type is immaterial: they share their lifts through the cache,
-   since a type whose bridge mints an unshared lift gets no bridge. *)
+   membership definition of its instance added. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
@@ -2647,62 +2683,106 @@ and statement_prefix ctx tm =
 (* The [prefix_binder] of [vname] at [ty], bound in [ctx]. *)
 and guarded_binder ctx vname ty =
   let ctx = (vname, ty) :: ctx in
-  let unshared = !unshared_lifts in
   make_guard ctx ty (Var(vname)) >>= fun guard ->
   return { binder_name = vname; binder_context = ctx; binder_type = ty;
-           binder_guard = guard; binder_unshared = !unshared_lifts <> unshared;
+           binder_guard = guard;
            binder_alternatives = lazy (enum_alternatives ctx ty) }
 
-(* `x' does not get converted.  The payloads of an expansion are guarded in
-   turn, so an expansion can meet its own instance again -- in a payload
+(* `x' does not get converted.  The guard at an enumeration or a subset is
+   expanded in place only when its whole expansion, nested guards included,
+   is small: at most [opt_guard_expansion_budget] symbols.  Otherwise it is
+   the membership atom [$HasType(x, T)] of its instance, with the definition
+   of the instance ([membership_definition]).  Whether the expansion is
+   small is found by building it on trial ([on_trial]), stopped as soon as
+   it exceeds the budget.  The payloads of an expansion are guarded in turn,
+   so an expansion can meet its own instance again -- in a payload
    ([rollE : (exists _ : loopE, True) -> loopE]), through a lift closing over
    the guarded term (the match of [{b : bool | if b then A else B}]), or
-   through the variable of a let whose value is the type -- or double at
-   each link of a chain of declarations.  The guard at an instance on
-   [expanding_guards], or met when the outermost expansion holds more than
-   [opt_guard_expansion_budget] symbols, is the typing atom [$HasType(x, T)],
-   which states the same membership as the expansion.  An expansion counts
-   its type as it starts, before its payloads are guarded, so that a family
-   that meets itself at a growing parameter, [G (S n)] in a payload of
-   [G n], exhausts the budget along the nesting. *)
+   through the variable of a let whose value is the type.  Such an expansion
+   is infinite, and so is one that meets an instance whose definition is
+   being built, since that instance reaches itself.  Met where its own
+   definition is being built, and not on trial, an instance has its atom,
+   which makes the definition recursive. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
-  | Some (indname, params, _, _) as occurrence ->
-     let key = guard_key ctx indname params in
-     let outer = !expanding_guards in
-     if outer = [] then expansion_symbols := 0;
-     if guard_cut key then
-       expand_guard_leaf ctx ty x None
-     else begin
-       let start = !expansion_symbols in
-       expansion_symbols := start + term_size ty;
-       expanding_guards := key :: outer;
-       let (guard, _) as expansion =
-         Fun.protect ~finally:(fun () -> expanding_guards := outer)
-           (fun () -> expand_guard_leaf ctx ty x occurrence)
-       in
-       expansion_symbols := max !expansion_symbols (start + term_size guard);
-       expansion
-     end
+  | Some (indname, params, indices,
+          (Coq_erasure.CSubset _ | Coq_erasure.CEnum _)) as occurrence ->
+     let instance = guard_instance ctx indname params in
+     let in_place () =
+       expand_on_trial instance (fun charge ->
+         expand_guard_leaf ~charge ctx ty x occurrence)
+     in
+     let atom () = instance_atom ctx x instance indname params indices in
+     if !expanding_guards <> [] then
+       if List.mem instance !expanding_guards ||
+          List.mem instance !defining_guards
+       then raise Expansion_exceeded
+       else in_place ()
+     else if List.mem instance !defining_guards then
+       atom () >>= function
+       | Some atom -> return atom
+       | None -> expand_guard_leaf ctx ty x None
+     else
+       begin match on_trial in_place with
+       | Some expansion -> expansion
+       | None ->
+          atom () >>= function
+          | Some atom -> return atom
+          | None ->
+             (* No definition can speak of the atom.  The guard is expanded
+                one level, the instance standing as defined, so that its
+                nested guards are not expanded again. *)
+             let defining = !defining_guards in
+             defining_guards := instance :: defining;
+             Fun.protect ~finally:(fun () -> defining_guards := defining)
+               (fun () -> expand_guard_leaf ctx ty x occurrence)
+       end
+  | occurrence ->
+     expand_guard_leaf ctx ty x occurrence
+
+(* The membership atom [$HasType(x, T)] of [x] at the type [T] of
+   [indname params indices], at the [guard_instance] [instance], with the
+   definition of [instance] among the axioms, or [None] where [T] is not
+   converted to a shared term, as for a parameter that is a proposition: no
+   definition can speak of the atom, and the conversion is retracted.  The
+   type is converted without the hook of [convert], which would ask for the
+   same definition. *)
+and instance_atom ctx x instance indname params indices =
+  let unshared = !unshared_lifts in
+  match
+    tentatively (fun () ->
+      let ty1 =
+        convert_unbridged ctx (mk_long_app (Const indname) (params @ indices))
+      in
+      if !unshared_lifts = unshared then Some ty1 else None)
+  with
+  | Some ty1 ->
+     ty1 >>= fun ty1 ->
+     membership_definition instance >>
+     return (Some (mk_hastype x ty1))
   | None ->
-     expand_guard_leaf ctx ty x None
+     return None
 
 (* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of
-   [ty], or the typing atom when that is [None].  The type of the atom is
-   converted without the bridge hook of [convert]: for a type on
-   [expanding_guards] the hook would build its bridge, which converts the
-   type again, without end.  A type gets its bridge where it occurs as a
-   term. *)
-and expand_guard_leaf ctx ty x occurrence =
+   [ty], one level, or the typing atom when that is [None].  [charge] is
+   given the symbols of the components of the expansion so far. *)
+and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
   let fallback () =
     convert_unbridged ctx ty >>= fun ty1 ->
     return (mk_hastype x ty1)
+  in
+  let symbols = ref 0 in
+  let counted f =
+    symbols := !symbols + term_size f;
+    charge !symbols;
+    f
   in
   let rec formulas ctx = function
     | [] -> return []
     | prop_ty :: prop_tys ->
        prop_to_formula ctx prop_ty >>= fun f ->
+       let f = counted f in
        formulas ctx prop_tys >>= fun fs ->
        return (f :: fs)
   in
@@ -2793,6 +2873,7 @@ and expand_guard_leaf ctx ty x occurrence =
            internal_error "subset carrier is outside its constructor telescope"
        in
        make_guard ctx carrier_ty carrier >>= fun carrier_guard ->
+       let carrier_guard = counted carrier_guard in
        formulas ctx
          (List.map
             (fun (_, prop_ty) ->
@@ -2815,6 +2896,7 @@ and expand_guard_leaf ctx ty x occurrence =
          convert ctx
            (mk_long_app (Const ctor.Coq_erasure.enum_name) (params @ args))
            >>= fun tag ->
+         let tag_eq = counted (mk_eq x tag) in
          formulas ctx
            (List.map
               (fun (_, payload_ty) ->
@@ -2824,7 +2906,7 @@ and expand_guard_leaf ctx ty x occurrence =
          formulas ctx
            (index_equations enum.Coq_erasure.enum_index_formals indices env
               ctor.Coq_erasure.enum_index_eqs) >>= fun equations ->
-         return (mk_and (mk_eq x tag) (conjoin (payloads @ equations)))
+         return (mk_and tag_eq (conjoin (payloads @ equations)))
        in
        let rec disjs = function
          | [] -> return []
@@ -2890,13 +2972,13 @@ and applied_prefix ctx ty x =
 
 (* The formula of the prefix and body [prefix] of the statement or applied
    typing of [axiom].  With Hammer MembershipBridge, when the product of the
-   alternatives of its expanded enumeration guards exceeds
-   [opt_guard_clause_factor], each such guard whose type gets a bridge is
-   stated by the typing atom ([membership_atom]).  The conjecture is exempt:
-   after negation its guards are asserted, and an asserted expansion is one
-   clause.  The bridges are asked for after the prefix is translated, so
-   that the prefix is translated as without the switch.  The axioms added
-   by a replaced expansion stay; the bridge adds them too. *)
+   alternatives of its enumeration guards exceeds [opt_guard_clause_factor],
+   each such guard is stated by the membership atom of its instance
+   ([membership_atom]), whatever its size.  The conjecture is exempt: after
+   negation its guards are asserted, and an asserted expansion is one
+   clause.  The atoms are asked for after the prefix is translated, so that
+   the prefix is translated as without the switch.  The axioms added by a
+   replaced expansion stay; the definition adds them too. *)
 and prefix_formula axiom prefix =
   prefix >>= fun (links, body) ->
   let product =
@@ -2922,40 +3004,17 @@ and prefix_formula axiom prefix =
     atomize links >>= fun links ->
     return (assemble_prefix links body)
 
-(* The typing atom [$HasType(x, T)] for the guard of the prefix binder [x] at
-   the enumeration [T], with the membership bridge of [T] among the axioms,
-   or [None] when [T] gets no bridge or its bridge may be a tautology
-   ([reentrant_memberships]).  The atom stands for the expansion only where
-   a bridge equates the two; the typing atom at which [guard_leaf] cuts an
-   expansion has no bridge, and states the membership alone.  The checks
-   that need no bridge come first, so that no bridge is built for
-   nothing. *)
+(* The membership atom for the guard of the prefix binder [x] at the
+   enumeration [T] ([instance_atom]), or [None] where no definition can
+   speak of it. *)
 and membership_atom binder =
   let ctx = binder.binder_context and ty = binder.binder_type in
-  if not (is_membership_candidate ty) || binder.binder_unshared ||
-     slice_binds_type ctx ty
-  then
-    return None
-  else
-    let reentrant () =
-      match expanded_key ctx ty with
-      | Some key -> Hashtbl.mem reentrant_memberships key
-      | None -> false
-    in
-    if reentrant () then
-      return None
-    else
-      add_membership_bridge ctx ty >>= fun marker ->
-      let bridged =
-        match marker with
-        | Const(c) -> Hhlib.string_begins_with c "$_member_"
-        | _ -> false
-      in
-      if bridged && not (reentrant ()) then
-        convert_unbridged ctx ty >>= fun ty1 ->
-        return (Some (mk_hastype (Var(binder.binder_name)) ty1))
-      else
-        return None
+  match expanded_occurrence ctx ty with
+  | Some (indname, params, indices, _) ->
+     instance_atom ctx (Var(binder.binder_name))
+       (guard_instance ctx indname params) indname params indices
+  | None ->
+     return None
 
 and make_fol_forall ?(convert_body=prop_to_formula) ctx vars tm =
   let rec hlp ctx vars tm =
@@ -3384,13 +3443,11 @@ and add_type_unfolding_axiom axname fvars ty subject =
 
          All of that is about *products*.  [remove_type] is only ever reached on
          a product, so a non-product [ty] here is the body of a transparent
-         type definition or the type of a membership bridge, and then
-         [type_to_guard] falls through to [guard_leaf]: the guard is not an
-         extensional unfolding but another membership statement -- plain typing
-         at the body, or the subset/enum/empty description of the very same
-         type.  [tp] and [ty] are convertible (by delta, or [tp] is the
-         translation of [ty]), so the two memberships are equivalent and there
-         is no domain to be empty.  951862d weakened this case only as collateral
+         type definition, and then [type_to_guard] falls through to
+         [guard_leaf]: the guard is not an extensional unfolding but another
+         membership statement at the body.  [tp] and [ty] are convertible (by
+         delta), so the two memberships are equivalent and there is no domain
+         to be empty.  951862d weakened this case only as collateral
          damage. *)
       let connective =
         match ty with
@@ -3405,52 +3462,106 @@ and add_type_unfolding_axiom axname fvars ty subject =
     end >>= fun r ->
   add_axiom (mk_axiom axname r)
 
-(* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
-   [ty] that [has_membership_bridge] accepts, [G] the expansion
-   of [guard_leaf] at [ty] and [fv] the free variables of the occurrence: the
-   unfolding axiom of a type that is not a product, [T] converted without
-   the bridge hook of [convert].  One instance has one bridge, cached under
-   the type in the context slice it depends on.  The cached term tells the
-   caller whether there is a bridge: the bridge's symbol, whose [$_] head
-   makes [with_lift_dependencies] replay its dependencies on a cache hit,
-   or the type itself.  A bridge that mints an [unshared_lifts] symbol,
-   which no other formula would mention, is dropped; the count is restored
-   on return, so a nested bridge does not count for the enclosing one. *)
+(* The membership definition of a type [ty] that occurs as a term, with
+   Hammer MembershipBridge: that of its instance, where its guard is not
+   [$HasType(x, T)] at a regular type. *)
 and add_membership_bridge ctx ty =
-  if !expanding_guards <> [] then begin
-    match expanded_key ctx ty with
-    | Some key when guard_cut key ->
-       Hashing.bind_tentatively reentrant_memberships key ()
-    | _ -> ()
-  end;
-  let unshared = !unshared_lifts in
-  Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
-    with_lift_dependencies (fun () ->
-      Hashing.find_or_insert_keyed "member" coqterm_hash
-        (Coq_erasure.context_slice ctx [ty]) ty
-        begin fun cctx cty ->
-          if has_membership_bridge cctx cty
-          then
-            let name = "$_member_" ^ unique_id ()
-            and vars = ctx_to_vars cctx
-            in
-            let before = !unshared_lifts in
-            let (bridge, speculation) =
-              speculate_translation (fun () ->
-                add_type_unfolding_axiom name vars cty
-                  (convert_unbridged (vars_to_ctx vars) cty))
-            in
-            if !unshared_lifts = before then begin
-              commit_speculation speculation;
-              bridge >>
-              return (Const(name))
-            end else begin
-              discard_speculation speculation;
-              return cty
-            end
-          else
-            return cty
-        end))
+  match expanded_occurrence ctx ty with
+  | Some (indname, params, _, _) ->
+     membership_definition (guard_instance ctx indname params)
+  | None ->
+     return ()
+
+(* The definition [forall fv is x. $HasType(x, I(ps, is)) <=> G(x)] of the
+   membership atom of the [guard_instance] [instance], [I ps is], over its
+   free variables [fv] and its indices [is]: [G] is the expansion of the
+   guard one level, each nested guard stated as [guard_leaf] states it.  One
+   instance has one definition, cached as the lifts are, whose symbol in
+   the cache makes [with_lift_dependencies] replay its structural
+   dependencies with it.  An instance asked for while its definition is
+   being built states the atom only: the definition is recursive, and
+   wherever a definition built meanwhile is stated, this one is stated too
+   ([definition_needs]).  The chain of definitions that ask for the next
+   one ends where the instances whose definitions are being built hold more
+   than [opt_guard_expansion_budget] symbols: a definition asked for there
+   and not built before is not stated, and its atom says nothing.  This
+   bounds a family that meets itself at a growing parameter, [G (S n)] in a
+   payload of [G n], and counting the symbols of each generation rather
+   than the generations bounds one whose parameter grows faster,
+   [H (n + n)] in a payload of [H n], as well.  The count of
+   unshared lifts is restored on return, so that the definition does not
+   count for the conversion that asks for it. *)
+and membership_definition instance =
+  let (cctx, cty) = instance in
+  let key = Hashing.canonical_pair_key cctx cty in
+  if List.mem instance !defining_guards then begin
+    let rec meanwhile = function
+      | defined :: defining when defined <> instance ->
+         let needs =
+           Option.default [] (Hashtbl.find_opt definition_needs defined)
+         in
+         if not (List.mem instance needs) then
+           Hashing.bind_tentatively definition_needs defined
+             (instance :: needs);
+         meanwhile defining
+      | _ -> ()
+    in
+    meanwhile !defining_guards;
+    return ()
+  end else if
+    Hashing.find_key "member" coqterm_hash key = None &&
+    List.fold_left (fun symbols (_, ty) -> symbols + term_size ty) 0
+      !defining_guards > opt_guard_expansion_budget
+  then
+    return ()
+  else begin
+    let unshared = !unshared_lifts in
+    Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
+      with_lift_dependencies (fun () ->
+        Hashing.find_or_insert_key "member" coqterm_hash key
+          (fun cctx cty ->
+             let name = "$_member_" ^ unique_id () in
+             let trials = !expanding_guards
+             and symbols = !expansion_symbols
+             and defining = !defining_guards in
+             expanding_guards := [];
+             defining_guards := instance :: defining;
+             Fun.protect
+               ~finally:(fun () ->
+                 expanding_guards := trials;
+                 expansion_symbols := symbols;
+                 defining_guards := defining)
+               (fun () -> add_membership_axiom name cctx cty) >>
+             return (Const(name)))))
+    >>
+    mapM membership_definition
+      (Option.default [] (Hashtbl.find_opt definition_needs instance))
+    >>
+    return ()
+  end
+
+(* The axiom [name] of the membership definition of the instance [cty] in
+   [cctx].  Where a variable of [cctx] stands for a type or a type family,
+   each variable is guarded by its type: the class of the instance is
+   decided at the sort that [cctx] gives the variable ([wrap R] for
+   [R : Prop] is an enumeration), and unguarded the definition would speak
+   for [wrap nat] too, where [Wrap 0] and [Wrap 1] differ. *)
+and add_membership_axiom name cctx cty =
+  match expanded_occurrence cctx cty with
+  | None -> internal_error "membership definition of a regular type"
+  | occurrence ->
+     let vars = ctx_to_vars cctx and vname = "var_" ^ unique_id () in
+     begin if slice_binds_type cctx cty then make_guarded_forall [] vars
+       else close vars end
+       begin fun ctx ->
+         convert_unbridged ctx cty >>= fun tp ->
+         let ctx = (vname, cty) :: ctx in
+         expand_guard_leaf ctx cty (Var(vname)) occurrence >>= fun guard ->
+         return
+           (mk_forall vname type_any
+              (mk_equiv (mk_hastype (Var(vname)) tp) guard))
+       end >>= fun fla ->
+     add_axiom (mk_axiom name fla)
 
 and add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));
@@ -5348,7 +5459,7 @@ let cleanup () =
   Lift_owners.clear ();
   Hashtbl.clear type_unfolding_hash;
   translation_owner := "";
-  Hashtbl.clear reentrant_memberships;
+  Hashtbl.clear definition_needs;
   Hashing.clear coqterm_hash
 
 let reinit_problem defs hyps =

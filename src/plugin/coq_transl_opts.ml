@@ -14,11 +14,11 @@ let opt_lambda_guards = false
    precedence. *)
 let opt_inversion_guard_omission = ref true
 (* should every inductive enumeration, subset or empty type that occurs as a
-   term, with no free variable standing for a type or a type family, get the
-   membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)], [G] its
-   expanded guard?  A guard at such a type is stated by its expansion, and
-   without the bridge nothing relates it to the atom [$HasType(x, T)] of a
-   polymorphic guard instantiated at [T] (Coq_transl.add_membership_bridge). *)
+   term get the membership definition [forall fv x. $HasType(x, T) <=>
+   G(x, T)], [G] its guard expanded one level?  A small guard at such a type
+   is stated by its expansion, and without the definition nothing relates
+   it to the atom [$HasType(x, T)] of a polymorphic guard instantiated at
+   [T] (Coq_transl.add_membership_bridge). *)
 let opt_membership_bridge = ref false
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied, as $_typeof_<c>$applied
@@ -136,15 +136,21 @@ let opt_prop_def_term_eqs = true
    scrutinee. *)
 let opt_whnf_budget = 64
 (* The bound of the guard expansion at an enumeration or a subset type: a
-   guard met within an expansion that holds more than this many symbols is
-   the typing atom (Coq_transl.guard_leaf). *)
-let opt_guard_expansion_budget = 4096
-(* With Hammer MembershipBridge, the expanded enumeration guards in the
-   leading binder prefix of an axiom other than the conjecture are stated by
-   their typing atoms when the product of their numbers of alternatives
-   exceeds this factor: each multiplies the clauses of the axiom by its
-   number of alternatives, and the bridge gives the atom its meaning
-   (Coq_transl.prefix_formula). *)
+   guard whose expansion in place, nested guards included, holds more than
+   this many symbols is stated by the membership atom of its instance, with
+   the definition of the atom stated once (Coq_transl.guard_leaf).  An
+   expanded guard in an antecedent multiplies the clauses of its formula by
+   its number of alternatives, where the atom costs one literal, so the
+   expansion is worth it only for a handful of alternatives.  It also
+   bounds the chain of definitions that ask for the next one
+   (Coq_transl.membership_definition). *)
+let opt_guard_expansion_budget = 32
+(* With Hammer MembershipBridge, the enumeration guards in the leading
+   binder prefix of an axiom other than the conjecture are stated by their
+   membership atoms when the product of their numbers of alternatives
+   exceeds this factor: each expanded one multiplies the clauses of the
+   axiom by its number of alternatives, and the definition of the atom
+   gives it its meaning (Coq_transl.prefix_formula). *)
 let opt_guard_clause_factor = 8
 
 (* The bounds of the cover of a family's index patterns

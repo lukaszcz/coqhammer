@@ -130,7 +130,7 @@ Redirect "spec_transl.d/drules_fin" Hammer_transl "fin".
 Unset Hammer DataPatternRules.
 
 (* The guard of Lt reaches Lt again through the variable of a let: the
-   guard of z stops at the typing atom of that variable. *)
+   guard of z is the membership atom of Lt, whose definition is recursive. *)
 Inductive Lt : Set := lt0 : Lt
 | lt1 : (let T := Lt in exists _ : T, True) -> Lt.
 Goal forall z : Lt, z = z.
@@ -149,8 +149,9 @@ Proof.
   hammer_dump "sj.p".
 Abort.
 
-(* The guard of Grow n meets Grow (S n) in a payload: the expansion of the
-   guard of gr stops at the typing atom along the growing parameter. *)
+(* The guard of Grow n meets Grow (S n) in a payload: the typing of gr is
+   the membership atom of Grow 0, whose definition asks for the one of
+   Grow 1, and so on, a chain that ends. *)
 Inductive Grow (n : nat) : Set :=
 | grow0 : Grow n
 | grow1 : (exists _ : Grow (S n), True) -> Grow n.
@@ -164,3 +165,14 @@ Definition kx_n (k : Kx) : nat := match k with kx0 => 0 | kx1 n _ => n end.
 Set Hammer ClosureGuards.
 Hammer_dump_transl "kx_n" "closure_kx_n.p".
 Unset Hammer ClosureGuards.
+Hammer_cleanup.
+
+(* The guards at an enumeration of ten constants are its membership atom;
+   the guard at one of three constants is expanded in place. *)
+Parameter fc : codes -> codes -> nat.
+Axiom fc_ax : forall x y : codes, fc x y = 0.
+Inductive three : Set := th0 | th1 | th2.
+Parameter ft : three -> nat.
+Axiom ft_ax : forall x : three, ft x = 0.
+Redirect "spec_transl.d/d_fc_ax" Hammer_transl "fc_ax".
+Redirect "spec_transl.d/d_ft_ax" Hammer_transl "ft_ax".

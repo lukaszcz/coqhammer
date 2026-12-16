@@ -52,6 +52,13 @@ even.p + ^fof\('\$_def_%Modd\$S',
 d_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
 unindexed_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(\(\$_fix_[^ ]* @
 unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
+# The guards at an enumeration of ten constants are its membership atom,
+# whose definition is stated once; the guard at one of three constants is
+# expanded in place.
+d_fc_ax.out + ^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)
+d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @
+d_ft_ax.out + ^%Mft_ax: !\[[^]]*\]: \(\(\(=> @ \(\([|] @ \(\(& @ \([^ ]* = %Mth0\)\)
+d_ft_ax.out - ^\$_member_
 # MembershipBridge: membership in a type equals its inversion.
 d_q_bool.out - ^\$_member_
 bridge_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
@@ -93,15 +100,23 @@ d_mixed.out + ^\$_inversion_%Mmixed:
 # A family whose arity is a definition outside the known ones.
 sj.p + ^fof\('_HAMMER_GOAL', conjecture,
 # A type that reaches itself through the variable of a let: the guard of the
-# conjecture stops at the typing atom of that variable.
-lt.p + ^fof\('_HAMMER_GOAL', conjecture, .*__let__var__0__T__[0-9_]*___24t\(
-# A family that meets itself at a growing parameter: the typing of gr is
-# stated, its guard cut at the typing atom of a deeper Grow.
-gr.p + ^fof\('\$_typeof_%Mgr', axiom, .*cspec__transl_2eGrow___24t\(
+# conjecture is its membership atom, whose definition is recursive.
+lt.p + ^fof\('_HAMMER_GOAL', conjecture, !\[[^]]*\]:\(cspec__transl_2eLt___24t\(
+lt.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eLt___24t\([^)]*\) <=> .*cspec__transl_2eLt___24t\(
+# A family that meets itself at a growing parameter: the typing of gr is the
+# membership atom of Grow 0, whose definition speaks of Grow 1.
+gr.p + ^fof\('\$_typeof_%Mgr', axiom, cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,
+gr.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,[^)]*\) <=> .*cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eS___24a1\(cCorelib_2eInit_2eDatatypes_2eO\),
 # ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
 # proposition, an existential.
 closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
 EOF
+
+# The two guards at codes share one definition.
+if [ "$(grep -c '^\$_member_' "$dir/d_fc_ax.out")" != 1 ]; then
+  echo "spec_transl assertion FAILED: d_fc_ax.out states other than one membership definition" >&2
+  status=1
+fi
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to
 # the numbering of fresh names.

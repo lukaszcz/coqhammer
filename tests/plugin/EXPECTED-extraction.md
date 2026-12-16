@@ -108,7 +108,8 @@ The translation options have canaries of their own: one goal over `ev`,
 defaults (`consistency-options-default.p`), with every option that is off by
 default set (`consistency-options-on.p`) and with every option that is on by
 default unset (`consistency-options-off.p`); and a goal over types whose guards
-nest past the bound of guard expansion (`consistency-guard-bound.p`).
+nest past the bound of guard expansion, stated by their membership atoms and
+definitions, one of them recursive (`consistency-guard-bound.p`).
 
 ### Documented deviations
 
@@ -148,7 +149,9 @@ structural assertions that hold with the current translator:
 - Indexed-family fixtures from `extraction_indexed.v`: declaration inversion
   axioms for `breflect`, `tagged`, `okp`, and `vec` are checked by parsing their
   fresh binders and correlating those exact identifiers across typing guards,
-  constructor parameters and payloads, and residual index equations. `untag`
+  constructor parameters and payloads, and residual index equations; the guard
+  of the subject of `breflect` is its membership atom, and the membership
+  definition of `breflect` carries the alternatives. `untag`
   fords the constructor's solved index to the occurrence index without a
   premise, so its equation binds that index once; `ibval` erases the
   `IBounded` package to its carrier and expands the `k < n` payload in its type
@@ -171,15 +174,19 @@ structural assertions that hold with the current translator:
   literal occurrence index on both sides of the implication -- the index formal
   the classification substitutes for the forded argument is free here, so
   leaving it in the residual field types aborted the translation.
-- Indexed guard expansion: `introT` and `$_typeof_Nat.eqb_spec` each contain
+- Indexed guards: `introT` states its `reflect` guard by the membership atom at
+  its exact binders, and the membership definition of `reflect` contains
   `ReflectT` and `ReflectF` alternatives with the positive/negative proposition
-  payload and `= true`/`= false` residual index equations. For `Nat.eqb_spec`,
+  payload and `= true`/`= false` residual index equations.
+  `$_typeof_Nat.eqb_spec` contains these alternatives expanded in place: its
+  propositions are lifted to fresh symbols, so no definition speaks of its
+  atom. For `Nat.eqb_spec`,
   the exact generated proposition helpers are checked to define equality and
   both residual equations are checked to name `Nat.eqb` itself. A guard leaf is
   recognized under the same budgeted head normalization as a case scrutinee, so
   the boolean index is not unfolded into a lifted fixpoint copy that no axiom
   relates back to the constant the definition axiom uses; that lifted copy is
-  forbidden. Their old nominal `$HasType ... reflect` leaves are forbidden.
+  forbidden, and so is a `$HasType ... reflect` leaf.
 - At the default options, inverses omit the typing guards of parameters and
   indices, the unfolding of a function's type is its `$applied` typing axiom
   beside the membership, and the equations of a mutual fixpoint name its

@@ -3,9 +3,9 @@
 open Hh_term
 open Coqterms
 
-(* The name of the declaration of the goal.  Its binders keep their expanded
-   guards, which the negated conjecture asserts, however many alternatives
-   they have. *)
+(* The name of the declaration of the goal.  With Hammer MembershipBridge,
+   its binders keep the guards they have without it, which the negated
+   conjecture asserts, however many alternatives they have. *)
 val conjecture_name : string
 val reinit : hhdef list -> unit
 

@@ -214,9 +214,10 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
   Set Hammer LocalFacts.
 Abort.
 
-(* Types whose guards nest deeper than the bound of guard expansion, a type
-   whose guard refers to itself, and a constructor index whose value, 512
-   successors, is past the bound of index exposure. *)
+(* Types whose guards nest deeper than the bound of guard expansion, stated
+   by their membership atoms and definitions, a type whose guard refers to
+   itself, which has a recursive definition, and a constructor index whose
+   value, 512 successors, is past the bound of index exposure. *)
 Inductive E0 : Set := e0a | e0b.
 Inductive E1 : Set := c1 : (exists x : E0, x = x) -> (exists x : E0, True) -> E1.
 Inductive E2 : Set := c2 : (exists x : E1, x = x) -> (exists x : E1, True) -> E2.

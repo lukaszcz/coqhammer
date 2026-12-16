@@ -50,6 +50,19 @@ require_count_exact() {
 
 
 
+# The single membership definition that holds the given literal text, which
+# the output repeats for each declaration whose axioms include it.
+get_membership_definition() {
+  local label=$1
+  local needle=$2
+  local lines
+  mapfile -t lines < <(lines_with_prefix '$_member_' | grep -F -- "$needle" | sort -u || true)
+  if [ "${#lines[@]}" -ne 1 ]; then
+    fail "$label (expected one membership definition holding: $needle; found ${#lines[@]})"
+  fi
+  printf '%s\n' "${lines[0]}"
+}
+
 extract_unique_symbol() {
   local label=$1
   local text=$2
@@ -364,13 +377,19 @@ breflect_p=${breflect_binders[0]}
 breflect_index=${breflect_binders[1]}
 breflect_value=${breflect_binders[2]}
 breflect_index_guard="((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
-require_text "breflect inversion begins with the guard of its subject" "$breflect_line" "![$breflect_value : \$Any]: (((=> @ ((| @ ((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p)))"
+require_text "breflect inversion begins with the membership atom of its subject" "$breflect_line" "![$breflect_value : \$Any]: (((=> @ ((\$HasType @ $breflect_value) @ ((extraction_indexed.breflect @ $breflect_p) @ $breflect_index))) @ "
 forbid_text "breflect inversion does not type its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
 forbid_text "breflect inversion does not guard its boolean index" "$breflect_line" "$breflect_index_guard"
-require_text_count_exact "breflect ReflectT forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))) @ ((& @ $breflect_p) @ ($breflect_index = Corelib.Init.Datatypes.true)))" 1
 require_text_count_exact "breflect ReflectT reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ $breflect_p) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))))" 1
-require_text_count_exact "breflect ReflectF forward branch correlates constructor, payload, and index" "$breflect_line" "((& @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))) @ ((& @ (~ @ $breflect_p)) @ ($breflect_index = Corelib.Init.Datatypes.false)))" 1
 require_text_count_exact "breflect ReflectF reverse branch correlates constructor, payload, and index" "$breflect_line" "((& @ (~ @ $breflect_p)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))))" 1
+# The membership definition of breflect states the forward branches.
+breflect_member_line=$(get_membership_definition "breflect membership definition" '(extraction_indexed.breflect @')
+parse_binders "breflect membership definition" "$breflect_member_line" universal 3 breflect_binders
+breflect_p=${breflect_binders[0]}
+breflect_index=${breflect_binders[1]}
+breflect_value=${breflect_binders[2]}
+require_text_count_exact "breflect ReflectT forward branch correlates constructor, payload, and index" "$breflect_member_line" "((& @ ($breflect_value = (extraction_indexed.BReflectT @ $breflect_p))) @ ((& @ $breflect_p) @ ($breflect_index = Corelib.Init.Datatypes.true)))" 1
+require_text_count_exact "breflect ReflectF forward branch correlates constructor, payload, and index" "$breflect_member_line" "((& @ ($breflect_value = (extraction_indexed.BReflectF @ $breflect_p))) @ ((& @ (~ @ $breflect_p)) @ ($breflect_index = Corelib.Init.Datatypes.false)))" 1
 
 # The guard of the subject is expanded, and the index solves the argument of
 # tg in it, so the index keeps its guard, before that of the subject.  The
@@ -730,10 +749,15 @@ introT_value=${introT_binders[2]}
 require_text "introT types its exact proposition binder" "$introT_line" "((\$HasType @ $introT_p) @ Prop)"
 introT_bool_guard="((| @ ((& @ ($introT_b = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($introT_b = Corelib.Init.Datatypes.false)) @ \$True))"
 require_text_count_exact "introT correlates its exact boolean binder in the enum guard" "$introT_line" "$introT_bool_guard" 1
-require_text_count_exact "introT true branch correlates its exact binders, payload, and index" "$introT_line" "((& @ ($introT_value = (Corelib.Init.Datatypes.ReflectT @ $introT_p))) @ ((& @ $introT_p) @ ($introT_b = Corelib.Init.Datatypes.true)))" 1
-require_text_count_exact "introT false branch correlates its exact binders, payload, and index" "$introT_line" "((& @ ($introT_value = (Corelib.Init.Datatypes.ReflectF @ $introT_p))) @ ((& @ (~ @ $introT_p)) @ ($introT_b = Corelib.Init.Datatypes.false)))" 1
+require_text "introT states its reflect guard by the membership atom at its exact binders" "$introT_line" "((\$HasType @ $introT_value) @ ((Corelib.Init.Datatypes.reflect @ $introT_p) @ $introT_b))"
 require_text_count_exact "introT correlates its exact proposition and boolean binders in the result" "$introT_line" "((=> @ $introT_p) @ (Corelib.Init.Datatypes.is_true @ $introT_b))" 1
-forbid_pattern "introT has no nominal reflect guard" '^Corelib\.ssr\.ssrbool\.introT:.*\$HasType.*Corelib\.Init\.Datatypes\.reflect'
+reflect_member_line=$(get_membership_definition "reflect membership definition" '(Corelib.Init.Datatypes.reflect @ v_CANONICAL_0) @ v_CANONICAL_1)')
+parse_binders "reflect membership definition" "$reflect_member_line" universal 3 reflect_binders
+reflect_p=${reflect_binders[0]}
+reflect_b=${reflect_binders[1]}
+reflect_value=${reflect_binders[2]}
+require_text_count_exact "the reflect true branch correlates its exact binders, payload, and index" "$reflect_member_line" "((& @ ($reflect_value = (Corelib.Init.Datatypes.ReflectT @ $reflect_p))) @ ((& @ $reflect_p) @ ($reflect_b = Corelib.Init.Datatypes.true)))" 1
+require_text_count_exact "the reflect false branch correlates its exact binders, payload, and index" "$reflect_member_line" "((& @ ($reflect_value = (Corelib.Init.Datatypes.ReflectF @ $reflect_p))) @ ((& @ (~ @ $reflect_p)) @ ($reflect_b = Corelib.Init.Datatypes.false)))" 1
 require_pattern "parameter-dependent sig keeps its inversion axiom" '^\$_inversion_Corelib\.Init\.Specif\.sig:'
 require_pattern "parameter-dependent sig keeps constructor injectivity" '^\$_inj_Corelib\.Init\.Specif\.exist:'
 require_pattern "prod has an inversion axiom" '^\$_inversion_Corelib\.Init\.Datatypes\.prod:'
