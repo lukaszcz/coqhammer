@@ -376,18 +376,15 @@ require_text_count_exact "breflect ReflectF reverse branch correlates constructo
 # tg in it, so the index keeps its guard, before that of the subject.  The
 # field of tg is the index, solved: it has no witness, and the consequent
 # states its guard and the constructor at the index.
-require_tagged_antecedent() {
-  tagged_line=$(get_unique_line "$1" '$_inversion_extraction_indexed.tagged:')
-  parse_binders "$1 outer" "$tagged_line" universal 2 tagged_outer_binders
-  tagged_index=${tagged_outer_binders[0]}
-  tagged_value=${tagged_outer_binders[1]}
-  require_text "$1 begins with the guards of its solved index and its subject" \
-    "$tagged_line" \
-    "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ "\
+tagged_line=$(get_unique_line "tagged inversion" '$_inversion_extraction_indexed.tagged:')
+parse_binders "tagged inversion outer" "$tagged_line" universal 2 tagged_outer_binders
+tagged_index=${tagged_outer_binders[0]}
+tagged_value=${tagged_outer_binders[1]}
+require_text "tagged inversion begins with the guards of its solved index and its subject" \
+  "$tagged_line" \
+  "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ "\
 "Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = "\
 "(extraction_indexed.tg @ $tagged_index))) @ \$True))"
-}
-require_tagged_antecedent "tagged inversion"
 parse_binders "tagged inversion constructor" "$tagged_line" existential 0 \
   tagged_constructor_binders
 require_text_count_exact "tagged inversion states the field at its index" \
