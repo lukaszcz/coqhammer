@@ -3866,8 +3866,10 @@ type template_stages = {
 (* The stages of the template of the inverse of [indname] in [ctx] at the
    instance that [instance params_num args] gives from the refreshed arity
    telescope [args], or [None] where no inverse is emitted: a constructor of
-   [indname] is missing, or [indname] is a data family that is a subset at
-   the declaration.
+   [indname] is missing, [indname] is a data family that is a subset at the
+   declaration, or its arity does not unfold to a sort, as when it is a
+   definition outside the known ones, so that [args] is shorter than the
+   arguments its constructors apply.
 
    The outer part states the formals and the subject as the generic inverse
    does ([inverse_antecedent]): without ClosureGuards a proof variable is a
@@ -3889,9 +3891,9 @@ let template_stages ctx indname instance =
      then
        None
      else
-       let args = Coq_typing.get_type_args indtype
-       and vname = "X" ^ unique_id ()
-       in
+       let (target, args) = Coq_typing.destruct_type indtype in
+       if not (Coq_erasure.is_sort target) then None else
+       let vname = "X" ^ unique_id () in
        let (param_formals, params, formals) = instance params_num args in
        let vty = mk_long_app (Const indname) (params @ mk_vars formals) in
        let vars = param_formals @ formals @ [(vname, vty)] in

@@ -138,3 +138,14 @@ Goal forall z : Lt, z = z.
 Proof.
   try hammer_dump "lt.p".
 Abort.
+
+(* The arity of SJ is a definition outside the known ones. *)
+Module Private_K. Definition rel := nat -> nat -> Prop. End Private_K.
+Inductive SJ : Private_K.rel :=
+| sj : SJ 0 1
+| sj2 : forall n m, SJ n m -> SJ (S n) m.
+Goal forall n, SJ n 1 -> SJ (S n) 1.
+Proof.
+  intros n h.
+  hammer_dump "sj.p".
+Abort.

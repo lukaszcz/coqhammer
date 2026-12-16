@@ -80,6 +80,8 @@ d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 # A proof at an index whose type is a match returning Type: the inverse of
 # mixed is stated.
 d_mixed.out + ^\$_inversion_%Mmixed:
+# A family whose arity is a definition outside the known ones.
+sj.p + ^fof\('_HAMMER_GOAL', conjecture,
 EOF
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to
