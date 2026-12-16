@@ -156,7 +156,7 @@ Abort.
 
 (* The guard of Grow n meets Grow (S n) in a payload: the typing of gr is
    the membership atom of Grow 0, whose definition states the atom of
-   Grow 1 with no definition of its own, since the family grows there. *)
+   Grow 1. *)
 Inductive Grow (n : nat) : Set :=
 | grow0 : Grow n
 | grow1 : (exists _ : Grow (S n), True) -> Grow n.
