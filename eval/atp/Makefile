@@ -36,10 +36,11 @@ o/z3/%: i/f/%
 	@mkdir -p `dirname "$@"`
 	@htimeout $(KILLTIM) z3_tptp -c -t:$(TIM) "-file:$<" > "$@"
 
-# CVC5 reads the SMT-LIB twin of each problem.  Its status line, or on --tlimit
-# expiry the timeout notice it prints to stderr, is rewritten to the SZS status
-# the rest of the harness reads; the unsat core lines from "(" on are kept as is.
+# CVC5 reads the SMT-LIB twin of each problem and runs as the plugin runs it:
+# --tlimit-per makes it answer unknown at TIM, but it can overrun, so htimeout
+# kills it at TIM + 1, leaving an empty output.  Its status line is rewritten
+# to the SZS status the rest of the harness reads; the unsat core is kept as is.
 cvc5: $(patsubst i/f/%,o/cvc5/%,$(FFILES))
 o/cvc5/%.p: i/f/%.smt2
 	@mkdir -p `dirname "$@"`
-	@htimeout $(KILLTIM) cvc5 --tlimit=$$(($(TIM) * 1000)) --dump-unsat-cores $(CVC5_OPTS) "$<" 2>&1 | sed -e '/^(/,$$!{' -e 's/^unsat$$/% SZS status Theorem/' -e 's/^sat$$/% SZS status CounterSatisfiable/' -e 's/^unknown$$/% SZS status GaveUp/' -e 's/^cvc5 interrupted by timeout\.$$/% SZS status Timeout/' -e '}' > "$@"
+	@htimeout $$(($(TIM) + 1)) cvc5 --tlimit-per=$$(($(TIM) * 1000)) --dump-unsat-cores $(CVC5_OPTS) "$<" | sed -e '/^(/,$$!{' -e 's/^unsat$$/% SZS status Theorem/' -e 's/^sat$$/% SZS status CounterSatisfiable/' -e 's/^unknown$$/% SZS status GaveUp/' -e '}' > "$@"
