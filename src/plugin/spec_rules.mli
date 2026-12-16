@@ -4,21 +4,17 @@
 
 open Coqterms
 
-(* A pattern is read once from a typed term, so which arguments of a
-   constructor are parameters, informative fields or proofs is recorded when
-   it is built and never recomputed from a first-order term.  The translated
-   terms in a pattern, the parameters of a [PCtor] and the term of a
-   [PStuck], are first-order: they bind no variable. *)
+(* A pattern is read from a typed term, so which constructor arguments are
+   parameters, fields or proofs is fixed when it is built.  The translated
+   terms in a pattern bind no variable. *)
 type pat =
   | PVar of string
-  (* a variable: on the pattern side a field of the constructor, which may be
-     solved, or else rigid; on the target side a variable that may be split,
-     and rigid *)
+  (* on the pattern side, a field of the constructor, which may be solved,
+     or else rigid; on the target side, rigid *)
   | PCtor of string * coqterm list * pat list
-  (* a constructor of a data or coinductive inductive; its translated,
-     retained parameters; its informative fields in order, proof fields
-     skipped.  An application with a proof argument that the translation
-     keeps, a constant or a lemma application, is a [PStuck] *)
+  (* a constructor; its retained parameters, translated; its informative
+     fields, proofs skipped.  An application with a proof argument that the
+     translation keeps is a [PStuck] *)
   | PStuck of coqterm
   (* any other term, translated; compared by identity only *)
 
@@ -73,15 +69,13 @@ type formal =
   (* an informative variable, bound, with its translated guard, or [None]
      where the inverse omits it (Hammer InversionGuardOmission) *)
   | Proof of string * coqterm
-  (* a variable whose type is a proposition: its translated proposition, a
-     premise of the inverse, in which the variable is substituted by its
-     proof cast; under Hammer ClosureGuards the inverse binds it instead,
-     and the term is its translated guard *)
+  (* a variable whose type is a proposition: that proposition, translated,
+     a premise of the inverse; under Hammer ClosureGuards the inverse binds
+     the variable, and the term is its translated guard *)
 
-(* The generic inverse of a family at one instance of its parameters, kept
-   in pieces.  The pieces of a branch can mention the informative index
-   formals, so a formula assembled at other targets takes the branch through
-   [branch_at_targets] first. *)
+(* The generic inverse of a family at one instance of its parameters, in
+   pieces.  A branch can mention the index formals, so a formula assembled
+   at other targets takes it through [branch_at_targets] first. *)
 type template = {
   tm_params : formal list;
   (* the formal parameters, in telescope order; empty at actual
@@ -142,19 +136,17 @@ val no_local_equalities : local_equalities
 
 (* [match_indices ~ctor_inductive ~local_eqs ~targets br] compares the
    targets with [br.br_indices], position by position, with no reduction and
-   no search; the fields of [br] are fresh, and [ctor_inductive d] is the
-   inductive of the constructor [d].  The walk goes on past a clash, so
-   [used] holds every equality that the whole trial consulted. *)
+   no search; [ctor_inductive d] is the inductive of the constructor [d].
+   [used] holds every equality that the trial consulted, past a clash. *)
 val match_indices :
   ctor_inductive:(string -> string) ->
   local_eqs:local_equalities ->
   targets:pat list -> branch -> outcome * used
 
-(* An alternative of a rule: the disjunct a constructor contributes, kept in
-   pieces.  [alt_links] are the witnesses and the conjuncts of its fields and
+(* An alternative of a rule: the disjunct a constructor contributes, in
+   pieces.  [alt_links] are the witnesses and conjuncts of its fields and
    payloads, in telescope order; a witness binds the links after it and the
-   equations.  [alt_equations] are its equations, stated after the links.
-   [alt_recursive] are the recursive entries of its branch at the match. *)
+   equations, which come after the links. *)
 type link =
   | Witness of string
   | Conjunct of coqterm
@@ -183,11 +175,10 @@ type consequent =
    disjunction, or [Negation] with no alternative. *)
 val inverse_consequent : alternative list -> consequent
 
-(* [pattern_consequent ~premises alternatives] is the consequent of a rule
-   at a pattern whose antecedent states [premises]: the conjuncts that are
-   not among [premises], those common to every alternative conjoined before
-   their disjunction; [Negation] with no alternative and [Nothing] where it
-   states nothing. *)
+(* The consequent of a rule at a pattern whose antecedent states
+   [premises]: the conjuncts not among [premises], those common to every
+   alternative conjoined before their disjunction; [Negation] with no
+   alternative and [Nothing] where it states nothing. *)
 val pattern_consequent :
   premises:coqterm list -> alternative list -> consequent
 
@@ -197,12 +188,10 @@ val pattern_consequent :
 val rule :
   outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
 
-(* [size fm] is the number of nodes of [fm], as [Coqterms.term_size] counts
-   them. *)
+(* The number of nodes of a formula, as [Coqterms.term_size] counts them. *)
 val size : coqterm -> int
 
-(* The polarity in which a formula is clausified: [Positive] for one that is
-   asserted, and [Negative] for one that is denied. *)
+(* Whether a formula is clausified asserted or denied. *)
 type polarity = Positive | Negative
 
 (* A product of two counts, saturating at the cap of [clause_estimate]. *)
@@ -214,10 +203,9 @@ val saturating_mul : int -> int -> int
    [None] where [fm] is not a first-order formula of the translation. *)
 val clause_estimate : polarity -> coqterm -> (int * int) option
 
-(* [simplifies ~targets br solved residual] is whether the match [Match
-   (solved, residual)] of [br] at [targets] states the branch in fewer terms
-   than the generic branch at the same indices: it solves a field, or leaves
-   fewer nontrivial residual equations than the generic branch has. *)
+(* Whether the match [Match (solved, residual)] of [br] at [targets] solves
+   a field, or leaves fewer nontrivial residual equations than the generic
+   branch at the same indices has. *)
 val simplifies :
   targets:pat list -> branch -> (string * pat) list -> (pat * pat) list ->
   bool
@@ -325,15 +313,13 @@ type 'c leaf = {
 (* A cover: its leaves in ordinal order. *)
 type 'c cover = { cv_leaves : 'c leaf list }
 
-(* [visit_work tm ~local_eqs ~targets] is the work of matching every branch
-   of [tm] at [targets] and assembling its alternative, in visited term
-   nodes, the targets counted at their unfolding by the replacements of
-   [local_eqs]. *)
+(* The work, in visited term nodes, of matching every branch of [tm] at
+   [targets] and assembling its alternative; saturating. *)
 val visit_work :
   template -> local_eqs:local_equalities -> targets:pat list -> int
 
-(* [walk_cover limits oracle root] is the cover grown from [root],
-   breadth-first, by atomic splits within [limits].  No leaf is partial. *)
+(* The cover grown from [root], breadth-first, by atomic splits within
+   [limits].  No leaf is partial. *)
 val walk_cover : limits -> ('n, 'c) cover_oracle -> 'n -> 'c cover
 
 (* The candidate rule of a leaf: the leaf's variables, as the antecedent
@@ -361,6 +347,6 @@ val emission :
   finite:(string -> bool) -> ctor_inductive:(string -> string) ->
   targets:pat list -> candidate -> bool
 
-(* [cv] with an injective renaming to fresh names of every variable name in
-   it, bound or free. *)
+(* The cover with every variable name, bound or free, renamed injectively
+   to a fresh name. *)
 val refresh_cover : candidate cover -> candidate cover
