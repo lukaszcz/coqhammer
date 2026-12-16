@@ -406,7 +406,8 @@ let split_arity n ty =
 (* [term_index_mask] at one position; a type [check_prop] cannot decide
    holds no term. *)
 let is_term_position ctx ty =
-  (try not (Coq_typing.check_prop ctx ty) with _ -> false) && not (is_sort ty)
+  (try not (Coq_typing.check_prop ctx ty)
+   with e when CErrors.noncritical e -> false) && not (is_sort ty)
 
 (* Whether the translation lifts [tm] itself, at a term position, to a symbol
    of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
@@ -522,7 +523,7 @@ let expose_index siblings ctx tm =
 let expose_indices siblings ctx index_formals indices =
   let mask =
     try term_index_mask ctx index_formals
-    with _ -> List.map (fun _ -> false) indices
+    with e when CErrors.noncritical e -> List.map (fun _ -> false) indices
   in
   List.map2
     (fun keep tm -> if keep then expose_index siblings ctx tm else tm)
