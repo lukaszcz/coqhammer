@@ -3856,7 +3856,7 @@ type template_stages = {
   ts_build : branches:bool -> Spec_rules.template axioms_monad;
 }
 
-(* The stages of the template of the inverse of [indname] in [ctx] at the
+(* The stages of the template of the inverse of [indname] at the
    instance that [instance params_num args] gives from the refreshed arity
    telescope [args], or [None] where no inverse is emitted: a constructor of
    [indname] is missing, [indname] is a data family that is a subset at the
@@ -3873,7 +3873,7 @@ type template_stages = {
    constructor readings take both, the outer part the second.  Fresh
    identifiers are drawn for the arity telescope and subject, the readings
    and the casts before any translation. *)
-let template_stages ctx indname instance =
+let template_stages indname instance =
   match Coq_erasure.get_inductive indname with
   | None -> internal_error ("no inductive declaration of " ^ indname)
   | Some (constrs, params_num, indtype, _) ->
@@ -3890,7 +3890,7 @@ let template_stages ctx indname instance =
        let (param_formals, params, formals) = instance params_num args in
        let vty = mk_long_app (Const indname) (params @ mk_vars formals) in
        let vars = param_formals @ formals @ [(vname, vty)] in
-       let outer = List.rev vars @ ctx in
+       let outer = List.rev vars in
        let build ~branches =
          let readings =
            List.map
@@ -3901,8 +3901,7 @@ let template_stages ctx indname instance =
              (if branches then constrs else [])
          in
          let index_mask =
-           Coq_erasure.informative_index_mask (List.rev param_formals @ ctx)
-             formals
+           Coq_erasure.informative_index_mask (List.rev param_formals) formals
          in
          (* each variable with whether it is a proof *)
          let rec classify prefix = function
@@ -3911,7 +3910,7 @@ let template_stages ctx indname instance =
               (name, ty, Coq_typing.check_prop prefix ty)
               :: classify ((name, ty) :: prefix) rest
          in
-         let classified = classify ctx vars in
+         let classified = classify [] vars in
          let proof_casts () =
            List.fold_left
              (fun sub (name, ty, proof) ->
@@ -3924,7 +3923,7 @@ let template_stages ctx indname instance =
          in
          begin
            if !opt_closure_guards then
-             binder_guards ctx vars >>= fun (guards, _) ->
+             binder_guards [] vars >>= fun (guards, _) ->
              return
                (Fun.id,
                 List.map2
@@ -3980,22 +3979,21 @@ let template_stages ctx indname instance =
        Some { ts_data = data; ts_empty = constrs = []; ts_nullary = args = [];
               ts_build = build }
 
-(* The template of the inverse of [indname] in [ctx] at the instance that
-   [instance] gives, with the branches of all its constructors
-   ([template_stages]). *)
-let make_template ctx indname instance =
-  match template_stages ctx indname instance with
+(* The template of the inverse of [indname] at the instance that [instance]
+   gives, with the branches of all its constructors ([template_stages]). *)
+let make_template indname instance =
+  match template_stages indname instance with
   | Some stages ->
      stages.ts_build ~branches:true >>= fun template ->
      return (Some template)
   | None -> return None
 
-(* The template of the inverse of [indname] at the parameters [params] of
-   [ctx], with no [tm_params] ([make_template]).  A family with no
+(* The template of the inverse of [indname] at the closed parameters
+   [params], with no [tm_params] ([make_template]).  A family with no
    constructor has one with no branch, and [eq] has one, though neither
    has an inverse. *)
-let inverse_template ctx indname params =
-  make_template ctx indname
+let inverse_template indname params =
+  make_template indname
     (fun params_num args ->
        ([], params, Coq_erasure.index_formals_of args params params_num))
 
@@ -4035,7 +4033,7 @@ let cached_template indname make =
    name. *)
 let declaration_template indname =
   cached_template indname (fun () ->
-    make_template [] indname declaration_instance)
+    make_template indname declaration_instance)
 
 (* Whether the generic inverse of [indname], [Prop]-sorted with [prop], is
    switched on: inversion axioms are on for its sort and it is not [eq].
@@ -4177,7 +4175,7 @@ let inverse_formula stages tm =
    [add_inversion_axioms] states, assembled from its template [tm], or
    [None] where it states none. *)
 let generic_inverse indname tm =
-  match template_stages [] indname declaration_instance with
+  match template_stages indname declaration_instance with
   | Some ({ ts_empty = false; _ } as stages)
        when inversion_switched_on indname ~prop:(not stages.ts_data) ->
      Some (inverse_formula stages tm)
@@ -4624,7 +4622,7 @@ let add_inversion_axioms indname =
     add_axiom
       (mk_axiom ("$_inversion_" ^ indname) (inverse_formula stages tm))
   in
-  match template_stages [] indname declaration_instance with
+  match template_stages indname declaration_instance with
   | None | Some { ts_empty = true; _ } -> return ()
   | Some stages when inverse_states_nothing stages ->
      stages.ts_build ~branches:false >>= axiom stages
@@ -4865,7 +4863,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
       params indices =
   let open Spec_rules in
   let read = pat_of [] ~varying:[] ~vars:[] in
-  inverse_template [] indname params >>= function
+  inverse_template indname params >>= function
   | None -> internal_error ("no template of " ^ indname)
   | Some tm ->
      let index_formals =
@@ -4955,7 +4953,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                  let (((sibling, axioms), retract), speculation) =
                    speculate_translation (fun () ->
                      Hashing.tentative_lifts (fun () ->
-                       inverse_template [] family params))
+                       inverse_template family params))
                  in
                  let sibling_data = not (prop_family sibling_arity) in
                  let sb =
