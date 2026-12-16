@@ -1291,9 +1291,8 @@ let same_mutual_block indname family =
 
 let finite_inductive indname =
   Defhash.mem indname &&
-    match kernel_block indname with
-    | (_, mib) -> mib.Declarations.mind_finite <> Declarations.CoFinite
-    | exception (Not_found | Failure _) -> false
+    (snd (kernel_block indname)).Declarations.mind_finite
+    <> Declarations.CoFinite
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer

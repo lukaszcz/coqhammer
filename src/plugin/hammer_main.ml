@@ -389,9 +389,7 @@ let is_hyp_name env s =
    the families of the local facts of [info], read from the kernel. *)
 let block_hints info hints =
   let block s =
-    match Nametab.locate (Libnames.qualid_of_string s) with
-    | Names.GlobRef.IndRef _ -> Coq_erasure.mutual_block s
-    | _ | exception Not_found -> []
+    try Coq_erasure.mutual_block s with Not_found | Failure _ -> []
   in
   Atp_names.inversion_hints ~block info.Provers.hinvs hints
 

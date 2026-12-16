@@ -1424,7 +1424,7 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
          constant is named by it and not lifted: the sibling's own bundle
          states its equations. *)
       let siblings =
-        if axname <> "" && fvars = [] &&
+        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
              dname = !translation_owner && Defhash.mem dname &&
              coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
         then
