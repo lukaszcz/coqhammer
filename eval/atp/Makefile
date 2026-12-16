@@ -24,7 +24,7 @@ all: eprover vampire z3 cvc5
 eprover: $(patsubst i/f/%,o/eprover/%,$(FFILES))
 o/eprover/%: i/f/%
 	@mkdir -p `dirname "$@"`
-	@eprover -s --cpu-limit=$(TIM) --auto-schedule -R --print-statistics -p --tstp-format "$<"  | grep "file[(]'\|# SZS" > "$@"
+	@eprover -s --cpu-limit=$(TIM) --auto-schedule -R --print-statistics -p --tstp-format "$<"  | grep "file[(]'\|[#%] SZS" > "$@"
 
 vampire: $(patsubst i/f/%,o/vampire/%,$(FFILES))
 o/vampire/%: i/f/%
