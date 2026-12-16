@@ -10,6 +10,7 @@ Set Warnings "-default-output-directory".
 Set Hammer Predictions 16.
 
 Inductive tagged : nat -> Set := tg : forall n, tagged n.
+Parameter fb : {n : nat | 0 < n} -> bool.
 Fixpoint even (n : nat) : bool := match n with O => true | S k => odd k end
 with odd (n : nat) : bool := match n with O => false | S k => even k end.
 Inductive app3 : nat -> Set := mk3 : forall n m : nat, app3 (S n + m).
@@ -89,6 +90,7 @@ Set Hammer InversionSimplification.
 Unset Hammer AppliedTyping.
 Hammer_cleanup.
 Redirect "spec_transl.d/unapplied_S" Hammer_transl "S".
+Redirect "spec_transl.d/unapplied_fb" Hammer_transl "fb".
 Set Hammer AppliedTyping.
 
 Unset Hammer MutualFixpoints.

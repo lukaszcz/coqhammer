@@ -1,8 +1,9 @@
 #!/bin/bash
 # Asserts on the outputs spec_transl.v writes to spec_transl.d/.  Each row
-# names an output, + (some line matches) or - (no line matches), and an
-# extended regular expression in which %D, %M and %N stand for the module
-# prefixes spec_defs., spec_transl. and Corelib.Init.Datatypes.
+# names an output, which must not be empty, + (some line matches) or - (no
+# line matches), and an extended regular expression in which %D, %M and %N
+# stand for the module prefixes spec_defs., spec_transl. and
+# Corelib.Init.Datatypes.
 set -eu
 dir=${1:-spec_transl.d}
 status=0
@@ -12,6 +13,10 @@ while read -r file sign regex; do
   regex=${regex//%D/spec_defs\\.}
   regex=${regex//%M/spec_transl\\.}
   regex=${regex//%N/Corelib\\.Init\\.Datatypes\\.}
+  if [ ! -s "$dir/$file" ]; then
+    echo "spec_transl assertion FAILED: $file is missing or empty" >&2
+    status=1; continue
+  fi
   if grep -Eq -- "$regex" "$dir/$file"; then found=+; else found=-; fi
   if [ "$found" != "$sign" ]; then
     echo "spec_transl assertion FAILED: $file $sign $regex" >&2
@@ -31,9 +36,13 @@ d_tagged.out - ^\$_inversion_%Mtagged: .*\?\[
 unsimpl_tagged.out + ^\$_inversion_%Mtagged: .*\?\[
 # AppliedTyping: a function has a typing axiom for its applications.
 d_S.out + ^\$_typeof_%NS\$applied:
+unapplied_S.out + ^\$_typeof_%NS:
 unapplied_S.out - ^\$_typeof_%NS\$applied:
 facts.p + ^fof\('\$_typeof_g\$applied', axiom,
 noapplied.p - ^fof\('\$_typeof_g\$applied', axiom,
+# Unset, a type with erasable content has its membership and its unfolding
+# conjoined under the one typing axiom.
+unapplied_fb.out + ^\$_typeof_%Mfb: \(\(& @ \(\(\$HasType @ %Mfb\) @ .*\)\) @ !\[[^]]*\]: .*\(%Mfb @ [^)]*\) = %Ntrue
 # MutualFixpoints: the equations of even call the global odd, whose
 # equations the problem of even states, and a fresh copy of odd when unset.
 d_even.out + ^\$_def_%Meven\$S: .* = \(%Modd @
@@ -41,6 +50,7 @@ unmutual_even.out + ^\$_def_%Meven\$S: .* = \(\$_fix_[^ ]*odd @
 even.p + ^fof\('\$_def_%Modd\$S',
 # IndexTerms: a computed constructor index stays a term.
 d_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
+unindexed_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(\(\$_fix_[^ ]* @
 unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
 # MembershipBridge: membership in a type equals its inversion.
 d_q_bool.out - ^\$_member_
@@ -56,8 +66,8 @@ rules_at_refl.out + ^\$_inversion_%Mat_refl:
 rules_at_refl.out - ^\$_inversion_%Mat_refl\$
 # The declared type of huge2 is over the work of a split below the first:
 # huge has the rule at S x and none deeper.
-rules_huge.out + ^\$_inversion_%Mhuge\$2:
-rules_huge.out - ^\$_inversion_%Mhuge\$3:
+rules_huge.out + ^\$_inversion_%Mhuge\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Mhuge @ \(%NS @ var_[^ ()]*\)\)\)
+rules_huge.out - ^\$_inversion_%Mhuge\$[0-9]+: .*\(%Mhuge @ \(%NS @ \(%NS @
 # DataPatternRules: the inversion of vec at 0 and of fin at 0.
 d_vec.out - ^\$_inversion_%Dvec\$
 drules_vec.out + ^\$_inversion_%Dvec\$[0-9]+: .*\(%Dvec @ [^)]*\) @ %NO\)\)\) @ \([^ ]* = \(%Dvnil @
