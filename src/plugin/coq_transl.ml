@@ -1032,6 +1032,23 @@ let on_trial expand =
    first. *)
 let defining_guards = ref []
 
+(* Whether the guard at [instance] may be defined, or expanded one level,
+   while the instances on [defining_guards] are: where no instance of its
+   family is among them, or where it is smaller than every such instance.  A
+   family nested in itself through its parameters is met at a smaller
+   instance, a subterm of its parameters; an instance that is not smaller is
+   where a chain of definitions could go on for ever, as at a constructor
+   whose payload mentions the family at a grown parameter, [G (S n)] in a
+   payload of [G n].  Along a chain of nested definitions the sizes of the
+   instances of each family strictly decrease, and the families are finitely
+   many, so the chain ends. *)
+let shrinks_chain (_, ty) =
+  let family ty = fst (flatten_app ty) in
+  List.for_all
+    (fun (_, defined) ->
+       family defined <> family ty || term_size ty < term_size defined)
+    !defining_guards
+
 (* By instance, the instances whose atoms its membership definition states
    while their own definitions are being built: they are not among the
    axioms the definition carries, and wherever it is stated they have to be
@@ -2729,7 +2746,7 @@ and guard_leaf ctx ty x =
        | None ->
           atom () >>= function
           | Some atom -> return atom
-          | None ->
+          | None when shrinks_chain instance ->
              (* No definition can speak of the atom.  The guard is expanded
                 one level, the instance standing as defined, so that its
                 nested guards are not expanded again. *)
@@ -2737,6 +2754,8 @@ and guard_leaf ctx ty x =
              defining_guards := instance :: defining;
              Fun.protect ~finally:(fun () -> defining_guards := defining)
                (fun () -> expand_guard_leaf ctx ty x occurrence)
+          | None ->
+             expand_guard_leaf ctx ty x None
        end
   | occurrence ->
      expand_guard_leaf ctx ty x occurrence
@@ -3481,14 +3500,9 @@ and add_membership_bridge ctx ty =
    dependencies with it.  An instance asked for while its definition is
    being built states the atom only: the definition is recursive, and
    wherever a definition built meanwhile is stated, this one is stated too
-   ([definition_needs]).  The chain of definitions that ask for the next
-   one ends where the instances whose definitions are being built hold more
-   than [opt_guard_expansion_budget] symbols: a definition asked for there
-   and not built before is not stated, and its atom says nothing.  This
-   bounds a family that meets itself at a growing parameter, [G (S n)] in a
-   payload of [G n], and counting the symbols of each generation rather
-   than the generations bounds one whose parameter grows faster,
-   [H (n + n)] in a payload of [H n], as well.  The count of
+   ([definition_needs]).  A definition asked for while others are being
+   built, and not built before, is built only where [shrinks_chain] allows
+   it; otherwise it is not stated, and its atom says nothing.  The count of
    unshared lifts is restored on return, so that the definition does not
    count for the conversion that asks for it. *)
 and membership_definition instance =
@@ -3510,8 +3524,7 @@ and membership_definition instance =
     return ()
   end else if
     Hashing.find_key "member" coqterm_hash key = None &&
-    List.fold_left (fun symbols (_, ty) -> symbols + term_size ty) 0
-      !defining_guards > opt_guard_expansion_budget
+    not (shrinks_chain instance)
   then
     return ()
   else begin

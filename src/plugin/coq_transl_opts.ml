@@ -141,9 +141,7 @@ let opt_whnf_budget = 64
    the definition of the atom stated once (Coq_transl.guard_leaf).  An
    expanded guard in an antecedent multiplies the clauses of its formula by
    its number of alternatives, where the atom costs one literal, so the
-   expansion is worth it only for a handful of alternatives.  It also
-   bounds the chain of definitions that ask for the next one
-   (Coq_transl.membership_definition). *)
+   expansion is worth it only for a handful of alternatives. *)
 let opt_guard_expansion_budget = 32
 (* With Hammer MembershipBridge, the enumeration guards in the leading
    binder prefix of an axiom other than the conjecture are stated by their

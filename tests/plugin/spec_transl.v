@@ -150,8 +150,8 @@ Proof.
 Abort.
 
 (* The guard of Grow n meets Grow (S n) in a payload: the typing of gr is
-   the membership atom of Grow 0, whose definition asks for the one of
-   Grow 1, and so on, a chain that ends. *)
+   the membership atom of Grow 0, whose definition states the atom of
+   Grow 1 with no definition of its own, since the family grows there. *)
 Inductive Grow (n : nat) : Set :=
 | grow0 : Grow n
 | grow1 : (exists _ : Grow (S n), True) -> Grow n.
@@ -176,3 +176,13 @@ Parameter ft : three -> nat.
 Axiom ft_ax : forall x : three, ft x = 0.
 Redirect "spec_transl.d/d_fc_ax" Hammer_transl "fc_ax".
 Redirect "spec_transl.d/d_ft_ax" Hammer_transl "ft_ax".
+
+(* The membership atom of Wr at a large parameter has a definition, which
+   states the one of codes its payload mentions. *)
+Inductive Wr (A : Type) : Set :=
+| wr0 : Wr A
+| wr1 : (exists _ : codes, True) -> Wr A.
+Parameter wr_big :
+  Wr (nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * bool).
+Hammer_cleanup.
+Hammer_dump_transl "wr_big" "wr_big.p".

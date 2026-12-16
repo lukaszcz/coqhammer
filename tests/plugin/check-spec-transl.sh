@@ -104,9 +104,15 @@ sj.p + ^fof\('_HAMMER_GOAL', conjecture,
 lt.p + ^fof\('_HAMMER_GOAL', conjecture, !\[[^]]*\]:\(cspec__transl_2eLt___24t\(
 lt.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eLt___24t\([^)]*\) <=> .*cspec__transl_2eLt___24t\(
 # A family that meets itself at a growing parameter: the typing of gr is the
-# membership atom of Grow 0, whose definition speaks of Grow 1.
+# membership atom of Grow 0, whose definition speaks of Grow 1, which has
+# no definition.
 gr.p + ^fof\('\$_typeof_%Mgr', axiom, cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,
 gr.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,[^)]*\) <=> .*cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eS___24a1\(cCorelib_2eInit_2eDatatypes_2eO\),
+gr.p - ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eS___24a1\(cCorelib_2eInit_2eDatatypes_2eO\),
+# The definition of a large instance states the definition of the large
+# enumeration its payload mentions.
+wr_big.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eWr___24t\(
+wr_big.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2ecodes___24t\(
 # ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
 # proposition, an existential.
 closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
