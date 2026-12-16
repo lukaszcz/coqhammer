@@ -85,7 +85,7 @@ COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
 # replay takes, 2 * (1 + 11 * 5 + 5) = 122 seconds.  The replay runs the batch
 # of pretactics for 1 s, then each of at most 11 batches of reconstruction
 # tactics (8, and 3 of the legacy Reconstr when it is loaded) for the 5 s of
-# ReconstrLimit, then the tactic that succeeded once more, for up to 5 s.
+# ReconstrLimit in children, then the one that succeeded again in the parent.
 COMPILE_SECONDS = 5400
 REPLAY_SECONDS = 122
 
