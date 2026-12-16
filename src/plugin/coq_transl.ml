@@ -285,8 +285,166 @@ let fresh_proof_case_key () =
   incr unshared_lifts;
   "$proof-case\000" ^ string_of_int !proof_case_counter
 
+(* Whether the variable [name] of [ctx] is a proof, a variable whose type
+   cannot be computed being none. *)
+let is_proof_var ctx name =
+  try Coq_typing.check_proof_var ctx name
+  with e when CErrors.noncritical e -> false
+
+(* Whether [convert_term] converts [tm] in [ctx] to the erased proof: a proof
+   variable, or a full application, possibly to more arguments, of
+   [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl]. *)
+let proof_like_after_erasure ctx tm =
+  match tm with
+  | Var name -> is_proof_var ctx name
+  | _ ->
+     match flatten_app tm with
+     | Const name, args ->
+        if Coq_stdnames.is_init_logic "eq_refl" name then
+          List.length args >= 2
+        else if Coq_stdnames.is_init_logic "eq_trans" name then
+          List.length args >= 6
+        else if Coq_stdnames.is_init_logic "eq_sym" name then
+          List.length args >= 4
+        else if Coq_stdnames.is_jmeq "JMeq_refl" name then
+          List.length args >= 2
+        else
+          false
+     | _ -> false
+
+(* Whether [convert_term] lifts [tm] in [ctx], when it is not
+   [proof_like_after_erasure], to a [$_prop_] symbol of its own at each
+   conversion: a connective, a negation, or a proposition that is not an
+   application. *)
+let lifts_proposition ctx tm =
+  match tm with
+  | Var _ | Const _ -> false
+  | App (App (Const c, _), _) when is_bin_logop c -> true
+  | App (Const "~", _) -> true
+  | App _ -> false
+  | _ -> Coq_typing.check_prop ctx tm
+
+(* A proposition gets no bridge: its inhabitants are erased proofs.  Nor
+   does the statement of a proof whose head is such a type (as [wrap True],
+   a proposition by template polymorphism), which
+   [prop_to_formula] converts without the hook of [convert]; nor
+   a type definition, whose unfolding axiom already relates its membership
+   to the guard at its body.  The head is read as written, before any
+   reduction, so the bridge cache is consulted for inductive types only. *)
+let is_membership_candidate ty =
+  !opt_membership_bridge &&
+  match flatten_app ty with
+  | Const c, _ ->
+     begin match Coq_erasure.get_inductive c with
+     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
+     | None -> false
+     end
+  | _ -> false
+
+(* Whether a variable of the context slice of [ty] in [ctx] has a type whose
+   target is a sort. *)
+let slice_binds_type ctx ty =
+  List.exists
+    (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
+    (Coq_erasure.context_slice ctx [ty])
+
+(* [None] when the scrutinee of the case [tm] is an erased proof, and
+   otherwise the proof variables of [ctx] that [tm] mentions, in the order of
+   [ctx].  The lift of the case is shared through its canonical form only
+   when this is [Some []]. *)
+let case_proof_dependencies ctx tm =
+  match tm with
+  | Case (_, (Cast (Const "$Proof", _) | Const "$Proof"), _, _, _, _) -> None
+  | _ ->
+      Some
+        (List.fold_right
+           (fun (name, _) acc ->
+              if var_occurs name tm && is_proof_var ctx name then name :: acc
+              else acc)
+           ctx [])
+
+(* Whether the proposition [body] renders as [p(t)] for a Const-headed
+   application [t], so that its definitional equivalence has a term on each
+   side and may also be stated as an equation of terms.  A connective,
+   [$True], [$False] or any other head renders as a compound formula. *)
+let is_atomic_prop_body body =
+  match flatten_app body with
+  | (Const(c), _) -> not (is_logop c) && c <> "$True" && c <> "$False"
+  | _ -> false
+
+let has_term_equation body = opt_prop_def_term_eqs && is_atomic_prop_body body
+
+(* Whether the product [ty] in [ctx] is not dependent and its domain is no
+   proposition, so that [remove_type] translates it as [$_arrow] applied to
+   its domain and codomain. *)
+let is_arrow ctx ty =
+  match ty with
+  | Prod (vname, ty1, ty2) ->
+      not (var_occurs vname ty2) && not (Coq_typing.check_prop ctx ty1)
+  | _ -> false
+
+(* Whether the return type of a case in [ctx] has a proposition as its
+   target, so that [case_lifting] states the case by its two propositional
+   bounds. *)
+let rec returns_proposition ctx = function
+  | Lam (name, ty, body) -> returns_proposition ((name, ty) :: ctx) body
+  | SortProp -> true
+  | Quant _ | Equal _ -> true
+  | target ->
+      let raw_logic_head =
+        match flatten_app target with
+        | Const name, _ ->
+            List.exists
+              (fun basename -> Coq_stdnames.is_init_logic basename name)
+              [ "True"; "False"; "and"; "or"; "iff"; "eq"; "ex" ]
+        | _ -> false
+      in
+      raw_logic_head || Coq_typing.check_prop ctx target
+
+(* How [add_def_eq_axiom] states the definition of a symbol: by the lifting
+   of a function, a fixpoint or a case under its name, by nothing (a symbol
+   defined as itself), by the unfolding axiom of a type, by an equivalence,
+   also by an equation of terms when the flag is set, or by an equation. *)
+type definition_statement =
+  | Def_lambda
+  | Def_fixpoint
+  | Def_case
+  | Def_none
+  | Def_type_unfolding
+  | Def_equivalence of bool
+  | Def_equation
+
+(* A let or a cast with a free variable is defined by the function of its
+   free variables ([lift_definition]), so it is lifted as a function. *)
+let definition_statement name value ty =
+  match value with
+  | Lam _ -> Def_lambda
+  | Fix _ -> Def_fixpoint
+  | Case _ -> Def_case
+  | Const c when c = name -> Def_none
+  | _ ->
+      match ty with
+      | SortSet | SortType -> Def_type_unfolding
+      | SortProp -> Def_equivalence (has_term_equation value)
+      | _ -> Def_equation
+
+(* The definition of [name] by [value] at the closed type [ty], at
+   [SortProp] when [ty] is a proposition and [SortType] otherwise. *)
+let closed_definition name value ty =
+  mk_def name value ty
+    (if Coq_typing.check_prop [] ty then SortProp else SortType)
+
+(* The definition of the symbol [name] of a let ([remove_let]) or a cast
+   ([remove_cast]) standing for [value] at [ty] in [ctx], closed over the
+   free variables of [value] and [ty], and the term that stands for [value]:
+   [name] applied to those variables. *)
+let lift_definition ctx name value ty =
+  let fvars = get_fvars ctx (App (value, ty)) in
+  (closed_definition name (mk_long_lam fvars value) (mk_long_prod fvars ty),
+   mk_long_app (Const name) (mk_vars fvars))
+
 let case_occurrence_key ctx tm =
-  match Coq_erasure.case_proof_dependencies ctx tm with
+  match case_proof_dependencies ctx tm with
   | None -> fresh_proof_case_key ()
   | Some [] -> ""
   | Some proof_dependencies ->
@@ -811,6 +969,17 @@ let expanded_key ctx ty =
   Option.map (fun (indname, params, _, _) -> guard_key ctx indname params)
     (expanded_occurrence ctx ty)
 
+(* No bridge when a variable of the slice stands for a type or a type
+   family.  The class is decided at the sort that [ctx] gives the variable
+   ([wrap R] for [R : Prop] is an enumeration), but the bridge quantifies
+   the variable over every object, so it would speak for [wrap nat] too,
+   where [Wrap 0] and [Wrap 1] differ; and a variable [A : Type] may stand
+   for a proposition too.  A variable of a data type, as [n] in
+   [{m : nat | m < n}], does not decide the class, and the bridge is closed
+   over it. *)
+let has_membership_bridge ctx ty =
+  not (slice_binds_type ctx ty) && expanded_occurrence ctx ty <> None
+
 (* The [guard_key]s of the instances whose membership bridge was asked for
    while their own guard was being expanded.  There [expanding_guards] puts the
    typing atom in place of the expansion, so the bridge is a tautology, and
@@ -1103,7 +1272,7 @@ let rec emit_definition_equation ?premise axname name fvars lvars body =
      conversion, so it gets no term-level counterpart. *)
   let term_eq =
     premise = None && not !wf_mark && body_is_prop &&
-    Coq_erasure.has_term_equation body
+    has_term_equation body
   in
   close_formula mk_eqv
   >>=
@@ -1286,7 +1455,7 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
           if sibling j = None then
             try
               Defhash.add
-                (Coq_erasure.closed_definition name2 (Const(name2)) ty2)
+                (closed_definition name2 (Const(name2)) ty2)
             with _ -> ())
         (List.combine names2 types);
       let recarg_is_prop recarg ty =
@@ -1932,7 +2101,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                 if !translation_owner <> dependency_owner then
                   Translation_effects.case_dependency !translation_owner indname
               in
-              if Coq_erasure.returns_proposition (List.rev vars) return_type
+              if returns_proposition (List.rev vars) return_type
               then
                 if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
                   (* Both propositional bounds quantify over all branches. *)
@@ -2189,7 +2358,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    since a type whose bridge mints an unshared lift gets no bridge. *)
 and convert ctx tm =
   match tm with
-  | App(_) | Const(_) when Coq_erasure.is_membership_candidate tm ->
+  | App(_) | Const(_) when is_membership_candidate tm ->
      add_membership_bridge ctx tm >>
      convert_unbridged ctx tm
   | _ ->
@@ -2261,7 +2430,7 @@ and convert_unbridged ctx tm =
                begin match rest_args with
                | arg :: args2 ->
                   if formal_is_prop &&
-                       not (Coq_erasure.proof_like_after_erasure ctx arg) &&
+                       not (proof_like_after_erasure ctx arg) &&
                        List.length rest_args <=
                          required_nonprop_count
                            ((formal_name, formal_ty) :: formals)
@@ -2426,9 +2595,9 @@ and convert_quant ctx op (name, ty, body) convert_body =
 
 and convert_term ctx tm =
   debug 3 (fun () -> print_header "convert_term" tm ctx);
-  if Coq_erasure.proof_like_after_erasure ctx tm then
+  if proof_like_after_erasure ctx tm then
     return (Const("$Proof"))
-  else if Coq_erasure.lifts_proposition ctx tm then
+  else if lifts_proposition ctx tm then
     let name = unshared_lift_name "$_prop_"
     in
     let fvars = get_fvars ctx tm
@@ -2751,8 +2920,8 @@ and prefix_formula axiom prefix =
    that no bridge is built for nothing. *)
 and membership_atom binder =
   let ctx = binder.binder_context and ty = binder.binder_type in
-  if not (Coq_erasure.is_membership_candidate ty) || binder.binder_unshared ||
-     Coq_erasure.slice_binds_type ctx ty
+  if not (is_membership_candidate ty) || binder.binder_unshared ||
+     slice_binds_type ctx ty
   then
     return None
   else
@@ -3014,7 +3183,7 @@ and remove_cast ctx tm =
   | Cast(trm, ty) ->
       let fname = unshared_lift_name "$_cast_"
       in
-      let (def, occurrence) = Coq_erasure.lift_definition ctx fname trm ty
+      let (def, occurrence) = lift_definition ctx fname trm ty
       in
       convert ctx occurrence >>= fun tm2 ->
       if coqdef_sort def <> SortProp then
@@ -3040,7 +3209,7 @@ and remove_let ctx tm =
   | Let(value, (name, ty, body)) ->
       let name2 = unshared_lift_name ("$_let_" ^ name ^ "_")
       in
-      let (def, val2) = Coq_erasure.lift_definition ctx name2 value ty
+      let (def, val2) = lift_definition ctx name2 value ty
       in
       Defhash.add def;
       begin
@@ -3066,7 +3235,7 @@ and remove_type ctx ty =
      from the term spine, so [P -> B] is not a function object and its
      unfolding is not the one [$_arrow] stands for.  Dependent products have
      no canonical former yet. *)
-  let eligible = Coq_erasure.is_arrow ctx ty
+  let eligible = is_arrow ctx ty
   in
   with_lift_dependencies (fun () ->
     Hashing.find_or_insert coqterm_hash ctx ty
@@ -3220,7 +3389,7 @@ and add_type_unfolding_axiom axname fvars ty subject =
   add_axiom (mk_axiom axname r)
 
 (* The membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)] of a type
-   [ty] that [Coq_erasure.has_membership_bridge] accepts, [G] the expansion
+   [ty] that [has_membership_bridge] accepts, [G] the expansion
    of [guard_leaf] at [ty] and [fv] the free variables of the occurrence: the
    unfolding axiom of a type that is not a product, [T] converted without
    the bridge hook of [convert].  One instance has one bridge, cached under
@@ -3243,7 +3412,7 @@ and add_membership_bridge ctx ty =
       Hashing.find_or_insert_keyed "member" coqterm_hash
         (Coq_erasure.context_slice ctx [ty]) ty
         begin fun cctx cty ->
-          if Coq_erasure.has_membership_bridge expanded_occurrence cctx cty
+          if has_membership_bridge cctx cty
           then
             let name = "$_member_" ^ unique_id ()
             and vars = ctx_to_vars cctx
@@ -3370,14 +3539,14 @@ and add_def_eq_axiom (name, value, ty, srt) =
   debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
   let axname = "$_def_" ^ name
   in
-  match Coq_erasure.definition_statement name value ty with
-  | Coq_erasure.Def_lambda ->
+  match definition_statement name value ty with
+  | Def_lambda ->
      lambda_lifting [] axname name [] [] value >>
      return ()
-  | Coq_erasure.Def_fixpoint ->
+  | Def_fixpoint ->
      fix_lifting [] axname name [] [] value >>
      return ()
-  | Coq_erasure.Def_case ->
+  | Def_case ->
      case_lifting [] axname name [] [] value >>= fun replacement ->
      begin
        match replacement with
@@ -3399,11 +3568,11 @@ and add_def_eq_axiom (name, value, ty, srt) =
                add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
           end
      end
-  | Coq_erasure.Def_none ->
+  | Def_none ->
      return ()
-  | Coq_erasure.Def_type_unfolding ->
+  | Def_type_unfolding ->
      add_def_eq_type_axiom axname name [] value
-  | Coq_erasure.Def_equivalence term_equation ->
+  | Def_equivalence term_equation ->
      prop_to_formula [] value >>= fun r ->
      add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
      (* the definition also occurs in term position; see
@@ -3413,7 +3582,7 @@ and add_def_eq_axiom (name, value, ty, srt) =
        add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
      else
        return ()
-  | Coq_erasure.Def_equation ->
+  | Def_equation ->
      convert [] value >>= fun r ->
      add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
 
