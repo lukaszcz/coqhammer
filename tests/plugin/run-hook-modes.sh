@@ -1,7 +1,8 @@
 #!/bin/bash
 # Compiles hook_modes.v once per configuration of hammer_hook, each in its own
 # directory with its coqhammer.opt and the ATP outputs it replays, and checks
-# what the hook wrote.
+# what the hook wrote.  On success the hook_modes.vo of the last run is copied
+# here, the stamp of the Makefile target.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 read -r -a coqc <<< "${COQC:-rocq c}"
@@ -38,4 +39,5 @@ hook reconstr reconstr \
   eprover-knn-32/g05=g05-eprover.contradictory.out eprover-knn-64/g05=g05-eprover.timeout.out; ok
 starts out/eprover-knn-32/g05.out "Success g05 eprover-knn-32 "
 [ ! -e "$dir/$run/out/eprover-knn-64/g05.out" ] || fail "a Timeout output replayed"
+[ "$status" -ne 0 ] || cp "$dir/$run/hook_modes.vo" "$here/hook_modes.vo"
 exit $status

@@ -595,8 +595,7 @@ fake_provers.vo: fake_provers.v spec_defs.vo run-fake-provers.sh fake-prover $(w
 	COQC="$(COQC)" ./run-fake-provers.sh || { rm -f fake_provers.vo; exit 1; }
 
 hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.out)
-	COQC="$(COQC)" ./run-hook-modes.sh
-	$(COQC) hook_modes.v
+	COQC="$(COQC)" ./run-hook-modes.sh || { rm -f hook_modes.vo; exit 1; }
 
 clean:
 	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d
