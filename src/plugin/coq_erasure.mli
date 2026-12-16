@@ -93,48 +93,37 @@ type ind_class =
           fallback. *)
 
 val get_inductive : string -> (string list * int * coqterm * coqterm) option
-(** [get_inductive name] is the declaration of the inductive [name] in
-    [Defhash]: its constructors in declaration order, its number of
-    parameters, its arity and its sort; [None] when [name] is not an
-    inductive there. *)
+(** The constructors, number of parameters, arity and sort of the inductive
+    [name] in [Defhash]; [None] when [name] is not an inductive there. *)
 
 val telescope_length : coqterm -> int
-(** [telescope_length ty] is the number of products of [ty], read
-    syntactically through [let]s: the number of arguments that saturate a
-    head of type [ty]. *)
+(** The number of products of [ty], read syntactically through [let]s. *)
 
 val is_prop_inductive : coqterm -> coqterm -> bool
-(** [is_prop_inductive ind_sort ind_ty] is whether the inductive of sort
-    [ind_sort] and arity [ind_ty] (as [get_inductive] gives them) is
-    [Prop]-sorted, as the classification decides it. *)
+(** Whether the inductive of sort [ind_sort] and arity [ind_ty] is
+    [Prop]-sorted. *)
 
 val instantiate : index_formals -> coqterm list -> coqterm -> coqterm
 (** [instantiate formals indices tm] substitutes the occurrence [indices]
     pointwise for the declared index [formals] in [tm].  The arities must agree. *)
 
 type fixpoint_siblings = string -> string option list
-(** The siblings of a definition [c] whose value is a fixpoint block, one
-    entry per component: [Some s] for a constant [s] defined as the same block
-    at that component, [None] for [c]'s own component and for one with no
-    such constant, and [[]] for no block or none to name.  The lookup compares
-    raw definitions, which this module cannot reach: it is
-    [Coq_transl.index_siblings], which has none with [Hammer MutualFixpoints]
-    unset. *)
+(** The siblings of a constant [c] whose value is a fixpoint block, one entry
+    per component: [Some s] for a constant [s] defined as the same block at
+    that component, [None] for [c]'s own component or one with no such
+    constant; [[]] when there is no block or no sibling.  It compares raw
+    definitions, so [Coq_transl.index_siblings] supplies it. *)
 
 val read_occurrence :
   siblings:fixpoint_siblings -> coqcontext -> index_formals ->
   coqterm list -> coqterm list
 (** [read_occurrence ~siblings ctx index_formals indices] reads the indices
-    [indices] of an occurrence of a family in [ctx], whose index telescope at
-    the occurrence's parameters is [index_formals] ([index_formals_of]), as
-    [constructor_index_data] reads the result indices of a constructor: with
-    [Hammer IndexTerms] set, every index at a position whose type is neither
-    a proposition nor a sort is exposed as an index of a constructor is, and
-    the others are read as written; with it unset, every index is read as
-    written.  So a pattern of a constructor and an index of an occurrence,
-    read at the same position, have their constructor heads exposed alike.
-    Where the positions cannot be decided, every index is read as written,
-    as for a constructor. *)
+    of an occurrence of a family in [ctx], whose index telescope is
+    [index_formals], as [constructor_index_data] reads the result indices of
+    a constructor, so that both have their constructor heads exposed alike:
+    with [Hammer IndexTerms] set, an index whose type is neither a
+    proposition nor a sort is exposed; every other index is read as written,
+    and so is every index when the positions cannot be decided. *)
 
 val constructor_index_data :
   siblings:fixpoint_siblings -> coqterm list -> int -> string ->
@@ -163,8 +152,7 @@ val informative_index_mask : coqcontext -> index_formals -> bool list
     read this one mask. *)
 
 val is_sort : coqterm -> bool
-(** [is_sort ty] is whether [ty] is one of the sorts [Prop], [Set] and
-    [Type]. *)
+(** Whether [ty] is [Prop], [Set] or [Type]. *)
 
 type forded_index = {
   ford_arg : string;
@@ -228,8 +216,7 @@ val saturated_occurrence : coqterm -> (string * coqterm list * coqterm list) opt
 val context_slice : coqcontext -> coqterm list -> coqcontext
 (** [context_slice ctx tms] is the part of [ctx] that [tms] depend on: the
     bindings of their free variables, closed under the free variables of the
-    bound types, in the order of [ctx].  The classification of an occurrence
-    is keyed on the slice of its parameters. *)
+    bound types, in the order of [ctx]. *)
 
 val occurrence_indices : string -> coqterm -> coqterm list option
 (** [occurrence_indices indname ty] recovers the indices of [ty] as a
@@ -268,82 +255,70 @@ val classify :
     [params], then each non-parameter argument is tested with
     [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively
     return [CRegular].  With [~memoized:false] the memo is neither read nor
-    written: the class is the one the memo would serve, and a later
-    classification of the instance finds the memo as this one found it.
+    written; the class is the same.
 
-    An instance classified [CSubset] or [CEnum] whose guard expansion is cyclic
-    or holds more than [opt_guard_expansion_budget] symbols is [CRegular], and
-    so is one whose declaration is at its formal parameters, when
-    [classify_decl] classifies the declaration.  The verdict is decided before
-    the class is memoized, by a symbolic walk of the expansion which reads the
-    declarations and not the memo, so it is a function of the instance -- the
-    declaration, its parameters and their context slice, up to the names of
-    binders -- and of [Defhash], and every consumer of the class sees it. *)
+    An instance classified [CSubset] or [CEnum] is [CRegular] when its guard
+    expansion is cyclic or exceeds [opt_guard_expansion_budget] symbols, or
+    when its declaration at its formal parameters is [CRegular] for that
+    reason. *)
 
 val guard_occurrence :
   (coqcontext -> string -> coqterm list -> ind_class) -> coqcontext ->
   coqterm -> (string * coqterm list * coqterm list * ind_class) option
 (** [guard_occurrence class_of ctx ty] is the occurrence at [ty] in [ctx] of
     an inductive instance whose guard is expanded: its declaration, parameters
-    and indices as [saturated_occurrence] gives them, and its class
-    [class_of ctx indname params] when that is [CSubset], [CEnum] or [CEmpty];
-    [None] for any other type, with [opt_dependent_types] unset, and for an
-    instance that raises an error while it is read or classified, but an
-    error that [CErrors.noncritical] does not hold of, which propagates.  It
-    is the one reading of an expanded guard, the translation's with
-    [classify] and the bounds' with the class before them. *)
+    and indices ([saturated_occurrence]) and its class
+    [class_of ctx indname params] when that is [CSubset], [CEnum] or [CEmpty].
+    [None] for any other type, with [opt_dependent_types] unset, and when
+    reading or classifying the instance raises a noncritical error. *)
 
 val proof_like_after_erasure : coqcontext -> coqterm -> bool
-(** [proof_like_after_erasure ctx tm] is whether the translation converts
-    the term [tm] in [ctx] to the erased proof: a proof variable, or an
-    application of [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl] to at least
-    its parameters. *)
+(** Whether [Coq_transl.convert_term] converts [tm] in [ctx] to the erased
+    proof: a proof variable, or an application of [eq_refl], [eq_trans],
+    [eq_sym] or [JMeq_refl] to at least its parameters. *)
 
 val lifts_proposition : coqcontext -> coqterm -> bool
-(** [lifts_proposition ctx tm] is whether the translation lifts the term
-    [tm] in [ctx], when it is not [proof_like_after_erasure], to a symbol of
-    its own at each conversion: a connective, a negation, or a proposition
-    that is not an application. *)
+(** Whether the translation lifts [tm] in [ctx], when it is not
+    [proof_like_after_erasure], to a [$_prop_] symbol of its own at each
+    conversion: a connective, a negation, or a proposition that is not an
+    application. *)
 
 val is_membership_candidate : coqterm -> bool
-(** [is_membership_candidate ty] is whether [Hammer MembershipBridge] is set
-    and the head of [ty], as written, is an inductive type whose arity ends in
-    [Set] or [Type]: the terms that may get a membership bridge. *)
+(** Whether [ty] may get a membership bridge: [Hammer MembershipBridge] is
+    set and the head of [ty], as written, is an inductive whose arity ends in
+    [Set] or [Type]. *)
 
 val slice_binds_type : coqcontext -> coqterm -> bool
-(** [slice_binds_type ctx ty] is whether a variable of the [context_slice]
-    of [ty] in [ctx] has a type whose target is a sort. *)
+(** Whether a variable of the [context_slice] of [ty] in [ctx] has a type
+    whose target is a sort. *)
 
 val has_membership_bridge :
   (coqcontext -> coqterm -> 'a option) -> coqcontext -> coqterm -> bool
-(** [has_membership_bridge occurrence ctx ty] is whether the
-    [is_membership_candidate] [ty] in [ctx] gets a membership bridge, when
-    [occurrence] reads its expanded guard: [occurrence ctx ty] is not [None]
-    and not [slice_binds_type ctx ty]. *)
+(** Whether the [is_membership_candidate] [ty] in [ctx] gets a membership
+    bridge, [occurrence] reading its expanded guard: [occurrence ctx ty] is
+    not [None] and not [slice_binds_type ctx ty].  The translation still
+    drops a bridge whose building mints an unshared lift. *)
 
 val case_proof_dependencies : coqcontext -> coqterm -> string list option
-(** [case_proof_dependencies ctx tm] is [None] when the scrutinee of the case
-    [tm] is an erased proof, and otherwise the proof variables of [ctx] that
-    [tm] mentions, in the order of [ctx].  The lift of the case is shared
-    through the canonical form of the case in its context only when this is
-    [Some []]. *)
+(** [None] when the scrutinee of the case [tm] is an erased proof, and
+    otherwise the proof variables of [ctx] that [tm] mentions, in the order of
+    [ctx].  The translation shares the lift of the case through its canonical
+    form only when this is [Some []]. *)
 
 val is_arrow : coqcontext -> coqterm -> bool
-(** [is_arrow ctx ty] is whether the product [ty] in [ctx] is an arrow,
-    translated as the application of [$_arrow] to its domain and codomain:
-    it is not dependent and its domain is no proposition. *)
+(** Whether the product [ty] in [ctx] is not dependent and its domain is no
+    proposition, so that [Coq_transl.remove_type] translates it as
+    [$_arrow] applied to its domain and codomain. *)
 
 val returns_proposition : coqcontext -> coqterm -> bool
-(** [returns_proposition ctx return_type] is whether the return type of a
-    case in [ctx] has a proposition as its target, so that the case is
-    stated by its two propositional bounds. *)
+(** Whether the return type of a case in [ctx] has a proposition as its
+    target, so that [Coq_transl.case_lifting] states the case by its two
+    propositional bounds. *)
 
 val has_term_equation : coqterm -> bool
-(** [has_term_equation body] is whether the definition of a symbol by the
-    proposition [body] is also stated by an equation of terms: [body] renders
-    as the formula [p(t)] of a Const-headed application [t], whose
-    definitional equivalence has a term on each side, and
-    [opt_prop_def_term_eqs] is set. *)
+(** Whether the definition of a symbol by the proposition [body] is also
+    stated by an equation of terms: [opt_prop_def_term_eqs] is set and [body]
+    renders as [p(t)] for a Const-headed application [t]. *)
 
 type definition_statement =
   | Def_lambda
@@ -353,26 +328,25 @@ type definition_statement =
   | Def_type_unfolding
   | Def_equivalence of bool
   | Def_equation
-(** How the translation states the definition of a symbol: by the lifting of
-    a function, of a fixpoint or of a case under its name, by nothing, by the
-    unfolding axiom of a type, by an equivalence, with an equation of terms
-    when the flag is set, or by an equation. *)
+(** How [Coq_transl.add_def_eq_axiom] states the definition of a symbol: by
+    the lifting of a function, a fixpoint or a case under its name, by
+    nothing (a symbol defined as itself), by the unfolding axiom of a type,
+    by an equivalence, also by an equation of terms when the flag is set, or
+    by an equation. *)
 
 val definition_statement : string -> coqterm -> coqterm -> definition_statement
-(** [definition_statement name value ty] is how the translation states the
-    definition of the symbol [name] by [value] at the type [ty]. *)
+(** How the translation states the definition of [name] by [value] at the
+    type [ty]. *)
 
 val closed_definition : string -> coqterm -> coqterm -> coqdef
-(** [closed_definition name value ty] is the definition of the symbol [name]
-    by [value] at the closed type [ty], at the sort [SortProp] when [ty] is a
-    proposition and [SortType] otherwise. *)
+(** The definition of [name] by [value] at the closed type [ty], at
+    [SortProp] when [ty] is a proposition and [SortType] otherwise. *)
 
 val lift_definition :
   coqcontext -> string -> coqterm -> coqterm -> coqdef * coqterm
-(** [lift_definition ctx name value ty] is the definition of the symbol
-    [name] standing for [value] at [ty] in [ctx], closed over the free
-    variables of [value] and [ty], with the term that stands for [value]:
-    [name] applied to those variables. *)
+(** The definition of [name] standing for [value] at [ty] in [ctx], closed
+    over the free variables of [value] and [ty], and the term that stands
+    for [value]: [name] applied to those variables. *)
 
 val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
 (** Declaration-level classification when the result is independent of a
@@ -382,11 +356,8 @@ val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
     the proof/content classification. *)
 
 val ctor_inductive : string -> string
-(** [ctor_inductive cname] is the inductive of the constructor [cname], as
-    the name term of the kernel's declaration of [cname] records it
-    ([Defhash.source], [Hh_term.constructor_inductive]); asking it converts
-    nothing.  The name is asked of a constructor met in a pattern or a
-    branch, whose declaration the caller has read. *)
+(** The inductive of the constructor [cname], which must be in [Defhash],
+    read from its kernel declaration without converting anything. *)
 
 val constructor_argument_mask :
   siblings:fixpoint_siblings -> varying:string list -> coqcontext -> string ->
@@ -394,64 +365,33 @@ val constructor_argument_mask :
 (** [constructor_argument_mask ~siblings ~varying ctx cname args] is, when
     the application of [cname] to [args] in [ctx] is represented by a
     constructor pattern, the number of parameters of its inductive and
-    whether each of [args] is informative: its type in the telescope of
-    [cname], instantiated with the arguments before it, is not a
-    proposition.  It is represented when [cname] is a constructor in
+    whether each of [args] is informative (its instantiated type is not a
+    proposition).  It is represented when [cname] is a constructor in
     [Defhash] of an inductive outside [Prop] and [SProp] whose constructors
-    are all there; the application is saturated; the class of the inductive
-    at the parameters among [args] is neither [CSubset], [CPropSingleton]
-    nor [CEmpty], read with [~memoized:false]; every argument is decided to
-    be informative or not; and the mask of the fields is determined at
-    every instance of the variables [varying] of [ctx].
-
-    The mask is determined when the conclusion of the type of each
-    informative field, after its products, lets and casts, in weak head
-    normal form under the budgeted head reduction, is a sort, an inductive,
-    a constant that does not unfold, or a variable not in [varying]; or any
-    other term that mentions no variable of [varying].  A proof field stays
-    a proof at every instance, its type being a proposition.  Why: a
-    pattern is read once, at the variables of [ctx], and a rule that states
-    it is applied at every instance of [varying].  At an instance where an
-    informative field becomes a proof the translation drops it, so the
-    constructor's spine there has fewer arguments than the pattern, and a
-    rule stated with the pattern would assume that one spine is uniform
-    across the two instances.  [vcons A n x u] is determined where [A] is a
-    parameter of the declaration, at which every spine of its inverse is
-    read, and is not where [A] is a variable of [varying], which a
-    constructor may instantiate with a proposition and another with a data
-    type; nor is a field of type [nat -> A], [id A] or [forall n, P n],
-    with [A] or [P] in [varying], or of a type [match b with true => True |
-    false => nat end] with [b] in [varying]; a field of type [list A] is
-    data whatever [A] is, and is determined. *)
+    are all there; the application is saturated; the class of the instance
+    is neither [CSubset], [CPropSingleton] nor [CEmpty]; every argument is
+    decided; and each informative field stays informative at every instance
+    of the variables [varying] of [ctx]. *)
 
 val family_argument_mask :
   coqcontext -> string -> coqterm list -> bool list option
-(** [family_argument_mask ctx family args] is, for a saturated application of
-    the inductive [family] to [args] in [ctx], whether each of [args] is
-    informative, its type in the arity of [family] instantiated with the
-    arguments before it being no proposition; [None] for any other
-    application, or when that is not decided.  The application is saturated
-    when [args] are as many as the products of the evaluated arity
-    ([Coq_typing.get_type_args]), which counts those of a definition the
-    arity ends in, as [relation A]. *)
+(** For an application of the inductive [family] to as many [args] in [ctx]
+    as its evaluated arity has products ([Coq_typing.get_type_args]),
+    whether each of [args] is informative (its instantiated type is no
+    proposition); [None] for any other application or when that is not
+    decided. *)
 
 val mutual_block : string -> string list
-(** [mutual_block indname] are the inductives of the mutual block of the
-    inductive [indname], [indname] included, in the order of the block, as
-    the kernel records them with the entry of [indname] in [Defhash]
-    ([Hh_term.Inductive_facts]), which every inductive of the translation
-    has. *)
+(** The inductives of the mutual block of [indname], [indname] included, in
+    the order of the block, as its kernel facts in [Defhash] record them;
+    every inductive of the translation has them. *)
 
 val same_mutual_block : string -> string -> bool
-(** [same_mutual_block indname family] is whether the inductive [family] is
-    of the mutual block of the inductive [indname] ([mutual_block]).  An
-    [indname] with no record raises [Hammer_errors.HammerError]. *)
+(** Whether [family] is in the [mutual_block] of [indname]. *)
 
 val finite_inductive : string -> bool
-(** [finite_inductive indname] is whether the kernel records [indname], in
-    its entry in [Defhash], as an inductive of an inductive block, not a
-    coinductive one ([Hh_term.Inductive_facts]); [false] where [indname]
-    has no such record. *)
+(** Whether the kernel facts of [indname] in [Defhash] record it as
+    inductive, not coinductive; [false] when it has no such record. *)
 
 val has_erasable_content :
   siblings:fixpoint_siblings -> coqcontext -> coqterm -> bool

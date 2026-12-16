@@ -133,11 +133,9 @@ let memo :
       ((string * coqterm list * (string * coqterm) list), memo_entry) Hashtbl.t =
   Hashtbl.create 257
 
-(* The verdicts of [bounded_class], keyed on the canonical form of the
-   instance in its context slice ([expansion_key]), so that an instance is
-   walked once per [Defhash] population whatever the names of its binders.
-   The walk reads [Defhash] as the classification does, so the table is
-   cleared with the memo. *)
+(* The verdicts of [bounded_class], keyed on [expansion_key] so that an
+   instance is walked once whatever its binder names.  The walk reads
+   [Defhash], so the table is cleared with the memo. *)
 let expansion_verdicts : (coqcontext * coqterm, expansion_verdict) Hashtbl.t =
   Hashtbl.create 257
 
@@ -205,11 +203,9 @@ let is_sort = function
   | SortProp | SortSet | SortType -> true
   | _ -> false
 
-(* For every position of an index telescope, whether the index there is a
-   term: its type is neither a proposition nor a sort.  It refines
-   [informative_index_mask], which holds a position informative when its
-   type is not a proposition, so that a position whose type is a sort, an
-   index that is a type, is informative there and not here. *)
+(* For every position of an index telescope, whether its type is neither a
+   proposition nor a sort: [informative_index_mask] without the positions
+   that hold types. *)
 let term_index_mask ctx index_formals =
   List.map2
     (fun (_, ty) informative -> informative && not (is_sort ty))
@@ -327,27 +323,21 @@ let saturated_occurrence ty =
       end
   | _ -> None
 
-(* The reader of constructor result indices *)
-
 type fixpoint_siblings = string -> string option list
 
-(* The result type of a constructor ([read_constructor]): its head, the
-   constructor's inductive or, for the lowered equality, the whole
-   [Equal (a, b)]; its arguments, parameters included, with every index at
-   a term position exposed; and the telescope of the constructor,
-   parameters included, which the arguments are expressed in. *)
+(* The result type of a constructor ([read_constructor]): its head (the
+   inductive, or the whole [Equal (a, b)] for the lowered equality), its
+   arguments, parameters included, with the indices at term positions
+   exposed, and its telescope, parameters included. *)
 type constructor_result = {
   result_head : coqterm;
   result_exposed : coqterm list;
   result_fields : (string * coqterm) list;
 }
 
-(* The term convertible to the block that [folded] reduces to, taken at its
-   component [m]: [folded] is a definition [c] applied to as many arguments
-   as its value [fun xs => fix ...] abstracts, and [siblings c] has the
-   constant [s] at [m], which is then applied to the same arguments.  The
-   value is that of [Defhash], the one [whnf_head] unfolded; [siblings]
-   accepted [s] by comparing the raw definitions. *)
+(* A term convertible to component [m] of the block that [folded] reduces
+   to: the sibling at [m] applied to the arguments of [folded], when
+   [folded] applies a definition [fun xs => fix ...] to exactly [xs]. *)
 let sibling_term siblings folded m =
   match flatten_app folded with
   | Const c, args ->
@@ -367,15 +357,12 @@ let sibling_term siblings folded m =
       end
   | _ -> None
 
-(* The declared type of the constructor [cname] split syntactically, when what
-   remains after its telescope is an application of its own inductive: that
-   inductive, its number of parameters and arity, the arguments of the result
-   and the telescope.  One [refresh_bvars] makes every binder of the declared
-   type globally fresh, in the name shape [var_<name>_<id>] that the
-   evaluation of [Coq_typing.destruct_type_app] gives too; the telescope is
-   then peeled as written, without evaluating it.  A [let] is substituted
-   with [simple_subst], which the fresh binders make capture-free, and a cast
-   is dropped, as the evaluation does. *)
+(* The declared type of the constructor [cname] split syntactically, when
+   its result is an application of its own inductive: that inductive, its
+   number of parameters and arity, the arguments of the result and the
+   telescope.  [refresh_bvars] makes the binders globally fresh, named as
+   [Coq_typing.destruct_type_app] names them, so substituting a [let] with
+   [simple_subst] is capture-free. *)
 let split_constructor cname =
   let rec peel ty acc =
     match ty with
@@ -396,11 +383,9 @@ let split_constructor cname =
       end
   | _ -> None
 
-(* The first [n] binders of the arity [ty] of an inductive, split as
-   [split_constructor] splits a constructor's type: one [refresh_bvars], then
-   each product is peeled as written, and only a type that is not yet a
-   product is head-reduced, under [opt_whnf_budget], so that no domain is
-   evaluated.  [None] when [n] products cannot be reached. *)
+(* The first [n] binders of the arity [ty], split as [split_constructor]
+   splits; only a type that is not yet a product is head-reduced, so that
+   no domain is evaluated.  [None] when [n] products cannot be reached. *)
 let split_arity n ty =
   let rec peel n ty acc =
     if n = 0 then Some (List.rev acc) else
@@ -418,20 +403,15 @@ let split_arity n ty =
   in
   peel n (refresh_bvars ty) []
 
-(* Whether a position of type [ty] in [ctx] holds a term: its type is neither
-   a proposition nor a sort, the verdict of [term_index_mask].  A type
-   [check_prop] cannot decide holds none. *)
+(* [term_index_mask] at one position; a type [check_prop] cannot decide
+   holds no term. *)
 let is_term_position ctx ty =
   (try not (Coq_typing.check_prop ctx ty) with _ -> false) && not (is_sort ty)
 
-(* Whether the translation lifts the term [tm] itself, at a term position, to
-   a symbol of its own: an abstraction to [$_lam_], a case to [$_case_], a
-   fixpoint to [$_fix_], a cast to [$_cast_], a let to [$_let_], a product to
-   [$_type_] or, as a proposition, to [$_prop_], and a formula -- a
-   connective, a quantifier, an equation -- to [$_prop_]; a cast of [$Proof]
-   is the proof itself.  These are the forms [Coq_transl.convert] and
-   [Coq_transl.convert_term] send to a lifting, and a form lifted there is
-   added here: the exposure tests no other. *)
+(* Whether the translation lifts [tm] itself, at a term position, to a symbol
+   of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
+   or [$_prop_]); a cast of [$Proof] is the proof itself.  It must hold of
+   every form that [Coq_transl.convert] and [convert_term] lift. *)
 let is_lifted_form = function
   | Cast (Const "$Proof", _) -> false
   | Lam _ | Case _ | Fix _ | Cast _ | Let _ | Prod _ | Quant _ | Equal _ ->
@@ -464,12 +444,10 @@ let free_occurrences name =
        | _ -> n)
     0
 
-(* [tm] with the lets and casts of its application spine contracted, the
-   conversions that cost nothing: a let is zeta-reduced and a cast, the
-   identity, is dropped, where the translation would lift either to a symbol
-   of its own.  A form under another binder is lifted whole with it.  A
-   zeta-reduction whose result could exceed [exposure_limit] nodes -- the
-   variable may occur many times -- raises [Exposure_exhausted]. *)
+(* [tm] with the lets and casts of its application spine contracted, where
+   the translation would lift them; a form under another binder is lifted
+   whole with it.  Raises [Exposure_exhausted] when a zeta-reduction could
+   exceed [exposure_limit] nodes. *)
 let rec contract_conversions tm =
   match tm with
   | App (x, y) -> App (contract_conversions x, contract_conversions y)
@@ -482,24 +460,15 @@ let rec contract_conversions tm =
       contract_conversions (substvar name value body)
   | _ -> tm
 
-(* [expose_index siblings ctx tm] is the result index [tm], typed in the
-   constructor's telescope [ctx], with its constructor heads exposed.  The
-   index as written is first [tm] with its conversions contracted, or [tm]
-   itself when the contraction exceeds the limit.  Each term met is
-   contracted, then head-reduced, refolding named fixpoints, under its own
-   [opt_whnf_budget]: a variable is returned; a saturated application of a
-   constructor keeps its head, has its parameters and its arguments at other
-   than term positions contracted, and its other arguments exposed in turn;
-   anything else is returned as it was before the reduction.  The fields,
-   parameters and arity of a constructor come from its declaration, split as
-   written, so that no declared result is evaluated to read a head.  The
-   exposure is all or nothing: when a reduction runs out of fuel, when more
-   than [exposure_limit] nodes are visited, or when the exposed term has a
-   lifted subterm that the index as written lacks -- an abstraction or a case
-   that an unfolding produced, a component of a block that has no sibling
-   constant, a fixpoint hidden in another definition -- the index as written
-   is returned whole.  The translation of the exposed index thus lifts no
-   form that the translation of the index as written does not lift. *)
+(* The result index [tm], typed in the constructor telescope [ctx], with its
+   constructor heads exposed: each term met is contracted and head-reduced,
+   refolding named fixpoints, under its own [opt_whnf_budget], and the term
+   arguments of a saturated constructor application are exposed in turn,
+   the constructor's declaration being read as written.  The exposure is
+   all or nothing: when the fuel or [exposure_limit] runs out, or when the
+   exposed term has a lifted subterm that the index as written lacks, the
+   index as written is returned.  So the exposed index lifts no form that
+   the written one does not. *)
 let expose_index siblings ctx tm =
   let nodes = ref 0 in
   let rec expose tm =
@@ -559,14 +528,10 @@ let expose_indices siblings ctx index_formals indices =
     (fun keep tm -> if keep then expose_index siblings ctx tm else tm)
     mask indices
 
-(* The one reader of the result indices of the constructor [cname].  With
-   [Hammer IndexTerms] set, the declared type is split syntactically, its
-   binders refreshed once, and every index at a position whose type is
-   neither a proposition nor a sort is exposed ([expose_indices]).  When the
-   switch is unset, when the split result is not an application of the
-   constructor's own inductive, or when the inductive's arity cannot be
-   peeled to as many products as that application has arguments, the
-   declared type is evaluated by [Coq_typing.destruct_type_app] instead. *)
+(* The one reader of constructor result indices.  With [Hammer IndexTerms]
+   set, the declared type is split syntactically and its term indices
+   exposed ([expose_indices]); otherwise, or when it cannot be split, it is
+   evaluated by [Coq_typing.destruct_type_app]. *)
 let read_constructor ~siblings cname =
   let evaluated () =
     let (head, args, fields) =
@@ -1068,19 +1033,10 @@ let unbounded_occurrence_class ~siblings ctx indname params =
   | Some instance -> snd (unbounded_class ~siblings ctx indname instance)
   | None -> CRegular
 
-(* The occurrence of an inductive instance at the type [ty] in [ctx] whose
-   guard is expanded, with its declaration, parameters, indices and class,
-   [class_of ctx indname params], or [None] for a type whose guard is the
-   typing atom: one that is no [saturated_occurrence], or whose class is
-   neither a subset, an enumeration nor empty.  An instance that cannot be
-   classified -- its declaration or a telescope is unavailable, malformed or
-   holds what the conversion does not support -- is not expanded either: any
-   error is that answer but those [CErrors.noncritical] leaves to propagate,
-   an interrupt, a timeout, an exhausted memory or stack, an anomaly, a
-   failed assertion or match.  This
-   is the one reading of an expanded guard, that of [Coq_transl.guard_leaf]
-   with [classify] and that of [walk_expansion] with the class before the
-   bounds. *)
+(* The one reading of an expanded guard, shared by [Coq_transl.guard_leaf]
+   (with [classify]) and [walk_expansion] (with the class before the
+   bounds).  An instance that cannot be read or classified is not
+   expanded. *)
 let guard_occurrence class_of ctx ty =
   if opt_dependent_types then
     try
@@ -1102,9 +1058,6 @@ let is_proof_var ctx name =
   try Coq_typing.check_proof_var ctx name
   with e when CErrors.noncritical e -> false
 
-(* Whether [Coq_transl.convert_term] converts [tm] in [ctx] to the erased
-   proof [$Proof]: a proof variable, or an application of [eq_refl],
-   [eq_trans], [eq_sym] or [JMeq_refl] to at least its parameters. *)
 let proof_like_after_erasure ctx tm =
   match tm with
   | Var name -> is_proof_var ctx name
@@ -1123,11 +1076,6 @@ let proof_like_after_erasure ctx tm =
           false
      | _ -> false
 
-(* Whether [Coq_transl.convert_term] lifts [tm], in [ctx] and not
-   [proof_like_after_erasure], to a [$_prop_] symbol of its own at each
-   conversion: a connective, a negation, or a proposition that is not an
-   application -- a quantifier, an equation, a product, a case, a cast, a
-   let. *)
 let lifts_proposition ctx tm =
   match tm with
   | Var _ | Const _ -> false
@@ -1136,21 +1084,13 @@ let lifts_proposition ctx tm =
   | App _ -> false
   | _ -> Coq_typing.check_prop ctx tm
 
-(* Whether the term [ty] may get a membership bridge, as far as its head
-   tells: the switch is on and the head, as written, is an inductive type of
-   objects, whose arity ends in [Set] or [Type].  A proposition is a formula,
-   whose inhabitants are erased proofs, so no membership atom ranges over it.
-   The candidates are the occurrences of such a type that
-   [Coq_transl.convert] meets, in term position; the statement of a proof is
-   not one, even when its head is such a type -- the type [wrap True] of a
-   proof, a proposition by template polymorphism while the arity of [wrap]
-   ends in [Type] -- since [Coq_transl.prop_to_formula] converts it as a
-   formula, without the hook of [convert].  A type definition gets no bridge:
-   its unfolding axiom states the equivalence of its membership and the guard
-   at its body.  The head is read from its declaration before anything is
-   reduced, so the cache of [Coq_transl.add_membership_bridge] is consulted
-   for inductive types only and not at every application a translation
-   meets. *)
+(* A proposition gets no bridge: its inhabitants are erased proofs.  Nor
+   does the statement of a proof whose head is such a type (as [wrap True],
+   a proposition by template polymorphism), which
+   [Coq_transl.prop_to_formula] converts without the hook of [convert]; nor
+   a type definition, whose unfolding axiom already relates its membership
+   to the guard at its body.  The head is read as written, before any
+   reduction, so the bridge cache is consulted for inductive types only. *)
 let is_membership_candidate ty =
   !opt_membership_bridge &&
   match flatten_app ty with
@@ -1161,36 +1101,22 @@ let is_membership_candidate ty =
      end
   | _ -> false
 
-(* Whether a variable of the context slice of [ty] in [ctx] stands for a type
-   or a type family: its type has a sort as its target. *)
 let slice_binds_type ctx ty =
   List.exists
     (fun (_, var_ty) -> Coq_typing.check_type_target_is_sort var_ty)
     (context_slice ctx [ty])
 
-(* Whether the occurrence [ty] in [ctx] of an [is_membership_candidate] gets a
-   membership bridge, when [occurrence] reads its expanded guard: the guard
-   at [ty] is expanded ([Coq_transl.guard_leaf]), and no free variable of the
-   occurrence stands for a type or a type family, that is, no variable of its
-   context slice has a type whose target is a sort.  The class of an
-   instance is decided in [ctx], which fixes the sort of such a variable:
-   [wrap R] for [R : Prop] is an enumeration, since the field of [Wrap] is a
-   proof there.  The bridge quantifies the variable over every object, and its
-   typing atom is the one of every instance of the family, so it would speak
-   for [wrap nat] as well, where [Wrap 0] and [Wrap 1] differ; a variable
-   [A : Type] stands for a proposition too, by cumulativity.  A variable that
-   is a term of a data type, such as [n] in [{m : nat | m < n}], does not
-   decide the class, and the bridge is closed over it.  Even so, the
-   occurrence gets no bridge when its bridge mints a lift that the cache does
-   not share, which [Coq_transl.add_membership_bridge] tells by building
-   it. *)
+(* No bridge when a variable of the slice stands for a type or a type
+   family.  The class is decided at the sort that [ctx] gives the variable
+   ([wrap R] for [R : Prop] is an enumeration), but the bridge quantifies
+   the variable over every object, so it would speak for [wrap nat] too,
+   where [Wrap 0] and [Wrap 1] differ; and a variable [A : Type] may stand
+   for a proposition too.  A variable of a data type, as [n] in
+   [{m : nat | m < n}], does not decide the class, and the bridge is closed
+   over it. *)
 let has_membership_bridge occurrence ctx ty =
   not (slice_binds_type ctx ty) && occurrence ctx ty <> None
 
-(* The proof variables of [ctx] that the case [tm] mentions, or [None] when
-   its scrutinee is an erased proof.  [Coq_transl.case_occurrence_key] caches
-   the lift of a case under the canonical form of the case in its context
-   when this is [Some []], and under a key of its occurrence otherwise. *)
 let case_proof_dependencies ctx tm =
   match tm with
   | Case (_, (Cast (Const "$Proof", _) | Const "$Proof"), _, _, _, _) -> None
@@ -1202,38 +1128,23 @@ let case_proof_dependencies ctx tm =
               else acc)
            ctx [])
 
-(* True only for a proposition whose formula rendering is `p(t)' for a
-   Const-headed application `t': then, and only then, does the definitional
-   equivalence have a genuine term on each side and may be duplicated as a
-   term-level equation.  A logical connective, `$True'/`$False' or any head
-   other than a constant (a quantifier, a lambda, a case, an equality, or a
-   Var-headed diagonal like `Proper') renders as a compound formula, which is
-   not a term. *)
+(* Whether the proposition [body] renders as [p(t)] for a Const-headed
+   application [t], so that its definitional equivalence has a term on each
+   side and may also be stated as an equation of terms.  A connective,
+   [$True], [$False] or any other head renders as a compound formula. *)
 let is_atomic_prop_body body =
   match flatten_app body with
   | (Const(c), _) -> not (is_logop c) && c <> "$True" && c <> "$False"
   | _ -> false
 
-(* Whether the definition of a symbol by the proposition [body], stated by an
-   equivalence, is also stated by an equation of terms: [body] is atomic and
-   [opt_prop_def_term_eqs] is set. *)
 let has_term_equation body = opt_prop_def_term_eqs && is_atomic_prop_body body
 
-(* Whether the product [ty] in [ctx] is an arrow, which
-   [Coq_transl.remove_type] translates as the application of [$_arrow] to its
-   domain and codomain: it is not dependent and its domain is no
-   proposition. *)
 let is_arrow ctx ty =
   match ty with
   | Prod (vname, ty1, ty2) ->
       not (var_occurs vname ty2) && not (Coq_typing.check_prop ctx ty1)
   | _ -> false
 
-(* Whether the return type [return_type] of a case in [ctx] has a
-   proposition as its target, so that [Coq_transl.case_lifting] states the
-   case by its two propositional bounds: the target is [Prop], a quantifier,
-   an equality, an application of a connective of the standard library, or a
-   proposition. *)
 let rec returns_proposition ctx = function
   | Lam (name, ty, body) -> returns_proposition ((name, ty) :: ctx) body
   | SortProp -> true
@@ -1249,11 +1160,6 @@ let rec returns_proposition ctx = function
       in
       raw_logic_head || Coq_typing.check_prop ctx target
 
-(* How [Coq_transl.add_def_eq_axiom] states the definition of a symbol: by the
-   lifting of a function, of a fixpoint or of a case under the name of the
-   symbol, by nothing for a symbol defined as itself, by the unfolding axiom
-   of a type, by an equivalence, with an equation of terms or without, or by
-   an equation. *)
 type definition_statement =
   | Def_lambda
   | Def_fixpoint
@@ -1263,13 +1169,8 @@ type definition_statement =
   | Def_equivalence of bool
   | Def_equation
 
-(* The [definition_statement] of the symbol [name] defined by [value] at the
-   type [ty]: a function, a fixpoint and a case are lifted whatever [ty];
-   otherwise the value of a type, at [Set] or [Type], is unfolded, a
-   proposition, at [Prop], is stated by an equivalence, with the equation of
-   terms of [has_term_equation], and any other value by an equation.  A let
-   or a cast with a free variable is defined by the function of its free
-   variables ([lift_definition]), so it is lifted as a function. *)
+(* A let or a cast with a free variable is defined by the function of its
+   free variables ([lift_definition]), so it is lifted as a function. *)
 let definition_statement name value ty =
   match value with
   | Lam _ -> Def_lambda
@@ -1282,20 +1183,12 @@ let definition_statement name value ty =
       | SortProp -> Def_equivalence (has_term_equation value)
       | _ -> Def_equation
 
-(* The definition of the symbol [name] by [value] at the closed type [ty]:
-   its sort is [SortProp] when [ty] is a proposition, and [SortType]
-   otherwise. *)
 let closed_definition name value ty =
   mk_def name value ty
     (if Coq_typing.check_prop [] ty then SortProp else SortType)
 
-(* The definition of the symbol [name] that stands for the value [value] at
-   the type [ty] in [ctx], with the term that stands for the value: the
-   function of the free variables of [value] and [ty], at the product of
-   their types, a [closed_definition], and [name] applied to the variables.
-   It is the definition of the symbol of a let ([Coq_transl.remove_let],
-   which puts the term in place of the variable of the let) and of a cast
-   ([Coq_transl.remove_cast], which puts it in place of the cast). *)
+(* The definition of the symbol of a let ([Coq_transl.remove_let]) and of a
+   cast ([Coq_transl.remove_cast]). *)
 let lift_definition ctx name value ty =
   let fvars = get_fvars ctx (App (value, ty)) in
   (closed_definition name (mk_long_lam fvars value) (mk_long_prod fvars ty),
@@ -1304,206 +1197,66 @@ let lift_definition ctx name value ty =
 (* Bounds on guard expansion
 
    A guard at an enumeration, a subset or an empty type is expanded at every
-   occurrence ([Coq_transl.guard_leaf]): at an enumeration to the disjunction
-   of its constructor tags, each with its proof payloads, at a subset to the
-   guard of its carrier with its payloads.  A payload is a formula whose
-   quantifiers are guarded in turn, so an expansion can hold the expansion of
-   another guard, and nothing bounds the result: the guard at [loopE], whose
-   constructor [rollE : (exists _ : loopE, True) -> loopE] has a payload over
-   [loopE] itself, expands into itself, and a chain of declarations with two
-   payloads over the previous one doubles at each link.  Before the class of
-   an instance is memoized, [bounded_class] walks the expansion of its guard
-   symbolically, building no formula, and gives the instance the regular
-   class -- the typing atom at every guard, its constructors in terms, its
-   matches and its structural axioms -- when the expansion is cyclic or
-   holds more than [opt_guard_expansion_budget] symbols.
+   occurrence ([Coq_transl.guard_leaf]).  The payloads of an expansion are
+   formulas whose quantifiers are guarded in turn, so an expansion can hold
+   other expansions without bound: the guard at [loopE], whose constructor
+   [rollE : (exists _ : loopE, True) -> loopE] has a payload over [loopE],
+   expands into itself, and a chain of declarations with two payloads over
+   the previous one doubles at each link.  Before the class of an instance
+   is memoized, [bounded_class] walks the expansion of its guard
+   symbolically and makes the instance regular -- the typing atom at every
+   guard, its constructors in terms, its structural axioms -- when the
+   expansion is cyclic or holds more than [opt_guard_expansion_budget]
+   symbols.
 
-   A node of the walk is an instance whose guard is expanded, in the canonical
-   form of [expansion_key], and its edges are the guards at such instances
-   that its expansion holds.  The walk is a depth-first search which closes
-   the strongly connected components on its way (Tarjan's algorithm).  The
-   members of a component of more than one node, and a node with an edge to
-   itself, are on a cycle; the walk explores the whole component before it
-   closes it, so whichever member it starts from, every member is found on
-   the cycle.  A node on no cycle counts the symbols of its own expansion and
-   of the expansions its edges lead to, an edge to a node on a cycle counting
-   as the typing atom, and an instance over the budget makes every instance
-   whose expansion holds it over the budget too.
+   The nodes of the walk are the instances whose guard is expanded, in the
+   canonical form of [expansion_key], and its edges are the guards at such
+   instances that an expansion holds.  The walk is Tarjan's depth-first
+   search for strongly connected components: the members of a component of
+   more than one node, and a node with an edge to itself, are cyclic.  A
+   node on no cycle counts the symbols of its own expansion and of its
+   targets, an edge to a cyclic node counting as the typing atom.
 
-   An expansion holds another guard wherever the translation of what it
-   converts makes one, and every such path is an edge of the walk.  The walk
-   follows the conversion of terms as [Coq_transl.convert_term], [convert]
-   and [convert_unbridged] perform it, deciding by the predicates they decide
-   by -- [proof_like_after_erasure], [lifts_proposition],
-   [is_membership_candidate], [has_membership_bridge],
-   [case_proof_dependencies], [lift_definition] and [definition_statement]
-   -- into the lifts that put a subterm in an axiom of its own, and the
-   axioms of a lift as [Coq_transl.lambda_lifting], [fix_lifting] and
-   [case_lifting] state them.  It walks a term in one of two modes:
-   counting, in which what it meets counts toward the node, and shared, in
-   which it follows the edges alone.
+   The walk follows the conversion of [Coq_transl.convert_term], [convert]
+   and [convert_unbridged] and the axioms of [Coq_transl.lambda_lifting],
+   [fix_lifting] and [case_lifting], deciding by the same predicates of this
+   module.  What it meets counts toward the node in [Counting] mode: the
+   expansion, and the lifts that the translation mints at each conversion
+   ([$_prop_], [$_let_], [$_cast_], a case on a proof or closing over a
+   proof variable, a lift keyed by such a minted symbol).  A lift that the
+   translation shares through its cache ([$_lam_], [$_fix_], a case closing
+   over no proof, [$_type_], a membership bridge) is emitted once per
+   problem: its occurrence counts, and its axioms are walked once per node
+   in [Shared] mode, for their edges and the indices of their occurrences.
+   Those edges matter: [L] of [Inductive L := l0 | l1 : inhabited L -> L]
+   is on a cycle through its membership bridge.
 
-   What the walk counts.  The expansion of a node is walked counting, and so
-   is, in the mode of what meets it, a lift that the translation mints at
-   each conversion, since an expansion that meets it holds its axioms:
-   [$_prop_] for a proposition in term position; [$_let_] and [$_cast_],
-   with the axioms of their definitions, which [definition_statement] gives
-   -- the lifting of a function, of a fixpoint or of a case under its name,
-   the unfolding of a type, which holds the guard at the value, an
-   equivalence or an equation; the lift of a case on a proof or with a free
-   proof variable; and a lift whose key in the translation holds a minted
-   symbol.
-   A let is walked as the translation converts it: its variable is replaced
-   in its body by a symbol of the walk applied to the free variables of the
-   let ([lift_definition]), whose definition [Defhash] holds while the body
-   is walked, so that the classification, the typing and the head reduction
-   of [saturated_occurrence] see through it as through the symbol of
-   [$_let_].  A fixpoint is lifted likewise, its components being symbols of
-   the walk ([walk_symbol]).  A lift of a term that mentions such a symbol,
-   in itself or in the type of a variable of its context, is keyed in the
-   translation by a symbol minted at each conversion of the let or each
-   lifting of the fixpoint, and is walked once per symbol.  Within a lift,
-   what the translation compiles under the name of the lift is walked in
-   the mode of the lift, by the conditions of the function [compile_case]
-   local to [Coq_transl.case_lifting]: its leading lambdas, a fixpoint or a
-   case after them, the bounds of a case into a proposition on a variable,
-   the branches of a case on a proof that is a variable, of a case on a
-   subset with no index, collapsed to its carrier, and of a case on a
-   variable of the lift.  The branches of that last case are its
-   constructor patterns put for the variable, the parameters of the
-   instance converted in each pattern, at each equation, and the arguments
-   of the branch that are no proof made variables of the lift, those that
-   the indices of the occurrence ford ([ford_indices]) put for their
-   values; the bounds state the index equations of each branch.  The
-   indices of an occurrence on no cycle are converted within its expansion,
-   wherever the occurrence is, so they are walked counting in either
-   mode.
+   The count is an estimate.  It exceeds what is emitted where the walk does
+   not read what the translation decides by -- link equations, dropped
+   bridges, pruned branches, omitted cases, bounds converted once and
+   counted twice -- which only makes more instances regular.  It falls
+   short in one shape: a function that is an instance of a schema
+   ([Coq_transl.remove_lambda]) whose instantiating terms are converted
+   again at each meeting, so a chain of such functions holding two guards
+   at the previous link doubles with no verdict.
 
-   What the walk follows for its edges alone.  A lift that the translation
-   shares through its cache, keyed by the canonical form of the lifted term
-   in its context -- [$_lam_], [$_fix_], a case that closes over no proof on
-   a scrutinee that is no proof, the lift [$_type_] or [$_arrow_] of a
-   product with its unfolding axiom, and the membership bridge of a type
-   that occurs as a term -- is emitted once per problem.  An expansion that
-   meets it holds its occurrence, which counts in the mode of what meets it:
-   the symbol of the lift applied to the free variables of the lifted term,
-   a case on a term that is not a variable included, the right-hand side of
-   whose link axiom, the lift of the case on a variable applied to the
-   converted term, [case_link] walks with the axioms; for the lift of a
-   product, the size of the product, whose occurrence [$_arrow(A', B')]
-   holds the converted domain and codomain; and nothing for a bridge, which
-   has no occurrence.  Its axioms are walked shared, once per node, even
-   beneath a minted lift.  Nothing in them counts toward the node but the
-   indices of the occurrences they hold, which are converted within the
-   expansion of each occurrence, and the edges are followed, since the
-   translation builds the lift within the expansion that first meets it,
-   and its edges close cycles: [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L] is on a cycle
-   through its bridge, which the payload asks for and which holds the
-   expansion of the guard at [L].  The axioms are bounded apart: a guard
-   that a shared axiom states is the guard at an instance with a verdict of
-   its own.  With Hammer ClosureGuards set, the guards that close a lift
-   over its free variables are walked with it.
+   One re-entry remains, which [Coq_transl.expanding_guards] cuts to the
+   typing atom: the expansion substitutes the guarded term for a variable of
+   the telescope, and a lift in a payload that guards that term meets the
+   guard being expanded again.  The propositional match of
+   [{b : bool | if b then A else B}] is lifted with a guard at its
+   scrutinee, while the walk reads the carrier at [bool].  The atom states
+   the membership that the expansion states.
 
-   The count exceeds what is emitted where the walk does not read what the
-   translation decides by, or where the excess is harmless:
-   - the link equation that the translation may state between a lifted
-     function or type and an earlier lift of which it is an instance
-     ([Coq_transl.add_link_axiom]) depends on the lifts registered before,
-     so the walk counts one for every such lift, over every subterm of it;
-   - a membership bridge whose building mints a lift is dropped
-     ([Coq_transl.add_membership_bridge]), and the walk, walking it
-     counting, as beneath a let whose symbol it mentions, counts it as
-     built;
-   - a case with a free proof variable is shared within the declaration
-     being translated, which the walk does not know, so it is counted at
-     each meeting;
-   - the walk reads an application spine whole, where the translation erases
-     a transport, the type argument of [False_rect] or the proof fields of a
-     subset constructor;
-   - the walk counts every branch of a case it compiles inline, where the
-     translation prunes those whose patterns clash with the lift;
-   - the walk counts a case that the translation omits whole: the branches
-     of a case on a variable of the lift on an indexed subset whose indices
-     ford no argument, as the occurrence does not expose them or their
-     telescope cannot be classified (the unforded collapse of the carrier),
-     and the link of a case whose scrutinee has a type that cannot be closed
-     over the variables of the lift ([Coq_transl.case_aux_value]);
-   - the bounds of a case into a proposition state the inhabitation guard,
-     the left-hand side and, per branch, the condition and the body in both
-     bounds from one conversion, so a lift minted in them is emitted once
-     and counted twice;
-   - the walk collapses a case on a subset by the class of the instance
-     before the bounds ([collapsed_subset]), the translation by the class it
-     memoizes, so a subset made regular, whose case the translation states
-     through its branch or a link, counts as collapsed;
-   - the bounds of a case into a proposition close over the variables of
-     the lift with no guard, which the walk counts with ClosureGuards.
-
-   The walk counts less than is emitted in one shape, which no library is
-   known to hold.  A function that is an instance of a schema of the
-   declaration is stated as the schema applied to the converted terms of
-   the instantiation ([Coq_transl.remove_lambda]), which the translation
-   caches only when converting them records no dependency of a lift, as a
-   case may: otherwise each meeting converts them again, and the walk, which
-   reads the function as a shared lift, does not count them.  A chain of
-   such functions whose instantiating terms hold two guards at the previous
-   link doubles at each link with no verdict.
-
-   One re-entry of a guard remains, which [Coq_transl.expanding_guards] cuts
-   to the typing atom: the expansion substitutes the guarded term for a
-   variable of the telescope it instantiates, and a lift in a payload that
-   guards that term meets the guard being expanded again.  The propositional
-   match of [{b : bool | if b then A else B}] is lifted with an inhabitation
-   guard at its scrutinee, the guarded term, while the walk reads the
-   carrier at its own type, [bool].  The atom states the membership that the
-   expansion states, and holds no expansion.  After a failed walk
-   ([expansion_verdict]) the instance takes the verdict of its declaration
-   and otherwise keeps its class, its expansion then being cut only where
-   [expanding_guards] cuts: on a cycle on which a guard meets the guard at
-   the same type as written, and not where a type reaches itself through
-   the variable of a let whose value is a type, in its own payload.
-
-   The count of an instance is an estimate of the symbols of the guard the
-   translation emits once the instances on cycles are regular.  It reads the
-   carrier, the payloads and the index patterns simplified, as the expansion
-   does once it has instantiated them, but the walk instantiates no
-   telescope.  Nor is the count exact in the identifiers and connectives of
-   the emitted guard: [Byte.byte] counts 1024 against 1535 emitted, the
-   sixth link of a chain of enumerations with two payloads over the previous
-   one 1268 against 1649, and the sixth link of a chain whose payload is a
-   proposition in term position with two guards at the previous one 1709
-   against 2216, the axioms of its lifts included.
-
-   The walk reads the declarations and never the memo, so its verdict is a
-   function of the instance, of [Defhash] and of the switches the walk and
-   the classification read -- Hammer MembershipBridge
-   ([is_membership_candidate]), ClosureGuards, IndexTerms
-   ([read_constructor]) and, through the [siblings] of the caller,
-   MutualFixpoints: it does not depend on the instances classified before,
-   on the order in which the translation meets them or on the stack.  The
+   The walk reads the declarations and never the memo, so its verdict
+   depends only on the instance, [Defhash] and the switches it reads
+   (MembershipBridge, ClosureGuards, IndexTerms and, through [siblings],
+   MutualFixpoints), not on the order in which instances are met.  The
    verdicts are cleared with the memo at every [Coq_transl.reinit], and the
-   switches stay the same between two of them: a switch changes only between
-   two commands, and each translation starts with a [reinit].  Every symbol
-   that a node counts is also charged to one allowance of the budget for the
-   whole walk, which bounds the walk itself.  Every visit charges at least
-   one symbol -- a subset its proof fields, an enumeration a tag per
-   constructor, any other class its atom -- and a parameter wherever the
-   expansion uses it, so an expansion that meets instance after instance at
-   distinct parameters, on no cycle, exhausts the allowance.  An instance is
-   thus also regular when the nodes its walk visits hold more symbols than
-   the budget, whatever its own count -- one whose expansion holds, at the
-   typing atom, an instance on a large cycle.
-
-   An instance is regular too when its declaration is, at its formal
-   parameters ([expansion_verdict]): the structural axioms of a declaration
-   relate its constructor at distinct indices, and they are stated unless
-   the declaration is a subset.  The two counts may differ in either
-   direction -- a parameter instantiated by a lambda that discards its
-   argument simplifies a pattern away, one instantiated by a large payload
-   adds to it -- and an instance heavier than its declaration is regular
-   beside a declaration that may be a subset, whose structural axioms are
-   then not stated: their consequences are lost, nothing is contradicted. *)
+   switches change only between commands, each of which starts with a
+   [reinit].  Every counted symbol is also charged to one allowance of the
+   budget for the whole walk, and every visit charges at least one, so a
+   walk over many distinct instances ends over the budget too. *)
 
 exception Expansion_exhausted
 
@@ -1519,10 +1272,8 @@ type expansion_node = {
       cycle closes. *)
 }
 
-(* How the walk counts what it meets: toward the node at each meeting, in its
-   expansion and in what the translation emits within it at each conversion;
-   or for its edges alone, in a lift that the translation emits once per
-   problem. *)
+(* [Counting]: what the walk meets counts toward the node.  [Shared]: it is
+   in a lift emitted once per problem, and is walked for its edges alone. *)
 type walk_mode = Counting | Shared
 
 (* The node of the instance [indname params] in [ctx]: the instance and its
@@ -1538,12 +1289,11 @@ let expansion_key ctx indname params =
 (* The symbols of a lifted symbol applied to the variables [fvars]. *)
 let lift_symbols fvars = 1 + 2 * List.length fvars
 
-(* The number of times the expansion of the guard at an instance of class
-   [cls] converts each index of its occurrence, by position: once per
-   residual equation at the position, once per free occurrence of its
-   formal in the carrier, the payloads and the patterns, and at an
-   enumeration once per constructor argument that it solves, which the tag
-   holds. *)
+(* For each index position of an instance of class [cls], how many times
+   its expansion converts the index: once per residual equation at the
+   position, once per free occurrence of its formal in the carrier, the
+   payloads and the patterns, and at an enumeration once per argument it
+   solves. *)
 let index_uses cls =
   let uses formals parts =
     List.mapi
@@ -1584,11 +1334,9 @@ let rec scrutinee_type ctx = function
   | Lam (_, ty, _) -> Some (ctx, ty)
   | _ -> None
 
-(* The parameters of the family of the scrutinee of a case with
-   [params_num] parameters, the return type [return_type] and the raw return
-   type [raw_return_type], as [Coq_transl.case_lifting] reads them: the
-   arguments of the scrutinee type of the return type, or of the raw return
-   type when the first holds too few. *)
+(* The parameters of the scrutinee's family, read as [Coq_transl.case_lifting]
+   reads them: from the scrutinee type of [return_type], or of
+   [raw_return_type] when the first has too few arguments. *)
 let case_parameters return_type raw_return_type params_num =
   let read return_type =
     match scrutinee_type [] return_type with
@@ -1619,16 +1367,12 @@ type case_branch = {
   branch_body : coqterm;
 }
 
-(* The branches of a case in [ctx] on a variable of the type [scrutinee], or
-   on a proof when [scrutinee] is [None], with the branches [branches] of the
-   constructors [constrs] of [indname] at the parameters [params], as
-   [Coq_transl.case_lifting] prepares those of the constructors that
-   [Defhash] holds, their arguments being the binders of the branches.  A
-   proof argument is the erased proof.  On a variable, the indices of its
-   type ford arguments ([ford_indices]), each argument forded being the
-   index, and the positions that no argument fords are the index equations;
-   nothing is forded on a proof, on a family with no index, or when the
-   positions of the indices cannot be classified. *)
+(* The branches of a case in [ctx] on a variable of type [scrutinee], or on
+   a proof when [scrutinee] is [None], as [Coq_transl.case_lifting] prepares
+   those of the constructors in [Defhash].  A proof argument is erased.  On
+   a variable of an indexed family whose index positions can be classified,
+   its indices ford arguments ([ford_indices]) and the unforded positions
+   give the index equations. *)
 let case_branches ~siblings ctx indname params params_num scrutinee constrs
     branches =
   let indexing =
@@ -1707,14 +1451,10 @@ let case_branches ~siblings ctx indname params params_num scrutinee constrs
           if Defhash.mem cname then [prepare cname branch] else [])
        constrs branches)
 
-(* The body of the branch [branches] of a case in [ctx] on [matched], of the
-   family [indname] at the parameters [params], on a subset with no index:
-   the scrutinee in place of the carrier and the erased proofs in place of
-   the proof fields, as the local [collapse_subset_case] of
-   [Coq_transl.case_lifting] builds it, or [None] for a case on any other
-   instance.  The class is that of the instance before the bounds, and an
-   instance that cannot be classified is regular, as in
-   [guard_occurrence]. *)
+(* The body of the single branch of a case on [matched] of a subset with no
+   index, with the scrutinee for the carrier and erased proofs for the proof
+   fields, as [collapse_subset_case] in [Coq_transl.case_lifting] builds it;
+   [None] for any other instance.  The class is the one before the bounds. *)
 let collapsed_subset ~siblings ctx indname params matched branches =
   match branches with
   | [(arity, branch)] ->
@@ -1739,42 +1479,28 @@ let collapsed_subset ~siblings ctx indname params matched branches =
 (* The number of symbols minted by [walk_symbol], which is never reset. *)
 let walk_symbol_count = ref 0
 
-(* A symbol of [walk_expansion] for a let, a cast or a component of a
-   fixpoint, [prefix] being the prefix of the symbol the translation mints
-   for it ([Coq_transl.remove_let], [Coq_transl.remove_cast],
-   [Coq_transl.fix_lifting]): [prefix] followed by [$] and a number of a
-   supply of its own, not the translation's, and no symbol the translation
-   mints under these prefixes ends with [$] and a number: each ends with a
-   number after [_], or with the name of a binder, which holds no [$] but in
-   [$Anonymous].  The walk removes the definition of its symbol from
-   [Defhash] when it leaves the body of the let or the fixpoint, but a cache
-   that outlives the walk and is keyed by the names of constants may still
-   hold the symbol -- that of
-   [Coq_typing.is_constructor], and the [siblings] of the caller, which the
-   classification consults; the walk writes neither the memo of [classify],
-   nor [expansion_verdicts] at a node it reaches, nor any cache of [Hashing].
-   Since the supply is never reset, a symbol is unique in the process, and no
-   such cache can take one symbol for another. *)
+(* A fresh symbol of the walk for a let, a cast or a fixpoint component,
+   [prefix] being the prefix the translation uses for it.  It ends with [$]
+   and a number, which no symbol the translation mints does.  The walk
+   removes its definitions from [Defhash] when done and writes neither the
+   memo nor the caches of [Hashing], but caches keyed by constant names
+   that it reads ([Coq_typing.is_constructor], [siblings]) may keep a
+   symbol; since the supply is never reset, none can take one symbol for
+   another. *)
 let walk_symbol prefix =
   incr walk_symbol_count;
   prefix ^ "$" ^ string_of_int !walk_symbol_count
 
-(* The walk from the instance [indname params] in [ctx] of class [cls].  The
-   functions [guard], [quantifier] and [formula] follow [Coq_transl.make_guard]
-   and [Coq_transl.prop_to_formula], a binder whose type is a proposition
-   being a premise, with the erased proof substituted for its variable, and
-   any other binder a guarded quantifier; [term], [value] and [unbridged]
-   follow [Coq_transl.convert_term], [Coq_transl.convert] and
-   [Coq_transl.convert_unbridged]; [product] follows [Coq_transl.remove_type]
-   and [unfolding] [Coq_transl.type_to_guard]; [lambda_lifting], [fixpoint]
-   and [case] follow [Coq_transl.lambda_lifting], [Coq_transl.fix_lifting]
-   and [Coq_transl.case_lifting] under the name of a lift; [definition_lift]
-   follows [Coq_transl.add_def_eq_axiom]; and the expansion of a node follows
-   [Coq_transl.expand_guard_leaf], which simplifies the carrier, the payloads
-   and the index patterns.  A term with no lifted subterm counts as many
-   symbols as it has nodes.  The subject of a guard, an index and an erased
-   proof count one symbol each: they are variables of the walk, which
-   instantiates no telescope. *)
+(* The walk from the instance [indname params] in [ctx] of class [cls].  Its
+   local functions follow the translation: [guard], [quantifier] and
+   [formula] follow [Coq_transl.make_guard] and [prop_to_formula]; [term],
+   [value] and [unbridged] follow [convert_term], [convert] and
+   [convert_unbridged]; [product] and [unfolding] follow [remove_type] and
+   [type_to_guard]; [lambda_lifting], [fixpoint] and [case] follow
+   [lambda_lifting], [fix_lifting] and [case_lifting]; [definition_lift]
+   follows [add_def_eq_axiom]; a node's expansion follows
+   [expand_guard_leaf].  The subject of a guard, an index and an erased
+   proof count one symbol each, as the walk instantiates no telescope. *)
 let walk_expansion ~siblings ctx indname params cls =
   let budget = opt_guard_expansion_budget in
   let saturate n = min n (budget + 1) in
@@ -1803,10 +1529,9 @@ let walk_expansion ~siblings ctx indname params cls =
   let expanded ctx ty =
     guard_occurrence (unbounded_occurrence_class ~siblings) ctx ty
   in
-  (* The key of the lift of kind [kind] of [tm] in [ctx], the canonical form
-     of [tm] in its context slice, as the translation keys it, and whether
-     [tm] or a type of that slice mentions a symbol among [minted], so that
-     the key of the translation holds a symbol minted at each conversion. *)
+  (* The key of the lift of kind [kind] of [tm] in [ctx], as the translation
+     keys it, and whether [tm] or a type of its context slice mentions a
+     symbol among [minted], which makes the translation mint it anew. *)
   let lift_key kind ctx tm =
     let slice = context_slice ctx [tm] in
     let key = Hashing.canonical_key slice tm in
@@ -1846,10 +1571,10 @@ let walk_expansion ~siblings ctx indname params cls =
             node.node_low <- min node.node_low target.node_low;
             target
       in
-      (* A target still on the stack is in the component of this node.  The
-         indices of an occurrence on no cycle are converted within the
-         expansion, which the occurrence emits wherever it is, so they count
-         toward this node in any mode. *)
+      (* A target still on the stack is in this node's component.  The
+         indices of an occurrence on no cycle are converted within its
+         expansion wherever it is, so they count toward this node in any
+         mode. *)
       if target.node_on_stack || target.node_cyclic then begin
         emit mode 2;
         unbridged mode ctx ty
@@ -1862,15 +1587,11 @@ let walk_expansion ~siblings ctx indname params cls =
           (index_uses cls);
         if mode = Counting then edges := target :: !edges
       end
-    (* A lift of [tm] that the translation finds in its cache under the
-       canonical form of [tm] in its context, met in [mode] and walked by
-       [walk].  When [tm] or the type of a variable of its context mentions a
-       symbol of the walk, the key of the translation holds a symbol minted
-       at each conversion of the let or each lifting of the fixpoint: the
-       lift is built at that conversion and shared within it alone, and it is
-       walked in [mode] once per symbol.  Any other such lift is emitted once
-       per problem, wherever it is met, and walked once per node for its
-       edges. *)
+    (* A lift that the translation caches under the canonical form of [tm]
+       in its context.  When that key mentions a symbol of the walk, the
+       translation mints the lift at each conversion of the let or
+       fixpoint, so it is walked in [mode] once per symbol; otherwise it is
+       emitted once per problem and walked [Shared] once per node. *)
     and shared mode kind ctx tm walk =
       let (key, minted_key) = lift_key kind ctx tm in
       let (walked, mode) =
@@ -1892,22 +1613,17 @@ let walk_expansion ~siblings ctx indname params cls =
     and shared_lift mode kind ctx tm walk =
       let fvars = occurrence mode ctx tm in
       shared mode kind ctx tm (fun mode -> walk mode fvars)
-    (* An axiom of a lift closed over [vars] in [ctx] whose left-hand side is
-       the symbol of the lift applied to [args]: its connective, its
-       quantifiers, its left-hand side, in which a variable of the lift,
-       never a proof, counts one symbol, and, with Hammer ClosureGuards, the
-       guards at the variables. *)
+    (* An axiom of a lift closed over [vars], its left-hand side the symbol
+       applied to [args]: a variable argument counts one symbol, and with
+       ClosureGuards the guards at [vars] are walked. *)
     and equation mode ctx vars args =
       emit mode (2 + List.length vars + List.length args);
       List.iter
         (function Var _ -> emit mode 1 | arg -> term mode ctx arg) args;
       closure mode ctx vars
-    (* The link equation that the translation may state between a lifted
-       function or type [tm] and an earlier lift of which it is an instance
-       ([Coq_transl.add_link_axiom]), which converts as terms the subterms of
-       [tm] that instantiate the earlier lift.  Whether there is one depends
-       on the lifts registered before, which the walk does not read, so it
-       counts one for every such lift, over every subterm of [tm]. *)
+    (* The link equation that [Coq_transl.add_link_axiom] may state for a
+       lifted function or type.  Whether it does depends on earlier lifts,
+       so the walk counts one over every subterm of [tm]. *)
     and link mode ctx tm =
       match tm with
       | Lam (name, ty, body) | Prod (name, ty, body) ->
@@ -2026,13 +1742,10 @@ let walk_expansion ~siblings ctx indname params cls =
           if check_prop ctx tm then formula mode ctx tm else product mode ctx tm
       | Var _ | Const _ | SortProp | SortSet | SortType | IndType _ ->
           emit mode 1
-    (* The axioms of the definition [def] of the symbol of a let or a cast
-       met in [mode], which is not a proposition, as its
-       [definition_statement] states them ([Coq_transl.add_def_eq_axiom]),
-       minted at each conversion of the let or the cast.  A function, a
-       fixpoint and a case are lifted under the name of the symbol, with no
-       link equation, which the walk of a lifted function as a term would
-       count over its binder types. *)
+    (* The axioms of the definition [def], not a proposition, of a let or
+       cast symbol, as [Coq_transl.add_def_eq_axiom] states them.  A
+       function, fixpoint or case is lifted under the symbol's name with no
+       link equation. *)
     and definition_lift mode (name, defined, ty, _) =
       match definition_statement name defined ty with
       | Def_lambda | Def_fixpoint | Def_case ->
@@ -2055,11 +1768,10 @@ let walk_expansion ~siblings ctx indname params cls =
        formula, any other term a term. *)
     and definition mode ctx tm =
       if check_prop ctx tm then formula mode ctx tm else term mode ctx tm
-    (* The lifting of [tm] in [ctx] closed over [vars]: its leading lambdas
-       are variables of its axioms, a fixpoint or a case after them is lifted
-       in turn under the same name, and any other body is the right-hand side
-       of its equation, an atomic proposition with its equation of terms as
-       well. *)
+    (* The lifting of [tm] closed over [vars]: its leading lambdas are
+       variables of its axioms, a fixpoint or case after them is lifted
+       under the same name, and any other body is the right-hand side of
+       its equation. *)
     and lambda_lifting mode ctx vars tm =
       match tm with
       | Lam (name, ty, body) ->
@@ -2075,11 +1787,9 @@ let walk_expansion ~siblings ctx indname params cls =
             equation mode ctx vars args;
             term mode ctx tm
           end
-    (* The lifting in [ctx], closed over [vars], of the fixpoint of the
-       components [names] at the types [types] with the bodies [bodies]: each
-       component is a symbol minted at each lifting, defined in [Defhash] at
-       its type closed over [vars], and applied to [vars] in the bodies, each
-       of which is a [lambda_lifting]. *)
+    (* The lifting of a fixpoint closed over [vars]: each component is a
+       fresh symbol, defined in [Defhash] at its type closed over [vars] and
+       applied to [vars] in the bodies. *)
     and fixpoint mode ctx vars names types bodies =
       let symbols =
         List.map (fun name -> walk_symbol ("$_fix_" ^ name ^ "_")) names
@@ -2104,27 +1814,15 @@ let walk_expansion ~siblings ctx indname params cls =
                      simple_subst name component body)
                   body components))
           bodies)
-    (* The lifting of the case [tm] in [ctx] closed over [vars], its
-       left-hand side the symbol of the lift applied to [args], as the
-       function [compile_case] local to [Coq_transl.case_lifting] compiles
-       it, by the conditions it decides by, its branches as
-       [case_branches] prepares them.  A case into a proposition and a case
-       on a proof have no axiom when [Defhash] lacks a constructor of their
-       family.  A case into a proposition is, on a variable, its two
-       bounds, each with the inhabitation guard at the scrutinee and, per
-       branch, the guards at the arguments of the branch, the premises of
-       its proof arguments, its condition -- the equation of the scrutinee
-       with the constructor pattern and the index equations -- and its body,
-       a formula.  A case on a proof that is a variable, a case on a
-       variable of [vars] and a case on a subset with no index, collapsed to
-       its carrier, are compiled inline, the body of a branch in turn.  On a
-       variable of [vars], the arguments of a branch that are no proof are
-       variables of the lift in place of the variable, and the constructor
-       pattern is put for the variable in the left-hand side, in the types
-       of the variables after it and in the body.  Any other case is the
-       [case_link] of its scrutinee.  A function is compiled inline, a proof
-       binder being erased, and any other body is the right-hand side of an
-       equation. *)
+    (* The lifting of the case [tm] closed over [vars], its left-hand side
+       the symbol applied to [args], as the local [compile_case] of
+       [Coq_transl.case_lifting] compiles it: a case into a proposition on
+       a variable by its two bounds; a case on a proof variable, on a
+       variable of [vars] or on a subset with no index inline, branch by
+       branch, a variable of [vars] replaced by each constructor pattern;
+       any other case by its [case_link].  A case into a proposition or on
+       a proof has no axiom when [Defhash] lacks a constructor of its
+       family. *)
     and case mode ctx vars args tm =
       match simpl tm with
       | Case (indname, matched, return_type, raw_return_type, params_num,
@@ -2221,13 +1919,10 @@ let walk_expansion ~siblings ctx indname params cls =
       | body ->
           equation mode ctx vars args;
           definition mode ctx body
-    (* The equation of the symbol of the case on [matched] in [ctx] closed
-       over [vars], its left-hand side the symbol applied to [args], with the
-       lift of the case on a variable, a function of the scrutinee, applied
-       to the converted scrutinee unless the scrutinee is a proof, which the
-       equation leaves out.  That lift is minted at each conversion when its
-       scrutinee is a proof or when it closes over a proof, and shared
-       otherwise. *)
+    (* The equation of a case on a term that is not a variable: its symbol
+       equals the lift of the case on a variable applied to the converted
+       scrutinee, which is left out when it is a proof.  That lift is shared
+       unless its scrutinee is a proof or it closes over a proof. *)
     and case_link mode ctx vars args
         (indname, matched, return_type, raw_return_type, params_num,
          branches) =
@@ -2381,25 +2076,17 @@ let declaration_formals indname =
                 (Hhlib.take params_num (Coq_typing.get_type_args ind_ty)))
       with Failure _ -> None
 
-(* The verdict of the bounds on the instance [indname params] in [ctx] of
-   class [cls], computed once per [expansion_key]: that of
-   its walk, or, when the walk finds the expansion bounded, that of the
-   declaration at its [declaration_formals].  The structural axioms of a
-   declaration are stated unless [classify_decl] classifies it as a subset,
-   and they hold of its constructor at every instance: injectivity and
-   inversion recover the solved indices from a constructor application, so
+(* The verdict of the bounds on an instance, computed once per
+   [expansion_key]: that of its walk or, when the walk finds the expansion
+   bounded, that of its declaration at [declaration_formals].  The
+   declaration's verdict is inherited because its structural axioms, stated
+   unless [classify_decl] makes it a subset, relate its constructor at
+   every instance: injectivity and inversion recover the solved indices, so
    an instance collapsed to its carrier beside them would equate distinct
-   indices.  A declaration that [classify_decl] leaves unclassified keeps its
-   structural axioms whatever the bounds, as every parameter-dependent
-   declaration does, and the instances of such an indexed subset are regular
-   ([occurrence_class]).  A guard the walk cannot classify is the typing
-   atom there as in the translation, [guard_occurrence] answering [None]
-   for both.  A walk that fails otherwise -- on a term whose type
-   [Coq_typing] cannot compute, which [check_prop] reports as
-   [Not_classifiable], or with any other error that [CErrors.noncritical]
-   accepts -- counts as bounded: after a failed walk the instance takes the
-   verdict of its declaration and otherwise keeps its class, its expansion
-   then being cut only where [Coq_transl.expanding_guards] cuts. *)
+   indices.  The converse is harmless: an instance made regular beside a
+   subset declaration only lacks consequences of axioms not stated.  A walk
+   that fails with a noncritical error counts as bounded; the expansion is
+   then cut only where [Coq_transl.expanding_guards] cuts. *)
 let rec expansion_verdict ~siblings ctx indname params cls =
   let key = expansion_key ctx indname params in
   match Hashtbl.find_opt expansion_verdicts key with
@@ -2437,11 +2124,8 @@ and declaration_verdict ~siblings key indname =
         end
   | None -> Expansion_bounded
 
-(* [cls], the class of the instance [indname params] in [ctx] before the
-   bounds, or [CRegular] when its [expansion_verdict] is a cycle or the
-   budget.  A walk that fails counts as bounded
-   ([expansion_verdict]), and unless the declaration is regular the
-   translation then meets whatever the expansion meets. *)
+(* [cls], or [CRegular] for a subset or an enumeration whose
+   [expansion_verdict] is a cycle or the budget. *)
 let bounded_class ~siblings ctx indname params cls =
   match cls with
   | CSubset _ | CEnum _ ->
@@ -2549,16 +2233,18 @@ let mask_of_types ctx types =
 let argument_mask ctx telescope args =
   mask_of_types ctx (argument_types telescope args)
 
-(* Whether an informative argument of type [ty] is informative at every
-   instance of the variables [varying]: the conclusion of [ty], after its
-   products, lets and casts, head-reduced as [reduce_head] reduces it, is a
-   sort, a constant -- an inductive, or a constant that does not unfold
-   -- or a variable not in [varying], whose sort no instance changes; or it
-   is any other term, a stuck elimination or one that the reduction could
-   not finish, that mentions no variable of [varying], which an instance
-   leaves as it is.  A variable of [varying], applied or not, may be a
-   proposition at an instance, and so may a stuck elimination that
-   mentions one. *)
+(* Whether an informative argument of type [ty] stays informative at every
+   instance of the variables [varying]: the conclusion of [ty], head-reduced
+   as [reduce_head] reduces it, is a sort, a constant or a variable not in
+   [varying]; or it is any other term (a stuck elimination, or one that the
+   reduction could not finish) that mentions no variable of [varying].  A
+   constructor pattern is read once, at the variables of [ctx], and the rule
+   that states it applies at every instance of [varying]; where an
+   informative field became a proof, the translation would drop it and the
+   constructor's spine would no longer match the pattern.  So a field of
+   type [A] with [A] in [varying] is rejected, as [A] may be a proposition
+   at one instance and data at another, while one of type [list A] is
+   data at every instance. *)
 let informative_at_every_instance ~varying ty =
   let rec determined varying ty =
     let exhausted = ref false in
