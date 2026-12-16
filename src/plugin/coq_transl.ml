@@ -1029,7 +1029,8 @@ let on_trial expand =
     try Some (expand ()) with Expansion_exceeded -> None)
 
 (* The instances whose membership definitions are being built, innermost
-   first. *)
+   first, each with the symbol of its definition, or with none where its
+   guard is expanded one level for want of a shared atom. *)
 let defining_guards = ref []
 
 (* Whether the guard at [instance] may be defined, or expanded one level,
@@ -1045,15 +1046,14 @@ let defining_guards = ref []
 let shrinks_chain (_, ty) =
   let family ty = fst (flatten_app ty) in
   List.for_all
-    (fun (_, defined) ->
+    (fun ((_, defined), _) ->
        family defined <> family ty || term_size ty < term_size defined)
     !defining_guards
 
-(* By instance, the instances whose atoms its membership definition states
-   while their own definitions are being built: they are not among the
-   axioms the definition carries, and wherever it is stated they have to be
-   stated too.  Bound tentatively, as the definitions are. *)
-let definition_needs = Hashtbl.create 17
+(* By symbol, the axioms of the membership definitions, each with those of
+   the lifts and definitions built while it was.  Bound tentatively, as the
+   definitions are. *)
+let definition_bundles = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
 let conjecture_name = "_HAMMER_GOAL"
@@ -2739,10 +2739,10 @@ and guard_leaf ctx ty x =
      let atom () = instance_atom ctx x instance indname params indices in
      if !expanding_guards <> [] then
        if List.mem instance !expanding_guards ||
-          List.mem instance !defining_guards
+          List.mem_assoc instance !defining_guards
        then raise Expansion_exceeded
        else in_place ()
-     else if List.mem instance !defining_guards then
+     else if List.mem_assoc instance !defining_guards then
        atom () >>= function
        | Some atom -> return atom
        | None -> expand_guard_leaf ctx ty x None
@@ -2757,7 +2757,7 @@ and guard_leaf ctx ty x =
                 one level, the instance standing as defined, so that its
                 nested guards are not expanded again. *)
              let defining = !defining_guards in
-             defining_guards := instance :: defining;
+             defining_guards := (instance, None) :: defining;
              Fun.protect ~finally:(fun () -> defining_guards := defining)
                (fun () -> expand_guard_leaf ctx ty x occurrence)
           | None ->
@@ -3502,61 +3502,55 @@ and add_membership_bridge ctx ty =
    guard one level, each nested guard stated as [guard_leaf] states it.  One
    instance has one definition, cached as the lifts are, whose symbol in
    the cache makes [with_lift_dependencies] replay its structural
-   dependencies with it.  An instance asked for while its definition is
-   being built states the atom only: the definition is recursive, and
-   wherever a definition built meanwhile is stated, this one is stated too
-   ([definition_needs]).  A definition asked for while others are being
-   built, and not built before, is built only where [shrinks_chain] allows
-   it; otherwise it is not stated, and its atom says nothing.  The count of
-   unshared lifts is restored on return, so that the definition does not
-   count for the conversion that asks for it. *)
+   dependencies with it, and whose axioms are kept by its symbol
+   ([definition_bundles]).  An instance asked for while its definition is
+   being built states the atom only: the definition is recursive, and the
+   lifts and definitions built meanwhile carry its symbol among their
+   dependencies, so that it is stated wherever they are
+   ([definition_dependencies]).  A definition asked for while others are
+   being built, and not built before, is built only where [shrinks_chain]
+   allows it; otherwise it is not stated, and its atom says nothing.  The
+   count of unshared lifts is restored on return, so that the definition
+   does not count for the conversion that asks for it. *)
 and membership_definition instance =
   let (cctx, cty) = instance in
   let key = Hashing.canonical_pair_key cctx cty in
-  if List.mem instance !defining_guards then begin
-    let rec meanwhile = function
-      | defined :: defining when defined <> instance ->
-         let needs =
-           Option.default [] (Hashtbl.find_opt definition_needs defined)
-         in
-         if not (List.mem instance needs) then
-           Hashing.bind_tentatively definition_needs defined
-             (instance :: needs);
-         meanwhile defining
-      | _ -> ()
-    in
-    meanwhile !defining_guards;
-    return ()
-  end else if
-    Hashing.find_key "member" coqterm_hash key = None &&
-    not (shrinks_chain instance)
-  then
-    return ()
-  else begin
-    let unshared = !unshared_lifts in
-    Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
-      with_lift_dependencies (fun () ->
-        Hashing.find_or_insert_key "member" coqterm_hash key
-          (fun cctx cty ->
-             let name = "$_member_" ^ unique_id () in
-             let trials = !expanding_guards
-             and symbols = !expansion_symbols
-             and defining = !defining_guards in
-             expanding_guards := [];
-             defining_guards := instance :: defining;
-             Fun.protect
-               ~finally:(fun () ->
-                 expanding_guards := trials;
-                 expansion_symbols := symbols;
-                 defining_guards := defining)
-               (fun () -> add_membership_axiom name cctx cty) >>
-             return (Const(name)))))
-    >>
-    mapM membership_definition
-      (Option.default [] (Hashtbl.find_opt definition_needs instance))
-    >>
-    return ()
-  end
+  match List.assoc_opt instance !defining_guards with
+  | Some symbol ->
+     Option.iter Lift_dependencies.record symbol;
+     return ()
+  | None
+       when Hashing.find_key "member" coqterm_hash key = None &&
+            not (shrinks_chain instance) ->
+     return ()
+  | None ->
+     let unshared = !unshared_lifts in
+     let definition =
+       Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
+         with_lift_dependencies (fun () ->
+           Hashing.find_or_insert_key "member" coqterm_hash key
+             (fun cctx cty ->
+                let name = "$_member_" ^ unique_id () in
+                let trials = !expanding_guards
+                and symbols = !expansion_symbols
+                and defining = !defining_guards in
+                expanding_guards := [];
+                defining_guards := (instance, Some name) :: defining;
+                Fun.protect
+                  ~finally:(fun () ->
+                    expanding_guards := trials;
+                    expansion_symbols := symbols;
+                    defining_guards := defining)
+                  (fun () -> add_membership_axiom name cctx cty) >>
+                return (Const(name)))))
+     in
+     begin match definition with
+     | (Const(name), _) ->
+        Hashing.bind_tentatively definition_bundles name
+          (extract_axioms definition)
+     | _ -> internal_error "membership definition without its symbol"
+     end;
+     definition >> return ()
 
 (* The axiom [name] of the membership definition of the instance [cty] in
    [cctx].  Where a variable of [cctx] stands for a type or a type family,
@@ -5353,6 +5347,22 @@ end
 (***************************************************************************************)
 (* Translation *)
 
+(* [dependencies] with the dependencies of the membership definitions among
+   them, in turn: those a definition delivered as it was built, among them
+   the definitions whose atoms it states while they were being built. *)
+let definition_dependencies dependencies =
+  let rec close closed = function
+    | [] -> closed
+    | dependency :: rest when List.mem dependency closed -> close closed rest
+    | dependency :: rest ->
+       close (dependency :: closed) (Lift_dependencies.find dependency @ rest)
+  in
+  close [] dependencies
+
+(* The axioms of the declaration [name], with the membership definitions it
+   depends on: a lift or a definition built while a definition was being
+   built may state its atom, and carries it as a dependency
+   ([membership_definition]). *)
 let translate name =
   wf_mark := false;
   proof_case_counter := 0;
@@ -5363,7 +5373,10 @@ let translate name =
     Fun.protect ~finally:(fun () -> translation_owner := previous_owner)
       (fun () -> extract_axioms (add_def_axioms (Defhash.find name)))
   in
-  compose_axioms [axs]
+  let dependencies = definition_dependencies (Case_dependencies.find name) in
+  List.iter (Case_dependencies.add name) dependencies;
+  compose_axioms
+    (axs :: List.filter_map (Hashtbl.find_opt definition_bundles) dependencies)
 
 let retranslate lst =
   List.iter
@@ -5430,7 +5443,8 @@ let problem_bundles lst =
   let siblings = named_siblings lst in
   retranslate siblings;
   let structural =
-    List.concat (List.map Case_dependencies.find (lst @ siblings))
+    List.filter (fun name -> not (Hashtbl.mem definition_bundles name))
+      (List.concat (List.map Case_dependencies.find (lst @ siblings)))
   in
   retranslate structural;
   let bundles =
@@ -5477,7 +5491,7 @@ let cleanup () =
   Lift_owners.clear ();
   Hashtbl.clear type_unfolding_hash;
   translation_owner := "";
-  Hashtbl.clear definition_needs;
+  Hashtbl.clear definition_bundles;
   Hashing.clear coqterm_hash
 
 let reinit_problem defs hyps =
