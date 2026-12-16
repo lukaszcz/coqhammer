@@ -603,9 +603,15 @@ let charged = ref false
 (* [make ()], the building of a lift, outside the expansion on trial, if
    any: the lift states its body by axioms of its own and costs the formula
    it occurs in only its symbol, so the guards of its body are not
-   components of the expansion and are decided on their own.  The
-   instances on [expanding_guards] stay, so that one met again through a
-   lift still stops its expansion. *)
+   components of the expansion and are decided on their own, each on a
+   trial of its own.  The instances on [expanding_guards] stay: one met
+   again through a lift stops its expansion, and one that does not shrink
+   them ([shrinks]) starts no trial of its own and stops it too.  So the
+   trials nested through lifts end: the expansions charged to one trial are
+   nested no deeper than its budget allows, and each trial started in the
+   body of a lift is at an instance strictly smaller than those of its
+   family on the stack, and the families are finitely many, so the depth of
+   these trials is bounded by the instances and not by the budget. *)
 let outside_expansion make =
   let symbols = !expansion_symbols and charging = !charged in
   charged := false;
@@ -1055,22 +1061,26 @@ let on_trial expand =
    guard is expanded one level for want of a shared atom. *)
 let defining_guards = ref []
 
-(* Whether the guard at [instance] may be defined, or expanded one level,
-   while the instances on [defining_guards] are: where no instance of its
-   family is among them, or where it is smaller than every such instance.  A
-   family nested in itself through its parameters is met at a smaller
-   instance, a subterm of its parameters; an instance that is not smaller is
-   where a chain of definitions could go on for ever, as at a constructor
-   whose payload mentions the family at a grown parameter, [G (S n)] in a
-   payload of [G n].  Along a chain of nested definitions the sizes of the
+(* Whether [instance] is smaller than every instance of its family among
+   [instances], or no instance of its family is among them.  A family nested
+   in itself through its parameters is met at a smaller instance, a subterm
+   of its parameters; an instance that is not smaller is where a chain could
+   go on for ever, as at a constructor whose payload mentions the family at a
+   grown parameter, [G (S n)] in a payload of [G n].  Along a chain of
+   instances each of which shrinks the ones before it, the sizes of the
    instances of each family strictly decrease, and the families are finitely
-   many, so the chain ends. *)
-let shrinks_chain (_, ty) =
+   many, so the chain ends, at a depth that depends on the instances only. *)
+let shrinks instances (_, ty) =
   let family ty = fst (flatten_app ty) in
   List.for_all
-    (fun ((_, defined), _) ->
-       family defined <> family ty || term_size ty < term_size defined)
-    !defining_guards
+    (fun (_, other) ->
+       family other <> family ty || term_size ty < term_size other)
+    instances
+
+(* Whether the guard at [instance] may be defined, or expanded one level,
+   while the instances on [defining_guards] are: where it [shrinks] them, so
+   that a chain of nested definitions ends. *)
+let shrinks_chain instance = shrinks (List.map fst !defining_guards) instance
 
 (* By symbol, the axioms of the membership definitions, each with those of
    the lifts and definitions built while it was.  Bound tentatively, as the
@@ -2749,9 +2759,10 @@ and guarded_binder ctx vname ty =
    being built, since that instance reaches itself: it is stopped.  The
    other guards in the body of a lift met in an expansion are not its
    components, since the lift costs it only its symbol, and are decided on
-   their own ([outside_expansion]).  Met where its own definition is being
-   built, and not on trial, an instance has its atom, which makes the
-   definition recursive. *)
+   their own ([outside_expansion]), on a trial of their own only where they
+   shrink the instances on trial ([shrinks]); otherwise the expansion is
+   stopped.  Met where its own definition is being built, and not on trial,
+   an instance has its atom, which makes the definition recursive. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
@@ -2772,6 +2783,8 @@ and guard_leaf ctx ty x =
        atom () >>= function
        | Some atom -> return atom
        | None -> expand_guard_leaf ctx ty x None
+     else if not (shrinks !expanding_guards instance) then
+       raise Expansion_exceeded
      else
        begin match on_trial in_place with
        | Some expansion -> expansion
