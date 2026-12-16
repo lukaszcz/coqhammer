@@ -111,19 +111,6 @@ val template_at_targets :
   template -> params:string list -> variables:formal list ->
   targets:pat list -> template
 
-type outcome =
-  | Clash
-  (* two distinct constructors of one data inductive meet: the branch is
-     impossible at the targets *)
-  | Match of (string * pat) list * (pat * pat) list
-  (* the solved fields with their solutions, in solving order, and the
-     residual equations [(target, pattern)] *)
-
-(* What a trial of one branch rests on besides the family's inverse: the
-   names of the local equalities it consulted, in the order of first use and
-   each once. *)
-type used = { local_eqs : string list }
-
 (* Local equalities prepared for the matcher ([match_indices]). *)
 type local_equalities
 
@@ -135,12 +122,16 @@ val prepare_local_equalities : (string * pat * pat) list -> local_equalities
 val no_local_equalities : local_equalities
 
 (* [match_indices ~local_eqs ~targets br] compares the targets with
-   [br.br_indices], position by position, with no reduction and no
-   search.
-   [used] holds every equality that the trial consulted, past a clash. *)
+   [br.br_indices], position by position, with no reduction and no search.
+   It gives the solved fields with their solutions, in solving order, and
+   the residual equations [(target, pattern)], or [None] where two distinct
+   constructors of one data inductive meet, so that the branch is
+   impossible at the targets; and the names of the local equalities that
+   the trial consulted, past a clash, in the order of first use and each
+   once. *)
 val match_indices :
-  local_eqs:local_equalities ->
-  targets:pat list -> branch -> outcome * used
+  local_eqs:local_equalities -> targets:pat list -> branch ->
+  ((string * pat) list * (pat * pat) list) option * string list
 
 (* An alternative of a rule: the disjunct a constructor contributes, in
    pieces.  [alt_links] are the witnesses and conjuncts of its fields and
@@ -157,7 +148,7 @@ type alternative = {
 }
 
 (* [alternative ~subject br solved residual] is the alternative of the branch
-   [br] at the match [Match (solved, residual)], with [subject] the variable
+   [br] at the match [(solved, residual)], with [subject] the variable
    of the inhabitant of a data family, stated equal to the spine. *)
 val alternative :
   subject:string option -> branch -> (string * pat) list ->
@@ -187,22 +178,15 @@ val pattern_consequent :
 val rule :
   outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
 
-(* The number of nodes of a formula, as [Coqterms.term_size] counts them. *)
-val size : coqterm -> int
-
-(* Whether a formula is clausified asserted or denied. *)
-type polarity = Positive | Negative
-
 (* A product of two counts, saturating at the cap of [clause_estimate]. *)
 val saturating_mul : int -> int -> int
 
-(* [clause_estimate polarity fm] estimates the clauses and the literal
-   occurrences of the clausal normal form of [fm] at [polarity], as
-   [(clauses, literals)], in time linear in [fm]; both saturate at a cap.
-   [None] where [fm] is not a first-order formula of the translation. *)
-val clause_estimate : polarity -> coqterm -> (int * int) option
+(* [clause_estimate fm] estimates the clauses of the clausal normal form of
+   [fm], in time linear in [fm]; it saturates at a cap.  [None] where [fm]
+   is not a first-order formula of the translation. *)
+val clause_estimate : coqterm -> int option
 
-(* Whether the match [Match (solved, residual)] of [br] at [targets] solves
+(* Whether the match [(solved, residual)] of [br] at [targets] solves
    a field, or leaves fewer nontrivial residual equations than the generic
    branch at the same indices has. *)
 val simplifies :
@@ -212,14 +196,15 @@ val simplifies :
 (* A layer of a local fact: its node, the translation's own; its targets;
    the number of constructors of its family; the formulas that the problem
    states otherwise; the survivors' alternatives, in constructor order, each
-   with whether its match [simplifies]; and what every trial used. *)
+   with whether its match [simplifies]; and the local equalities that each
+   trial consulted. *)
 type 'n layer = {
   ly_node : 'n;
   ly_targets : pat list;
   ly_constructors : int;
   ly_stated : coqterm list;
   ly_survivors : (alternative * bool) list;
-  ly_used : used list;
+  ly_used : string list list;
 }
 
 (* What the translation offers at a recursive entry: its layer; no layer,
@@ -290,21 +275,19 @@ type 'c leaf = {
   lf_visit : 'c visit option;
 }
 
-(* A cover: its leaves in ordinal order. *)
-type 'c cover = { cv_leaves : 'c leaf list }
-
 (* The work, in visited term nodes, of matching every branch of [tm] at
    [targets] and assembling its alternative; saturating. *)
 val visit_work :
   template -> local_eqs:local_equalities -> targets:pat list -> int
 
-(* The cover grown from [root], breadth-first, by atomic splits within the
+(* The leaves, in ordinal order, of the cover grown from [root],
+   breadth-first, by atomic splits within the
    bounds [opt_spec_*] of [Coq_transl_opts], the charge of the family
    relative to [inverse], the size and the clause estimate of the generic
    inverse; [None] for the clause estimate admits no split.  No leaf is
    partial. *)
 val walk_cover :
-  inverse:int * int option -> ('n, 'c) cover_oracle -> 'n -> 'c cover
+  inverse:int * int option -> ('n, 'c) cover_oracle -> 'n -> 'c leaf list
 
 (* The candidate rule of a leaf: the leaf's variables, as the antecedent
    states them; the constructors eliminated, and the fields solved beyond
@@ -329,6 +312,6 @@ type candidate = {
    from the targets. *)
 val emission : targets:pat list -> candidate -> bool
 
-(* The cover with every variable name, bound or free, renamed injectively
-   to a fresh name. *)
-val refresh_cover : candidate cover -> candidate cover
+(* The leaves of a cover with every variable name, bound or free, renamed
+   injectively to a fresh name. *)
+val refresh_cover : candidate leaf list -> candidate leaf list

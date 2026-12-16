@@ -267,7 +267,7 @@ type local_equalities = {
   eqs_replacements : (coqterm, string * pat) Hashtbl.t;
   (* the first equality between two terms, in both orientations *)
   eqs_identifications : (coqterm * coqterm, string) Hashtbl.t;
-  (* the unfolded size of each replaced stuck term *)
+  (* the unfolded size of a replaced stuck term, filled on demand *)
   eqs_unfolded : (coqterm, int) Hashtbl.t;
   (* the unfolded pattern of a replaced stuck term, filled on demand *)
   eqs_unfolded_patterns : (coqterm, pat) Hashtbl.t;
@@ -352,22 +352,15 @@ let prepare_local_equalities eqs =
   Hashtbl.iter
     (fun t side -> if not (cyclic t) then Hashtbl.add replacements t side)
     ctor_sides;
-  (* with no cycle left, the unfolding ends *)
-  let unfolded = Hashtbl.create (Hashtbl.length replacements) in
-  Hashtbl.iter
-    (fun t _ ->
-       ignore
-         (read_unfolded replacements unfolded (sizes ~stuck:term_size)
-            (PStuck t)))
-    replacements;
   { eqs_replacements = replacements;
     eqs_identifications = identifications;
-    eqs_unfolded = unfolded;
+    eqs_unfolded = Hashtbl.create (Hashtbl.length replacements);
     eqs_unfolded_patterns = Hashtbl.create (Hashtbl.length replacements) }
 
 (* The number of nodes of [p] at its unfolding by the replacements of
-   [eqs], as [sizes] counts them.  A shared unfolding ([k1 = (k2, k2)], [k2
-   = (k3, k3)], ...) grows exponentially, so the counts saturate. *)
+   [eqs], as [sizes] counts them; with no cyclic replacement, the unfolding
+   ends.  A shared unfolding ([k1 = (k2, k2)], [k2 = (k3, k3)], ...) grows
+   exponentially, so the counts saturate. *)
 let unfolded_size eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded
     (sizes ~stuck:term_size) p
@@ -377,12 +370,6 @@ let unfolded_size eqs p =
    unfolded size it has charged. *)
 let unfolded_pattern eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded_patterns patterns p
-
-type outcome =
-  | Clash
-  | Match of (string * pat) list * (pat * pat) list
-
-type used = { local_eqs : string list }
 
 (* The fields of [br] are fresh: none occurs in a target or in a side of a
    local equality.  A [PVar] on the pattern side that is not a field is
@@ -503,13 +490,12 @@ let match_indices ~local_eqs ~targets br =
   let (solved, residual) =
     walk [] [] (List.combine targets br.br_indices)
   in
-  ((if !clash then Clash else Match (solved, residual)),
-   { local_eqs = List.rev !consulted })
+  ((if !clash then None else Some (solved, residual)), List.rev !consulted)
 
 (* The equalities that a fact drawn from the trials [used] rests on, those
    that clash included, sorted and each once. *)
 let consulted_equalities used =
-  Hhlib.sort_uniq String.compare (List.concat_map (fun u -> u.local_eqs) used)
+  Hhlib.sort_uniq String.compare (List.concat used)
 
 type link =
   | Witness of string
@@ -532,7 +518,7 @@ let is_identity t =
    that the substitution makes an identity is dropped, as is an identity
    residual.  The residuals need no substitution: [match_indices] gives
    them at the solution, and a solution holds no field that a witness could
-   capture.  A spine with no subject raises [Hammer_errors.HammerError]. *)
+   capture.  A spine needs a subject. *)
 let alternative ~subject br solved residual =
   let solutions = List.map (fun (y, p) -> (y, lazy (term_of_pat p))) solved in
   let substitute t =
@@ -568,9 +554,7 @@ let alternative ~subject br solved residual =
     match subject, br.br_spine with
     | Some x, Some spine -> [mk_eq (Var x) (substitute spine)]
     | _, None -> []
-    | None, Some _ ->
-       raise (Hammer_errors.HammerError
-                ("internal translation error: no subject of " ^ br.br_ctor))
+    | None, Some _ -> invalid_arg "Spec_rules.alternative: no subject"
   in
   { alt_links = links; alt_equations = residuals @ subject;
     alt_recursive =
@@ -704,17 +688,9 @@ let rule ~outer ~atom consequent =
      | Implication c -> mk_impl atom c
      | Nothing -> mk_impl atom (Const "$True"))
 
-(* A physically shared subterm counts at each occurrence, as in the printed
-   formula. *)
-let size = term_size
+let conjoin = saturating_add
 
-type polarity = Positive | Negative
-
-let conjoin (c, l) (d, m) = (saturating_add c d, saturating_add l m)
-
-let disjoin (c, l) (d, m) =
-  (saturating_mul c d,
-   saturating_add (saturating_mul d l) (saturating_mul c m))
+let disjoin = saturating_mul
 
 exception Not_estimable
 
@@ -722,18 +698,19 @@ exception Not_estimable
    disjunction over conjunction in the negation normal form with the
    quantifiers dropped, before any simplification or definition that a
    clausifier might introduce.  One walk gives each subformula both
-   polarities.  A literal is [(1, 1)]; [(c, L) & (d, M)] is [(c + d, L +
-   M)] and [(c, L) | (d, M)] is [(c * d, d * L + c * M)].  A denied [a <=>
-   b] is [(a | b) & (~a | ~b)], not the equivalent [(a & ~b) | (~a & b)],
-   whose distribution would count clauses such as [a | ~a].
+   polarities.  A literal is one clause; a conjunction adds the clauses of
+   its conjuncts and a disjunction multiplies those of its disjuncts.  A
+   denied [a <=> b] is [(a | b) & (~a | ~b)], not the equivalent
+   [(a & ~b) | (~a & b)], whose distribution would count clauses such as
+   [a | ~a].
 
    An atom is a variable, a constant that is not a logical one, or an
    application of either.  [$True] and [$False] are atoms, since the TPTP
    writer prints them as [p($True)] and [p($False)]; so is [=] at three
    arguments, an equality that stands as a term, as where a template puts
    [eq A] for a parameter [R] and a field states [R x y]. *)
-let clause_estimate polarity fm =
-  let literal = (1, 1) in
+let clause_estimate fm =
+  let literal = 1 in
   (* the estimates of [fm] asserted and denied *)
   let rec both fm =
     match fm with
@@ -763,12 +740,13 @@ let clause_estimate polarity fm =
     | _ -> raise Not_estimable
   in
   match both fm with
-  | (asserted, denied) ->
-     Some (match polarity with Positive -> asserted | Negative -> denied)
+  | (asserted, _) -> Some asserted
   | exception Not_estimable -> None
 
+(* A physically shared subterm counts at each occurrence, as in the printed
+   formula. *)
 let sizes = {
-  as_conjunct = size;
+  as_conjunct = term_size;
   as_witness = (fun _ n -> n + 2);
   as_and = (fun a b -> a + b + 3);
   as_or = (fun a b -> a + b + 3);
@@ -777,7 +755,7 @@ let sizes = {
 let estimates = {
   as_conjunct =
     (fun c ->
-       match clause_estimate Positive c with
+       match clause_estimate c with
        | Some estimate -> estimate
        | None -> raise Not_estimable);
   as_witness = (fun _ estimate -> estimate);
@@ -785,7 +763,7 @@ let estimates = {
   as_or = disjoin;
 }
 
-(* The generic branch is the match [Match ([], List.combine targets
+(* The generic branch is the match [([], List.combine targets
    br.br_indices)]; an equation of two equal terms is counted on neither
    side. *)
 let simplifies ~targets br solved residual =
@@ -802,7 +780,7 @@ type 'n layer = {
   ly_constructors : int;
   ly_stated : coqterm list;
   ly_survivors : (alternative * bool) list;
-  ly_used : used list;
+  ly_used : string list list;
 }
 
 type 'n offer =
@@ -832,7 +810,7 @@ let measured ~clauses record =
        try record.read_with estimates with Not_estimable -> None
      in
      match clauses, estimate with
-     | Some allowance, Some (clauses, _) -> clauses <= allowance
+     | Some allowance, Some estimate -> estimate <= allowance
      | None, _ | Some _, None -> false
 
 let built record = Option.get (record.read_with formulas)
@@ -943,8 +921,6 @@ type 'c leaf = {
   lf_targets : pat list;
   lf_visit : 'c visit option;
 }
-
-type 'c cover = { cv_leaves : 'c leaf list }
 
 (* The targets are counted at their unfolding ([unfolded_size]) once per
    branch.  Preparing the equalities and building a node are charged
@@ -1120,7 +1096,7 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
     walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
   else
     leaf (root_entry []);
-  { cv_leaves = List.rev !leaves }
+  List.rev !leaves
 
 type candidate = {
   cd_variables : formal list;
@@ -1415,16 +1391,15 @@ let refresh_cover cover =
           c.cd_recursive;
       cd_rule = term c.cd_rule }
   in
-  { cv_leaves =
-      List.map
-        (fun lf ->
-           { lf with
-             lf_targets = List.map pattern lf.lf_targets;
-             lf_visit =
-               Option.map
-                 (fun v ->
-                    { v with
-                      vs_demands = List.map rename v.vs_demands;
-                      vs_candidate = candidate v.vs_candidate })
-                 lf.lf_visit })
-        cover.cv_leaves }
+  List.map
+    (fun lf ->
+       { lf with
+         lf_targets = List.map pattern lf.lf_targets;
+         lf_visit =
+           Option.map
+             (fun v ->
+                { v with
+                  vs_demands = List.map rename v.vs_demands;
+                  vs_candidate = candidate v.vs_candidate })
+             lf.lf_visit })
+    cover

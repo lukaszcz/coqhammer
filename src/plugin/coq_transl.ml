@@ -99,7 +99,7 @@ type index_position = Data_position | Type_index | Not_stable
 (* [declaration_cover] by inductive name, kept as the templates are. *)
 let declaration_covers :
       (string,
-       Spec_rules.candidate Spec_rules.cover * (fol_axioms -> fol_axioms)
+       Spec_rules.candidate Spec_rules.leaf list * (fol_axioms -> fol_axioms)
        * string list)
         Hashtbl.t =
   Hashtbl.create 64
@@ -4019,18 +4019,6 @@ let inverse_antecedent tm body =
          (variables @ [(tm.tm_subject, None)]))
       (List.fold_right mk_impl (List.filter_map snd variables) body)
 
-(* The match of the branch [br] at the targets [targets] with the local
-   equalities [local_eqs] ([Spec_rules.match_indices]): the solutions and
-   the residuals, [None] where the branch clashes, and what the trial used,
-   whether it clashes or not. *)
-let match_at ~local_eqs ~targets br =
-  match
-    Spec_rules.match_indices ~local_eqs ~targets br
-  with
-  | (Spec_rules.Match (solved, residual), used) ->
-     (Some (solved, residual), used)
-  | (Spec_rules.Clash, used) -> (None, used)
-
 (* The match of the index patterns of the branch [br] of [tm] at its
    informative index formals: with [simplify] that of
    [Spec_rules.match_indices], otherwise every index equation a residual.
@@ -4049,7 +4037,7 @@ let root_match ~simplify tm br =
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
   else if simplify then
-    match match_at ~local_eqs:no_local_equalities ~targets br with
+    match match_indices ~local_eqs:no_local_equalities ~targets br with
     | (Some (solved, residual), _) -> (solved, residual)
     | (None, _) ->
        internal_error ("a clash of " ^ br.br_ctor ^ " at its formals")
@@ -4368,7 +4356,7 @@ let cover_visit tm root_solved node =
          Option.map
            (fun (solved, residual) -> (br, solved, residual, solved_at_root))
            (fst
-              (match_at ~local_eqs:no_local_equalities
+              (match_indices ~local_eqs:no_local_equalities
                  ~targets:node.nd_targets br)))
       (List.combine at.tm_branches root_solved)
   in
@@ -4389,8 +4377,8 @@ let cover_visit tm root_solved node =
   let consequent = pattern_consequent ~premises alternatives in
   let rule = rule ~outer:(inverse_antecedent at) ~atom:at.tm_atom consequent in
   { vs_demands = Hhlib.sort_uniq String.compare demands;
-    vs_size = size rule;
-    vs_clauses = Option.map fst (clause_estimate Positive rule);
+    vs_size = term_size rule;
+    vs_clauses = clause_estimate rule;
     vs_candidate =
       { cd_variables = node.nd_variables;
         cd_eliminated =
@@ -4421,8 +4409,7 @@ let make_cover indname args =
        match
          Option.map
            (fun inverse ->
-              (size inverse,
-               Option.map fst (clause_estimate Positive inverse)))
+              (term_size inverse, clause_estimate inverse))
            (generic_inverse indname tm)
        with
        | Some measures -> measures
@@ -4559,7 +4546,7 @@ let add_pattern_rules indname =
                        lf.Spec_rules.lf_ordinal)
                     v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
           | _ -> added)
-       (return ()) cover.Spec_rules.cv_leaves
+       (return ()) cover
 
 (* Whether the translation states the rules at the patterns of a family,
    [Prop]-sorted with [prop]: Hammer PredicatePatternRules selects the
@@ -4805,7 +4792,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
            List.map
              (fun br ->
                 let br = branch_at_targets tm ~targets br in
-                (br, match_at ~local_eqs ~targets br))
+                (br, match_indices ~local_eqs ~targets br))
              tm.tm_branches
          in
          let survivors =
@@ -4902,9 +4889,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        | Some root ->
           local_fact
             ~inverse_clauses:
-              (Option.map fst
-                 (clause_estimate Positive
-                    (inverse_rule tm (inverse_alternatives tm))))
+              (clause_estimate (inverse_rule tm (inverse_alternatives tm)))
             ~local_eqs offer root
      in
      (* the templates of the other families, the last built first: those
