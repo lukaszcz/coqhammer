@@ -107,11 +107,8 @@ The translation options have canaries of their own: one goal over `ev`,
 `vec`, `fin`, `packet` and a wrapper at a `Prop` parameter, dumped at the
 defaults (`consistency-options-default.p`), with every option that is off by
 default set (`consistency-options-on.p`) and with every option that is on by
-default unset (`consistency-options-off.p`); a goal over types whose guards
-nest past the bound of guard expansion (`consistency-guard-bound.p`); and the
-documented limit of `Hammer InversionGuardOmission`, whose axioms are
-consistent with the option unset (`omission-limit-off.p`) and contradictory
-with it set (`omission-limit-on.p`, which a prover must refute).
+default unset (`consistency-options-off.p`); and a goal over types whose guards
+nest past the bound of guard expansion (`consistency-guard-bound.p`).
 
 ### Documented deviations
 

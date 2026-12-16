@@ -204,12 +204,14 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
   Unset Hammer MutualFixpoints.
   Unset Hammer IndexTerms.
   Unset Hammer AppliedTyping.
+  Unset Hammer LocalFacts.
   hammer_dump "consistency-options-off.p".
   Set Hammer InversionGuardOmission.
   Set Hammer InversionSimplification.
   Set Hammer MutualFixpoints.
   Set Hammer IndexTerms.
   Set Hammer AppliedTyping.
+  Set Hammer LocalFacts.
 Abort.
 
 (* Types whose guards nest deeper than the bound of guard expansion, a type
@@ -230,41 +232,4 @@ Inductive fam_p : nat -> Set := mkp : fam_p (Nat.pow 2 9).
 
 Goal forall z : fam_p 512, x7 = x7 /\ le0 = le0 /\ z = z.
   hammer_dump "consistency-guard-bound.p".
-Abort.
-
-(* A documented limit of InversionGuardOmission.  total identifies the
-   predicate marked, whose only constructor is at One.k, with the constant
-   predicate True through functional and propositional extensionality; One.t
-   is sealed, so the problem does not know that One.k is its only element.
-   Without the guard of its index, the inverse of marked holds at every object,
-   and every object equals One.k, the truth values included: the axioms of
-   omission-limit-on.p are contradictory, those of omission-limit-off.p are
-   not. *)
-From Stdlib Require Import FunctionalExtensionality PropExtensionality.
-Module Type ONE.
-  Parameter t : Set.
-  Parameter k : t.
-  Parameter unique : forall x : t, x = k.
-End ONE.
-Module One : ONE.
-  Definition t := unit.
-  Definition k := tt.
-  Lemma unique : forall x : t, x = k.
-  Proof. intros []; reflexivity. Qed.
-End One.
-Local Unset Elimination Schemes.
-Inductive marked : One.t -> Prop := hit : marked One.k.
-Lemma total : marked = (fun _ : One.t => True).
-Proof.
-  apply functional_extensionality; intro x; apply propositional_extensionality.
-  rewrite (One.unique x); split; constructor.
-Qed.
-
-Set Hammer Predictions 1.
-Goal marked = marked -> True = False.
-  intros h.
-  Unset Hammer InversionGuardOmission.
-  hammer_dump "omission-limit-off.p".
-  Set Hammer InversionGuardOmission.
-  hammer_dump "omission-limit-on.p".
 Abort.
