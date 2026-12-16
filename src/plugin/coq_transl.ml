@@ -2997,12 +2997,17 @@ and make_guarded_forall ctx vars cont =
 
 (* The guard of each of the variables [vars] bound after [ctx], in the
    context that binds it and the variables before it, translated in the
-   order of [vars], with the context that binds them all. *)
+   order of [vars], with the context that binds them all.  The guard of a
+   proof is its proposition, a formula, which has no term to stand as the
+   type of a typing atom. *)
 and binder_guards ctx vars =
   match vars with
   | (name, ty) :: vars2 ->
      let ctx = (name, ty) :: ctx in
-     make_guard ctx ty (Var(name)) >>= fun guard ->
+     begin
+       if Coq_typing.check_prop ctx ty then prop_to_formula ctx ty
+       else make_guard ctx ty (Var(name))
+     end >>= fun guard ->
      binder_guards ctx vars2 >>= fun (guards, ctx) ->
      return ((name, guard) :: guards, ctx)
   | [] ->

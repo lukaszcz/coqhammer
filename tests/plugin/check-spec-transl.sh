@@ -98,6 +98,9 @@ lt.p + ^fof\('_HAMMER_GOAL', conjecture, .*__let__var__0__T__[0-9_]*___24t\(
 # A family that meets itself at a growing parameter: the typing of gr is
 # stated, its guard cut at the typing atom of a deeper Grow.
 gr.p + ^fof\('\$_typeof_%Mgr', axiom, .*cspec__transl_2eGrow___24t\(
+# ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
+# proposition, an existential.
+closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
 EOF
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to

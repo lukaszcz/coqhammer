@@ -156,3 +156,11 @@ Inductive Grow (n : nat) : Set :=
 | grow1 : (exists _ : Grow (S n), True) -> Grow n.
 Parameter gr : Grow 0.
 Hammer_dump_transl "gr" "gr.p".
+
+(* Under ClosureGuards the guard of the proof in the equation of kx_n at kx1
+   is its proposition. *)
+Inductive Kx : Set := kx0 : Kx | kx1 : forall n : nat, (exists m, m = n) -> Kx.
+Definition kx_n (k : Kx) : nat := match k with kx0 => 0 | kx1 n _ => n end.
+Set Hammer ClosureGuards.
+Hammer_dump_transl "kx_n" "closure_kx_n.p".
+Unset Hammer ClosureGuards.
