@@ -245,13 +245,13 @@ let rec read_pat rd p =
   | PStuck t -> rd.rd_stuck t
 
 (* The nodes of a pattern, saturating: a constructor counts one besides its
-   parameters and fields, and a stuck term [t] counts [stuck t]. *)
-let sizes ~stuck = {
+   parameters and fields, and a stuck term counts its nodes. *)
+let pat_sizes = {
   rd_var = (fun _ -> 1);
   rd_ctor =
     (fun _ qs ns ->
        List.fold_left saturating_add (saturating_add 1 (sum term_size qs)) ns);
-  rd_stuck = stuck;
+  rd_stuck = term_size;
 }
 
 let patterns = {
@@ -260,7 +260,7 @@ let patterns = {
   rd_stuck = (fun t -> PStuck t);
 }
 
-let pat_size = read_pat (sizes ~stuck:term_size)
+let pat_size = read_pat pat_sizes
 
 type local_equalities = {
   (* the constructor replacing a stuck term, with its equality's name *)
@@ -358,12 +358,11 @@ let prepare_local_equalities eqs =
     eqs_unfolded_patterns = Hashtbl.create (Hashtbl.length replacements) }
 
 (* The number of nodes of [p] at its unfolding by the replacements of
-   [eqs], as [sizes] counts them; with no cyclic replacement, the unfolding
+   [eqs], as [pat_sizes] counts them; with no cyclic replacement, the unfolding
    ends.  A shared unfolding ([k1 = (k2, k2)], [k2 = (k3, k3)], ...) grows
    exponentially, so the counts saturate. *)
 let unfolded_size eqs p =
-  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded
-    (sizes ~stuck:term_size) p
+  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded pat_sizes p
 
 (* The pattern that [unfolded_size] counts.  Its unfoldings are shared, but
    a walk of it visits them whole, so a caller unfolds only a pattern whose
@@ -692,8 +691,6 @@ let conjoin = saturating_add
 
 let disjoin = saturating_mul
 
-exception Not_estimable
-
 (* The clauses of the conjunctive normal form got by distributing
    disjunction over conjunction in the negation normal form with the
    quantifiers dropped, before any simplification or definition that a
@@ -735,13 +732,11 @@ let clause_estimate fm =
        | (Var _, _) -> (literal, literal)
        | (Const c, _) when not (is_logop c) -> (literal, literal)
        | (Const "=", [_; _; _]) -> (literal, literal)
-       | _ -> raise Not_estimable
+       | _ -> invalid_arg "Spec_rules.clause_estimate"
        end
-    | _ -> raise Not_estimable
+    | _ -> invalid_arg "Spec_rules.clause_estimate"
   in
-  match both fm with
-  | (asserted, _) -> Some asserted
-  | exception Not_estimable -> None
+  fst (both fm)
 
 (* A physically shared subterm counts at each occurrence, as in the printed
    formula. *)
@@ -753,11 +748,7 @@ let sizes = {
 }
 
 let estimates = {
-  as_conjunct =
-    (fun c ->
-       match clause_estimate c with
-       | Some estimate -> estimate
-       | None -> raise Not_estimable);
+  as_conjunct = clause_estimate;
   as_witness = (fun _ estimate -> estimate);
   as_and = conjoin;
   as_or = disjoin;
@@ -806,12 +797,9 @@ let measured ~clauses record =
   | None -> false
   | Some n when n > Coq_transl_opts.opt_spec_hyp_size -> false
   | Some _ ->
-     let estimate =
-       try record.read_with estimates with Not_estimable -> None
-     in
-     match clauses, estimate with
-     | Some allowance, Some estimate -> estimate <= allowance
-     | None, _ | Some _, None -> false
+     match record.read_with estimates with
+     | Some estimate -> estimate <= clauses
+     | None -> false
 
 let built record = Option.get (record.read_with formulas)
 
@@ -897,7 +885,7 @@ let decide layer =
 type 'c visit = {
   vs_demands : string list;
   vs_size : int;
-  vs_clauses : int option;
+  vs_clauses : int;
   vs_candidate : 'c;
 }
 
@@ -966,13 +954,11 @@ type ('n, 'c) entry = {
 type ('n, 'c) split =
   | Children of ('n, 'c) entry list
   | Unrepresented
-  | Unknown_estimate
   | Out_of_work
 
 (* A node is split at its leftmost variable that a survivor demands, that
    is above the depth limit and that [co_split] splits with every child
-   represented; a child with an unknown clause estimate makes the node a
-   leaf.  A child is built only once its work is charged, and visited only
+   represented.  A child is built only once its work is charged, and visited only
    once its visit's work is.  The split is atomic: it is admitted where
    every child is visited and the charge of the family, the node's own
    replaced by its children's, is within both allowances; otherwise the
@@ -986,6 +972,8 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
   let open Coq_transl_opts in
   let size_allowance =
     saturating_mul opt_spec_family_size_factor inverse_size
+  and clause_allowance =
+    saturating_mul opt_spec_family_clause_factor inverse_clauses
   in
   let work = ref 0 in
   (* [cost] charged, if it fits in what is left *)
@@ -1018,24 +1006,20 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
          | Some node ->
             if not (afford (oracle.co_work node)) then Out_of_work else
             let v = oracle.co_visit node in
-            match v.vs_clauses with
-            | None -> Unknown_estimate
-            | Some clauses ->
-               let targets = oracle.co_targets node in
-               let layers =
-                 List.map
-                   (fun x ->
-                      (x,
-                       match List.assoc_opt x entry.en_layers with
-                       | Some l -> l
-                       | None -> layer entry k + 1))
-                   (pat_variables targets)
-               in
-               next
-                 ({ en_node = node; en_demands = v.vs_demands;
-                    en_visit = Some v; en_layers = layers;
-                    en_charge = (v.vs_size, clauses) } :: acc)
-                 rest
+            let layers =
+              List.map
+                (fun x ->
+                   (x,
+                    match List.assoc_opt x entry.en_layers with
+                    | Some l -> l
+                    | None -> layer entry k + 1))
+                (pat_variables (oracle.co_targets node))
+            in
+            next
+              ({ en_node = node; en_demands = v.vs_demands;
+                 en_visit = Some v; en_layers = layers;
+                 en_charge = (v.vs_size, v.vs_clauses) } :: acc)
+              rest
     in
     next [] children
   in
@@ -1054,18 +1038,17 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
        let out_of_work () = List.iter leaf queue in
        (* the split at the first of [ks] that the oracle can split, tried
           while some work is left *)
-       let rec attempt clause_allowance ks =
+       let rec attempt ks =
          match ks with
          | [] -> stay ()
          | _ :: _ when !work >= opt_spec_cover_work -> out_of_work ()
          | k :: ks' ->
             match oracle.co_split entry.en_node k with
-            | None -> attempt clause_allowance ks'
+            | None -> attempt ks'
             | Some children ->
                match split entry k children with
-               | Unrepresented -> attempt clause_allowance ks'
+               | Unrepresented -> attempt ks'
                | Out_of_work -> out_of_work ()
-               | Unknown_estimate -> stay ()
                | Children children ->
                   let (own_size, own_clauses) = entry.en_charge in
                   let (size', clauses') =
@@ -1080,11 +1063,7 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
                   then walk (size', clauses') (rest @ children)
                   else stay ()
        in
-       match below, inverse_clauses with
-       | [], _ | _, None -> stay ()
-       | _, Some clauses ->
-          attempt
-            (saturating_mul opt_spec_family_clause_factor clauses) below
+       attempt below
   in
   let root_entry demands =
     { en_node = root; en_demands = demands; en_visit = None;
@@ -1215,11 +1194,8 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
   let measured =
     measured
       ~clauses:
-        (Option.map
-           (fun clauses ->
-              min opt_spec_hyp_clause_cap
-                (saturating_mul opt_spec_hyp_clause_factor clauses))
-           inverse_clauses)
+        (min opt_spec_hyp_clause_cap
+           (saturating_mul opt_spec_hyp_clause_factor inverse_clauses))
   in
   let chain fact layers =
     { lc_fact = fact; lc_layers = layers;

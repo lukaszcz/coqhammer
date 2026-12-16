@@ -182,9 +182,9 @@ val rule :
 val saturating_mul : int -> int -> int
 
 (* [clause_estimate fm] estimates the clauses of the clausal normal form of
-   [fm], in time linear in [fm]; it saturates at a cap.  [None] where [fm]
-   is not a first-order formula of the translation. *)
-val clause_estimate : coqterm -> int option
+   the first-order formula [fm] of the translation, in time linear in [fm];
+   it saturates at a cap. *)
+val clause_estimate : coqterm -> int
 
 (* Whether the match [(solved, residual)] of [br] at [targets] solves
    a field, or leaves fewer nontrivial residual equations than the generic
@@ -230,10 +230,9 @@ type 'n local_chain = {
    descend; [local_eqs] are the local equalities its layers were matched
    with.  A fact is within the bounds [opt_spec_hyp_*] of [Coq_transl_opts],
    its clause allowance relative to [inverse_clauses], the clause estimate of
-   the generic inverse, and none where that is [None]; it is never
-   partial. *)
+   the generic inverse; it is never partial. *)
 val local_fact :
-  inverse_clauses:int option -> local_eqs:local_equalities ->
+  inverse_clauses:int -> local_eqs:local_equalities ->
   ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
 
 (* The visit of a node: the variables that a surviving branch demands a
@@ -242,7 +241,7 @@ val local_fact :
 type 'c visit = {
   vs_demands : string list;
   vs_size : int;
-  vs_clauses : int option;
+  vs_clauses : int;
   vs_candidate : 'c;
 }
 
@@ -284,10 +283,9 @@ val visit_work :
    breadth-first, by atomic splits within the
    bounds [opt_spec_*] of [Coq_transl_opts], the charge of the family
    relative to [inverse], the size and the clause estimate of the generic
-   inverse; [None] for the clause estimate admits no split.  No leaf is
-   partial. *)
+   inverse.  No leaf is partial. *)
 val walk_cover :
-  inverse:int * int option -> ('n, 'c) cover_oracle -> 'n -> 'c leaf list
+  inverse:int * int -> ('n, 'c) cover_oracle -> 'n -> 'c leaf list
 
 (* The candidate rule of a leaf: the leaf's variables, as the antecedent
    states them; the constructors eliminated, and the fields solved beyond
