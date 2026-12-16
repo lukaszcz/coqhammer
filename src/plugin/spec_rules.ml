@@ -796,13 +796,6 @@ let simplifies ~targets br solved residual =
   solved <> [] ||
     nontrivial residual < nontrivial (List.combine targets br.br_indices)
 
-type local_limits = {
-  ll_survivors : int;
-  ll_layers : int;
-  ll_size : int;
-  ll_clauses : int option;
-}
-
 type 'n layer = {
   ly_node : 'n;
   ly_targets : pat list;
@@ -827,19 +820,19 @@ type 'n local_chain = {
    nothing. *)
 type record = { read_with : 'a. 'a assembly -> 'a option }
 
-(* Whether [record] states something and is within [limits], measured
-   before it is built, so that a fact over a limit is never built. *)
-let measured limits record =
+(* Whether [record] states something and is within [opt_spec_hyp_size] and
+   the clause allowance [clauses], measured before it is built, so that a
+   fact over a limit is never built. *)
+let measured ~clauses record =
   match record.read_with sizes with
   | None -> false
-  | Some n when n > limits.ll_size -> false
+  | Some n when n > Coq_transl_opts.opt_spec_hyp_size -> false
   | Some _ ->
      let estimate =
        try record.read_with estimates with Not_estimable -> None
      in
-     match limits.ll_clauses, estimate with
-     | Some allowance, Some (clauses, _) ->
-        clauses <= allowance && clauses < clause_estimate_cap
+     match clauses, estimate with
+     | Some allowance, Some (clauses, _) -> clauses <= allowance
      | None, _ | Some _, None -> false
 
 let built record = Option.get (record.read_with formulas)
@@ -887,11 +880,11 @@ let common_record layer =
   | cs -> Some cs
 
 (* The record of a layer before the size and clause allowances: the full
-   record where at most [ll_survivors] constructors survive and the layer
-   simplifies the generic inverse (a constructor clashed, the family has
-   one constructor, or a survivor [simplifies]); else the common conjuncts
-   that the layer does not state, if any. *)
-let decide limits layer =
+   record where at most [opt_spec_hyp_survivors] constructors survive and
+   the layer simplifies the generic inverse (a constructor clashed, the
+   family has one constructor, or a survivor [simplifies]); else the common
+   conjuncts that the layer does not state, if any. *)
+let decide layer =
   let alternatives = List.map fst layer.ly_survivors in
   let survived = List.length alternatives in
   let full =
@@ -905,7 +898,8 @@ let decide limits layer =
     | None -> No_record
   in
   if (record_of full).read_with sizes = None then No_record
-  else if survived > limits.ll_survivors then without_full ()
+  else if survived > Coq_transl_opts.opt_spec_hyp_survivors then
+    without_full ()
   else if not (constructors > survived || constructors = 1 ||
                  List.exists snd layer.ly_survivors)
   then
@@ -919,14 +913,8 @@ let decide limits layer =
    constructor of its type.  The walk reaches the translation through an
    oracle. *)
 
-(* A variable is split only when fewer than [lm_depth] constructor layers
-   stand above it, the variables of the root being at layer zero. *)
-type limits = {
-  lm_depth : int;
-  lm_size : int;
-  lm_clauses : int option;
-  lm_work : int;
-}
+(* A variable is split only when fewer than [opt_spec_depth] constructor
+   layers stand above it, the variables of the root being at layer zero. *)
 
 type 'c visit = {
   vs_demands : string list;
@@ -1018,11 +1006,15 @@ type ('n, 'c) split =
    leaves; each of these was visited when its parent's split was admitted,
    so no leaf is partial.  Only the root can be stopped before its visit,
    and it is then the only leaf. *)
-let walk_cover limits oracle root =
+let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
+  let open Coq_transl_opts in
+  let size_allowance =
+    saturating_mul opt_spec_family_size_factor inverse_size
+  in
   let work = ref 0 in
   (* [cost] charged, if it fits in what is left *)
   let afford cost =
-    cost <= limits.lm_work - !work && (work := !work + cost; true)
+    cost <= opt_spec_cover_work - !work && (work := !work + cost; true)
   in
   let leaves = ref [] in
   let leaf entry =
@@ -1080,7 +1072,7 @@ let walk_cover limits oracle root =
        let below =
          List.filter
            (fun x ->
-              List.mem x entry.en_demands && layer entry x < limits.lm_depth)
+              List.mem x entry.en_demands && layer entry x < opt_spec_depth)
            (pat_variables (oracle.co_targets entry.en_node))
        in
        let out_of_work () = List.iter leaf queue in
@@ -1089,7 +1081,7 @@ let walk_cover limits oracle root =
        let rec attempt clause_allowance ks =
          match ks with
          | [] -> stay ()
-         | _ :: _ when !work >= limits.lm_work -> out_of_work ()
+         | _ :: _ when !work >= opt_spec_cover_work -> out_of_work ()
          | k :: ks' ->
             match oracle.co_split entry.en_node k with
             | None -> attempt clause_allowance ks'
@@ -1107,14 +1099,16 @@ let walk_cover limits oracle root =
                          (saturating_add s s', saturating_add c c'))
                       (size - own_size, clauses - own_clauses) children
                   in
-                  if fits size' limits.lm_size &&
+                  if fits size' size_allowance &&
                        fits clauses' clause_allowance
                   then walk (size', clauses') (rest @ children)
                   else stay ()
        in
-       match below, limits.lm_clauses with
+       match below, inverse_clauses with
        | [], _ | _, None -> stay ()
-       | _, Some clause_allowance -> attempt clause_allowance below
+       | _, Some clauses ->
+          attempt
+            (saturating_mul opt_spec_family_clause_factor clauses) below
   in
   let root_entry demands =
     { en_node = root; en_demands = demands; en_visit = None;
@@ -1220,7 +1214,7 @@ let emission ~targets c =
     c.cd_recursive
 
 (* The first layer's full record is the fact where it is within the
-   allowances of [limits], else its common conjuncts where they are.
+   allowances, else its common conjuncts where they are.
 
    Below a full record of one survivor, the chain visits, breadth-first,
    the recursive entries of that survivor that descend from the layer's
@@ -1237,10 +1231,20 @@ let emission ~targets c =
    alternative of each layer above it, after its conjuncts, so these hold
    there and count as stated.  A layer with a record is attached there as
    one more conjunct, and one with no survivor makes the whole fact
-   [$False].  The walk stops at [ll_layers] layers, where [offer] refuses a
-   layer, and where a layer would take the fact over an allowance; that
-   layer is left out, so a fact is never partial. *)
-let local_fact limits ~local_eqs offer root =
+   [$False].  The walk stops at [opt_spec_hyp_layers] layers, where [offer]
+   refuses a layer, and where a layer would take the fact over an
+   allowance; that layer is left out, so a fact is never partial. *)
+let local_fact ~inverse_clauses ~local_eqs offer root =
+  let open Coq_transl_opts in
+  let measured =
+    measured
+      ~clauses:
+        (Option.map
+           (fun clauses ->
+              min opt_spec_hyp_clause_cap
+                (saturating_mul opt_spec_hyp_clause_factor clauses))
+           inverse_clauses)
+  in
   let chain fact layers =
     { lc_fact = fact; lc_layers = layers;
       lc_equalities =
@@ -1252,7 +1256,7 @@ let local_fact limits ~local_eqs offer root =
   in
   let common_fact cs =
     let record = record_of (at_root (Conjuncts cs)) in
-    if measured limits record then chain (Some (built record)) [root]
+    if measured record then chain (Some (built record)) [root]
     else no_fact
   in
   let unfolded_sizes ps =
@@ -1292,65 +1296,63 @@ let local_fact limits ~local_eqs offer root =
     | Some parent -> path parent @ [at.at_layer]
     | None -> [at.at_layer]
   in
-  if limits.ll_layers < 1 then no_fact
-  else
-    match decide limits root with
-    | No_record -> no_fact
-    | Common_record cs -> common_fact cs
-    | Full_record alternatives ->
-       let top = at_root (Alternatives alternatives) in
-       let whole = record_of top in
-       (* [attached] is the latest first *)
-       let rec walk attached queue =
-         let finish () =
-           chain (Some (built whole)) (List.rev attached)
-         in
-         match queue with
-         | [] -> finish ()
-         | _ :: _ when List.length attached >= limits.ll_layers -> finish ()
-         | (parent, re) :: rest ->
-            match offer parent.at_layer.ly_node re with
-            | Refused -> finish ()
-            | No_layer -> walk attached rest
-            | Layer layer ->
-               let layer =
-                 { layer with
-                   ly_stated = layer.ly_stated @ stated_above parent }
-               in
-               let below record =
-                 { at_layer = layer; at_record = record;
-                   at_parent = Some parent; at_below = [] }
-               in
-               let attach record =
-                 let at = below record in
-                 let before = parent.at_below in
-                 parent.at_below <- before @ [at];
-                 if measured limits whole then
-                   walk (layer :: attached) (rest @ descent at)
-                 else begin
-                   parent.at_below <- before;
-                   finish ()
-                 end
-               in
-               match decide limits layer with
-               | No_record -> walk attached rest
-               | Full_record [] ->
-                  let falsity =
-                    { read_with =
-                        (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
-                  in
-                  if measured limits falsity then
-                    chain (Some (built falsity))
-                      (path (below (Alternatives [])))
-                  else finish ()
-               | Full_record alternatives -> attach (Alternatives alternatives)
-               | Common_record cs -> attach (Conjuncts cs)
+  match decide root with
+  | No_record -> no_fact
+  | Common_record cs -> common_fact cs
+  | Full_record alternatives ->
+     let top = at_root (Alternatives alternatives) in
+     let whole = record_of top in
+     (* [attached] is the latest first *)
+     let rec walk attached queue =
+       let finish () =
+         chain (Some (built whole)) (List.rev attached)
        in
-       if measured limits whole then walk [root] (descent top)
-       else
-         match common_record root with
-         | Some cs -> common_fact cs
-         | None -> no_fact
+       match queue with
+       | [] -> finish ()
+       | _ :: _ when List.length attached >= opt_spec_hyp_layers -> finish ()
+       | (parent, re) :: rest ->
+          match offer parent.at_layer.ly_node re with
+          | Refused -> finish ()
+          | No_layer -> walk attached rest
+          | Layer layer ->
+             let layer =
+               { layer with
+                 ly_stated = layer.ly_stated @ stated_above parent }
+             in
+             let below record =
+               { at_layer = layer; at_record = record;
+                 at_parent = Some parent; at_below = [] }
+             in
+             let attach record =
+               let at = below record in
+               let before = parent.at_below in
+               parent.at_below <- before @ [at];
+               if measured whole then
+                 walk (layer :: attached) (rest @ descent at)
+               else begin
+                 parent.at_below <- before;
+                 finish ()
+               end
+             in
+             match decide layer with
+             | No_record -> walk attached rest
+             | Full_record [] ->
+                let falsity =
+                  { read_with =
+                      (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
+                in
+                if measured falsity then
+                  chain (Some (built falsity))
+                    (path (below (Alternatives [])))
+                else finish ()
+             | Full_record alternatives -> attach (Alternatives alternatives)
+             | Common_record cs -> attach (Conjuncts cs)
+     in
+     if measured whole then walk [root] (descent top)
+     else
+       match common_record root with
+       | Some cs -> common_fact cs
+       | None -> no_fact
 
 (* [x] without the prefix [var_] and then without a suffix [_<digits>], as
    [refresh_varname] adds them *)

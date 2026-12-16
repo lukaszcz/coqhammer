@@ -209,16 +209,6 @@ val simplifies :
   targets:pat list -> branch -> (string * pat) list -> (pat * pat) list ->
   bool
 
-(* The bounds of a local fact: the survivors of a full record, the layers
-   of the fact, the first included, its size, and its clause estimate, with
-   no allowance where [ll_clauses] is [None]. *)
-type local_limits = {
-  ll_survivors : int;
-  ll_layers : int;
-  ll_size : int;
-  ll_clauses : int option;
-}
-
 (* A layer of a local fact: its node, the translation's own; its targets;
    the number of constructors of its family; the formulas that the problem
    states otherwise; the survivors' alternatives, in constructor order, each
@@ -249,25 +239,17 @@ type 'n local_chain = {
   lc_equalities : string list;
 }
 
-(* [local_fact limits ~local_eqs offer root] is the
-   fact a hypothesis states at its first layer [root], with the layers of
-   its chain that [offer] gives below a single survivor, at its recursive
-   entries that descend; [local_eqs] are the local equalities its layers
-   were matched with.  A fact is within [limits], and never partial. *)
+(* [local_fact ~inverse_clauses ~local_eqs offer root] is the fact a
+   hypothesis states at its first layer [root], with the layers of its chain
+   that [offer] gives below a single survivor, at its recursive entries that
+   descend; [local_eqs] are the local equalities its layers were matched
+   with.  A fact is within the bounds [opt_spec_hyp_*] of [Coq_transl_opts],
+   its clause allowance relative to [inverse_clauses], the clause estimate of
+   the generic inverse, and none where that is [None]; it is never
+   partial. *)
 val local_fact :
-  local_limits -> local_eqs:local_equalities ->
+  inverse_clauses:int option -> local_eqs:local_equalities ->
   ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
-
-(* The bounds of a walk of a cover: the depth of the constructor layers
-   above a variable split; the charge of the family in size and in clauses,
-   [None] where the clause allowance is unknown, which admits no split; and
-   the work of the walk. *)
-type limits = {
-  lm_depth : int;
-  lm_size : int;
-  lm_clauses : int option;
-  lm_work : int;
-}
 
 (* The visit of a node: the variables that a surviving branch demands a
    split of; the size and the clause estimate of the node's candidate rule;
@@ -316,9 +298,13 @@ type 'c cover = { cv_leaves : 'c leaf list }
 val visit_work :
   template -> local_eqs:local_equalities -> targets:pat list -> int
 
-(* The cover grown from [root], breadth-first, by atomic splits within
-   [limits].  No leaf is partial. *)
-val walk_cover : limits -> ('n, 'c) cover_oracle -> 'n -> 'c cover
+(* The cover grown from [root], breadth-first, by atomic splits within the
+   bounds [opt_spec_*] of [Coq_transl_opts], the charge of the family
+   relative to [inverse], the size and the clause estimate of the generic
+   inverse; [None] for the clause estimate admits no split.  No leaf is
+   partial. *)
+val walk_cover :
+  inverse:int * int option -> ('n, 'c) cover_oracle -> 'n -> 'c cover
 
 (* The candidate rule of a leaf: the leaf's variables, as the antecedent
    states them; the constructors eliminated, and the fields solved beyond

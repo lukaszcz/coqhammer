@@ -4421,21 +4421,12 @@ let make_cover indname args =
        match
          Option.map
            (fun inverse ->
-              (size inverse, clause_estimate Positive inverse))
+              (size inverse,
+               Option.map fst (clause_estimate Positive inverse)))
            (generic_inverse indname tm)
        with
        | Some measures -> measures
        | None -> internal_error ("no generic inverse of " ^ indname)
-     in
-     let limits =
-       { lm_depth = opt_spec_depth;
-         lm_size = saturating_mul opt_spec_family_size_factor (fst inverse);
-         lm_clauses =
-           Option.map
-             (fun (clauses, _) ->
-                saturating_mul opt_spec_family_clause_factor clauses)
-             (snd inverse);
-         lm_work = opt_spec_cover_work }
      in
      let names = List.map formal_name (tm.tm_params @ tm.tm_formals) in
      let renaming =
@@ -4470,7 +4461,7 @@ let make_cover indname args =
        | None -> internal_error ("no cached template of " ^ indname)
      in
      return
-       (walk_cover limits
+       (walk_cover ~inverse
           { co_targets = (fun node -> node.nd_targets);
             co_work =
               (fun node ->
@@ -4909,19 +4900,12 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        with
        | None -> { lc_fact = None; lc_layers = []; lc_equalities = [] }
        | Some root ->
-          let limits =
-            { ll_survivors = opt_spec_hyp_survivors;
-              ll_layers = opt_spec_hyp_layers;
-              ll_size = opt_spec_hyp_size;
-              ll_clauses =
-                Option.map
-                  (fun (clauses, _) ->
-                     min opt_spec_hyp_clause_cap
-                       (saturating_mul opt_spec_hyp_clause_factor clauses))
-                  (clause_estimate Positive
-                     (inverse_rule tm (inverse_alternatives tm))) }
-          in
-          local_fact limits ~local_eqs offer root
+          local_fact
+            ~inverse_clauses:
+              (Option.map fst
+                 (clause_estimate Positive
+                    (inverse_rule tm (inverse_alternatives tm))))
+            ~local_eqs offer root
      in
      (* the templates of the other families, the last built first: those
         built after the last one a layer of the fact is matched at are
