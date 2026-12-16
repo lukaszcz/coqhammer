@@ -579,7 +579,7 @@ let discarded_speculation_effects = ref 0
 let discard_speculation speculation =
   if not (Translation_effects.unchanged speculation.spec_effects) then
     raise (Hammer_errors.HammerError
-             "internal translation error: rejected schema candidate leaked effects");
+             "internal translation error: discarded speculation leaked effects");
   let count =
     List.length speculation.spec_dependencies +
     List.length speculation.spec_effects
