@@ -751,11 +751,12 @@ introT_bool_guard="((| @ ((& @ ($introT_b = Corelib.Init.Datatypes.true)) @ \$Tr
 require_text_count_exact "introT correlates its exact boolean binder in the enum guard" "$introT_line" "$introT_bool_guard" 1
 require_text "introT states its reflect guard by the membership atom at its exact binders" "$introT_line" "((\$HasType @ $introT_value) @ ((Corelib.Init.Datatypes.reflect @ $introT_p) @ $introT_b))"
 require_text_count_exact "introT correlates its exact proposition and boolean binders in the result" "$introT_line" "((=> @ $introT_p) @ (Corelib.Init.Datatypes.is_true @ $introT_b))" 1
-reflect_member_line=$(get_membership_definition "reflect membership definition" '(Corelib.Init.Datatypes.reflect @ v_CANONICAL_0) @ v_CANONICAL_1)')
+reflect_member_line=$(get_membership_definition "reflect membership definition" '(Corelib.Init.Datatypes.reflect @')
 parse_binders "reflect membership definition" "$reflect_member_line" universal 3 reflect_binders
 reflect_p=${reflect_binders[0]}
 reflect_b=${reflect_binders[1]}
 reflect_value=${reflect_binders[2]}
+require_text "the reflect membership definition is at its own binders" "$reflect_member_line" "((<=> @ ((\$HasType @ $reflect_value) @ ((Corelib.Init.Datatypes.reflect @ $reflect_p) @ $reflect_b)))"
 require_text_count_exact "the reflect true branch correlates its exact binders, payload, and index" "$reflect_member_line" "((& @ ($reflect_value = (Corelib.Init.Datatypes.ReflectT @ $reflect_p))) @ ((& @ $reflect_p) @ ($reflect_b = Corelib.Init.Datatypes.true)))" 1
 require_text_count_exact "the reflect false branch correlates its exact binders, payload, and index" "$reflect_member_line" "((& @ ($reflect_value = (Corelib.Init.Datatypes.ReflectF @ $reflect_p))) @ ((& @ (~ @ $reflect_p)) @ ($reflect_b = Corelib.Init.Datatypes.false)))" 1
 require_pattern "parameter-dependent sig keeps its inversion axiom" '^\$_inversion_Corelib\.Init\.Specif\.sig:'

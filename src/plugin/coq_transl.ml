@@ -3472,8 +3472,7 @@ and add_type_unfolding_axiom axname fvars ty subject =
          [guard_leaf]: the guard is not an extensional unfolding but another
          membership statement at the body.  [tp] and [ty] are convertible (by
          delta), so the two memberships are equivalent and there is no domain
-         to be empty.  951862d weakened this case only as collateral
-         damage. *)
+         to be empty: the axiom states the equivalence. *)
       let connective =
         match ty with
         | Prod(_) -> mk_impl
