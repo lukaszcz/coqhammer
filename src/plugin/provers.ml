@@ -204,21 +204,6 @@ let get_atp_deps deps =
 
 (******************************************************************************)
 
-let read_status outfile =
-  match open_in outfile with
-  | exception Sys_error _ -> false
-  | ic ->
-     Fun.protect ~finally:(fun () -> close_in_noerr ic)
-       begin fun () ->
-         let rec scan () =
-           match input_line ic with
-           | ln ->
-              szs_success_of_line ln || scan ()
-           | exception (End_of_file | Sys_error _) -> false
-         in
-         scan ()
-       end
-
 let invoke_prover prover_name cmd outfile =
   if !Opt.debug_mode then
     Msg.info cmd;
@@ -227,7 +212,7 @@ let invoke_prover prover_name cmd outfile =
   let ret = Sys.command cmd
   in
   if ret = 0 then
-    read_status outfile
+    Sys.command ("grep -q -s -E \"SZS status (Theorem|ContradictoryAxioms)\" " ^ outfile) = 0
   else if ret <> 137 && Unix.gettimeofday () -. tm <= 1. then (* the second branch is a hack *)
     begin
       Msg.error ("Error running " ^ prover_name ^ ".");

@@ -4,13 +4,6 @@
    This module holds the part of that decoding which needs nothing from Rocq, so
    that it can be exercised by a plain OCaml unit test (tests/unit). *)
 
-(* Whether a prover output line reports an SZS status after which a
-   reconstruction is attempted: Theorem or ContradictoryAxioms (a refutation
-   of the axioms; Rocq still checks the reconstructed proof).  The line must
-   be, after an optional '#' or '%', the words [SZS status] and the exact
-   status token as its first three words. *)
-val szs_success_of_line : string -> bool
-
 val is_good_dep : string -> bool
 
 val remove_duplicates : string list -> string list

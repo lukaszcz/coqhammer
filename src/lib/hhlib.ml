@@ -112,20 +112,6 @@ let drop_prefix s pref =
   else
     s
 
-(* The words of [s], in order: its maximal nonempty substrings with no
-   character [is_blank] accepts. *)
-let words is_blank s =
-  let rec go acc start i =
-    let with_word () = if i > start then String.sub s start (i - start) :: acc else acc in
-    if i = String.length s then
-      List.rev (with_word ())
-    else if is_blank s.[i] then
-      go (with_word ()) (i + 1) (i + 1)
-    else
-      go acc start (i + 1)
-  in
-  go [] 0 0
-
 let rec oiter out f sep = function
     [] -> ()
   | [e] -> f e

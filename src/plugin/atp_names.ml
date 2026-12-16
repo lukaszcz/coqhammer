@@ -1,16 +1,5 @@
 open Hammer_lib
 
-let szs_success_of_line ln =
-  let body =
-    if ln <> "" && (ln.[0] = '#' || ln.[0] = '%') then
-      String.sub ln 1 (String.length ln - 1)
-    else
-      ln
-  in
-  match Hhlib.words (function ' ' | '\t' | '\r' -> true | _ -> false) body with
-  | "SZS" :: "status" :: ("Theorem" | "ContradictoryAxioms") :: _ -> true
-  | _ -> false
-
 let is_alpha = function 'A'..'Z'|'a'..'z'|'_' -> true | _ -> false
 
 let is_good_dep s = String.length s > 0 && is_alpha (String.get s 0) && not (Hhlib.string_begins_with s "_HAMMER_")
