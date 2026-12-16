@@ -402,66 +402,17 @@ let is_hyp_name env s =
   | _ -> true
   | exception Not_found -> false
 
-(* A core name that does not resolve where it must was decoded or
-   translated wrongly; dropping it would hide that, so it is an error.
-   [get_tac_args] resolves the names before any tactic runs, so the error is
-   not taken for a failed reconstruction. *)
-
-let premise_not_found s =
-  HammerError ("ATP premise " ^ s ^ " not found in the environment.")
-
-(* The global the name [s] of an ATP core resolves to, if any (none for a
-   name that is not a qualified identifier). *)
-let locate_premise s =
-  match Libnames.qualid_of_string s with
-  | exception CErrors.UserError _ -> None
-  | qid ->
-     match Nametab.locate qid with
-     | r -> Some r
-     | exception Not_found -> None
-
-(* The globals the non-hypothesis names [names] of an ATP core resolve to.
-   A valid identifier naming no global is a local the goal no longer has,
-   and a section variable is not a hypothesis of the goal; both are
-   dropped.  Any other name must resolve. *)
-let locate_globals names =
-  List.filter_map
-    begin fun s ->
-      match locate_premise s with
-      | Some (Names.GlobRef.VarRef(_)) -> None
-      | Some r -> Some r
-      | None ->
-         if Id.is_valid s then None
-         else raise (premise_not_found s)
-    end
-    names
-
-(* The inductive types the inversion or case subjects [names] of an ATP core
-   resolve to: every name must resolve to one. *)
-let locate_inductives names =
-  List.map
-    begin fun s ->
-      match locate_premise s with
-      | Some (Names.GlobRef.IndRef(i)) -> i
-      | Some _ ->
-         raise (HammerError ("ATP premise " ^ s ^ " is not an inductive type."))
-      | None -> raise (premise_not_found s)
-    end
-    names
-
 (* [hints] extended by Atp_names.inversion_hints with the mutual blocks of
-   the families of the local facts of [info], read from the kernel; a name
-   that resolves to no inductive adds none ([locate_inductives] reports
-   it). *)
+   the families of the local facts of [info], read from the kernel. *)
 let block_hints env info hints =
   let block s =
-    match locate_premise s with
-    | Some (Names.GlobRef.IndRef _ as r) ->
+    match Nametab.locate (Libnames.qualid_of_string s) with
+    | Names.GlobRef.IndRef _ as r ->
        begin match kernel_facts env r with
        | Hh_term.Inductive_facts { if_block; _ } -> if_block
        | Hh_term.No_facts -> []
        end
-    | _ -> []
+    | _ | exception Not_found -> []
   in
   Atp_names.inversion_hints ~block info.Provers.hinvs hints
 
@@ -480,12 +431,26 @@ let get_tac_args env info =
       (Hhlib.sort_uniq Stdlib.compare
          (info.Provers.inversions @ info.Provers.cases))
   in
+  let locate s =
+    try
+      Nametab.locate (Libnames.qualid_of_string s)
+    with Not_found ->
+      Names.GlobRef.VarRef(Id.of_string s)
+  in
+  let filter_nonvars =
+    List.filter (fun r -> match r with Names.GlobRef.VarRef(_) -> false | _ -> true)
+  in
   let filter_consts =
     List.filter (fun r -> match r with Names.GlobRef.ConstRef(_) -> true | _ -> false)
   in
-  (List.map globref_to_econstr (locate_globals deps),
-   List.map globref_to_const (filter_consts (locate_globals defs)),
-   locate_inductives inverts,
+  let locate_inductive s =
+    match locate s with
+    | Names.GlobRef.IndRef(i) -> i
+    | _ -> raise (HammerError ("ATP premise " ^ s ^ " is not an inductive type."))
+  in
+  (List.map globref_to_econstr (filter_nonvars (List.map locate deps)),
+   List.map globref_to_const (filter_consts (List.map locate defs)),
+   List.map locate_inductive inverts,
    List.map Id.of_string (local_deps @ owners))
 
 (* Backward dependency closure: extend `s` with all the hypotheses that
