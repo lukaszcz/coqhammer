@@ -107,6 +107,11 @@ Set Hammer MembershipBridge.
 Hammer_cleanup.
 Redirect "spec_transl.d/bridge_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/bridge_q_empty" Hammer_transl "q_empty".
+(* The guard at codes is its membership atom, which multiplies no clauses:
+   the guard at bool stays expanded. *)
+Parameter fcb : codes -> bool -> nat.
+Axiom fcb_ax : forall (x : codes) (b : bool), fcb x b = 0.
+Redirect "spec_transl.d/bridge_fcb_ax" Hammer_transl "fcb_ax".
 Unset Hammer MembershipBridge.
 
 Set Hammer PredicatePatternRules.

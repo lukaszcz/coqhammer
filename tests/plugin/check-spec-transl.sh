@@ -63,6 +63,10 @@ d_ft_ax.out - ^\$_member_
 d_q_bool.out - ^\$_member_
 bridge_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
 bridge_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
+# Only expanded guards count for the clause factor: the guard at bool beside
+# the membership atom of codes stays expanded.
+bridge_fcb_ax.out + ^%Mfcb_ax: .*%Ntrue
+bridge_fcb_ax.out - ^%Mfcb_ax: .*\$HasType @ [^)]*\) @ %Nbool\)
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n).
 d_ev.out - ^\$_inversion_%Dev\$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$

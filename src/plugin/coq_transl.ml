@@ -1070,9 +1070,10 @@ let enum_alternatives ctx ty =
      | _ -> None
 
 (* A guarded binder of the leading prefix of a statement or of an applied
-   typing.  Its context holds it.  The alternatives are read lazily, after
-   the guard is made, so that they come from the classification the guard
-   read. *)
+   typing.  Its context holds it.  The alternatives are those of its guard
+   where that is an enumeration expanded in place, and none where it is an
+   atom; they are read lazily, after the guard is made, so that they come
+   from the classification the guard read. *)
 type prefix_binder = {
   binder_name : string;
   binder_context : coqcontext;
@@ -2701,9 +2702,14 @@ and statement_prefix ctx tm =
 and guarded_binder ctx vname ty =
   let ctx = (vname, ty) :: ctx in
   make_guard ctx ty (Var(vname)) >>= fun guard ->
+  let alternatives =
+    lazy
+      (match guard with
+       | App(App(Const("$HasType"), _), _) -> None
+       | _ -> enum_alternatives ctx ty)
+  in
   return { binder_name = vname; binder_context = ctx; binder_type = ty;
-           binder_guard = guard;
-           binder_alternatives = lazy (enum_alternatives ctx ty) }
+           binder_guard = guard; binder_alternatives = alternatives }
 
 (* `x' does not get converted.  The guard at an enumeration or a subset is
    expanded in place only when its whole expansion, nested guards included,
@@ -2991,11 +2997,11 @@ and applied_prefix ctx ty x =
 
 (* The formula of the prefix and body [prefix] of the statement or applied
    typing of [axiom].  With Hammer MembershipBridge, when the product of the
-   alternatives of its enumeration guards exceeds [opt_guard_clause_factor],
-   each such guard is stated by the membership atom of its instance
-   ([membership_atom]), whatever its size.  The conjecture is exempt: after
-   negation its guards are asserted, and an asserted expansion is one
-   clause.  The atoms are asked for after the prefix is translated, so that
+   alternatives of its enumeration guards expanded in place exceeds
+   [opt_guard_clause_factor], each such guard is stated by the membership
+   atom of its instance ([membership_atom]), whatever its size.  The
+   conjecture is exempt: after negation its guards are asserted, and an
+   asserted expansion is one clause.  The atoms are asked for after the prefix is translated, so that
    the prefix is translated as without the switch.  The axioms added by a
    replaced expansion stay; the definition adds them too. *)
 and prefix_formula axiom prefix =
