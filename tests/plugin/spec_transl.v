@@ -129,16 +129,13 @@ Redirect "spec_transl.d/drules_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/drules_fin" Hammer_transl "fin".
 Unset Hammer DataPatternRules.
 
-(* The guard of Lt reaches Lt again through a let and matches on a family
-   outside the known definitions: the dump ends. *)
-Module Private_M. Inductive B3 : Set := b3a | b3b. End Private_M.
+(* The guard of Lt reaches Lt again through the variable of a let: the
+   guard of z stops at the typing atom of that variable. *)
 Inductive Lt : Set := lt0 : Lt
-| lt1 : (let T := Lt in exists _ : T, True) -> Lt
-| lt2 : (exists v : Private_M.B3,
-          match v with Private_M.b3a => True | _ => False end) -> Lt.
+| lt1 : (let T := Lt in exists _ : T, True) -> Lt.
 Goal forall z : Lt, z = z.
 Proof.
-  try hammer_dump "lt.p".
+  hammer_dump "lt.p".
 Abort.
 
 (* The arity of SJ is a definition outside the known ones. *)

@@ -92,6 +92,9 @@ d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 d_mixed.out + ^\$_inversion_%Mmixed:
 # A family whose arity is a definition outside the known ones.
 sj.p + ^fof\('_HAMMER_GOAL', conjecture,
+# A type that reaches itself through the variable of a let: the guard of the
+# conjecture stops at the typing atom of that variable.
+lt.p + ^fof\('_HAMMER_GOAL', conjecture, .*__let__var__0__T__[0-9_]*___24t\(
 EOF
 
 # The rules of ev are the same with 16 and with 128 selected premises, up to
