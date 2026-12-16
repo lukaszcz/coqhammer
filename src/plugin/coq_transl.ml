@@ -2925,9 +2925,11 @@ and prefix_formula axiom prefix =
 (* The typing atom [$HasType(x, T)] for the guard of the prefix binder [x] at
    the enumeration [T], with the membership bridge of [T] among the axioms,
    or [None] when [T] gets no bridge or its bridge may be a tautology
-   ([reentrant_memberships]).  An atom is never stated without the bridge
-   that gives it its meaning.  The checks that need no bridge come first, so
-   that no bridge is built for nothing. *)
+   ([reentrant_memberships]).  The atom stands for the expansion only where
+   a bridge equates the two; the typing atom at which [guard_leaf] cuts an
+   expansion has no bridge, and states the membership alone.  The checks
+   that need no bridge come first, so that no bridge is built for
+   nothing. *)
 and membership_atom binder =
   let ctx = binder.binder_context and ty = binder.binder_type in
   if not (is_membership_candidate ty) || binder.binder_unshared ||
