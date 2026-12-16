@@ -9,9 +9,9 @@ Spec_rules
 Defhash
 Coq_typing
 Hashing
+Coq_convert
 Coq_erasure
 Lift_stats
-Coq_convert
 Tptp_out
 Coq_transl
 Opt

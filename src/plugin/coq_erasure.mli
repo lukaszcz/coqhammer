@@ -107,17 +107,19 @@ val instantiate : index_formals -> coqterm list -> coqterm -> coqterm
 (** [instantiate formals indices tm] substitutes the occurrence [indices]
     pointwise for the declared index [formals] in [tm].  The arities must agree. *)
 
-type fixpoint_siblings = string -> string option list
-(** The siblings of a constant [c] whose value is a fixpoint block, one entry
-    per component: [Some s] for a constant [s] defined as the same block at
-    that component, [None] for [c]'s own component or one with no such
-    constant; [[]] when there is no block or no sibling.  It compares raw
-    definitions, so [Coq_transl.index_siblings] supplies it. *)
+val fixpoint_siblings : string -> string option list
+(** [fixpoint_siblings c] are, by component, the constants defined as the
+    other components of the fixpoint block that [c] is defined as: [Some s]
+    for a constant [s] of [c]'s module, named as the block's binder at that
+    component, whose raw value ([Defhash.source]) is the same block at that
+    component; [None] for [c]'s own component or one with no such constant;
+    [[]] when the raw value of [c] is not [fun xs => fix_k B] (or [cofix])
+    with at least two components.  The constructor result indices are read
+    through them only with [Hammer MutualFixpoints] set. *)
 
 val read_occurrence :
-  siblings:fixpoint_siblings -> coqcontext -> index_formals ->
-  coqterm list -> coqterm list
-(** [read_occurrence ~siblings ctx index_formals indices] reads the indices
+  coqcontext -> index_formals -> coqterm list -> coqterm list
+(** [read_occurrence ctx index_formals indices] reads the indices
     of an occurrence of a family in [ctx], whose index telescope is
     [index_formals], as [constructor_index_data] reads the result indices of
     a constructor, so that both have their constructor heads exposed alike:
@@ -126,9 +128,8 @@ val read_occurrence :
     and so is every index when the positions cannot be decided. *)
 
 val constructor_index_data :
-  siblings:fixpoint_siblings -> coqterm list -> int -> string ->
-  coqterm list * (string * coqterm) list
-(** [constructor_index_data ~siblings params params_num cname] atomically
+  coqterm list -> int -> string -> coqterm list * (string * coqterm) list
+(** [constructor_index_data params params_num cname] atomically
     returns the result-index patterns, with the indices at term positions
     exposed ([read_occurrence]), and the instantiated non-parameter constructor
     telescope of [cname].  Both components come from the same reading, so their
@@ -247,11 +248,10 @@ val unford_telescope :
     back to the argument it stands for. *)
 
 val classify :
-  ?memoized:bool -> siblings:fixpoint_siblings -> coqcontext -> string ->
-  coqterm list -> ind_class
-(** [classify ~siblings ctx indname params] classifies the inductive instance
+  ?memoized:bool -> coqcontext -> string -> coqterm list -> ind_class
+(** [classify ctx indname params] classifies the inductive instance
     [indname params] in context [ctx].  Constructor telescopes, read as
-    [constructor_index_data ~siblings] reads them, are instantiated with
+    [constructor_index_data] reads them, are instantiated with
     [params], then each non-parameter argument is tested with
     [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively
     return [CRegular].  With [~memoized:false] the memo is neither read nor
@@ -348,7 +348,7 @@ val lift_definition :
     over the free variables of [value] and [ty], and the term that stands
     for [value]: [name] applied to those variables. *)
 
-val classify_decl : siblings:fixpoint_siblings -> string -> ind_class option
+val classify_decl : string -> ind_class option
 (** Declaration-level classification when the result is independent of a
     particular parameter instance.  This is useful for optional declaration-level
     skips.  Parameterized declarations whose constructor fields mention their
@@ -360,9 +360,9 @@ val ctor_inductive : string -> string
     read from its kernel declaration without converting anything. *)
 
 val constructor_argument_mask :
-  siblings:fixpoint_siblings -> varying:string list -> coqcontext -> string ->
-  coqterm list -> (int * bool list) option
-(** [constructor_argument_mask ~siblings ~varying ctx cname args] is, when
+  varying:string list -> coqcontext -> string -> coqterm list ->
+  (int * bool list) option
+(** [constructor_argument_mask ~varying ctx cname args] is, when
     the application of [cname] to [args] in [ctx] is represented by a
     constructor pattern, the number of parameters of its inductive and
     whether each of [args] is informative (its instantiated type is not a
@@ -393,8 +393,7 @@ val finite_inductive : string -> bool
 (** Whether the kernel facts of [indname] in [Defhash] record it as
     inductive, not coinductive; [false] when it has no such record. *)
 
-val has_erasable_content :
-  siblings:fixpoint_siblings -> coqcontext -> coqterm -> bool
-(** [has_erasable_content ~siblings ctx ty] scans [ty] for an inductive
+val has_erasable_content : coqcontext -> coqterm -> bool
+(** [has_erasable_content ctx ty] scans [ty] for an inductive
     instance whose classification is [CEmpty], [CPropSingleton], [CSubset], or
     [CEnum].  The scan respects binders by extending [ctx]. *)

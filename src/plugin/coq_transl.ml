@@ -114,10 +114,6 @@ let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
 let local_equalities : (string * coqterm * coqterm) list option ref =
   ref None
 
-(* The answers of [fixpoint_siblings], by the name of the definition. *)
-let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
-  Hashtbl.create 64
-
 (* The caches of facts about declarations.  None records which [Defhash]
    entries it was read from, so all are dropped whole wherever the [Defhash]
    population changes ([reinit], [remove_def], [cleanup]) and rebuilt
@@ -130,8 +126,7 @@ let clear_declaration_caches () =
   Coq_typing.clear_constructor_hash ();
   Hashtbl.clear constructor_formals_hash;
   Hashtbl.clear declaration_templates;
-  Hashtbl.clear declaration_covers;
-  Hashtbl.clear fixpoint_siblings_memo
+  Hashtbl.clear declaration_covers
 
 (***************************************************************************************)
 (* Initialization *)
@@ -173,68 +168,6 @@ let reinit (lst : hhdef list) =
     with _ -> ()
   end;
   add_defs lst
-
-(* The raw value of the declaration [name] ([Defhash.source]), when it is a
-   constant that is neither opaque nor a proof and both its type and its
-   value can be encoded (a primitive string or array cannot).  [peek_hhterm]
-   leaves the raw definition as it found it.  A raw term holds no fresh
-   identifier, which only its conversion mints, so two raw values are equal
-   exactly when the kernel terms agree but for what the translation does not
-   tell apart either. *)
-let raw_value name =
-  match Defhash.source name with
-  | Some (Comb(Id "$Const", Id _), false, kind, ty, value, _)
-      when kind <> Comb(Id "$Sort", Id "$Prop") ->
-     begin
-       try
-         ignore (peek_hhterm ty);
-         match peek_hhterm value with
-         | Id "$Axiom" -> None
-         | value -> Some value
-       with Hammer_errors.HammerError _ -> None
-     end
-  | _ ->
-     None
-
-(* [fixpoint_siblings c] are, by component, the constants defined as the
-   other components of the fixpoint block that [c] is defined as, or [[]]
-   when the raw value of [c] is not [fun xs => fix_k B] (or [cofix]) with at
-   least two components.  Component [k], and every component without a
-   sibling, is [None].  The sibling at [j] is the constant of [c]'s module
-   named as [B]'s binder at [j], accepted only when its raw value is that of
-   [c] with [j] in place of [k]; a name alone is not enough. *)
-let fixpoint_siblings name =
-  let find () =
-    match Option.bind (raw_value name) Coq_convert.fixpoint_block with
-    | Some (binders, k, at) when List.length binders > 1 ->
-       let modname =
-         match String.rindex_opt name '.' with
-         | Some i -> String.sub name 0 (i + 1)
-         | None -> ""
-       in
-       List.mapi
-         begin fun j binder ->
-           let candidate = modname ^ binder in
-           if j <> k && raw_value candidate = Some (at j) then
-             Some candidate
-           else
-             None
-         end
-         binders
-    | _ ->
-       []
-  in
-  match Hashtbl.find_opt fixpoint_siblings_memo name with
-  | Some siblings -> siblings
-  | None ->
-     let siblings = find () in
-     Hashtbl.add fixpoint_siblings_memo name siblings;
-     siblings
-
-(* The siblings for reading constructor result indices; without them a
-   reading through another component falls back to the index as written. *)
-let index_siblings name =
-  if !opt_mutual_fixpoints then fixpoint_siblings name else []
 
 (* Whether the inductive of arity [arity] is a [Prop]-sorted family rather
    than a data family. *)
@@ -807,8 +740,7 @@ let erase_false_rect_type_arg ctx tm =
     match flatten_app tm with
     | Const name, ty :: args
          when is_false_rect_constant name && args <> [] && ty <> type_any &&
-              Coq_erasure.has_erasable_content
-                ~siblings:index_siblings ctx ty ->
+              Coq_erasure.has_erasable_content ctx ty ->
        (* Impossible branches may mention a collapsed refinement package in
           the eliminated result type, but the proof argument is erased and the
           branch is unreachable.  Keep the ordinary opaque eliminator and replace
@@ -838,13 +770,11 @@ let erase_transport_head tm =
 
 (* The parameters, indices and class of the type [ty] at which [guard_leaf]
    expands a guard, or [None] where it states the typing atom, as for an
-   unavailable or malformed inductive.  The siblings are fixed to
-   [index_siblings], so that [guard_leaf], [enum_alternatives] and
-   [add_membership_bridge] read one class of an occurrence. *)
+   unavailable or malformed inductive. *)
 let expanded_occurrence ?memoized ctx ty =
   Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
     (Coq_erasure.guard_occurrence
-       (Coq_erasure.classify ?memoized ~siblings:index_siblings) ctx ty)
+       (Coq_erasure.classify ?memoized) ctx ty)
 
 (* The types whose guards [guard_leaf] is expanding, innermost first, as
    [guard_key]s.  It does not cut a type that reaches itself through a let
@@ -1308,7 +1238,7 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
              dname = !translation_owner && Defhash.mem dname &&
              coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
         then
-          fixpoint_siblings dname
+          Coq_erasure.fixpoint_siblings dname
         else
           []
       in
@@ -1510,8 +1440,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
         indices informative cname =
       let (n, branch) = get_branch cname constrs branches in
       let (patterns, args0) =
-        Coq_erasure.constructor_index_data ~siblings:index_siblings
-          params params_num cname
+        Coq_erasure.constructor_index_data params params_num cname
       in
       if List.length args0 <> n then
         internal_error
@@ -1609,8 +1538,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
       match constrs, branches with
       | [cname], [(n, branch)] ->
          let (_, args) =
-           Coq_erasure.constructor_index_data ~siblings:index_siblings
-             params params_num cname
+           Coq_erasure.constructor_index_data params params_num cname
          in
          if List.length args <> n then
            internal_error "propositional singleton constructor telescope arity mismatch"
@@ -2010,8 +1938,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                   | Var _ ->
                   begin
                     match
-                      Coq_erasure.classify ~siblings:index_siblings
-                        (List.rev vars) indname params
+                      Coq_erasure.classify (List.rev vars) indname params
                     with
                     | Coq_erasure.CEmpty ->
                        (* An elimination from an empty proposition is unreachable.
@@ -2175,8 +2102,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                 in
                 if opt_dependent_types then
                   match
-                    Coq_erasure.classify ~siblings:index_siblings
-                      (List.rev vars) indname params
+                    Coq_erasure.classify (List.rev vars) indname params
                   with
                   | Coq_erasure.CSubset {
                       carrier_idx; subset_args; index_formals = []; _
@@ -2350,8 +2276,7 @@ and convert_unbridged ctx tm =
                        let params = Hhlib.take params_num args in
                        begin
                          match
-                           Coq_erasure.classify ~siblings:index_siblings
-                             ctx indname params
+                           Coq_erasure.classify ctx indname params
                          with
                          | Coq_erasure.CSubset
                              { carrier_idx; subset_args; solved; index_formals; _ } ->
@@ -3370,7 +3295,7 @@ and add_typing_axiom name ty =
            add_axiom (mk_axiom axname guard)
       in
       if opt_dependent_types &&
-         Coq_erasure.has_erasable_content ~siblings:index_siblings [] ty
+         Coq_erasure.has_erasable_content [] ty
       then
         (* When the type contains erasure-relevant refinements/enums, the
            applied form is built directly through type_to_guard.  This
@@ -3485,7 +3410,7 @@ and add_def_eq_axiom (name, value, ty, srt) =
    structural axioms are therefore kept. *)
 and skip_refinement_decl_axioms indname =
   opt_dependent_types &&
-  match Coq_erasure.classify_decl ~siblings:index_siblings indname with
+  match Coq_erasure.classify_decl indname with
   | Some (Coq_erasure.CSubset _) -> true
   | _ -> false
 
@@ -3687,8 +3612,7 @@ and constructor_pattern ctx ~varying vars t tr =
   match flatten_app t, flatten_app tr with
   | (Const d, args), (Const d', retained) when d = d' ->
      begin match
-       Coq_erasure.constructor_argument_mask ~siblings:index_siblings ~varying
-         ctx d args
+       Coq_erasure.constructor_argument_mask ~varying ctx d args
      with
      | Some (params_num, mask) ->
         begin match align_arguments mask retained with
@@ -3896,8 +3820,7 @@ let template_stages indname instance =
            List.map
              (fun cname ->
                 (cname,
-                 Coq_erasure.constructor_index_data ~siblings:index_siblings
-                   params params_num cname))
+                 Coq_erasure.constructor_index_data params params_num cname))
              (if branches then constrs else [])
          in
          let index_mask =
@@ -4058,8 +3981,8 @@ let optional_scope ctx indname params =
      else
        inversion_switched_on indname ~prop:false &&
        not (skip_refinement_decl_axioms indname) &&
-       Coq_erasure.classify ~memoized:false ~siblings:index_siblings ctx
-         indname params = Coq_erasure.CRegular
+       Coq_erasure.classify ~memoized:false ctx indname params =
+         Coq_erasure.CRegular
   | _ -> false
 
 (******************************************************************************)
@@ -4233,10 +4156,9 @@ let informative_names variables =
    with nothing translated. *)
 let split_represented node qs params_num c =
   let (_, fields) =
-    Coq_erasure.constructor_index_data ~siblings:index_siblings qs
-      params_num c
+    Coq_erasure.constructor_index_data qs params_num c
   in
-  Coq_erasure.constructor_argument_mask ~siblings:index_siblings
+  Coq_erasure.constructor_argument_mask
     ~varying:(informative_names node.nd_variables @ List.map fst fields)
     (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None
 
@@ -4277,8 +4199,7 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let open Spec_rules in
   let casting = guards && not !opt_closure_guards in
   let (_, fields) =
-    Coq_erasure.constructor_index_data ~siblings:index_siblings qs
-      params_num cname
+    Coq_erasure.constructor_index_data qs params_num cname
   in
   let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
   (* [casts] with the proof [y] of [ty] cast before the proofs it holds *)
@@ -4871,8 +4792,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
          params_num
      in
      let indices =
-       Coq_erasure.read_occurrence ~siblings:index_siblings [] index_formals
-         indices
+       Coq_erasure.read_occurrence [] index_formals indices
      in
      mapM read
        (List.filter_map
@@ -5187,12 +5107,13 @@ let retranslate lst =
     lst
 
 (* With Hammer MutualFixpoints, the siblings of the fixpoint blocks that the
-   declarations [lst] are defined as ([fixpoint_siblings]): the bundle of a
-   definition names them, and states their equations only through theirs. *)
+   declarations [lst] are defined as ([Coq_erasure.fixpoint_siblings]): the
+   bundle of a definition names them, and states their equations only
+   through theirs. *)
 let named_siblings lst =
   if !opt_mutual_fixpoints then
     List.concat_map
-      (fun name -> List.filter_map Fun.id (fixpoint_siblings name))
+      (fun name -> List.filter_map Fun.id (Coq_erasure.fixpoint_siblings name))
       lst
   else
     []
