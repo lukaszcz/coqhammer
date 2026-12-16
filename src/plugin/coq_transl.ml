@@ -953,6 +953,13 @@ let expanding_guards = ref []
    the count it started at. *)
 let expansion_symbols = ref 0
 
+(* Whether the guard at the instance [key] is the typing atom, while a guard
+   is being expanded: [key] is on [expanding_guards], or the outermost
+   expansion holds more than [opt_guard_expansion_budget] symbols. *)
+let guard_cut key =
+  List.mem key !expanding_guards ||
+  !expansion_symbols > opt_guard_expansion_budget
+
 (* The key on [expanding_guards] of the instance [indname params] in [ctx]:
    its canonical form in the context slice it depends on, whatever its
    indices and however the type is written -- through the variable of a let
@@ -981,12 +988,14 @@ let has_membership_bridge ctx ty =
   not (slice_binds_type ctx ty) && expanded_occurrence ctx ty <> None
 
 (* The [guard_key]s of the instances whose membership bridge was asked for
-   while their own guard was being expanded.  There [expanding_guards] puts the
-   typing atom in place of the expansion, so the bridge is a tautology, and
-   [membership_atom] states no atom for such a type.  This happens at the
-   subject of a subset substituted into its payload, as in
-   [{b : bool | if b then True else False}].  Bound tentatively, as the
-   bridge cache is, so that a dropped trial takes its entries with it. *)
+   where [guard_cut] holds for them.  There [guard_leaf] puts the typing
+   atom in place of the expansion, so a bridge built there is a tautology,
+   and [membership_atom] states no atom for such a type.  This happens at
+   the subject of a subset substituted into its payload, as in
+   [{b : bool | if b then True else False}], and at a type that occurs as a
+   term deep in a large expansion.  Bound
+   tentatively, as the bridge cache is, so that a dropped trial takes its
+   entries with it. *)
 let reentrant_memberships = Hashtbl.create 17
 
 (* The name of the conjecture of a problem: the declaration of the goal. *)
@@ -2663,9 +2672,7 @@ and guard_leaf ctx ty x =
      let key = guard_key ctx indname params in
      let outer = !expanding_guards in
      if outer = [] then expansion_symbols := 0;
-     if List.mem key outer ||
-        !expansion_symbols > opt_guard_expansion_budget
-     then
+     if guard_cut key then
        expand_guard_leaf ctx ty x None
      else begin
        let start = !expansion_symbols in
@@ -3405,7 +3412,7 @@ and add_type_unfolding_axiom axname fvars ty subject =
 and add_membership_bridge ctx ty =
   if !expanding_guards <> [] then begin
     match expanded_key ctx ty with
-    | Some key when List.mem key !expanding_guards ->
+    | Some key when guard_cut key ->
        Hashing.bind_tentatively reentrant_memberships key ()
     | _ -> ()
   end;
