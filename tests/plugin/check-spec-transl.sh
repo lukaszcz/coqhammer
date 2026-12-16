@@ -118,6 +118,9 @@ wr_big.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2ecodes___
 # ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
 # proposition, an existential.
 closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
+# The lift of nat -> Hf, built in the definition of Hf, states the atom of
+# Hf, so the definition comes with the lift where it is reused.
+sc_after.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eHf___24t\([^)]*\) <=>
 EOF
 
 # The two guards at codes share one definition.
@@ -126,11 +129,21 @@ if [ "$(grep -c '^\$_member_' "$dir/d_fc_ax.out")" != 1 ]; then
   status=1
 fi
 
-# The rules of ev are the same with 16 and with 128 selected premises, up to
-# the numbering of fresh names.
-rules() { grep -F "fof('\$_inversion_spec_defs.ev" "$dir/$1" | sed 's/[0-9][0-9]*/N/g'; }
-if [ -z "$(rules rules16.p)" ] || [ "$(rules rules16.p)" != "$(rules rules128.p)" ]; then
+# Whether the lines that contain $1 are in $2 and the same in $3, up to the
+# numbering of fresh names.
+lines() { grep -F "$1" "$dir/$2" | sed 's/[0-9][0-9]*/N/g'; }
+same() { [ -n "$(lines "$1" "$2")" ] && [ "$(lines "$1" "$2")" = "$(lines "$1" "$3")" ]; }
+
+# The rules of ev are the same with 16 and with 128 selected premises.
+if ! same "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p; then
   echo "spec_transl assertion FAILED: the rules of ev depend on the premises" >&2
+  status=1
+fi
+
+# The guard of sc_ax is stated the same way whether or not the lift in the
+# payload of Sc was built before.
+if ! same "fof('spec_transl.sc_ax'," sc_fresh.p sc_after.p; then
+  echo "spec_transl assertion FAILED: the guard of sc_ax depends on the lifts built before" >&2
   status=1
 fi
 exit $status

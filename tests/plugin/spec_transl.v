@@ -191,3 +191,16 @@ Parameter wr_big :
   Wr (nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * bool).
 Hammer_cleanup.
 Hammer_dump_transl "wr_big" "wr_big.p".
+
+(* The definition of the enumeration Hf states the lift of nat -> Hf, which
+   states the atom of Hf.  The guard of sc_ax, whose payload has that lift,
+   is stated the same way whether or not the lift was built before. *)
+Inductive Hf : Set := hf0 | hf1 | hf2 | hf3 | hf4 | hf5 | hf6 | hf7
+| hf8 : (exists _ : nat -> Hf, True) -> Hf.
+Parameter hf : Hf.
+Inductive Sc : Set := sc : forall h : nat -> Hf, h 0 = hf0 -> Sc.
+Axiom sc_ax : forall s : Sc, s = s.
+Hammer_dump_transl "sc_ax" "sc_fresh.p".
+Hammer_cleanup.
+Hammer_dump_transl "hf" "hf.p".
+Hammer_dump_transl "sc_ax" "sc_after.p".
