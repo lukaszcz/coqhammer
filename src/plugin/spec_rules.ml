@@ -1047,7 +1047,6 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
   List.rev !leaves
 
 type candidate = {
-  cd_variables : formal list;
   cd_eliminated : int;
   cd_solved : int;
   cd_recursive : recursive_entry list;
@@ -1266,24 +1265,6 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
        | Some cs -> common_fact cs
        | None -> no_fact
 
-(* [x] without the prefix [var_] and then without a suffix [_<digits>], as
-   [refresh_varname] adds them *)
-let name_stem x =
-  let prefix = "var_" in
-  let n = String.length prefix in
-  if Hhlib.string_begins_with x prefix then
-    let base = String.sub x n (String.length x - n) in
-    match String.rindex_opt base '_' with
-    | Some i
-         when i > 0 && i < String.length base - 1 &&
-                String.for_all
-                  (fun c -> c >= '0' && c <= '9')
-                  (String.sub base (i + 1) (String.length base - i - 1)) ->
-       String.sub base 0 i
-    | _ -> base
-  else
-    x
-
 (* every variable name, bound or free, replaced by [rename] of it *)
 let rename_names rename =
   map_coqterm (fun _ tm ->
@@ -1297,45 +1278,26 @@ let rename_names rename =
        Fix (cft, k, recargs, List.map rename names, types, bodies)
     | _ -> tm)
 
-(* Each name gets one fresh name drawn from its [name_stem], the same at
-   every occurrence in the cover. *)
+(* A name gets one fresh name, the same at every occurrence in the
+   cover. *)
 let refresh_cover cover =
   let renaming = Hashtbl.create 16 in
   let rename x =
     match Hashtbl.find_opt renaming x with
     | Some y -> y
     | None ->
-       let y = refresh_varname (name_stem x) in
+       let y = refresh_varname x in
        Hashtbl.add renaming x y;
        y
   in
   let term = rename_names rename in
-  let formal = function
-    | Informative (x, g) -> Informative (rename x, Option.map term g)
-    | Proof (x, prop) -> Proof (rename x, term prop)
-  in
-  let pattern = map_pat ~term ~var:(fun x -> PVar (rename x)) in
-  let candidate c =
-    { c with
-      cd_variables = List.map formal c.cd_variables;
-      cd_recursive =
-        List.map
-          (fun re ->
-             { re with
-               re_subject = Option.map rename re.re_subject;
-               re_indices = Option.map (List.map pattern) re.re_indices })
-          c.cd_recursive;
-      cd_rule = term c.cd_rule }
-  in
   List.map
     (fun lf ->
        { lf with
-         lf_targets = List.map pattern lf.lf_targets;
          lf_visit =
            Option.map
              (fun v ->
-                { v with
-                  vs_demands = List.map rename v.vs_demands;
-                  vs_candidate = candidate v.vs_candidate })
+                let c = v.vs_candidate in
+                { v with vs_candidate = { c with cd_rule = term c.cd_rule } })
              lf.lf_visit })
     cover

@@ -290,14 +290,12 @@ val visit_work :
 val walk_cover :
   inverse:int * int -> ('n, 'c) cover_oracle -> 'n -> 'c leaf list
 
-(* The candidate rule of a leaf: the leaf's variables, as the antecedent
-   states them; the constructors eliminated, and the fields solved beyond
-   the simplified generic inverse; the occurrences of the mutual block in
-   the survivors; whether the rule states nothing; whether its node or one
-   above it added an axiom that the template does not deliver; and the
-   rule, a closed formula. *)
+(* The candidate rule of a leaf: the constructors eliminated, and the
+   fields solved beyond the simplified generic inverse; the occurrences of
+   the mutual block in the survivors; whether the rule states nothing;
+   whether its node or one above it added an axiom that the template does
+   not deliver; and the rule, a closed formula. *)
 type candidate = {
-  cd_variables : formal list;
   cd_eliminated : int;
   cd_solved : int;
   cd_recursive : recursive_entry list;
@@ -313,6 +311,7 @@ type candidate = {
    from the targets. *)
 val emission : targets:pat list -> candidate -> bool
 
-(* The leaves of a cover with every variable name, bound or free, renamed
-   injectively to a fresh name. *)
+(* The leaves of a cover with every variable name of the rules, bound or
+   free, renamed injectively to a fresh name; the targets and the recursive
+   entries, which are only compared with each other, keep theirs. *)
 val refresh_cover : candidate leaf list -> candidate leaf list

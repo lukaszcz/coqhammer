@@ -4350,8 +4350,7 @@ let cover_visit tm root_solved node =
     vs_size = term_size rule;
     vs_clauses = clause_estimate rule;
     vs_candidate =
-      { cd_variables = node.nd_variables;
-        cd_eliminated =
+      { cd_eliminated =
           List.length tm.tm_branches - List.length survivors;
         cd_solved =
           List.fold_left
