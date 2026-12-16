@@ -2,8 +2,7 @@
 
 open Coqterms
 
-(* Each entry keeps the kernel declaration it is converted from, if any, so
-   that the facts of a declaration exist exactly when its entry does. *)
+(* Each entry keeps the kernel declaration it is converted from, if any. *)
 let defhash = Hashtbl.create 1024
 
 let add_entry name x source =
@@ -30,9 +29,3 @@ let mem name = Hashtbl.mem defhash name
 
 let source name = Option.bind (Hashtbl.find_opt defhash name) snd
 
-let kernel_facts name =
-  Option.map
-    (function
-      | (_, Some source) -> Lazy.force (Hh_term.hhdef_kernel_facts source)
-      | (_, None) -> Hh_term.No_facts)
-    (Hashtbl.find_opt defhash name)

@@ -333,7 +333,7 @@ let saturated_occurrence ty =
 let raw_value name =
   let open Hh_term in
   match Defhash.source name with
-  | Some (Comb(Id "$Const", Id _), false, kind, ty, value, _)
+  | Some (Comb(Id "$Const", Id _), false, kind, ty, value)
       when kind <> Comb(Id "$Sort", Id "$Prop") ->
      begin
        try
@@ -2203,8 +2203,8 @@ let classify_decl indname =
   | None -> None
 
 (* The inductive is read from the name term of the constructor's source in
-   [Defhash], which is never delayed, so that asking it forces neither the
-   conversion of the entry nor its kernel facts. *)
+   [Defhash], which is never delayed, so that asking it does not force the
+   conversion of the entry. *)
 let ctor_inductive cname =
   match Option.bind (Defhash.source cname) Hh_term.constructor_inductive with
   | Some indname -> indname
@@ -2309,18 +2309,24 @@ let family_argument_mask ctx family args =
       end
   | None -> None
 
+(* The kernel declaration of the mutual block of the inductive [indname]. *)
+let kernel_block indname =
+  let (mind, _) = Hhutils.get_inductive indname in
+  (mind, Environ.lookup_mind mind (Global.env ()))
+
 let mutual_block indname =
-  match Defhash.kernel_facts indname with
-  | Some (Hh_term.Inductive_facts { if_block; _ }) -> if_block
-  | Some Hh_term.No_facts | None -> assert false
+  let (mind, mib) = kernel_block indname in
+  List.init (Array.length mib.Declarations.mind_packets)
+    (fun k -> Hhutils.get_ind_name (mind, k))
 
 let same_mutual_block indname family =
   List.mem family (mutual_block indname)
 
 let finite_inductive indname =
-  match Defhash.kernel_facts indname with
-  | Some (Hh_term.Inductive_facts { if_finite; _ }) -> if_finite
-  | Some Hh_term.No_facts | None -> false
+  Defhash.mem indname &&
+    match kernel_block indname with
+    | (_, mib) -> mib.Declarations.mind_finite <> Declarations.CoFinite
+    | exception (Not_found | Failure _) -> false
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer

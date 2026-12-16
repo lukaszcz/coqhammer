@@ -381,15 +381,14 @@ val family_argument_mask :
 
 val mutual_block : string -> string list
 (** The inductives of the mutual block of [indname], [indname] included, in
-    the order of the block, as its kernel facts in [Defhash] record them;
-    every inductive of the translation has them. *)
+    the order of the block, read from the kernel by name. *)
 
 val same_mutual_block : string -> string -> bool
 (** Whether [family] is in the [mutual_block] of [indname]. *)
 
 val finite_inductive : string -> bool
-(** Whether the kernel facts of [indname] in [Defhash] record it as
-    inductive, not coinductive; [false] when it has no such record. *)
+(** Whether [indname] has an entry in [Defhash] and is, in the kernel, an
+    inductive, not coinductive. *)
 
 val has_erasable_content : coqcontext -> coqterm -> bool
 (** [has_erasable_content ctx ty] scans [ty] for an inductive

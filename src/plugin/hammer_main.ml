@@ -197,22 +197,6 @@ let hhproof_of env sigma c =
   | exception Not_found -> mk_id "$Axiom"
   end
 
-(* The facts the kernel records of the declaration [glob_ref]
-   ([Hh_term.kernel_facts]), under the names of [hhterm_of_global]. *)
-let kernel_facts env glob_ref =
-  match glob_ref with
-  | Names.GlobRef.IndRef (mind, _) ->
-     let mib = Environ.lookup_mind mind env in
-     Hh_term.Inductive_facts
-       { if_block =
-           List.init (Array.length mib.Declarations.mind_packets)
-             (fun k -> global_name (Names.GlobRef.IndRef (mind, k)));
-         if_finite =
-           mib.Declarations.mind_finite <> Declarations.CoFinite }
-  | Names.GlobRef.ConstructRef _ | Names.GlobRef.ConstRef _
-  | Names.GlobRef.VarRef _ ->
-     Hh_term.No_facts
-
 let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   let glob_ref = Globnames.canonical_gr glob_ref in
   let ty = fst (Typeops.type_of_global_in_context env glob_ref) in
@@ -245,7 +229,7 @@ let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
    (const, opaque, hhterm_of kind,
     Hh_term.delay_hhterm
       (fun () -> hhterm_of (without_projections env sigma ty)),
-    term, lazy (kernel_facts env glob_ref)))
+    term))
 
 let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   let kind = get_type_of env sigma ty in
@@ -262,7 +246,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   (mk_comb(mk_id "$Const", mk_id (Id.to_string id)), opaque, hhterm_of kind,
    Hh_term.delay_hhterm
      (fun () -> hhterm_of (without_projections env sigma ty)),
-   body, lazy Hh_term.No_facts)
+   body)
 
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
@@ -285,8 +269,7 @@ let get_goal gl =
      hhterm_of (without_projections env sigma
                   (EConstr.to_constr sigma (Proofview.Goal.concl gl)))),
    Hh_term.delay_hhterm (fun () ->
-     mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name)),
-   lazy Hh_term.No_facts)
+     mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name)))
 
 let my_search env =
   let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in
@@ -404,14 +387,10 @@ let is_hyp_name env s =
 
 (* [hints] extended by Atp_names.inversion_hints with the mutual blocks of
    the families of the local facts of [info], read from the kernel. *)
-let block_hints env info hints =
+let block_hints info hints =
   let block s =
     match Nametab.locate (Libnames.qualid_of_string s) with
-    | Names.GlobRef.IndRef _ as r ->
-       begin match kernel_facts env r with
-       | Hh_term.Inductive_facts { if_block; _ } -> if_block
-       | Hh_term.No_facts -> []
-       end
+    | Names.GlobRef.IndRef _ -> Coq_erasure.mutual_block s
     | _ | exception Not_found -> []
   in
   Atp_names.inversion_hints ~block info.Provers.hinvs hints
@@ -427,7 +406,7 @@ let get_tac_args env info =
     if !Opt.owner_retention then List.filter is_hyp info.Provers.owners else []
   in
   let inverts =
-    block_hints env info
+    block_hints info
       (Hhlib.sort_uniq Stdlib.compare
          (info.Provers.inversions @ info.Provers.cases))
   in
@@ -856,7 +835,7 @@ let report_success pname info hyps deps goal =
     Provers.prn_atp_info
       { info with
         Provers.inversions =
-          block_hints (Global.env ()) info info.Provers.inversions }
+          block_hints info info.Provers.inversions }
   in
   if msg <> "" then
     Msg.info msg;
@@ -1226,9 +1205,7 @@ let hammer_print name =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   try
     let glob = Utils.get_global name in
-    let (_, (const, opaque, kind, ty, trm, _)) =
-      hhdef_of_global env sigma glob
-    in
+    let (_, (const, opaque, kind, ty, trm)) = hhdef_of_global env sigma glob in
     Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
     Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
     Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));

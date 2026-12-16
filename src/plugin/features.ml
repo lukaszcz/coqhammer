@@ -122,9 +122,9 @@ let extract_features (t : hhterm) : string list =
 
 let get_def_fea_term (def : hhdef) : hhterm =
   match def with
-  | (_, true, _, ty, _, _) ->
+  | (_, true, _, ty, _) ->
      force_hhterm ty
-  | (_, false, _, ty, prf, _) ->
+  | (_, false, _, ty, prf) ->
      Comb(force_hhterm ty, force_hhterm prf)
 
 let get_def_features (def : hhdef) : string list =
@@ -141,7 +141,7 @@ let get_goal_features (hyps : hhdef list) (goal : hhdef) : string list =
 
 let get_deps (def : hhdef) : string list =
   match def with
-  | (_, _, _, ty, prf, _) ->
+  | (_, _, _, ty, prf) ->
     extract_consts (Comb(force_hhterm ty, force_hhterm prf))
 
 let features_cache = Hashtbl.create 1024

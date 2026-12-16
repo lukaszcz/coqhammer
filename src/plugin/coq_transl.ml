@@ -4552,7 +4552,7 @@ let registered_hypotheses () =
 let local_assumption name =
   Hashtbl.mem local_hypotheses name &&
     match Defhash.source name with
-    | Some (_, opaque, _, _, _, _) -> opaque
+    | Some (_, opaque, _, _, _) -> opaque
     | None -> false
 
 (* The equality [(name, s, t)] that the registered hypothesis [name] states
@@ -4562,7 +4562,7 @@ let local_assumption name =
    for another hypothesis. *)
 let local_equality name =
   match Defhash.source name with
-  | Some (_, true, _, ty, _, _) ->
+  | Some (_, true, _, ty, _) ->
      begin match
        Option.map index_position
          (Coq_convert.equality_carrier (peek_hhterm ty))
