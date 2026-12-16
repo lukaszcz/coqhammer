@@ -1391,222 +1391,181 @@ let write_selection_metadata oc (metadata : Features.selection_metadata) =
     (string_of_occurrence metadata.seed_median_occ)
     metadata.forced_slots
 
-(* The readers of ATP output files, by prover name. *)
-let atp_output_formats =
-  [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
-   ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
-
-(* The premise selections of the evaluation hook: selector and premise
-   count. *)
-let hook_premises =
-  [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
-   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
-
-(* Writes [line] and a newline to [fname], replacing its contents; written
-   directly, so that a goal name or tactic text reaches the file as it
-   is. *)
-let write_hook_result fname line =
-  Out_channel.with_open_text fname (fun oc -> output_string oc (line ^ "\n"))
-
-(* Hook mode gen-atp: writes atp/problems/<selector>-<count>/<name>.p and its
-   selection metadata for each of [hook_premises]. *)
-let hook_gen_atp gl name =
-  Opt.search_blacklist := false;
-  Opt.filter_program := true;
-  Opt.filter_classes := true;
-  Opt.filter_hurkens := true;
-  let env = Proofview.Goal.env gl in
-  let sigma = Proofview.Goal.sigma gl in
-  let (goal, hyps, defs) = get_goal_context env sigma gl in
-  let ctx = make_extraction_ctx hyps defs goal in
-  List.iter
-    begin fun (met, n) ->
-      let str = met ^ "-" ^ string_of_int n in
-      Msg.info ("Parameters: " ^ str);
-      Opt.predictions_num := n;
-      Opt.predict_method := met;
-      let dir = "atp/problems/" ^ str in
-      ignore (Sys.command ("mkdir -p " ^ dir));
-      (* Before the dump, not after: the metadata ranks the
-         definitional candidates, and the dump releases the
-         converted trees that ranking reads, so taking it second
-         would convert every candidate whose size is not cached
-         yet a second time. *)
-      let metadata = Features.selection_metadata ctx n in
-      let defs1 =
-        Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
-      in
-      let problem_base = dir ^ "/" ^ name in
-      (* Stable format for the premise-screening summarizer. Only
-         accessible, nontrivial seed constants are counted; [none]
-         denotes an empty seed, and an even seed uses its lower middle
-         occurrence count as the median. Per-goal paired publication
-         avoids append races under [make -j] and makes [.p] the marker
-         for a complete [.meta]/[.p] pair. *)
-      Paired_output.write
-        ~commit_path:(problem_base ^ ".p")
-        ~write_commit:(fun oc ->
-          Provers.write_atp oc defs1 hyps defs goal)
-        ~companion_path:(problem_base ^ ".meta")
-        ~write_companion:(fun oc ->
-          write_selection_metadata oc metadata)
-    end
-    hook_premises;
-  Msg.info ("Done processing " ^ name ^ ".\n");
-  Tacticals.tclIDTAC
-
-(* Hook mode reconstr: for each premise selection and prover, reconstructs
-   from atp/o/<prover>-<selector>-<count>/<name>.p when it reports success
-   and the result file out/<prover>-<selector>-<count>/<name>.out does not
-   exist yet.  Each attempt runs in a child process, which writes the
-   result. *)
-let hook_reconstr gl name =
-  let rec hlp lst =
-    match lst with
-    | ((prem_sel, prem_num), (prover, extract)) :: lst2 ->
-       begin
-         let str = prover ^ "-" ^ prem_sel ^ "-" ^ string_of_int prem_num
-         in
-         let dir = "atp/o/" ^ str
-         and odir = "out/" ^ str
-         in
-         let fname = dir ^ "/" ^ name ^ ".p"
-         and ofname =  odir ^ "/" ^ name ^ ".out"
-         in
-         ignore (Sys.command ("mkdir -p " ^ odir));
-         if Provers.read_status fname && not (Sys.file_exists ofname) then
-           let pid = Unix.fork () in
-           if pid = 0 then
-             begin
-               let env = Proofview.Goal.env gl in
-               let sigma = Proofview.Goal.sigma gl in
-               try
-                 try_fun
-                   begin fun () ->
-                     Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                     let info = extract fname in
-                     let (deps, defs, inverts, used_ids) = get_tac_args env info in
-                     let clear_ids = hyps_to_clear env sigma gl used_ids in
-                     run_tactics clear_ids deps defs inverts
-                       begin fun tac ->
-                         let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
-                         write_hook_result ofname msg;
-                         Msg.info msg;
-                         Unix._exit 0
-                       end
-                       begin fun () ->
-                         let msg = "Failure " ^ name ^ " " ^ str in
-                         write_hook_result ofname msg;
-                         Msg.info msg;
-                         Unix._exit 1
-                       end
-                       (fun _ -> ())
-                   end
-                   (fun p -> Feedback.msg_notice p; Unix._exit 1)
-               with _ ->
-                 Unix._exit 1
-             end
-           else
-             begin
-               ignore (Unix.waitpid [] pid);
-               hlp lst2
-             end
-         else
-           hlp lst2
-       end
-    | [] ->
-       Tacticals.tclIDTAC
-  in
-  hlp (Hhlib.mk_all_pairs hook_premises atp_output_formats)
-
-(* Hook mode prove: a proof attempt with [Tactics.fcrush] in a child
-   process, which writes its result to out/<name>.out unless it exists. *)
-let hook_prove name =
-  let odir = "out/" in
-  let ofname =  odir ^ "/" ^ name ^ ".out" in
-  ignore (Sys.command ("mkdir -p " ^ odir));
-  if not (Sys.file_exists ofname) then
-    let pid = Unix.fork () in
-    if pid = 0 then
-      try
-        write_hook_result ofname ("Failure " ^ name);
-        try_fun
-          begin fun () ->
-            Msg.info ("Proving theorem " ^ name ^ "...");
-            Proofview.tclORELSE
-              (Proofview.tclBIND
-                 (ltac_timeout !Opt.reconstr_timelimit "Tactics.fcrush" [])
-                 (fun _ ->
-                   let msg = "Success " ^ name in
-                   write_hook_result ofname msg;
-                   Msg.info msg;
-                   Unix._exit 0))
-              begin fun _ ->
-                let msg = "Failure " ^ name in
-                write_hook_result ofname msg;
-                Msg.info msg;
-                Unix._exit 1
-              end
-          end
-          (fun p -> Feedback.msg_notice p; Unix._exit 1)
-      with _ ->
-        Unix._exit 1
-    else
-      begin
-        ignore (Unix.waitpid [] pid);
-        Tacticals.tclIDTAC
-      end
-  else
-    Tacticals.tclIDTAC
-
-(* [f ()], or a warning and no change when it raises [Sys_error]. *)
-let hook_warn_on_sys_error f =
-  try
-    f ()
-  with Sys_error s ->
-    Msg.notice ("Warning: " ^ s);
-    Tacticals.tclIDTAC
-
-(* The modes of the evaluation hook, as the first line of coqhammer.opt
-   names them. *)
-let hook_modes = ["check"; "gen-atp"; "reconstr"; "prove"]
-
-(* The hook's action in [mode]; an error is reported and leaves the goal
-   unchanged. *)
-let hook_action mode name =
-  try_goal_tactic_nofail begin fun gl ->
-    hook_warn_on_sys_error begin fun () ->
-      match mode with
-      | "gen-atp" -> hook_gen_atp gl name
-      | "reconstr" -> hook_reconstr gl name
-      | "prove" -> hook_prove name
-      | _ (* check *) -> Tacticals.tclIDTAC
-    end
-  end
-
-(* The evaluation hook.  At every call it reads its mode from the first line
-   of coqhammer.opt in the current directory; an unknown mode fails. *)
 let hammer_hook_tac prefix name =
+  let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
+                  ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
+  and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
+                 ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
+  in
+  let premise_prover_lst = Hhlib.mk_all_pairs premises provers
+  in
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
-    hook_warn_on_sys_error begin fun () ->
+    try
       if check_goal_prop gl then
-        let line =
-          In_channel.with_open_text "coqhammer.opt"
-            (fun ic -> Option.default "" (In_channel.input_line ic))
-        in
-        try_tactic
-          begin fun () ->
-            if not (List.mem line hook_modes) then
-              raise (HammerError ("Unknown mode \"" ^ String.escaped line ^
-                                    "\" in coqhammer.opt; expected one of: " ^
-                                    String.concat ", " hook_modes ^ "."));
-            hook_action line name
-          end
+        begin
+          let fopt = open_in "coqhammer.opt" in
+          let str = input_line fopt in
+          close_in fopt;
+          if str = "check" then
+            Tacticals.tclIDTAC
+          else if str = "gen-atp" then
+            begin
+              let env = Proofview.Goal.env gl in
+              let sigma = Proofview.Goal.sigma gl in
+              Opt.search_blacklist := false;
+              Opt.filter_program := true;
+              Opt.filter_classes := true;
+              Opt.filter_hurkens := true;
+              let (goal, hyps, defs) = get_goal_context env sigma gl in
+              let ctx = make_extraction_ctx hyps defs goal in
+              List.iter
+                begin fun (met, n) ->
+                  let str = met ^ "-" ^ string_of_int n in
+                  Msg.info ("Parameters: " ^ str);
+                  Opt.predictions_num := n;
+                  Opt.predict_method := met;
+                  let dir = "atp/problems/" ^ str in
+                  ignore (Sys.command ("mkdir -p " ^ dir));
+                  (* Before the dump, not after: the metadata ranks the
+                     definitional candidates, and the dump releases the
+                     converted trees that ranking reads, so taking it second
+                     would convert every candidate whose size is not cached
+                     yet a second time. *)
+                  let metadata = Features.selection_metadata ctx n in
+                  let defs1 =
+                    Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
+                  in
+                  let problem_base = dir ^ "/" ^ name in
+                  (* Stable format for the premise-screening summarizer. Only
+                     accessible, nontrivial seed constants are counted;
+                     [none] denotes an empty seed, and an even seed uses its
+                     lower middle occurrence count as the median. Per-goal
+                     paired publication avoids append races under [make -j]
+                     and makes [.p] the marker for a complete [.meta]/[.p]
+                     pair. *)
+                  Paired_output.write
+                    ~commit_path:(problem_base ^ ".p")
+                    ~write_commit:(fun oc ->
+                      Provers.write_atp oc defs1 hyps defs goal)
+                    ~companion_path:(problem_base ^ ".meta")
+                    ~write_companion:(fun oc ->
+                      write_selection_metadata oc metadata)
+                end
+                premises;
+              Msg.info ("Done processing " ^ name ^ ".\n");
+              Tacticals.tclIDTAC
+            end
+          else if str = "reconstr" then
+            begin
+              let rec hlp lst =
+                match lst with
+                | ((prem_sel, prem_num), (prover, extract)) :: lst2 ->
+                   begin
+                     let str = prover ^ "-" ^ prem_sel  ^ "-" ^ string_of_int prem_num
+                     in
+                     let dir = "atp/o/" ^ str
+                     and odir = "out/" ^ str
+                     in
+                     let fname = dir ^ "/" ^ name ^ ".p"
+                     and ofname =  odir ^ "/" ^ name ^ ".out"
+                     in
+                     ignore (Sys.command ("mkdir -p " ^ odir));
+                     if Sys.command ("grep -q -s -E \"SZS status (Theorem|ContradictoryAxioms)\" \"" ^ fname ^ "\"") = 0 &&
+                       not (Sys.file_exists ofname)
+                     then
+                       let pid = Unix.fork () in
+                       if pid = 0 then
+                         begin
+                           let env = Proofview.Goal.env gl in
+                           let sigma = Proofview.Goal.sigma gl in
+                           try
+                             try_fun
+                               begin fun () ->
+                                 Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
+                                 let info = extract fname in
+                                 let (deps, defs, inverts, used_ids) = get_tac_args env info in
+                                 let clear_ids = hyps_to_clear env sigma gl used_ids in
+                                 run_tactics clear_ids deps defs inverts
+                                   begin fun tac ->
+                                     let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
+                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                     Msg.info msg;
+                                     Unix._exit 0
+                                   end
+                                   begin fun () ->
+                                     let msg = "Failure " ^ name ^ " " ^ str in
+                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                     Msg.info msg;
+                                     Unix._exit 1
+                                   end
+                                   (fun _ -> ())
+                               end
+                               (fun p -> Feedback.msg_notice p; Unix._exit 1)
+                           with _ ->
+                             Unix._exit 1
+                         end
+                       else
+                         begin
+                           ignore (Unix.waitpid [] pid);
+                           hlp lst2
+                         end
+                     else
+                       hlp lst2
+                   end
+                | [] ->
+                   Tacticals.tclIDTAC
+              in
+              hlp premise_prover_lst
+            end
+          else if str = "prove" then
+            begin
+              let odir = "out/" in
+              let ofname =  odir ^ "/" ^ name ^ ".out" in
+              ignore (Sys.command ("mkdir -p " ^ odir));
+              if not (Sys.file_exists ofname) then
+                let pid = Unix.fork () in
+                if pid = 0 then
+                  try
+                    ignore (Sys.command ("echo \"Failure " ^ name ^ "\" > \"" ^ ofname ^ "\""));
+                    try_fun
+                      begin fun () ->
+                        Msg.info ("Proving theorem " ^ name ^ "...");
+                        Proofview.tclORELSE
+                          (Proofview.tclBIND
+                             (ltac_timeout !Opt.reconstr_timelimit "Tactics.fcrush" [])
+                             (fun _ ->
+                               let msg = "Success " ^ name in
+                               ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                               Msg.info msg;
+                               Unix._exit 0))
+                          begin fun _ ->
+                            let msg = "Failure " ^ name in
+                            ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                            Msg.info msg;
+                            Unix._exit 1
+                          end
+                      end
+                      (fun p -> Feedback.msg_notice p; Unix._exit 1)
+                  with _ ->
+                    Unix._exit 1
+                else
+                  begin
+                    ignore (Unix.waitpid [] pid);
+                    Tacticals.tclIDTAC
+                  end
+              else
+                Tacticals.tclIDTAC
+            end
+          else
+            failwith ("Unknown option in coqhammer.opt: " ^ str)
+        end
       else
         begin
           Msg.info "Goal not a proposition.\n";
           Tacticals.tclIDTAC
         end
-    end
+    with Sys_error s ->
+      Msg.notice ("Warning: " ^ s);
+      Tacticals.tclIDTAC
   end
