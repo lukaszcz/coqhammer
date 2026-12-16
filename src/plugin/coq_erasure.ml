@@ -96,12 +96,6 @@ type memo_entry = {
       cyclic or over its budget. *)
 }
 
-(* The verdict of the walk of [bounded_class] over the expansion of a guard. *)
-type expansion_verdict =
-  | Expansion_bounded
-  | Expansion_cyclic
-  | Expansion_over_budget
-
 (* Keyed on the occurrence itself -- the inductive, its actual parameters and
    the context slice those parameters are typed in -- so that the shape can be
    looked up before any constructor telescope is destructed.  The shapes
@@ -133,10 +127,11 @@ let memo :
       ((string * coqterm list * (string * coqterm) list), memo_entry) Hashtbl.t =
   Hashtbl.create 257
 
-(* The verdicts of [bounded_class], keyed on [expansion_key] so that an
-   instance is walked once whatever its binder names.  The walk reads
-   [Defhash], so the table is cleared with the memo. *)
-let expansion_verdicts : (coqcontext * coqterm, expansion_verdict) Hashtbl.t =
+(* The verdicts of [bounded_class], whether the expansion of a guard is
+   bounded, keyed on [expansion_key] so that an instance is walked once
+   whatever its binder names.  The walk reads [Defhash], so the table is
+   cleared with the memo. *)
+let expansion_verdicts : (coqcontext * coqterm, bool) Hashtbl.t =
   Hashtbl.create 257
 
 (* The answers of [fixpoint_siblings], by the name of the definition. *)
@@ -351,7 +346,9 @@ let raw_value name =
   | _ ->
      None
 
-(* A sibling is accepted by its raw value, a name alone not being enough. *)
+(* A sibling is accepted by its raw value, a name alone not being enough.
+   Without the siblings a reading of the constructor result indices through
+   another component falls back to the index as written. *)
 let fixpoint_siblings name =
   let find () =
     match Option.bind (raw_value name) Coq_convert.fixpoint_block with
@@ -373,17 +370,14 @@ let fixpoint_siblings name =
     | _ ->
        []
   in
-  match Hashtbl.find_opt fixpoint_siblings_memo name with
-  | Some siblings -> siblings
-  | None ->
-     let siblings = find () in
-     Hashtbl.add fixpoint_siblings_memo name siblings;
-     siblings
-
-(* The siblings for reading constructor result indices; without them a
-   reading through another component falls back to the index as written. *)
-let index_siblings name =
-  if !opt_mutual_fixpoints then fixpoint_siblings name else []
+  if not !opt_mutual_fixpoints then []
+  else
+    match Hashtbl.find_opt fixpoint_siblings_memo name with
+    | Some siblings -> siblings
+    | None ->
+       let siblings = find () in
+       Hashtbl.add fixpoint_siblings_memo name siblings;
+       siblings
 
 (* The result type of a constructor ([read_constructor]): its head (the
    inductive, or the whole [Equal (a, b)] for the lowered equality), its
@@ -401,7 +395,7 @@ type constructor_result = {
 let sibling_term folded m =
   match flatten_app folded with
   | Const c, args ->
-      begin match index_siblings c with
+      begin match fixpoint_siblings c with
       | [] -> None
       | components ->
           let rec block arity = function
@@ -418,8 +412,8 @@ let sibling_term folded m =
   | _ -> None
 
 (* The declared type of the constructor [cname] split syntactically, when
-   its result is an application of its own inductive: that inductive, its
-   number of parameters and arity, the arguments of the result and the
+   its result is an application of its own inductive: that inductive with
+   its [get_inductive] data, the arguments of the result and the
    telescope.  [refresh_bvars] makes the binders globally fresh, named as
    [Coq_typing.destruct_type_app] names them, so substituting a [let] with
    [simple_subst] is capture-free. *)
@@ -437,8 +431,8 @@ let split_constructor cname =
   match flatten_app result with
   | Const indname, args ->
       begin match get_inductive indname with
-      | Some (constrs, params_num, ind_ty, _) when List.mem cname constrs ->
-          Some (indname, params_num, ind_ty, args, fields)
+      | Some ((constrs, _, _, _) as ind) when List.mem cname constrs ->
+          Some (indname, ind, args, fields)
       | _ -> None
       end
   | _ -> None
@@ -545,7 +539,7 @@ let expose_index ctx tm =
     | Var _, [] -> head
     | Const c, args when Coq_typing.is_constructor c ->
         begin match split_constructor c with
-        | Some (_, params_num, _, _, formals)
+        | Some (_, (_, params_num, _, _), _, formals)
              when List.length formals = List.length args ->
             mk_long_app (Const c) (expose_args params_num 0 formals args)
         | _ -> tm
@@ -604,7 +598,7 @@ let read_constructor cname =
     evaluated ()
   else
     match split_constructor cname with
-    | Some (indname, params_num, ind_ty, args, fields) ->
+    | Some (indname, (_, params_num, ind_ty, _), args, fields) ->
         begin match split_arity (List.length args) ind_ty with
         | None -> evaluated ()
         | Some formals ->
@@ -1311,8 +1305,8 @@ let lift_definition ctx name value ty =
 
    The walk reads the declarations and never the memo, so its verdict
    depends only on the instance, [Defhash] and the switches it reads
-   (MembershipBridge, ClosureGuards, IndexTerms and, through [index_siblings],
-   MutualFixpoints), not on the order in which instances are met.  The
+   (MembershipBridge, ClosureGuards, IndexTerms and, through
+   [fixpoint_siblings], MutualFixpoints), not on the order in which instances are met.  The
    verdicts are cleared with the memo at every [Coq_transl.reinit], and the
    switches change only between commands, each of which starts with a
    [reinit].  Every counted symbol is also charged to one allowance of the
@@ -1561,7 +1555,8 @@ let walk_symbol prefix =
    [lambda_lifting], [fix_lifting] and [case_lifting]; [definition_lift]
    follows [add_def_eq_axiom]; a node's expansion follows
    [expand_guard_leaf].  The subject of a guard, an index and an erased
-   proof count one symbol each, as the walk instantiates no telescope. *)
+   proof count one symbol each, as the walk instantiates no telescope.
+   Whether the expansion is acyclic and within the budget. *)
 let walk_expansion ctx indname params cls =
   let budget = opt_guard_expansion_budget in
   let saturate n = min n (budget + 1) in
@@ -2090,13 +2085,8 @@ let walk_expansion ctx indname params cls =
   in
   try
     let root = visit (expansion_key ctx indname params) ctx params cls in
-    if root.node_cyclic then
-      Expansion_cyclic
-    else if root.node_symbols > budget then
-      Expansion_over_budget
-    else
-      Expansion_bounded
-  with Expansion_exhausted -> Expansion_over_budget
+    not root.node_cyclic && root.node_symbols <= budget
+  with Expansion_exhausted -> false
 
 (* The formal parameters of the declaration [indname] as [classify_decl]
    classifies it, or [None] for a declaration it leaves unclassified: one with
@@ -2154,26 +2144,22 @@ let rec expansion_verdict ctx indname params cls =
   | Some verdict -> verdict
   | None ->
       let verdict =
-        match
-          (try walk_expansion ctx indname params cls
-           with e when CErrors.noncritical e -> Expansion_over_budget)
-        with
-        | Expansion_bounded -> declaration_verdict key indname
-        | verdict -> verdict
+        (try walk_expansion ctx indname params cls
+         with e when CErrors.noncritical e -> false)
+        && declaration_verdict key indname
       in
       Hashtbl.add expansion_verdicts key verdict;
       verdict
 
 (* The verdict of the declaration [indname] at its [declaration_formals], or
-   [Expansion_bounded] when it has none or when [key], the instance asking,
-   is the declaration at its formals. *)
+   bounded when it has none or when [key], the instance asking, is the
+   declaration at its formals. *)
 and declaration_verdict key indname =
   match declaration_formals indname with
   | Some formals ->
       let ctx = List.rev formals in
       let params = mk_vars formals in
-      if expansion_key ctx indname params = key then
-        Expansion_bounded
+      if expansion_key ctx indname params = key then true
       else
         begin match
           (try unbounded_occurrence_class ctx indname params
@@ -2181,19 +2167,16 @@ and declaration_verdict key indname =
         with
         | (CSubset _ | CEnum _) as cls ->
             expansion_verdict ctx indname params cls
-        | CEmpty | CPropSingleton | CRegular -> Expansion_bounded
+        | CEmpty | CPropSingleton | CRegular -> true
         end
-  | None -> Expansion_bounded
+  | None -> true
 
 (* [cls], or [CRegular] for a subset or an enumeration whose
    [expansion_verdict] is a cycle or the budget. *)
 let bounded_class ctx indname params cls =
   match cls with
   | CSubset _ | CEnum _ ->
-      let verdict =
-        expansion_verdict ctx indname params cls
-      in
-      if verdict = Expansion_bounded then cls else CRegular
+      if expansion_verdict ctx indname params cls then cls else CRegular
   | _ -> cls
 
 let classify ?(memoized = true) ctx indname params =
@@ -2325,38 +2308,34 @@ let informative_at_every_instance ~varying ty =
   determined varying ty
 
 let constructor_argument_mask ~varying ctx cname args =
-  if not (Defhash.mem cname && Coq_typing.is_constructor cname) then
-    None
+  (* a constant that is no constructor is not split, which would refresh
+     its binders *)
+  if not (Defhash.mem cname && Coq_typing.is_constructor cname) then None
   else
     try
       match split_constructor cname with
-      | Some (indname, params_num, ind_ty, _, telescope)
-           when List.compare_lengths args telescope = 0 ->
-          begin match get_inductive indname with
-          | Some (constrs, _, _, ind_sort)
-               when not (is_prop_inductive ind_sort ind_ty) &&
-                    List.for_all Defhash.mem constrs ->
-              begin match
-                classify ~memoized:false ctx indname
-                  (Hhlib.take params_num args)
-              with
-              | CSubset _ | CPropSingleton | CEmpty -> None
-              | CEnum _ | CRegular ->
-                  let types = argument_types telescope args in
-                  let mask = mask_of_types ctx types in
-                  if
-                    List.for_all2
-                      (fun informative ty ->
-                         not informative ||
-                           informative_at_every_instance ~varying ty)
-                      (Hhlib.drop params_num mask)
-                      (Hhlib.drop params_num types)
-                  then
-                    Some (params_num, mask)
-                  else
-                    None
-              end
-          | _ -> None
+      | Some (indname, (constrs, params_num, ind_ty, ind_sort), _, telescope)
+           when List.compare_lengths args telescope = 0 &&
+                not (is_prop_inductive ind_sort ind_ty) &&
+                List.for_all Defhash.mem constrs ->
+          begin match
+            classify ~memoized:false ctx indname (Hhlib.take params_num args)
+          with
+          | CSubset _ | CPropSingleton | CEmpty -> None
+          | CEnum _ | CRegular ->
+              let types = argument_types telescope args in
+              let mask = mask_of_types ctx types in
+              if
+                List.for_all2
+                  (fun informative ty ->
+                     not informative ||
+                       informative_at_every_instance ~varying ty)
+                  (Hhlib.drop params_num mask)
+                  (Hhlib.drop params_num types)
+              then
+                Some (params_num, mask)
+              else
+                None
           end
       | _ -> None
     with Not_classifiable -> None

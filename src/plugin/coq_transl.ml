@@ -169,10 +169,6 @@ let reinit (lst : hhdef list) =
   end;
   add_defs lst
 
-(* Whether the inductive of arity [arity] is a [Prop]-sorted family rather
-   than a data family. *)
-let prop_family arity = Coq_typing.check_type_target_is_prop arity
-
 (* Raises the error of a broken invariant of the translation. *)
 let internal_error msg =
   raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
@@ -1234,7 +1230,7 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
          constant is named by it and not lifted: the sibling's own bundle
          states its equations. *)
       let siblings =
-        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
+        if axname <> "" && fvars = [] &&
              dname = !translation_owner && Defhash.mem dname &&
              coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
         then
@@ -3251,8 +3247,9 @@ and add_typing_axiom name ty =
   if not (is_logop name) && name <> "$True" && name <> "$False" && ty <> type_any then
     begin
       let axname = "$_typeof_" ^ name in
-      let applied_form axiom =
-        prefix_formula axiom (applied_prefix [] (refresh_bvars ty) (Const(name)))
+      let applied_form () =
+        prefix_formula axname
+          (applied_prefix [] (refresh_bvars ty) (Const(name)))
       in
       (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
          erasable content.  A product under type lifting has two parts: the
@@ -3277,7 +3274,7 @@ and add_typing_axiom name ty =
            let applied_name =
              if !opt_applied_typing then axname ^ "$applied" else axname
            in
-           applied_form applied_name >>= fun applied ->
+           applied_form () >>= fun applied ->
            make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
            if !opt_applied_typing then
              add_axiom (mk_axiom axname memb) >>
@@ -3289,7 +3286,7 @@ and add_typing_axiom name ty =
              add_axiom (mk_axiom axname (mk_and memb applied))
         | _ ->
            begin
-             if erasable then applied_form axname
+             if erasable then applied_form ()
              else make_guard [] ty (Const(name))
            end >>= fun guard ->
            add_axiom (mk_axiom axname guard)
@@ -3801,7 +3798,7 @@ let template_stages indname instance =
   match Coq_erasure.get_inductive indname with
   | None -> internal_error ("no inductive declaration of " ^ indname)
   | Some (constrs, params_num, indtype, _) ->
-     let data = not (prop_family indtype) in
+     let data = not (Coq_typing.check_type_target_is_prop indtype) in
      if not (List.for_all Defhash.mem constrs) ||
           (data &&
              skip_refinement_decl_axioms indname)
@@ -3976,7 +3973,7 @@ let inversion_switched_on indname ~prop =
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
   | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
-     if prop_family indtype then
+     if Coq_typing.check_type_target_is_prop indtype then
        inversion_switched_on indname ~prop:true && constrs <> []
      else
        inversion_switched_on indname ~prop:false &&
@@ -4125,7 +4122,6 @@ let index_position ty =
    informative index position; [nd_side] tells whether building it, or a
    node above it, added an axiom that the template does not deliver. *)
 type cover_node = {
-  nd_params : string list;
   nd_ctx : coqcontext;
   nd_variables : Spec_rules.formal list;
   nd_targets : Spec_rules.pat list;
@@ -4276,7 +4272,7 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
        | PCtor (d, _, args)
             when d = cname && args = List.map (fun y -> PVar y) fields ->
           Some
-            { nd_params = node.nd_params; nd_ctx = ctx;
+            { nd_ctx = ctx;
               nd_variables = List.rev formals;
               nd_targets = List.map (subst_pat k p) node.nd_targets;
               nd_side = node.nd_side }
@@ -4342,7 +4338,8 @@ let cover_split ~guards ~delivered node k =
 let cover_visit tm root_solved node =
   let open Spec_rules in
   let at =
-    template_at_targets (refresh_template tm) ~params:node.nd_params
+    template_at_targets (refresh_template tm)
+      ~params:(List.map formal_name tm.tm_params)
       ~variables:node.nd_variables ~targets:node.nd_targets
   in
   let premises =
@@ -4425,8 +4422,7 @@ let make_cover indname args =
          tm.tm_formals
      in
      let root =
-       { nd_params = List.map formal_name tm.tm_params;
-         nd_ctx =
+       { nd_ctx =
            List.rev (List.map2 (fun (_, ty) x -> (x, renaming ty)) args names);
          nd_variables = variables;
          nd_targets = List.map (fun f -> PVar (formal_name f)) variables;
@@ -4566,14 +4562,10 @@ let add_inverse_and_pattern_rules indname ~prop =
 (* The local facts of the hypotheses *)
 
 (* Registers the hypotheses [names] of the goal's context, outermost first,
-   as those whose translations may state local facts. *)
+   as those whose translations may state local facts, after [reinit] has
+   cleared the registration. *)
 let register_hypotheses names =
-  local_equalities := None;
-  List.iter
-    (fun name ->
-       if not (Hashtbl.mem local_hypotheses name) then
-         Hashtbl.add local_hypotheses name (Hashtbl.length local_hypotheses))
-    names
+  List.iteri (fun i name -> Hashtbl.add local_hypotheses name i) names
 
 (* The registered hypotheses in the order of their registration. *)
 let registered_hypotheses () =
@@ -4591,26 +4583,26 @@ let local_assumption name =
     | Some (_, opaque, _, _, _, _) -> opaque
     | None -> false
 
-(* The equality [(name, s, t)] that the local assumption [name] states,
-   where its type is [@eq A s t] with [A] at a data position as written;
-   [s] and [t] are the sides the translation reads.  The raw type is read
-   first, so that no declaration is converted for another hypothesis. *)
+(* The equality [(name, s, t)] that the registered hypothesis [name] states
+   where it is a local assumption whose type is [@eq A s t] with [A] at a
+   data position as written; [s] and [t] are the sides the translation
+   reads.  The raw type is read first, so that no declaration is converted
+   for another hypothesis. *)
 let local_equality name =
-  if not (local_assumption name) then None
-  else
-    match Defhash.source name with
-    | None -> None
-    | Some (_, _, _, ty, _, _) ->
-       match
-         Option.map index_position
-           (Coq_convert.equality_carrier (peek_hhterm ty))
-       with
-       | Some Data_position ->
-          begin match coqdef_type (Defhash.find name) with
-          | Equal (s, t) -> Some (name, s, t)
-          | _ -> None
-          end
-       | Some (Type_index | Not_stable) | None -> None
+  match Defhash.source name with
+  | Some (_, true, _, ty, _, _) ->
+     begin match
+       Option.map index_position
+         (Coq_convert.equality_carrier (peek_hhterm ty))
+     with
+     | Some Data_position ->
+        begin match coqdef_type (Defhash.find name) with
+        | Equal (s, t) -> Some (name, s, t)
+        | _ -> None
+        end
+     | Some (Type_index | Not_stable) | None -> None
+     end
+  | _ -> None
 
 (* The unconditional equalities of the goal's context: those of the
    registered hypotheses ([local_equality]), in the order of their
@@ -4645,7 +4637,7 @@ let local_fact_family name ty =
        | Some (constrs, params_num, arity, _)
             when optional_scope [] indname params ->
           let args = Coq_typing.get_type_args arity in
-          let data = not (prop_family arity) in
+          let data = not (Coq_typing.check_type_target_is_prop arity) in
           if List.length args <> Coq_erasure.telescope_length arity ||
                not data && args = []
           then
@@ -4845,7 +4837,9 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                      Hashing.tentative_lifts (fun () ->
                        inverse_template family params))
                  in
-                 let sibling_data = not (prop_family sibling_arity) in
+                 let sibling_data =
+                   not (Coq_typing.check_type_target_is_prop sibling_arity)
+                 in
                  let sb =
                    { sb_family = family;
                      sb_template =
@@ -4971,7 +4965,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
        add_axiom (mk_axiom name r)
      else
        begin
-         if prop_family ty then
+         if Coq_typing.check_type_target_is_prop ty then
            begin
              begin
                if inversion_switched_on name ~prop:true then
@@ -5071,30 +5065,26 @@ let retranslate lst =
    bundle of a definition names them, and states their equations only
    through theirs. *)
 let named_siblings lst =
-  if !opt_mutual_fixpoints then
-    List.concat_map
-      (fun name -> List.filter_map Fun.id (Coq_erasure.fixpoint_siblings name))
-      lst
-  else
-    []
+  List.concat_map
+    (fun name -> List.filter_map Fun.id (Coq_erasure.fixpoint_siblings name))
+    lst
 
 (* The local fact of the registered proof hypothesis [owner] in its bundle,
    with the position of [owner] in the context. *)
 let proof_fact (owner, bundle) =
-  match owner with
-  | Some name when Hashtbl.mem local_hypotheses name ->
-     Option.bind
-       (List.find_opt
-          (fun (axiom, _) ->
-             match Atp_names.get_hinvs [axiom] with
-             | [h] -> h.Atp_names.hinv_owner = name
-             | _ -> false)
-          bundle)
-       (fun fact ->
-          if coqdef_sort (Defhash.find name) = SortProp then
-            Some (Hashtbl.find local_hypotheses name, fact)
-          else None)
-  | _ -> None
+  if Hashtbl.mem local_hypotheses owner then
+    Option.bind
+      (List.find_opt
+         (fun (axiom, _) ->
+            match Atp_names.get_hinvs [axiom] with
+            | [h] -> h.Atp_names.hinv_owner = owner
+            | _ -> false)
+         bundle)
+      (fun fact ->
+         if coqdef_sort (Defhash.find owner) = SortProp then
+           Some (Hashtbl.find local_hypotheses owner, fact)
+         else None)
+  else None
 
 (* The bundles [bundles] without the local facts of the proof hypotheses
    that repeat the fact of a proof hypothesis earlier in the order of
@@ -5119,10 +5109,9 @@ let without_repeated_facts bundles =
              bundle))
        bundles
 
-(* The bundles a problem of the declarations [lst] composes, each with its
-   owner: the background axioms, owned by none, then the bundles of [lst],
-   of the siblings of their fixpoint blocks and of the structural
-   declarations of both.  Every sibling of a block is added, called or not,
+(* The bundles a problem of the declarations [lst] composes besides the
+   background axioms, each with its owner: those of [lst], of the siblings
+   of their fixpoint blocks and of the structural declarations of both.  Every sibling of a block is added, called or not,
    so one level suffices.  Repeated local facts are left out. *)
 let problem_bundles lst =
   let siblings = named_siblings lst in
@@ -5132,13 +5121,13 @@ let problem_bundles lst =
   in
   retranslate structural;
   let bundles =
-    List.map (fun name -> (Some name, Axhash.find name))
+    List.map (fun name -> (name, Axhash.find name))
       (Hhlib.sort_uniq String.compare (lst @ siblings @ structural))
   in
-  (None, coq_axioms)
-  :: (if !opt_local_facts then without_repeated_facts bundles else bundles)
+  if !opt_local_facts then without_repeated_facts bundles else bundles
 
-let get_axioms lst = compose_axioms (List.map snd (problem_bundles lst))
+let get_axioms lst =
+  compose_axioms (coq_axioms :: List.map snd (problem_bundles lst))
 
 let remove_def name =
   Defhash.remove name;

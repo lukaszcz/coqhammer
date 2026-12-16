@@ -114,8 +114,7 @@ val fixpoint_siblings : string -> string option list
     component, whose raw value ([Defhash.source]) is the same block at that
     component; [None] for [c]'s own component or one with no such constant;
     [[]] when the raw value of [c] is not [fun xs => fix_k B] (or [cofix])
-    with at least two components.  The constructor result indices are read
-    through them only with [Hammer MutualFixpoints] set. *)
+    with at least two components, and without [Hammer MutualFixpoints]. *)
 
 val read_occurrence :
   coqcontext -> index_formals -> coqterm list -> coqterm list
