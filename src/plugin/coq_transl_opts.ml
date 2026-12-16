@@ -18,8 +18,7 @@ let opt_inversion_guard_omission = ref true
    membership bridge [forall fv x. $HasType(x, T) <=> G(x, T)], [G] its
    expanded guard?  A guard at such a type is stated by its expansion, and
    without the bridge nothing relates it to the atom [$HasType(x, T)] of a
-   polymorphic guard instantiated at [T] (Coq_transl.add_membership_bridge).
-   The switch can change the verdict of [opt_guard_expansion_budget]. *)
+   polymorphic guard instantiated at [T] (Coq_transl.add_membership_bridge). *)
 let opt_membership_bridge = ref false
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied, as $_typeof_<c>$applied
@@ -136,14 +135,10 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-(* The bound of the guard expansion at an enumeration or a subset type: an
-   instance whose expansion is cyclic or holds more than this many symbols
-   takes the regular representation everywhere.  The verdict also depends
-   on the switches MembershipBridge, ClosureGuards, IndexTerms and
-   MutualFixpoints (Coq_erasure.bounded_class): [L] of
-   [Inductive L := l0 | l1 : inhabited L -> L] is regular with Hammer
-   MembershipBridge set and an enumeration with it unset. *)
-let opt_guard_expansion_budget = 2048
+(* The bound of the guard expansion at an enumeration or a subset type: a
+   guard met within an expansion that holds more than this many symbols is
+   the typing atom (Coq_transl.guard_leaf). *)
+let opt_guard_expansion_budget = 4096
 (* With Hammer MembershipBridge, the expanded enumeration guards in the
    leading binder prefix of an axiom other than the conjecture are stated by
    their typing atoms when the product of their numbers of alternatives

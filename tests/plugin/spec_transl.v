@@ -129,8 +129,8 @@ Redirect "spec_transl.d/drules_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/drules_fin" Hammer_transl "fin".
 Unset Hammer DataPatternRules.
 
-(* Lt reaches itself through a let, and the walk of its guard fails at the
-   match on a family outside the known definitions: the dump ends. *)
+(* The guard of Lt reaches Lt again through a let and matches on a family
+   outside the known definitions: the dump ends. *)
 Module Private_M. Inductive B3 : Set := b3a | b3b. End Private_M.
 Inductive Lt : Set := lt0 : Lt
 | lt1 : (let T := Lt in exists _ : T, True) -> Lt

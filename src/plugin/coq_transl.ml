@@ -766,27 +766,53 @@ let erase_transport_head tm =
   else
     None
 
-(* The parameters, indices and class of the type [ty] at which [guard_leaf]
-   expands a guard, or [None] where it states the typing atom, as for an
-   unavailable or malformed inductive. *)
+(* The inductive, parameters, indices and class of the type [ty] at which
+   [guard_leaf] expands a guard, or [None] where it states the typing atom,
+   as for an unavailable or malformed inductive. *)
 let expanded_occurrence ctx ty =
-  Option.map (fun (_, params, indices, cls) -> (params, indices, cls))
-    (Coq_erasure.guard_occurrence Coq_erasure.classify ctx ty)
+  if opt_dependent_types then
+    try
+      match Coq_erasure.saturated_occurrence ty with
+      | Some (indname, params, indices) ->
+          begin match Coq_erasure.classify ctx indname params with
+          | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
+             Coq_erasure.CEmpty) as cls ->
+              Some (indname, params, indices, cls)
+          | Coq_erasure.CPropSingleton | Coq_erasure.CRegular -> None
+          end
+      | None -> None
+    with e when CErrors.noncritical e -> None
+  else
+    None
 
-(* The types whose guards [guard_leaf] is expanding, innermost first, as
-   [guard_key]s.  It does not cut a type that reaches itself through a let
-   whose value is a type, as the let's variable stands for a symbol minted
-   at each conversion; the bounds of the expansion cut that. *)
+(* The instances whose guards [guard_leaf] is expanding, innermost first, as
+   [guard_key]s. *)
 let expanding_guards = ref []
 
-(* The key of [ty] in [ctx] on [expanding_guards].  A false match would only
-   make the guard the typing atom, which states the same membership. *)
-let guard_key ctx ty =
+(* The symbols of the expansion of the outermost guard on [expanding_guards]
+   so far, at least: each expansion counts one when it starts and, when it
+   returns, at least the symbols of its formula beyond the count it started
+   at. *)
+let expansion_symbols = ref 0
+
+(* The key on [expanding_guards] of the instance [indname params] in [ctx]:
+   its canonical form in the context slice it depends on, whatever its
+   indices and however the type is written -- through the variable of a let
+   it is a symbol minted at each conversion of the let.  A false match would
+   only make the guard the typing atom, which states the same membership. *)
+let guard_key ctx indname params =
+  let ty = mk_long_app (Const indname) params in
   let key = Hashing.canonical_key (Coq_erasure.context_slice ctx [ty]) ty in
   (Hashing.key_context key, Hashing.key_term key)
 
-(* The [guard_key]s of the types whose membership bridge was asked for while
-   their own guard was being expanded.  There [expanding_guards] puts the
+(* The [guard_key] of the instance at which [guard_leaf] expands a guard at
+   [ty] in [ctx], if any. *)
+let expanded_key ctx ty =
+  Option.map (fun (indname, params, _, _) -> guard_key ctx indname params)
+    (expanded_occurrence ctx ty)
+
+(* The [guard_key]s of the instances whose membership bridge was asked for
+   while their own guard was being expanded.  There [expanding_guards] puts the
    typing atom in place of the expansion, so the bridge is a tautology, and
    [membership_atom] states no atom for such a type.  This happens at the
    subject of a subset substituted into its payload, as in
@@ -804,7 +830,7 @@ let enum_alternatives ctx ty =
   | Prod(_) -> None
   | _ ->
      match expanded_occurrence ctx ty with
-     | Some (_, _, Coq_erasure.CEnum enum) ->
+     | Some (_, _, _, Coq_erasure.CEnum enum) ->
         Some (List.length enum.Coq_erasure.enum_constructors)
      | _ -> None
 
@@ -860,15 +886,15 @@ let prefix_product links =
 let solving_index_vars ctx ty =
   let (indices, positions) =
     match expanded_occurrence ctx ty with
-    | Some (_, indices, Coq_erasure.CEnum enum) ->
+    | Some (_, _, indices, Coq_erasure.CEnum enum) ->
        (indices,
         List.concat_map
           (fun ctor -> List.map snd ctor.Coq_erasure.enum_solved)
           enum.Coq_erasure.enum_constructors)
-    | Some (_, indices, Coq_erasure.CSubset { solved; _ }) ->
+    | Some (_, _, indices, Coq_erasure.CSubset { solved; _ }) ->
        (indices, List.map snd solved)
-    | Some (_, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
-                   Coq_erasure.CRegular))
+    | Some (_, _, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
+                      Coq_erasure.CRegular))
     | None ->
        ([], [])
   in
@@ -2418,7 +2444,6 @@ and convert_term ctx tm =
   else
     convert ctx tm
 
-(* [Coq_erasure.walk_expansion] follows this function (see [guard_leaf]). *)
 and prop_to_formula ctx tm =
   statement_prefix ctx tm >>= fun (links, body) ->
   return (assemble_prefix links body)
@@ -2450,26 +2475,36 @@ and guarded_binder ctx vname ty =
            binder_guard = guard; binder_unshared = !unshared_lifts <> unshared;
            binder_alternatives = lazy (enum_alternatives ctx ty) }
 
-(* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
-   function, [expand_guard_leaf], [make_guard] and [prop_to_formula] to bound
-   the expansion of a guard.  [expanding_guards] cuts, to the typing atom,
-   the one re-entry that is no edge of the walk: a payload lift closing over
-   the guarded term, as the match of [{b : bool | if b then A else B}].  A
-   type reaching itself through a let is not cut here, as each conversion
-   of the let mints a new symbol; the walk makes it regular
-   ([Coq_erasure.expansion_verdict]). *)
+(* `x' does not get converted.  The payloads of an expansion are guarded in
+   turn, so an expansion can meet its own instance again -- in a payload
+   ([rollE : (exists _ : loopE, True) -> loopE]), through a lift closing over
+   the guarded term (the match of [{b : bool | if b then A else B}]), or
+   through the variable of a let whose value is the type -- or double at
+   each link of a chain of declarations.  The guard at an instance on
+   [expanding_guards], or met when the outermost expansion holds more than
+   [opt_guard_expansion_budget] symbols, is the typing atom [$HasType(x, T)],
+   which states the same membership as the expansion. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
-  | Some _ as occurrence ->
-     let key = guard_key ctx ty in
-     if List.mem key !expanding_guards then
+  | Some (indname, params, _, _) as occurrence ->
+     let key = guard_key ctx indname params in
+     let outer = !expanding_guards in
+     if outer = [] then expansion_symbols := 0;
+     if List.mem key outer ||
+        !expansion_symbols > opt_guard_expansion_budget
+     then
        expand_guard_leaf ctx ty x None
      else begin
-       expanding_guards := key :: !expanding_guards;
-       Fun.protect
-         ~finally:(fun () -> expanding_guards := List.tl !expanding_guards)
-         (fun () -> expand_guard_leaf ctx ty x occurrence)
+       let start = !expansion_symbols in
+       incr expansion_symbols;
+       expanding_guards := key :: outer;
+       let (guard, _) as expansion =
+         Fun.protect ~finally:(fun () -> expanding_guards := outer)
+           (fun () -> expand_guard_leaf ctx ty x occurrence)
+       in
+       expansion_symbols := max !expansion_symbols (start + term_size guard);
+       expansion
      end
   | None ->
      expand_guard_leaf ctx ty x None
@@ -2479,7 +2514,7 @@ and guard_leaf ctx ty x =
    converted without the bridge hook of [convert]: for a type on
    [expanding_guards] the hook would build its bridge, which converts the
    type again, without end.  A type gets its bridge where it occurs as a
-   term.  [Coq_erasure.walk_expansion] follows this function. *)
+   term. *)
 and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
     convert_unbridged ctx ty >>= fun ty1 ->
@@ -2557,7 +2592,7 @@ and expand_guard_leaf ctx ty x occurrence =
   match occurrence with
     | None ->
        fallback ()
-    | Some (_, indices, Coq_erasure.CSubset {
+    | Some (_, _, indices, Coq_erasure.CSubset {
         carrier_idx; carrier_name; subset_args; prop_args; solved; index_eqs;
         index_formals
       }) ->
@@ -2587,7 +2622,7 @@ and expand_guard_leaf ctx ty x occurrence =
        formulas ctx
          (index_equations index_formals indices env index_eqs) >>= fun equations ->
        return (conjoin (carrier_guard :: payloads @ equations))
-    | Some (params, indices, Coq_erasure.CEnum enum) ->
+    | Some (_, params, indices, Coq_erasure.CEnum enum) ->
        let one_ctor ctor =
          let proof_names =
            List.map fst ctor.Coq_erasure.enum_payloads
@@ -2625,15 +2660,14 @@ and expand_guard_leaf ctx ty x occurrence =
           declaration-level inversion axiom. *)
        disjs enum.Coq_erasure.enum_constructors >>= fun fs ->
        return (match fs with [] -> Const("$False") | _ -> join_right mk_or fs)
-    | Some (_, _, Coq_erasure.CEmpty) ->
+    | Some (_, _, _, Coq_erasure.CEmpty) ->
        (* The guard for an empty classified type is false, matching the
           zero-constructor inversion scheme. *)
        return (Const("$False"))
-    | Some (_, _, (Coq_erasure.CPropSingleton | Coq_erasure.CRegular)) ->
+    | Some (_, _, _, (Coq_erasure.CPropSingleton | Coq_erasure.CRegular)) ->
        internal_error "received a non-expandable classification"
 
-(* `x' does not get converted.  [Coq_erasure.walk_expansion] follows this
-   function (see [guard_leaf]). *)
+(* `x' does not get converted *)
 and make_guard ctx ty x =
   debug 3 (fun () -> print_header_nonl "make_guard" ty ctx; print_coqterm x; print_newline ());
   match ty with
@@ -2723,7 +2757,9 @@ and membership_atom binder =
     return None
   else
     let reentrant () =
-      Hashtbl.mem reentrant_memberships (guard_key ctx ty)
+      match expanded_key ctx ty with
+      | Some key -> Hashtbl.mem reentrant_memberships key
+      | None -> false
     in
     if reentrant () then
       return None
@@ -3196,9 +3232,10 @@ and add_type_unfolding_axiom axname fvars ty subject =
    on return, so a nested bridge does not count for the enclosing one. *)
 and add_membership_bridge ctx ty =
   if !expanding_guards <> [] then begin
-    let key = guard_key ctx ty in
-    if List.mem key !expanding_guards then
-      Hashing.bind_tentatively reentrant_memberships key ()
+    match expanded_key ctx ty with
+    | Some key when List.mem key !expanding_guards ->
+       Hashing.bind_tentatively reentrant_memberships key ()
+    | _ -> ()
   end;
   let unshared = !unshared_lifts in
   Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->

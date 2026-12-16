@@ -5,8 +5,8 @@ open Coqterms
 (** Classification of an instantiated inductive type [I params].  The
     classification is used by the extraction-factored translation to decide which
     constructor arguments are computationally informative and which are erased
-    proofs.  The classifier emits no axioms; the walk of a guard expansion
-    adds definitions of its own to [Defhash] and removes them when done. *)
+    proofs.  The classifier only analyses existing definitions; it emits no
+    axioms and has no translation side effects. *)
 type index_eqs = (int * coqterm) list
 (** Residual constructor equations, pairing a zero-based index position with
     its forded constructor pattern. *)
@@ -253,22 +253,7 @@ val classify :
     [constructor_index_data] reads them, are instantiated with
     [params], then each non-parameter argument is tested with
     [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively
-    return [CRegular].
-
-    An instance classified [CSubset] or [CEnum] is [CRegular] when its guard
-    expansion is cyclic or exceeds [opt_guard_expansion_budget] symbols, or
-    when its declaration at its formal parameters is [CRegular] for that
-    reason. *)
-
-val guard_occurrence :
-  (coqcontext -> string -> coqterm list -> ind_class) -> coqcontext ->
-  coqterm -> (string * coqterm list * coqterm list * ind_class) option
-(** [guard_occurrence class_of ctx ty] is the occurrence at [ty] in [ctx] of
-    an inductive instance whose guard is expanded: its declaration, parameters
-    and indices ([saturated_occurrence]) and its class
-    [class_of ctx indname params] when that is [CSubset], [CEnum] or [CEmpty].
-    [None] for any other type, with [opt_dependent_types] unset, and when
-    reading or classifying the instance raises a noncritical error. *)
+    return [CRegular]. *)
 
 val proof_like_after_erasure : coqcontext -> coqterm -> bool
 (** Whether [Coq_transl.convert_term] converts [tm] in [ctx] to the erased
