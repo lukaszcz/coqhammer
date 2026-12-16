@@ -185,7 +185,8 @@ cross-commit report derived from workspace-local baseline/candidate snapshots;
 it retains their digests and common-key statistics without committing the
 large attempt tables. `artifacts/indexed-families-ablation` compactly records
 the two corrected option-off screening cells rerun after the
-ablation-boundary fix. Screening or
+ablation-boundary fix. `artifacts/cvc5-option-screen` records the screen of
+cvc5 option sets behind running cvc5 with its defaults. Screening or
 comparison output not cited by the branch is rerun rather than tracked.
 `summary.tsv` and `analysis.md` are marked `linguist-generated` in
 `.gitattributes` so review collapses them; regenerate grid output through the
