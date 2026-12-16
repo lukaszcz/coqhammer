@@ -294,10 +294,7 @@ type lift_entry = {
   le_ctx : coqcontext;
   le_tm : coqterm;
   le_consts : string list; (* [get_const_names le_tm], for the subset filter *)
-  (* [term_size le_tm], for the size filter: the nodes [do_match] walks,
-     which compares the [Case] inductive name and the [Fix] indices for
-     equality rather than descending into them, and [term_size] counts
-     nothing for them *)
+  (* [term_size le_tm], for the size filter: the nodes [do_match] walks *)
   le_size : int;
 }
 
@@ -384,8 +381,8 @@ let registered_within : undo_log = ref None
    [tentative_lifts]. *)
 let added_within : undo_log = ref None
 
-(* [undo] recorded in the innermost scope of [log], made once whichever
-   scope undoes it first *)
+(* Record [undo] in the innermost scope of [log]; it runs at most once
+   whichever scope undoes it. *)
 let record_undo log undo =
   Option.iter
     (fun undos ->

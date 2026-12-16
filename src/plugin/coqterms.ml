@@ -207,11 +207,10 @@ let flatten_fol_quant op tm =
   hlp tm []
 
 (* Whether the formula [fm] is [a1 => ... => an => c1 & ... & ck], with
-   universal quantifiers anywhere among the implications, and every conjunct
-   [ci] of its conclusion is one of its antecedents [aj], so that [fm] is a
-   tautology.  The test is syntactic.  A binder that shadows an earlier one
-   could make a conjunct and an antecedent equal as terms speak of different
-   variables, so a formula with one is never taken for such a tautology. *)
+   universal quantifiers among the implications, where every [ci] is
+   syntactically one of the [aj], so that [fm] is a tautology.  A formula
+   with a shadowing binder is rejected: there equal terms may speak of
+   different variables. *)
 let concludes_its_antecedents fm =
   let rec conjuncts tm =
     match tm with
@@ -366,12 +365,8 @@ let map_coqterm f = map_coqterm0 (fun _ ctx x -> f ctx x)
 let fold_coqterm0 g acc tm = snd (map_fold_coqterm0 (fun n ctx acc x -> (x, g n ctx acc x)) acc tm)
 let fold_coqterm g acc = fold_coqterm0 (fun _ ctx acc x -> g ctx acc x) acc
 
-(* The number of nodes of the tree of [tm]: each constructor of [coqterm]
-   counts one, with its subterms -- the type of a bound variable, both
-   return types and the branches of a [Case], the types and the bodies of a
-   [Fix] -- and nothing else: a name, the inductive of a [Case] and the
-   indices of a [Fix] count nothing.  A subterm shared physically counts at
-   each of its occurrences.  The recursion is as deep as the term. *)
+(* The number of term nodes of the tree of [tm]; a subterm shared
+   physically counts at each of its occurrences. *)
 let rec term_size tm =
   match tm with
   | Var _ | Const _ | IndType _ | SortProp | SortSet | SortType -> 1
@@ -617,17 +612,13 @@ let simpl =
    decreasing argument to guard on and is never unfolded.  When `exhausted' is
    given, it is set once a step was due and the fuel had run out.
 
-   With `refold', the head carries the folded term it came from: the constant
-   a delta step unfolded, applied to the arguments beta has consumed since,
-   which is convertible to the head.  A fixpoint reached from such a term
-   unfolds with its own component bound to that term instead of to the
-   anonymous block, so that a recursive call keeps the name of the function,
-   and every other component `m' bound to `sibling folded m' when that gives
-   a term convertible to the block taken at `m', and to the block otherwise.
-   A stuck elimination -- a `Case' or `Fix' that cannot fire, or an
-   abstraction that is not applied -- is then returned folded; any other head
-   (a variable, a constructor, a sort) is returned as it is.  The heads
-   reached are the same either way. *)
+   With `refold', the head carries the folded term it came from (the unfolded
+   constant applied to the arguments beta has consumed since).  A fixpoint
+   reached from it binds its own component to that term, so that a recursive
+   call keeps the name of the function, and component `m' to `sibling folded
+   m' when that is given (it must be convertible to the block at `m').  A
+   stuck `Case', `Fix' or unapplied abstraction is then returned folded.  The
+   heads reached are the same either way. *)
 let whnf_head ?(refold = false) ?(sibling = fun _ _ -> None) ?exhausted ~budget
       ~unfold ~is_constructor tm =
   let fuel = ref budget

@@ -10,13 +10,9 @@ let pred_hash = Hashtbl.create 100
 let mconst_hash = Hashtbl.create 100
 let tconst_hash = Hashtbl.create 100
 
-(* The bindings of [tbl], in the byte order of their keys.  The formulas a
-   problem gets from these tables are written in this order, so that the
-   text of a problem is a function of the problem alone.  The order of an
-   iteration over the table itself follows its bucket array, which
-   [Hashtbl.clear] keeps at the largest size the table reached in this
-   process: the same problem would hold its formulas in another order after
-   a larger problem had been written. *)
+(* The bindings of [tbl], in the byte order of their keys, so that the text
+   of a problem depends on the problem alone: [Hashtbl.iter] follows the
+   bucket array, which [Hashtbl.clear] keeps at its largest size so far. *)
 let sorted_bindings tbl =
   List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
     (Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl [])

@@ -39,8 +39,8 @@ let release_hhdef ((_, _, _, ty, term, _) : hhdef) =
   ty.ht_value <- None;
   term.ht_value <- None
 
-(* The value of [thunk], computed when it is not cached and then not cached
-   either: a read that leaves [thunk] as it was. *)
+(* The value of [thunk], computed without caching it when it is not
+   cached. *)
 let peek_hhterm thunk =
   match thunk.ht_value with
   | Some value -> value

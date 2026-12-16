@@ -1,37 +1,13 @@
 open Hh_term
 
 (* What the ATP used in the proof, read off the decoded names of the axioms
-   of its core (see Atp_names).  The name lists overlap, each cut from the
-   names by its own rule.  A bare name has no axiom-kind prefix ($_def_,
-   $_typeof_, ...); the subject of a prefixed name is what follows the
-   prefix, without the suffix ($...) of a split axiom.  The comment of a
-   field names the filter that applies:
-   - good: Atp_names.is_good_dep, a nonempty name that begins with an ASCII
-     letter or '_' but not with _HAMMER_; a Unicode-initial name fails it;
-   - unreserved: not empty, not '$'-initial, not HAMMER_GOAL and not
-     beginning with _HAMMER_; no initial-letter filter.
-   A good name is unreserved unless it is HAMMER_GOAL, so, for every name
-   but HAMMER_GOAL, deps <= owners, typings <= owners and defs <= owners
-   (<= for inclusion).  Always inversion_premises <=
-   inversions.  The families of [hinvs] are in [inversions], and their
-   hypotheses and equalities in [owners], when unreserved.  Every list but
-   [deps], [injections] and [discrims] is sorted, without duplicates.
-   Who reads which:
-   - Hammer_main.get_tac_args: [deps], its hypotheses as locals and the rest
-     resolved as globals; [defs] that are not hypotheses; [owners] that are
-     hypotheses, kept by clearing under OwnerRetention; [inversions] and
-     [cases], the inversion hints, each of which must resolve to an
-     inductive type, and [hinvs], each family of which it follows with the
-     other families of its mutual block (Hammer_main.block_hints);
-   - [minimize], selecting the accessible objects a minimized problem
-     keeps: [deps], [defs], [typings], [types] and [inversion_premises]
-     (the families of its [$_inversion_] axioms); [minimize] and
-     Hammer_main.report_success compare the lengths of [deps] (and [defs]);
-   - [prn_atp_info]: [deps], [defs], [inversions] and [cases], with Debug
-     also [owners], [inversion_premises] and [hinvs];
-     Hammer_main.report_success prints it with [inversions] as
-     Hammer_main.block_hints extends them;
-   - none: [injections] and [discrims]. *)
+   of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
+   subject of a prefixed name is what follows the prefix, without the
+   suffix ($...) of a split axiom.  Each field names its filter: "good" is
+   Atp_names.is_good_dep (an ASCII letter or '_' first, no _HAMMER_ prefix);
+   "unreserved" is not empty, not '$'-initial, not HAMMER_GOAL and not
+   beginning with _HAMMER_, so a Unicode-initial name passes it.  Every list
+   but [deps], [injections] and [discrims] is sorted, without duplicates. *)
 type atp_info = {
   deps : string list; (* bare names, hypotheses included; good *)
   defs : string list; (* subjects of $_def_; good *)
@@ -54,9 +30,8 @@ type atp_info = {
 val prn_atp_info : atp_info -> string
 
 (* Whether a line of the ATP output file reports a status
-   [Atp_names.szs_success_of_line] accepts.  A missing or unreadable file
-   reports none.  This is the one gate between a prover's output and
-   reconstruction, shared by the live path and the evaluation hook. *)
+   [Atp_names.szs_success_of_line] accepts; [false] for a missing or
+   unreadable file. *)
 val read_status : string (* file name *) -> bool
 
 (* What the proof in the output file used. *)
@@ -77,7 +52,7 @@ val minimize : atp_info ->
 (* Runs the enabled ATPs and returns the name of the one that succeeded
    together with what it used.  Reporting is left to the caller: the greedy
    schedule runs each prover in a forked child, so only the parent knows which
-   result was actually taken. *)
+   result was taken. *)
 val predict : hhdef list (* filtered deps *) -> hhdef list (* hyps *) ->
   hhdef list (* all deps *) -> hhdef (* goal *) ->
   string (* prover that succeeded *) * atp_info

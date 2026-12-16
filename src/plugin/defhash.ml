@@ -2,9 +2,8 @@
 
 open Coqterms
 
-(* Each entry is kept with the declaration of the kernel it is converted
-   from, if any, so that the facts of a declaration exist exactly when its
-   entry does. *)
+(* Each entry keeps the kernel declaration it is converted from, if any, so
+   that the facts of a declaration exist exactly when its entry does. *)
 let defhash = Hashtbl.create 1024
 
 let add_entry name x source =

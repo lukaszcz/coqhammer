@@ -5,13 +5,10 @@
    that it can be exercised by a plain OCaml unit test (tests/unit). *)
 
 (* Whether a prover output line reports an SZS status after which a
-   reconstruction is attempted: Theorem, a proof of the conjecture, or
-   ContradictoryAxioms, a refutation of the axioms that needs no conjecture.
-   Neither closes a goal by itself; Rocq checks the reconstructed proof.  The
-   line holds, after an optional '#' or '%' and blanks, the words [SZS status]
-   and the exact status token, then the end of the line or a blank.  A longer
-   token such as [TheoremX], another status, or the words anywhere else do
-   not count. *)
+   reconstruction is attempted: Theorem or ContradictoryAxioms (a refutation
+   of the axioms; Rocq still checks the reconstructed proof).  The line must
+   be, after an optional '#' or '%', the words [SZS status] and the exact
+   status token as its first three words. *)
 val szs_success_of_line : string -> bool
 
 val is_good_dep : string -> bool
@@ -36,39 +33,31 @@ val get_cases : string list -> string list
 type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 val get_hinvs : string list -> hinv list
 
-(* The name of the local fact [h]: [$_hinv_<owner>$<ind>], followed by
-   [$<e>] for each of the equalities, in the order given.  The one place the
-   translation names a local fact; [get_hinvs] reads the name back. *)
+(* The name of the local fact [h], which [get_hinvs] reads back. *)
 val hinv_name : hinv -> string
 
-(* The inversion hints: the families of the $_inversion_ axioms, generic
-   inverse or pattern rule ($_inversion_<ind>$<n>), and of the local facts.
-   Both sources obey one rule: reserved and internal names are excluded, and
-   no initial-letter filter applies, so a Unicode-initial family is kept. *)
+(* The inversion hints: the families of the $_inversion_ axioms and of the
+   local facts.  Reserved names (empty, '$'-initial, HAMMER_GOAL, or with the
+   prefix _HAMMER_) are excluded; no initial-letter filter applies, so a Unicode-initial
+   family is kept. *)
 val get_inversions : string list -> string list
 
-(* [inversion_hints ~block hinvs hints] are the inversion hints [hints]
-   as reconstruction is given them: each family of a local fact of [hinvs]
-   among them followed by the families of its mutual block, [block ind]
-   being those of the block of [ind] in the order of its declaration.  So
-   a local fact hints its family first and then every other family of the
-   block, which the layers of its chain may be matched at: they are
-   matched at families of that block alone.  Each family is kept once, at
-   its first place, and the others keep their order; a family of no local
-   fact, as of an $_inversion_ axiom alone, adds no other. *)
+(* [inversion_hints ~block hinvs hints] is [hints] with each family of a
+   local fact of [hinvs] followed by the families of its mutual block
+   ([block ind]), since the layers of a local fact may be matched at any
+   family of that block.  Each family is kept once, at its first place. *)
 val inversion_hints :
   block:(string -> string list) -> hinv list -> string list -> string list
 
 (* The families of the $_inversion_ axioms only: the declarations a minimized
-   problem must keep.  A local fact travels with its hypothesis, so its family
-   is not one of them.  Filtered as for [get_inversions]. *)
+   problem must keep (a local fact travels with its hypothesis).  Filtered as
+   for [get_inversions]. *)
 val get_inversion_premises : string list -> string list
 
 (* The names that may own an axiom of the core: bare premise names, the
    subjects of $_typeof_ and $_def_ axioms, and the hypotheses and equalities
-   of local facts, with reserved and internal names excluded.  No initial-letter
-   filter applies, so a Unicode-initial local survives; a qualified global is
-   kept whole.  Which candidates are local hypotheses is for the caller. *)
+   of local facts, filtered as for [get_inversions].  Which of them are local
+   hypotheses is for the caller to decide. *)
 val get_owners : string list -> string list
 val get_injections : string list -> string list
 val get_constructor_code_types : string list -> string list

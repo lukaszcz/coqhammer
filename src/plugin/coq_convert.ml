@@ -73,9 +73,8 @@ let int_to_int = function
   | _ -> failwith "int_to_int"
 
 (* A raw [fix] or [cofix]: its head ([$Fix] applied to the indices of the
-   recursive arguments, or [$CoFix]), the index of the component it selects,
-   and its block, the [$PrecDeclaration] of the names, the types and the
-   bodies of the components, with these three arrays. *)
+   recursive arguments, or [$CoFix]), the index of the selected component,
+   its block ([$PrecDeclaration]), and the block's names, types and bodies. *)
 let dest_fix tm =
   match tm with
   | Comb(Comb(((Comb(Id "$Fix", _) | Id "$CoFix") as head), Id index),
@@ -99,9 +98,8 @@ let rec fixpoint_block tm =
        (dest_fix tm)
 
 (* Whether [to_coqterm] converts the inductive [name] to the equality [=]
-   of the translation, read as the equation of its last two arguments:
-   Leibniz equality outside a case predicate, where [opt_translate_eq] is
-   set ([equality_carrier] reads the same applications). *)
+   of the translation: Leibniz equality outside a case predicate, when
+   [opt_translate_eq] is set. *)
 let lowered_to_equation name =
   not !preserving_case_predicate && opt_translate_eq
   && name = Lazy.force logic_eq

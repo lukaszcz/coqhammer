@@ -394,28 +394,24 @@ let mk_lst_str pref lst =
   | [] -> ""
   | h :: t -> pref ^ " " ^ List.fold_right (fun x a -> get_name x ^ ", " ^ a) t (get_name h)
 
-(* Whether [s] names a hypothesis of the goal.  Decided against the named
-   context of [env], not through Nametab, where a global of the same short
-   name would shadow the hypothesis. *)
+(* Whether [s] names a hypothesis of the goal; looked up in the named
+   context, since in Nametab a global of the same name shadows it. *)
 let is_hyp_name env s =
   Id.is_valid s &&
   match Environ.lookup_named (Id.of_string s) env with
   | _ -> true
   | exception Not_found -> false
 
-(* The names of an ATP core are resolved by [locate_globals] and
-   [locate_inductives].  A name that does not resolve where it must was
-   decoded wrongly, or translated so, and dropping it would hide the
-   breakage, so it is a [HammerError] naming the premise.  [get_tac_args]
-   resolves the names before any tactic runs, so the error is not taken for
-   a failed reconstruction. *)
+(* A core name that does not resolve where it must was decoded or
+   translated wrongly; dropping it would hide that, so it is an error.
+   [get_tac_args] resolves the names before any tactic runs, so the error is
+   not taken for a failed reconstruction. *)
 
 let premise_not_found s =
   HammerError ("ATP premise " ^ s ^ " not found in the environment.")
 
-(* The global the name [s] of an ATP core resolves to, if any.  A name that
-   is not a well-formed qualified identifier, such as one containing '$',
-   resolves to none, like one that names no global. *)
+(* The global the name [s] of an ATP core resolves to, if any (none for a
+   name that is not a qualified identifier). *)
 let locate_premise s =
   match Libnames.qualid_of_string s with
   | exception CErrors.UserError _ -> None
@@ -424,11 +420,10 @@ let locate_premise s =
      | r -> Some r
      | exception Not_found -> None
 
-(* The globals the dependencies or definitions [names] of an ATP core, none
-   of them a hypothesis of the goal, resolve to.  A valid identifier that
-   names no global is a local the goal no longer has, and a name resolving
-   to a section variable is one that is not a hypothesis of the goal; both
-   contribute nothing and are dropped.  Any other name must resolve. *)
+(* The globals the non-hypothesis names [names] of an ATP core resolve to.
+   A valid identifier naming no global is a local the goal no longer has,
+   and a section variable is not a hypothesis of the goal; both are
+   dropped.  Any other name must resolve. *)
 let locate_globals names =
   List.filter_map
     begin fun s ->
@@ -454,13 +449,10 @@ let locate_inductives names =
     end
     names
 
-(* The inversion hints [hints] of the core [info] with the families of the
-   mutual block of each family of a local fact of [info]
-   (Atp_names.inversion_hints), read from the kernel ([kernel_facts]) as
-   the names of the core resolve; a name that resolves to no inductive
-   adds none, and [locate_inductives] reports it.  Reconstruction is given
-   these hints ([get_tac_args]) and the report of the core shows them
-   ([report_success]). *)
+(* [hints] extended by Atp_names.inversion_hints with the mutual blocks of
+   the families of the local facts of [info], read from the kernel; a name
+   that resolves to no inductive adds none ([locate_inductives] reports
+   it). *)
 let block_hints env info hints =
   let block s =
     match locate_premise s with
@@ -475,11 +467,9 @@ let block_hints env info hints =
 
 let get_tac_args env info =
   let is_hyp = is_hyp_name env in
-  (* A name that is a hypothesis is local only, whatever OwnerRetention says:
-     it is neither resolved as a global dependency nor unfolded as a
-     definition.  A local definition the core unfolds but does not list as a
-     dependency is therefore kept through the owners, so only with
-     OwnerRetention on. *)
+  (* A hypothesis name is local only: neither resolved as a global nor
+     unfolded.  So a local definition the core unfolds but does not list as a
+     dependency is kept only through the owners, with OwnerRetention on. *)
   let (local_deps, deps) = List.partition is_hyp info.Provers.deps in
   let defs = List.filter (fun s -> not (is_hyp s)) info.Provers.defs in
   let owners =
@@ -871,9 +861,8 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
            hlp (k + 1) ts
          end
   in
-  (* The hypotheses are cleared once, before the first batch, so the workers
-     of every batch start from the cleared goal.  When the clearing or every
-     batch fails, [msg_fail] runs on the goal as it was before clearing. *)
+  (* Clear once, before the first batch; when the clearing or every batch
+     fails, [msg_fail] runs on the goal as it was before clearing. *)
   Proofview.tclORELSE
     ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
      run 1 pretactics msg_success
@@ -1402,28 +1391,25 @@ let write_selection_metadata oc (metadata : Features.selection_metadata) =
     (string_of_occurrence metadata.seed_median_occ)
     metadata.forced_slots
 
-(* The readers of ATP output files, by the name of the prover whose format
-   they read. *)
+(* The readers of ATP output files, by prover name. *)
 let atp_output_formats =
   [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
    ("z3", Provers.extract_z3_data); ("cvc4", Provers.extract_cvc4_data)]
 
-(* The premise selections of the evaluation hook, each a selector and the
-   number of premises it selects, named [<selector>-<count>] in the
-   directories of the hook's files. *)
+(* The premise selections of the evaluation hook: selector and premise
+   count. *)
 let hook_premises =
   [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
    ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
 
-(* Writes [line] and a newline to the file [fname], replacing what it held:
-   a result line of the hook, written directly, so that the name of a goal
-   or the text of a tactic reaches the file as it is. *)
+(* Writes [line] and a newline to [fname], replacing its contents; written
+   directly, so that a goal name or tactic text reaches the file as it
+   is. *)
 let write_hook_result fname line =
   Out_channel.with_open_text fname (fun oc -> output_string oc (line ^ "\n"))
 
-(* The evaluation hook's action in the mode gen-atp on the goal [gl]: for
-   each of [hook_premises], in order, the problem
-   atp/problems/<selector>-<count>/<name>.p with its selection metadata. *)
+(* Hook mode gen-atp: writes atp/problems/<selector>-<count>/<name>.p and its
+   selection metadata for each of [hook_premises]. *)
 let hook_gen_atp gl name =
   Opt.search_blacklist := false;
   Opt.filter_program := true;
@@ -1469,13 +1455,10 @@ let hook_gen_atp gl name =
   Msg.info ("Done processing " ^ name ^ ".\n");
   Tacticals.tclIDTAC
 
-(* The evaluation hook's action in the mode reconstr on the goal [gl]: for
-   each of [hook_premises], from the last to the first, and each prover of
-   [atp_output_formats], from the last to the first, a reconstruction from
-   the ATP output atp/o/<prover>-<selector>-<count>/<name>.p, read in the
-   prover's format, when the output reports a status [Provers.read_status]
-   accepts and out/<prover>-<selector>-<count>/<name>.out, the result, does
-   not exist yet.  Each attempt runs in a child process, which writes the
+(* Hook mode reconstr: for each premise selection and prover, reconstructs
+   from atp/o/<prover>-<selector>-<count>/<name>.p when it reports success
+   and the result file out/<prover>-<selector>-<count>/<name>.out does not
+   exist yet.  Each attempt runs in a child process, which writes the
    result. *)
 let hook_reconstr gl name =
   let rec hlp lst =
@@ -1536,9 +1519,8 @@ let hook_reconstr gl name =
   in
   hlp (Hhlib.mk_all_pairs hook_premises atp_output_formats)
 
-(* The evaluation hook's action in the mode prove: a proof attempt with
-   [Tactics.fcrush] in a child process, which writes its result to
-   out/<name>.out unless that file exists. *)
+(* Hook mode prove: a proof attempt with [Tactics.fcrush] in a child
+   process, which writes its result to out/<name>.out unless it exists. *)
 let hook_prove name =
   let odir = "out/" in
   let ofname =  odir ^ "/" ^ name ^ ".out" in
@@ -1577,8 +1559,7 @@ let hook_prove name =
   else
     Tacticals.tclIDTAC
 
-(* [f ()], or, when it raises [Sys_error], a warning and no change: the hook
-   carries on past a file it cannot read or write. *)
+(* [f ()], or a warning and no change when it raises [Sys_error]. *)
 let hook_warn_on_sys_error f =
   try
     f ()
@@ -1586,12 +1567,12 @@ let hook_warn_on_sys_error f =
     Msg.notice ("Warning: " ^ s);
     Tacticals.tclIDTAC
 
-(* The modes of the evaluation hook, by the first line of coqhammer.opt
-   that selects them. *)
+(* The modes of the evaluation hook, as the first line of coqhammer.opt
+   names them. *)
 let hook_modes = ["check"; "gen-atp"; "reconstr"; "prove"]
 
-(* The evaluation hook's action in [mode] on each goal.  An error the action
-   raises is reported and leaves the goal unchanged. *)
+(* The hook's action in [mode]; an error is reported and leaves the goal
+   unchanged. *)
 let hook_action mode name =
   try_goal_tactic_nofail begin fun gl ->
     hook_warn_on_sys_error begin fun () ->
@@ -1604,8 +1585,7 @@ let hook_action mode name =
   end
 
 (* The evaluation hook.  At every call it reads its mode from the first line
-   of coqhammer.opt in the current directory, one of [hook_modes]; another
-   line fails the call. *)
+   of coqhammer.opt in the current directory; an unknown mode fails. *)
 let hammer_hook_tac prefix name =
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");

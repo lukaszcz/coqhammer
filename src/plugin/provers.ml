@@ -165,7 +165,6 @@ let prn_atp_info info =
       (Hhlib.drop_prefix (Hhlib.drop_prefix x "Top.") "Corelib.")
       "Stdlib."
   in
-  (* Each section holds its elements as they are displayed. *)
   let prn_section (label, lst) =
     match lst with
     | [] -> ""
