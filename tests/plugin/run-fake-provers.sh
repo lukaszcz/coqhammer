@@ -24,7 +24,7 @@ tactic() {
 
 calls=$(wc -l < "$tmp/argv")
 [ "$calls" -eq "$(wc -w <<< "$outputs")" ] || fail "$calls prover calls"
-grep -q '^cvc4 --tlimit 3000 ' "$tmp/argv" || fail "the --tlimit of CVC4 at ATPLimit 3"
+grep -Eq '^cvc4 (.* )?--tlimit 3000( |$)' "$tmp/argv" || fail "the --tlimit of CVC4 at ATPLimit 3"
 [ -n "$(tactic minimize_accepted)" ] && [[ $(tactic minimize_accepted) != *use:* ]] ||
   fail "minimize_accepted: $(tactic minimize_accepted)"
 [[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||

@@ -67,6 +67,23 @@ Proof. intros x. Fail hammer. Abort.
 (* fake-output: cores/hinv.out *)
 Lemma local_fact : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
+
+(* The fact of y used the equality e, which reconstruction keeps. *)
+Definition fin_tag {k} (y : fin k) : nat :=
+  match y with F1 n => n | FS n _ => n end.
+(* fake-output: cores/hinv-eq.out *)
+Lemma local_fact_equality : forall k m (e : k = S m) (y : fin k), fin_tag y = m.
+Proof. intros k m e y. hammer. Qed.
+
+(* The fact of h, at evn, is proved by inverting the sibling oddn too. *)
+Inductive evn : nat -> Prop :=
+| evn0 : evn 0
+| evnS : forall n, oddn n -> evn (S n)
+with oddn : nat -> Prop :=
+| oddnS : forall n, evn n -> oddn (S n).
+(* fake-output: cores/hinv-mutual.out *)
+Lemma local_fact_mutual : forall n (h : evn (S (S n))), evn n.
+Proof. intros n h. hammer. Qed.
 Unset Hammer Eprover.
 
 Set Hammer CVC4.
