@@ -376,7 +376,7 @@ parse_binders "breflect inversion" "$breflect_line" universal 3 breflect_binders
 breflect_p=${breflect_binders[0]}
 breflect_index=${breflect_binders[1]}
 breflect_value=${breflect_binders[2]}
-breflect_index_guard="((| @ ((& @ ($breflect_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($breflect_index = Corelib.Init.Datatypes.false)) @ \$True))"
+breflect_index_guard="((| @ ($breflect_index = Corelib.Init.Datatypes.true)) @ ($breflect_index = Corelib.Init.Datatypes.false))"
 require_text "breflect inversion begins with the membership atom of its subject" "$breflect_line" "![$breflect_value : \$Any]: (((=> @ ((\$HasType @ $breflect_value) @ ((extraction_indexed.breflect @ $breflect_p) @ $breflect_index))) @ "
 forbid_text "breflect inversion does not type its proposition binder" "$breflect_line" "\$HasType @ $breflect_p) @ Prop"
 forbid_text "breflect inversion does not guard its boolean index" "$breflect_line" "$breflect_index_guard"
@@ -402,8 +402,8 @@ tagged_value=${tagged_outer_binders[1]}
 require_text "tagged inversion begins with the guards of its solved index and its subject" \
   "$tagged_line" \
   "![$tagged_value : \$Any]: (((=> @ ((\$HasType @ $tagged_index) @ "\
-"Corelib.Init.Datatypes.nat)) @ ((=> @ ((& @ ($tagged_value = "\
-"(extraction_indexed.tg @ $tagged_index))) @ \$True))"
+"Corelib.Init.Datatypes.nat)) @ ((=> @ ($tagged_value = "\
+"(extraction_indexed.tg @ $tagged_index)))"
 parse_binders "tagged inversion constructor" "$tagged_line" existential 0 \
   tagged_constructor_binders
 require_text_count_exact "tagged inversion states the field at its index" \
@@ -615,7 +615,7 @@ require_text_count_exact "fromisT typing correlates its type, premise, applicati
 istrue_line=$(get_unique_line "istrue inversion" '$_inversion_extraction_indexed.istrue:')
 parse_binders "istrue inversion" "$istrue_line" universal 1 istrue_binders
 istrue_index=${istrue_binders[0]}
-istrue_enum="((| @ ((& @ ($istrue_index = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($istrue_index = Corelib.Init.Datatypes.false)) @ \$True))"
+istrue_enum="((| @ ($istrue_index = Corelib.Init.Datatypes.true)) @ ($istrue_index = Corelib.Init.Datatypes.false))"
 require_text_count_exact "istrue inversion correlates its premise and index" "$istrue_line" "![$istrue_index : \$Any]: (((=> @ (extraction_indexed.istrue @ $istrue_index)) @ ($istrue_index = Corelib.Init.Datatypes.true)))" 1
 forbid_text "istrue inversion does not guard its boolean index" "$istrue_line" "$istrue_enum"
 
@@ -628,8 +628,8 @@ forbid_pattern "fromtrue definition has no singleton premise" '^\$_def_extractio
 fromtrue_typeof_line=$(get_unique_line "fromtrue typing axiom" '$_typeof_extraction_indexed.fromtrue$applied:')
 parse_binders "fromtrue typing axiom" "$fromtrue_typeof_line" universal 1 fromtrue_typeof_binders
 fromtrue_b=${fromtrue_typeof_binders[0]}
-fromtrue_guard="((| @ ((& @ ($fromtrue_b = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($fromtrue_b = Corelib.Init.Datatypes.false)) @ \$True))"
-fromtrue_result="((| @ ((& @ ((extraction_indexed.fromtrue @ $fromtrue_b) = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ((extraction_indexed.fromtrue @ $fromtrue_b) = Corelib.Init.Datatypes.false)) @ \$True))"
+fromtrue_guard="((| @ ($fromtrue_b = Corelib.Init.Datatypes.true)) @ ($fromtrue_b = Corelib.Init.Datatypes.false))"
+fromtrue_result="((| @ ((extraction_indexed.fromtrue @ $fromtrue_b) = Corelib.Init.Datatypes.true)) @ ((extraction_indexed.fromtrue @ $fromtrue_b) = Corelib.Init.Datatypes.false))"
 require_text_count_exact "fromtrue typing correlates its enum guard, premise, and result" "$fromtrue_typeof_line" "((=> @ $fromtrue_guard) @ ((=> @ (extraction_indexed.istrue @ $fromtrue_b)) @ $fromtrue_result))" 1
 
 jmeq_line=$(get_unique_line "JMeq singleton definition" '$_def_extraction_indexed.jmeq_match:')
@@ -747,7 +747,7 @@ introT_p=${introT_binders[0]}
 introT_b=${introT_binders[1]}
 introT_value=${introT_binders[2]}
 require_text "introT types its exact proposition binder" "$introT_line" "((\$HasType @ $introT_p) @ Prop)"
-introT_bool_guard="((| @ ((& @ ($introT_b = Corelib.Init.Datatypes.true)) @ \$True)) @ ((& @ ($introT_b = Corelib.Init.Datatypes.false)) @ \$True))"
+introT_bool_guard="((| @ ($introT_b = Corelib.Init.Datatypes.true)) @ ($introT_b = Corelib.Init.Datatypes.false))"
 require_text_count_exact "introT correlates its exact boolean binder in the enum guard" "$introT_line" "$introT_bool_guard" 1
 require_text "introT states its reflect guard by the membership atom at its exact binders" "$introT_line" "((\$HasType @ $introT_value) @ ((Corelib.Init.Datatypes.reflect @ $introT_p) @ $introT_b))"
 require_text_count_exact "introT correlates its exact proposition and boolean binders in the result" "$introT_line" "((=> @ $introT_p) @ (Corelib.Init.Datatypes.is_true @ $introT_b))" 1

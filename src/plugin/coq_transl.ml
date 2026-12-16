@@ -2850,10 +2850,6 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
        formulas ctx prop_tys >>= fun fs ->
        return (f :: fs)
   in
-  let conjoin = function
-    | [] -> Const("$True")
-    | fs -> join_right mk_and fs
-  in
   let internal_error msg =
     raise
       (Hammer_errors.HammerError
@@ -2945,7 +2941,7 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
             prop_args) >>= fun payloads ->
        formulas ctx
          (index_equations index_formals indices env index_eqs) >>= fun equations ->
-       return (conjoin (carrier_guard :: payloads @ equations))
+       return (join_right mk_and (carrier_guard :: payloads @ equations))
     | Some (_, params, indices, Coq_erasure.CEnum enum) ->
        let one_ctor ctor =
          let proof_names =
@@ -2970,7 +2966,7 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
          formulas ctx
            (index_equations enum.Coq_erasure.enum_index_formals indices env
               ctor.Coq_erasure.enum_index_eqs) >>= fun equations ->
-         return (mk_and tag_eq (conjoin (payloads @ equations)))
+         return (join_right mk_and (tag_eq :: payloads @ equations))
        in
        let rec disjs = function
          | [] -> return []

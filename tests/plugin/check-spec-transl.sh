@@ -57,8 +57,10 @@ unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.
 # expanded in place.
 d_fc_ax.out + ^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)
 d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @
-d_ft_ax.out + ^%Mft_ax: !\[[^]]*\]: \(\(\(=> @ \(\([|] @ \(\(& @ \([^ ]* = %Mth0\)\)
+d_ft_ax.out + ^%Mft_ax: !\[[^]]*\]: \(\(\(=> @ \(\([|] @ \([^ ]* = %Mth0\)\)
 d_ft_ax.out - ^\$_member_
+# The alternatives of a guard at constants state no trivial conjunct.
+d_ft_ax.out - ^%Mft_ax: .*\$True
 # MembershipBridge: membership in a type equals its inversion.
 d_q_bool.out - ^\$_member_
 bridge_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
