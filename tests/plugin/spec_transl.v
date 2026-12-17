@@ -31,6 +31,7 @@ Parameter r : R.
 Inductive tyidx : forall A : Type, A -> nat -> Prop :=
 | ti0 : forall A (a : A), tyidx A a 0
 | ti1 : forall p : R, tyidx R p 0 -> tyidx R p 1.
+Inductive lk (m : nat) : Prop := lk0 : forall n : nat, m < n -> lk m.
 Inductive huge : nat -> Prop :=
 | huge0 : huge 0
 | huge1 : forall n, huge n -> huge (S n)
@@ -47,6 +48,7 @@ Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/d_q_empty" Hammer_transl "q_empty".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
 Redirect "spec_transl.d/d_mixed" Hammer_transl "mixed".
+Redirect "spec_transl.d/d_lk" Hammer_transl "lk".
 
 Goal forall n (h : ev (S (S n))) (x : fin 0) (g : nat -> nat) k m
     (e : k = S m) (y : fin k), ev n.

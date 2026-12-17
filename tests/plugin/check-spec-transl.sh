@@ -34,6 +34,8 @@ closure_vec.out + ^\$_inversion_%Dvec: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^
 # substituted instead of being bound by an existential.
 d_tagged.out - ^\$_inversion_%Mtagged: .*\?\[
 unsimpl_tagged.out + ^\$_inversion_%Mtagged: .*\?\[
+# An alternative of an inverse without index equations is its conjuncts.
+d_lk.out + ^\$_inversion_%Mlk: .*\?\[[^]]*\]: .*\(Corelib\.Init\.Peano\.lt @ [^)]*\) @ [^)]*\)\)\)\)\)$
 # AppliedTyping: a function has a typing axiom for its applications.
 d_S.out + ^\$_typeof_%NS\$applied:
 unapplied_S.out + ^\$_typeof_%NS:

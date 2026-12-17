@@ -567,12 +567,11 @@ let kept alg ~keep ~below alt =
      | [] -> None
      | parts -> Some (join_right alg.as_and parts))
 
+(* The formula of [alt]: the conjunction of its conjuncts under its
+   witnesses, or [$True] where it has no conjunct. *)
 let formula_of_alternative alt =
-  let alt =
-    if alt.alt_equations = [] then { alt with alt_equations = [Const "$True"] }
-    else alt
-  in
-  Option.get (kept formulas ~keep:(fun _ -> true) ~below:[] alt)
+  Option.default (Const "$True")
+    (kept formulas ~keep:(fun _ -> true) ~below:[] alt)
 
 let conjuncts alt =
   List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
