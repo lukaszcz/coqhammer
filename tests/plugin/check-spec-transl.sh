@@ -40,9 +40,9 @@ unapplied_S.out + ^\$_typeof_%NS:
 unapplied_S.out - ^\$_typeof_%NS\$applied:
 facts.p + ^fof\('\$_typeof_g\$applied', axiom,
 noapplied.p - ^fof\('\$_typeof_g\$applied', axiom,
-# Unset, a type with erasable content has its membership and its unfolding
-# conjoined under the one typing axiom.
-unapplied_fb.out + ^\$_typeof_%Mfb: \(\(& @ \(\(\$HasType @ %Mfb\) @ .*\)\) @ !\[[^]]*\]: .*\(%Mfb @ [^)]*\) = %Ntrue
+# Unset, a type with erasable content has its membership and its applied
+# typing conjoined under the one typing axiom.
+unapplied_fb.out + ^\$_typeof_%Mfb: \(\(& @ \(\(\$HasType @ %Mfb\) @ .*\)\) @ !\[[^]]*\]: .*\(\$HasType @ \(%Mfb @ [^)]*\)\) @ %Nbool\)
 # MutualFixpoints: the equations of even call the global odd, whose
 # equations the problem of even states, and a fresh copy of odd when unset.
 d_even.out + ^\$_def_%Meven\$S: .* = \(%Modd @
@@ -52,23 +52,15 @@ even.p + ^fof\('\$_def_%Modd\$S',
 d_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
 unindexed_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(\(\$_fix_[^ ]* @
 unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
-# The guards at an enumeration of ten constants are its membership atom,
-# whose definition is stated once; the guard at one of three constants is
-# expanded in place.
+# The guards at an enumeration are the membership atom of its type, whose
+# definition states its constructors with no trivial conjunct.
 d_fc_ax.out + ^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)
-d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @
-d_ft_ax.out + ^%Mft_ax: !\[[^]]*\]: \(\(\(=> @ \(\([|] @ \([^ ]* = %Mth0\)\)
-d_ft_ax.out - ^\$_member_
-# The alternatives of a guard at constants state no trivial conjunct.
-d_ft_ax.out - ^%Mft_ax: .*\$True
+d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @ \([^ ]* = %MCode0\)\)
+d_fc_ax.out - ^\$_member_.*\$True
 # MembershipBridge: membership in a type equals its inversion.
 d_q_bool.out - ^\$_member_
 bridge_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
 bridge_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
-# Only expanded guards count for the clause factor: the guard at bool beside
-# the membership atom of codes stays expanded.
-bridge_fcb_ax.out + ^%Mfcb_ax: .*%Ntrue
-bridge_fcb_ax.out - ^%Mfcb_ax: .*\$HasType @ [^)]*\) @ %Nbool\)
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n).
 d_ev.out - ^\$_inversion_%Dev\$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$
@@ -113,10 +105,10 @@ lt.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eLt___24t\([^
 # membership atom of Grow 0, whose definition speaks of Grow 1.
 gr.p + ^fof\('\$_typeof_%Mgr', axiom, cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,
 gr.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,[^)]*\) <=> .*cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eS___24a1\(cCorelib_2eInit_2eDatatypes_2eO\),
-# The definition of a large instance states the definition of the large
-# enumeration its payload mentions.
-wr_big.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eWr___24t\(
-wr_big.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2ecodes___24t\(
+# The definition of an instance states the definition of the enumeration its
+# payload mentions.
+wr_nat.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eWr___24t\(
+wr_nat.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2ecodes___24t\(
 # ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
 # proposition, an existential.
 closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
@@ -142,9 +134,9 @@ if ! same "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p; then
   status=1
 fi
 
-# The guard of sc_ax is stated the same way whether or not the lift in the
-# payload of Sc was built before.
-if ! same "fof('spec_transl.sc_ax'," sc_fresh.p sc_after.p; then
+# The guard of sc_ax and the definition of Sc are stated the same way whether
+# or not the lift in the carrier guard of Sc was built before.
+if ! same "cspec__transl_2eSc___24t(" sc_fresh.p sc_after.p; then
   echo "spec_transl assertion FAILED: the guard of sc_ax depends on the lifts built before" >&2
   status=1
 fi

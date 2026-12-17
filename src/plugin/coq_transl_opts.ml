@@ -135,14 +135,6 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-(* The bound of the guard expansion at an enumeration or a subset type: a
-   guard whose expansion in place, nested guards included, holds more than
-   this many symbols is stated by the membership atom of its instance, with
-   the definition of the atom stated once (Coq_transl.guard_leaf).  An
-   expanded guard in an antecedent multiplies the clauses of its formula by
-   its number of alternatives, where the atom costs one literal, so the
-   expansion is worth it only for a handful of alternatives. *)
-let opt_guard_expansion_budget = 32
 (* With Hammer MembershipBridge, the enumeration guards in the leading
    binder prefix of an axiom other than the conjecture are stated by their
    membership atoms when the product of their numbers of alternatives

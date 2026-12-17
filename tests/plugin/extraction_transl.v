@@ -212,7 +212,8 @@ Hammer_transl "Equivalence_Reflexive". (* typeclass method projection *)
    both goals below produce the same key and must not share a verdict: at
    [nat -> Set] the two constructor fields are informative and the occurrence
    keeps its plain typing atom, at [nat -> Prop] the second field is a payload
-   and the guard expands to the carrier's type conjoined with it.  The
+   and the membership definition of the occurrence is the carrier's type
+   conjoined with it.  The
    [hammer_transl] tactic re-translates through [remove_def] and [reinit]
    rather than [cleanup], which is exactly the lifecycle the memo has to
    follow. *)

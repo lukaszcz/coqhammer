@@ -107,11 +107,6 @@ Set Hammer MembershipBridge.
 Hammer_cleanup.
 Redirect "spec_transl.d/bridge_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/bridge_q_empty" Hammer_transl "q_empty".
-(* The guard at codes is its membership atom, which multiplies no clauses:
-   the guard at bool stays expanded. *)
-Parameter fcb : codes -> bool -> nat.
-Axiom fcb_ax : forall (x : codes) (b : bool), fcb x b = 0.
-Redirect "spec_transl.d/bridge_fcb_ax" Hammer_transl "fcb_ax".
 Unset Hammer MembershipBridge.
 
 Set Hammer PredicatePatternRules.
@@ -172,29 +167,25 @@ Hammer_dump_transl "kx_n" "closure_kx_n.p".
 Unset Hammer ClosureGuards.
 Hammer_cleanup.
 
-(* The guards at an enumeration of ten constants are its membership atom;
-   the guard at one of three constants is expanded in place. *)
+(* The guards at an enumeration are the membership atom of its type, whose
+   definition, stated once, states its constructors. *)
 Parameter fc : codes -> codes -> nat.
 Axiom fc_ax : forall x y : codes, fc x y = 0.
-Inductive three : Set := th0 | th1 | th2.
-Parameter ft : three -> nat.
-Axiom ft_ax : forall x : three, ft x = 0.
 Redirect "spec_transl.d/d_fc_ax" Hammer_transl "fc_ax".
-Redirect "spec_transl.d/d_ft_ax" Hammer_transl "ft_ax".
 
-(* The membership atom of Wr at a large parameter has a definition, which
-   states the one of codes its payload mentions. *)
+(* The membership atom of Wr nat has a definition, which states the one of
+   codes its payload mentions. *)
 Inductive Wr (A : Type) : Set :=
 | wr0 : Wr A
 | wr1 : (exists _ : codes, True) -> Wr A.
-Parameter wr_big :
-  Wr (nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * nat * bool).
+Parameter wr_nat : Wr nat.
 Hammer_cleanup.
-Hammer_dump_transl "wr_big" "wr_big.p".
+Hammer_dump_transl "wr_nat" "wr_nat.p".
 
 (* The definition of the enumeration Hf states the lift of nat -> Hf, which
-   states the atom of Hf.  The guard of sc_ax, whose payload has that lift,
-   is stated the same way whether or not the lift was built before. *)
+   states the atom of Hf.  The guard of sc_ax and the definition of Sc, whose
+   carrier guard has that lift, are stated the same way whether or not the
+   lift was built before. *)
 Inductive Hf : Set := hf0 | hf1 | hf2 | hf3 | hf4 | hf5 | hf6 | hf7
 | hf8 : (exists _ : nat -> Hf, True) -> Hf.
 Parameter hf : Hf.

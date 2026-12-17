@@ -94,8 +94,8 @@ existing dump names enumerated by `check-consistency.sh`:
 - `consistency-eq-rect.p`: the F*-#1542-shaped equality match under
   `true = false`, together with erased transports across `nat`, `bool`, and
   `string` in one problem;
-- `consistency-h.p`: an indexed subset at zero whose expanded carrier payload
-  is the refutable proposition `k < 0`;
+- `consistency-h.p`: an indexed subset at zero whose carrier payload is the
+  refutable proposition `k < 0`;
 - `consistency-indexed-poly-subset.p`: a parameter-dependent indexed subset
   whose equal carrier payload is constructed at two distinct indices.
 
@@ -108,8 +108,8 @@ The translation options have canaries of their own: one goal over `ev`,
 defaults (`consistency-options-default.p`), with every option that is off by
 default set (`consistency-options-on.p`) and with every option that is on by
 default unset (`consistency-options-off.p`); and a goal over types whose guards
-nest past the bound of guard expansion, stated by their membership atoms and
-definitions, one of them recursive (`consistency-guard-bound.p`).
+nest through their payloads, stated by their membership atoms and definitions,
+one of them recursive (`consistency-nested-guards.p`).
 
 ### Documented deviations
 
@@ -132,8 +132,8 @@ structural assertions that hold with the current translator:
 - Corpus constants: split-equation checks for variable and compound scrutinees
   (`myadd`, `g`, `k`, `safe_pred`, `pval`, `beq`) plus mutual-fix equations for
   `even`/`odd`; unboxing checks for `h`, `safe_pred`, `pval`, `between`, `tag`,
-  and `proj1_sig`; specification checks for inline `sig`/`sig2`/record/prod
-  payloads, enum result guards, `Nat.eq_dec` sumbool payloads, and pruned
+  and `proj1_sig`; specification checks for `sig`/`sig2`/record payloads in
+  membership definitions, inline `prod` payloads, enum result guards, `Nat.eq_dec` sumbool payloads, and pruned
   Prop-premise arity; shallow-output gates over the covered corpus; premised WF
   equations for Program `idiv`, bare `Fix` `idiv2`, and direct `Fix_F` `idiv3`;
   all three are checked to carry the converted `b <> 0` premise on link and case
@@ -154,8 +154,8 @@ structural assertions that hold with the current translator:
   definition of `breflect` carries the alternatives. `untag`
   fords the constructor's solved index to the occurrence index without a
   premise, so its equation binds that index once; `ibval` erases the
-  `IBounded` package to its carrier and expands the `k < n` payload in its type
-  axiom, and `ibidx` -- whose body reads the solved index instead of the carrier
+  `IBounded` package to its carrier, states its guard by the membership atom of
+  `ibounded`, whose definition carries the `k < n` payload, and `ibidx` -- whose body reads the solved index instead of the carrier
   -- equates its result with the scrutinee's index rather than with a fresh
   binder that would occur on the right-hand side alone; `indexed_poly_value`
   likewise fords its constructor index; `fromok`, `fromisT`, `fromtrue`, `cast`,
@@ -170,8 +170,8 @@ structural assertions that hold with the current translator:
   `$_typeof_extraction_indexed.ibounded` axiom while forbidding
   `$_inj_extraction_indexed.IBounded` and `$_inversion_extraction_indexed.ibounded`.
   `ibpart`, an under-applied `IBounded`, is eta-expanded and collapsed to the
-  lambda `f x = x`, and its typing axiom instantiates the `k < n` payload at the
-  literal occurrence index on both sides of the implication -- the index formal
+  lambda `f x = x`, and its typing axiom instantiates the `k < n` payload and
+  the result type at the literal occurrence index -- the index formal
   the classification substitutes for the forded argument is free here, so
   leaving it in the residual field types aborted the translation.
 - Indexed guards: `introT` states its `reflect` guard by the membership atom at

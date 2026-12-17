@@ -509,8 +509,9 @@ module Lift_dependencies = struct
     | dependencies :: _ -> dependencies := indname :: !dependencies
     | [] -> ()
   let find name = try Hashtbl.find table name with Not_found -> []
-  (* bound tentatively, so that a dropped trial takes the dependencies it
-     added with it, also those of a shared symbol such as [$_arrow] *)
+  (* bound tentatively, so that a retracted translation takes the
+     dependencies it added with it, also those of a shared symbol such as
+     [$_arrow] *)
   let add name dependencies =
     let previous = find name in
     Hashing.bind_tentatively table name
@@ -587,38 +588,6 @@ let collecting_dependencies make =
   in
   (result, !dependencies)
 
-(* The instances whose guards [guard_leaf] is expanding in place on trial,
-   innermost first. *)
-let expanding_guards = ref []
-
-(* The symbols of the expansion on trial so far, at least: each expansion
-   counts the components of its formula as they are built and, when it
-   returns, the whole formula. *)
-let expansion_symbols = ref 0
-
-(* Whether the guard being built is a component of the expansion on trial,
-   charged to it. *)
-let charged = ref false
-
-(* [make ()], the building of a lift, outside the expansion on trial, if
-   any: the lift states its body by axioms of its own and costs the formula
-   it occurs in only its symbol, so the guards of its body are not
-   components of the expansion and are decided on their own, each on a
-   trial of its own.  The instances on [expanding_guards] stay: one met
-   again through a lift stops its expansion, and one that does not shrink
-   them ([shrinks]) starts no trial of its own and stops it too.  So the
-   trials nested through lifts end: the expansions charged to one trial are
-   nested no deeper than its budget allows, and each trial started in the
-   body of a lift is at an instance strictly smaller than those of its
-   family on the stack, and the families are finitely many, so the depth of
-   these trials is bounded by the instances and not by the budget. *)
-let outside_expansion make =
-  let symbols = !expansion_symbols and charging = !charged in
-  charged := false;
-  Fun.protect
-    ~finally:(fun () -> expansion_symbols := symbols; charged := charging)
-    make
-
 (* [make] sets [reuses_lift] when the value it returns reuses a lift symbol
    that is already registered -- a replayed cache entry, or a schema applied to
    a matching substitution -- instead of minting one of its own.  The
@@ -636,7 +605,7 @@ let outside_expansion make =
    the [add] is suppressed on reuse. *)
 let with_lift_dependencies ?reuses_lift make =
   let (result, dependencies) =
-    collecting_dependencies (fun () -> outside_expansion make)
+    collecting_dependencies make
   in
   let reused =
     match reuses_lift with
@@ -661,8 +630,8 @@ let with_lift_dependencies ?reuses_lift make =
   result
 
 (* A translation made on trial: a schema application whose translated arity
-   decides whether it may be used, a guard expansion or the type of a
-   membership atom ([tentatively]), a local fact with the templates of the
+   decides whether it may be used, the type of a membership atom
+   ([tentatively]), a local fact with the templates of the
    families it reaches, a typing formula read for a local fact, or a child
    of a cover.  [speculate_translation make] runs [make] holding back its
    structural dependencies and its ownership and case-dependency
@@ -959,9 +928,9 @@ let erase_transport_head tm =
   else
     None
 
-(* The inductive, parameters, indices and class of the type [ty] at which
-   [guard_leaf] expands a guard, or [None] where it states the typing atom,
-   as for an unavailable or malformed inductive. *)
+(* The inductive, parameters, indices and class of the type [ty] at which a
+   guard has an expansion ([expand_guard_leaf]), or [None] where the guard is
+   the typing atom, as for a regular, unavailable or malformed inductive. *)
 let expanded_occurrence ctx ty =
   if opt_dependent_types then
     try
@@ -1001,34 +970,9 @@ let guard_instance ctx indname params =
   in
   (Hashing.key_context key, Hashing.key_term key)
 
-(* Raised where the expansion of a guard in place is not small: it holds
-   more than [opt_guard_expansion_budget] symbols, or it meets an instance
-   whose guard is being expanded or defined, which makes it infinite. *)
-exception Expansion_exceeded
-
-(* Counts [symbols] in the expansion on trial. *)
-let charge_expansion symbols =
-  expansion_symbols := max !expansion_symbols symbols;
-  if !expansion_symbols > opt_guard_expansion_budget then
-    raise Expansion_exceeded
-
-(* The expansion [build charge] of a guard at [instance] in place, on
-   trial: [charge] counts the symbols of its components so far.  The trial
-   is stopped where the outermost expansion exceeds the budget. *)
-let expand_on_trial instance build =
-  let start = !expansion_symbols in
-  let outer = !expanding_guards in
-  expanding_guards := instance :: outer;
-  let (guard, _) as expansion =
-    Fun.protect ~finally:(fun () -> expanding_guards := outer)
-      (fun () -> build (fun symbols -> charge_expansion (start + symbols)))
-  in
-  charge_expansion (start + term_size guard);
-  expansion
-
-(* [make ()], a translation on trial, kept where it is [Some _].  What a
-   trial that gives [None] did is retracted: the lifts it registered and the
-   cache entries it bound, membership definitions among them
+(* [make ()], a translation kept where it is [Some _].  What a translation
+   that gives [None] did is retracted: the lifts it registered and the cache
+   entries it bound, membership definitions among them
    ([Hashing.tentative_lifts]), its structural effects
    ([discard_speculation]) and its count of unshared lifts. *)
 let tentatively make =
@@ -1046,41 +990,29 @@ let tentatively make =
      unshared_lifts := unshared;
      None
 
-(* [Some (expand ())], an expansion on trial, charged from nothing, or
-   [None] where it exceeds the budget.  It is not charged to another: it is
-   met outside any expansion or in the body of a lift ([outside_expansion]). *)
-let on_trial expand =
-  tentatively (fun () ->
-    expansion_symbols := 0;
-    charged := true;
-    Fun.protect ~finally:(fun () -> charged := false) (fun () ->
-      try Some (expand ()) with Expansion_exceeded -> None))
-
 (* The instances whose membership definitions are being built, innermost
    first, each with the symbol of its definition, or with none where its
    guard is expanded one level for want of a shared atom. *)
 let defining_guards = ref []
 
-(* Whether [instance] is smaller than every instance of its family among
-   [instances], or no instance of its family is among them.  A family nested
-   in itself through its parameters is met at a smaller instance, a subterm
-   of its parameters; an instance that is not smaller is where a chain could
-   go on for ever, as at a constructor whose payload mentions the family at a
-   grown parameter, [G (S n)] in a payload of [G n].  Along a chain of
-   instances each of which shrinks the ones before it, the sizes of the
-   instances of each family strictly decrease, and the families are finitely
-   many, so the chain ends, at a depth that depends on the instances only. *)
-let shrinks instances (_, ty) =
+(* Whether the guard at [instance] may be defined, or expanded one level,
+   while the instances on [defining_guards] are: where [instance] is smaller
+   than every instance of its family among them, or no instance of its family
+   is among them.  A family nested in itself through its parameters is met
+   at a smaller instance, a subterm of its parameters; an instance that is
+   not smaller is where a chain could go on for ever, as at a constructor
+   whose payload mentions the family at a grown parameter, [G (S n)] in a
+   payload of [G n].  Along a chain of instances each of which is smaller
+   than the ones before it, the sizes of the instances of each family
+   strictly decrease, and the families are finitely many, so the chain of
+   nested definitions ends, at a depth that depends on the instances
+   only. *)
+let shrinks_chain (_, ty) =
   let family ty = fst (flatten_app ty) in
   List.for_all
-    (fun (_, other) ->
+    (fun ((_, other), _) ->
        family other <> family ty || term_size ty < term_size other)
-    instances
-
-(* Whether the guard at [instance] may be defined, or expanded one level,
-   while the instances on [defining_guards] are: where it [shrinks] them, so
-   that a chain of nested definitions ends. *)
-let shrinks_chain instance = shrinks (List.map fst !defining_guards) instance
+    !defining_guards
 
 (* By symbol, the axioms of the membership definitions, each with those of
    the lifts and definitions built while it was.  Bound tentatively, as the
@@ -1147,8 +1079,8 @@ let prefix_product links =
 (* Inversion axioms for inductive types *)
 
 (* The variables of the indices of [ty] in [ctx] that solve a constructor
-   argument of the guard [guard_leaf] expands at [ty]; the expansion states
-   such an argument by the index, with no guard of its own. *)
+   argument of the expansion of the guard at [ty]; the expansion states such
+   an argument by the index, with no guard of its own. *)
 let solving_index_vars ctx ty =
   let (indices, positions) =
     match expanded_occurrence ctx ty with
@@ -1175,7 +1107,7 @@ let inversion_omits_guards () =
 (* Whether an inversion axiom in [ctx] over [vars], the subject last, states
    the guard of the informative variable [name].  With guard omission only
    the subject's and those of the indices that solve an argument of the
-   subject's expanded guard: the consequent states the guard of that
+   expansion of the subject's guard: the consequent states the guard of that
    argument, so without the index's guard the axiom would derive it of every
    object. *)
 let inversion_keeps_guard ctx vars =
@@ -2744,64 +2676,33 @@ and guarded_binder ctx vname ty =
            binder_guard = guard; binder_alternatives = alternatives }
 
 (* `x' does not get converted.  The guard at an enumeration or a subset is
-   expanded in place only when its whole expansion, nested guards included,
-   is small: at most [opt_guard_expansion_budget] symbols.  Otherwise it is
    the membership atom [$HasType(x, T)] of its instance, with the definition
-   of the instance ([membership_definition]).  Whether the expansion is
-   small is found by building it on trial ([on_trial]), stopped as soon as
-   it exceeds the budget.  The payloads of an expansion are guarded in turn,
-   so an expansion can meet its own instance again -- in a payload
-   ([rollE : (exists _ : loopE, True) -> loopE]), through a lift closing over
-   the guarded term (the match of [{b : bool | if b then A else B}]), or
-   through the variable of a let whose value is the type.  Such an
-   expansion is infinite -- through a lift, it needs the lift it is
-   building -- and so is one that meets an instance whose definition is
-   being built, since that instance reaches itself: it is stopped.  The
-   other guards in the body of a lift met in an expansion are not its
-   components, since the lift costs it only its symbol, and are decided on
-   their own ([outside_expansion]), on a trial of their own only where they
-   shrink the instances on trial ([shrinks]); otherwise the expansion is
-   stopped.  Met where its own definition is being built, and not on trial,
-   an instance has its atom, which makes the definition recursive. *)
+   of the instance ([membership_definition]).  The expanded guard is the
+   disjunction of the alternatives of the type, and as an antecedent it
+   multiplies the clauses of every formula it occurs in by their number,
+   where the atom costs one literal and its definition is stated once per
+   problem.  Met where its own definition is being built, an instance has its
+   atom, which makes the definition recursive.  Where no definition can speak
+   of the atom ([instance_atom]), the guard is expanded one level in place,
+   the instance standing as defined, so that its nested guards are not
+   expanded again; where [shrinks_chain] does not allow that, it is the
+   typing atom. *)
 and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
   | Some (indname, params, indices,
           (Coq_erasure.CSubset _ | Coq_erasure.CEnum _)) as occurrence ->
      let instance = guard_instance ctx indname params in
-     let in_place () =
-       expand_on_trial instance (fun charge ->
-         expand_guard_leaf ~charge ctx ty x occurrence)
-     in
-     let atom () = instance_atom ctx x instance indname params indices in
-     if List.mem instance !expanding_guards then raise Expansion_exceeded
-     else if !charged then
-       if List.mem_assoc instance !defining_guards
-       then raise Expansion_exceeded
-       else in_place ()
-     else if List.mem_assoc instance !defining_guards then
-       atom () >>= function
-       | Some atom -> return atom
-       | None -> expand_guard_leaf ctx ty x None
-     else if not (shrinks !expanding_guards instance) then
-       raise Expansion_exceeded
-     else
-       begin match on_trial in_place with
-       | Some expansion -> expansion
-       | None ->
-          atom () >>= function
-          | Some atom -> return atom
-          | None when shrinks_chain instance ->
-             (* No definition can speak of the atom.  The guard is expanded
-                one level, the instance standing as defined, so that its
-                nested guards are not expanded again. *)
-             let defining = !defining_guards in
-             defining_guards := (instance, None) :: defining;
-             Fun.protect ~finally:(fun () -> defining_guards := defining)
-               (fun () -> expand_guard_leaf ctx ty x occurrence)
-          | None ->
-             expand_guard_leaf ctx ty x None
-       end
+     instance_atom ctx x instance indname params indices >>= begin function
+     | Some atom -> return atom
+     | None when shrinks_chain instance ->
+        let defining = !defining_guards in
+        defining_guards := (instance, None) :: defining;
+        Fun.protect ~finally:(fun () -> defining_guards := defining)
+          (fun () -> expand_guard_leaf ctx ty x occurrence)
+     | None ->
+        expand_guard_leaf ctx ty x None
+     end
   | occurrence ->
      expand_guard_leaf ctx ty x occurrence
 
@@ -2829,24 +2730,19 @@ and instance_atom ctx x instance indname params indices =
      return None
 
 (* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of
-   [ty], one level, or the typing atom when that is [None].  [charge] is
-   given the symbols of the components of the expansion so far. *)
-and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
+   [ty], one level, or the typing atom when that is [None]: the body of a
+   membership definition, or a guard expanded in place where no definition
+   can speak of the atom ([guard_leaf]).  Its nested guards are stated as
+   [guard_leaf] states them. *)
+and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
     convert_unbridged ctx ty >>= fun ty1 ->
     return (mk_hastype x ty1)
-  in
-  let symbols = ref 0 in
-  let counted f =
-    symbols := !symbols + term_size f;
-    charge !symbols;
-    f
   in
   let rec formulas ctx = function
     | [] -> return []
     | prop_ty :: prop_tys ->
        prop_to_formula ctx prop_ty >>= fun f ->
-       let f = counted f in
        formulas ctx prop_tys >>= fun fs ->
        return (f :: fs)
   in
@@ -2915,10 +2811,9 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
         carrier_idx; carrier_name; subset_args; prop_args; solved; index_eqs;
         index_formals
       }) ->
-       (* A refinement guard is expanded at the occurrence itself: the carrier
-          guard is conjoined with the translated payload and residual result-
-          index equations.  The same leaf is used in hypotheses and conclusions.
-          The retained named telescope lets solved arguments, erased proofs and
+       (* A refinement guard is the carrier guard conjoined with the
+          translated payload and residual result-index equations.  The
+          retained named telescope lets solved arguments, erased proofs and
           the carrier be substituted coherently through dependent payloads. *)
        convert ctx x >>= fun carrier ->
        let proof_names = List.map fst prop_args in
@@ -2933,7 +2828,6 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
            internal_error "subset carrier is outside its constructor telescope"
        in
        make_guard ctx carrier_ty carrier >>= fun carrier_guard ->
-       let carrier_guard = counted carrier_guard in
        formulas ctx
          (List.map
             (fun (_, prop_ty) ->
@@ -2956,7 +2850,6 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
          convert ctx
            (mk_long_app (Const ctor.Coq_erasure.enum_name) (params @ args))
            >>= fun tag ->
-         let tag_eq = counted (mk_eq x tag) in
          formulas ctx
            (List.map
               (fun (_, payload_ty) ->
@@ -2966,7 +2859,7 @@ and expand_guard_leaf ?(charge = ignore) ctx ty x occurrence =
          formulas ctx
            (index_equations enum.Coq_erasure.enum_index_formals indices env
               ctor.Coq_erasure.enum_index_eqs) >>= fun equations ->
-         return (join_right mk_and (tag_eq :: payloads @ equations))
+         return (join_right mk_and (mk_eq x tag :: payloads @ equations))
        in
        let rec disjs = function
          | [] -> return []
@@ -3566,14 +3459,9 @@ and membership_definition instance =
            Hashing.find_or_insert_key "member" coqterm_hash key
              (fun cctx cty ->
                 let name = "$_member_" ^ unique_id () in
-                let trials = !expanding_guards
-                and defining = !defining_guards in
-                expanding_guards := [];
+                let defining = !defining_guards in
                 defining_guards := (instance, Some name) :: defining;
-                Fun.protect
-                  ~finally:(fun () ->
-                    expanding_guards := trials;
-                    defining_guards := defining)
+                Fun.protect ~finally:(fun () -> defining_guards := defining)
                   (fun () -> add_membership_axiom name cctx cty) >>
                 return (Const(name)))))
      in
@@ -3657,8 +3545,8 @@ and add_typing_axiom name ty =
       then
         (* When the type contains erasure-relevant refinements/enums, the
            applied form is built directly through type_to_guard.  This
-           bypasses type lifting/optimization so payloads are expanded per
-           occurrence.  Every function into an enum or a refinement lands
+           bypasses type lifting/optimization so that the guards of the
+           applications are stated at their instances.  Every function into an enum or a refinement lands
            here, [elt -> bool] being the common case. *)
         add_typing_axioms true
       else if opt_omit_prop_typing_axioms && Coq_typing.check_type_target_is_prop ty then

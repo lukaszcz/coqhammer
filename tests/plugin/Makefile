@@ -404,12 +404,16 @@ membership_transl.vo: membership_transl.v
 	  fail "membership_transl.v failed to compile"; \
 	grep -Eq '^\$$_typeof_membership_transl\.f: \(\(\$$HasType @ membership_transl\.f\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ Corelib\.Init\.Datatypes\.bool\)\)$$' membership_transl.out || \
 	  fail "enum codomain: the typing axiom must be the membership, without which no premise quantifying over a function can be instantiated at it"; \
-	grep -Eq '^\$$_typeof_membership_transl\.f\$$applied: .*Corelib\.Init\.Datatypes\.true' membership_transl.out || \
-	  fail "enum codomain: the applied typing axiom must unfold the enum"; \
+	grep -Eq '^\$$_typeof_membership_transl\.f\$$applied: .*\(\(\$$HasType @ \(membership_transl\.f @ [^)]*\)\) @ Corelib\.Init\.Datatypes\.bool\)' membership_transl.out || \
+	  fail "enum codomain: the applied typing axiom must state the membership of the application"; \
+	grep -Eq '^\$$_member_[0-9]+: .*\$$HasType @ [^)]*\) @ Corelib\.Init\.Datatypes\.bool\).*Corelib\.Init\.Datatypes\.true' membership_transl.out || \
+	  fail "enum codomain: the membership definition must unfold the enum"; \
 	grep -Eq '^\$$_typeof_membership_transl\.r: \(\(\$$HasType @ membership_transl\.r\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \$$_lam_[0-9]+\)\)\)$$' membership_transl.out || \
 	  fail "subset codomain: the typing axiom must be the membership"; \
-	grep -Eq '^\$$_typeof_membership_transl\.r\$$applied: .*Corelib\.Init\.Datatypes\.O' membership_transl.out || \
-	  fail "subset codomain: the applied typing axiom must unfold the subset"; \
+	grep -Eq '^\$$_typeof_membership_transl\.r\$$applied: .*\(\(\$$HasType @ \(membership_transl\.r @ [^)]*\)\) @ \(\(Corelib\.Init\.Specif\.sig @ ' membership_transl.out || \
+	  fail "subset codomain: the applied typing axiom must state the membership of the application"; \
+	grep -Eq '^\$$_member_[0-9]+: .*Corelib\.Init\.Specif\.sig @ .*Corelib\.Init\.Datatypes\.O' membership_transl.out || \
+	  fail "subset codomain: the membership definition must unfold the subset"; \
 	grep -Eq '^\$$_typeof_membership_transl\.g: \(\(\$$HasType @ membership_transl\.g\) @ \(\(\$$_arrow @ membership_transl\.elt\) @ membership_transl\.A\)\)$$' membership_transl.out || \
 	  fail "no erasable content: the typing axiom must be the bare membership, with nothing conjoined to it"; \
 	grep -Eq '^\$$_def_membership_transl\.elt: !\[var_[0-9]+ : \$$Any\]: \(\(\(<=> @ \(\(\$$HasType @ var_[0-9]+\) @ membership_transl\.elt\)\) @ \(\(\$$HasType @ var_[0-9]+\) @ membership_transl\.A\)\)\)$$' membership_transl.out || \

@@ -217,7 +217,7 @@ Definition dstack_size (n : nat) (r : dstack 0 n) : nat :=
   end.
 
 (* The same wrapper around a refinement rather than an indexed family.  A guard
-   leaf is expanded from the occurrence type, so it needs the very same fixpoint
+   leaf is classified at the occurrence type, so it needs the very same fixpoint
    iota step.  A collapsed refinement emits no inversion axiom, so nothing else
    relates a nominally typed value to its payload: a leaf that fails to
    recognize the family states nothing whatsoever about the value. *)

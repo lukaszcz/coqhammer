@@ -2,15 +2,16 @@
 
    A constant whose type carries erasure-relevant content -- an enum codomain
    like [bool], a subset like [{n : nat | n = 0}] -- has its [$_typeof_] axiom
-   emitted as the applied unfolding of that content, so payloads are expanded
-   per occurrence instead of being lifted.  The unfolding says how the constant
+   emitted applied: the application is in the codomain, whose membership
+   definition unfolds that content.  The applied typing says how the constant
    behaves once applied, but on its own it never says that the constant
    inhabits its own type.  That fact is not decoration: a premise quantifying
    over a function is guarded by exactly that membership, so [q_all] below can
    be instantiated at [f] only if [$HasType f ($_arrow elt bool)] is available.
    Pinned here: a function into an enum and one into a subset have the
-   membership as their typing axiom and the unfolding as their applied typing
-   axiom, and a function with no erasable content has the bare membership.
+   membership as their typing axiom and the applied typing besides, the
+   membership definition of the codomain unfolds it, and a function with no
+   erasable content has the bare membership.
 
    The other half concerns which direction a type-unfolding axiom is stated in.
    For a *product* it must stay a one-way implication: over an empty domain the
@@ -31,7 +32,7 @@ Parameter A : Type.
    unfold into each other. *)
 Definition elt := A.
 
-(* Erasable content in the codomain, so these two take the applied-unfolding
+(* Erasable content in the codomain, so these two take the applied-typing
    branch: an enum, then a subset. *)
 Parameter f : elt -> bool.
 Parameter r : elt -> {n : nat | n = 0}.

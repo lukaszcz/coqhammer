@@ -687,7 +687,7 @@ assert_unprovable "$tmpdir/consistency-false-case-prop.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-options-default.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-options-on.p" "$TIMEOUT"
 assert_unprovable "$tmpdir/consistency-options-off.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-guard-bound.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-nested-guards.p" "$TIMEOUT"
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs
