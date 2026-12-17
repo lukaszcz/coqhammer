@@ -262,14 +262,13 @@ let get_hyps gl =
 
 let get_goal gl =
   let env = Proofview.Goal.env gl and sigma = Proofview.Goal.sigma gl in
-  (mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name),
+  (mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL"),
    true,
    mk_comb(mk_id "$Sort", mk_id "$Prop"),
    Hh_term.delay_hhterm (fun () ->
      hhterm_of (without_projections env sigma
                   (EConstr.to_constr sigma (Proofview.Goal.concl gl)))),
-   Hh_term.delay_hhterm (fun () ->
-     mk_comb(mk_id "$Const", mk_id Coq_transl.conjecture_name)))
+   Hh_term.delay_hhterm (fun () -> mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL")))
 
 let my_search env =
   let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in

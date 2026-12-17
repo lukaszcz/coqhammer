@@ -57,10 +57,9 @@ unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.
 d_fc_ax.out + ^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)
 d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @ \([^ ]* = %MCode0\)\)
 d_fc_ax.out - ^\$_member_.*\$True
-# MembershipBridge: membership in a type equals its inversion.
-d_q_bool.out - ^\$_member_
-bridge_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
-bridge_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
+# A type that occurs as a term has the membership definition of its instance.
+d_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
+d_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n).
 d_ev.out - ^\$_inversion_%Dev\$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$

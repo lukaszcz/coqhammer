@@ -13,13 +13,6 @@ let opt_lambda_guards = false
    ATP proof may use it and fail to reconstruct.  Closure guards take
    precedence. *)
 let opt_inversion_guard_omission = ref true
-(* should every inductive enumeration, subset or empty type that occurs as a
-   term get the membership definition [forall fv x. $HasType(x, T) <=>
-   G(x, T)], [G] its guard expanded one level?  A small guard at such a type
-   is stated by its expansion, and without the definition nothing relates
-   it to the atom [$HasType(x, T)] of a polymorphic guard instantiated at
-   [T] (Coq_transl.add_membership_bridge). *)
-let opt_membership_bridge = ref false
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied, as $_typeof_<c>$applied
    [forall args. guards -> $HasType(c args, R)]
@@ -135,13 +128,6 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-(* With Hammer MembershipBridge, the enumeration guards in the leading
-   binder prefix of an axiom other than the conjecture are stated by their
-   membership atoms when the product of their numbers of alternatives
-   exceeds this factor: each expanded one multiplies the clauses of the
-   axiom by its number of alternatives, and the definition of the atom
-   gives it its meaning (Coq_transl.prefix_formula). *)
-let opt_guard_clause_factor = 8
 
 (* The bounds of the cover of a family's index patterns
    (Spec_rules.walk_cover).  A variable is split only below fewer than

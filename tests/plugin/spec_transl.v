@@ -44,6 +44,7 @@ Redirect "spec_transl.d/d_even" Hammer_transl "even".
 Hammer_dump_transl "even" "even.p".
 Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
 Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
+Redirect "spec_transl.d/d_q_empty" Hammer_transl "q_empty".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
 Redirect "spec_transl.d/d_mixed" Hammer_transl "mixed".
 
@@ -102,12 +103,6 @@ Unset Hammer IndexTerms.
 Hammer_cleanup.
 Redirect "spec_transl.d/unindexed_app3" Hammer_transl "app3".
 Set Hammer IndexTerms.
-
-Set Hammer MembershipBridge.
-Hammer_cleanup.
-Redirect "spec_transl.d/bridge_q_bool" Hammer_transl "q_bool".
-Redirect "spec_transl.d/bridge_q_empty" Hammer_transl "q_empty".
-Unset Hammer MembershipBridge.
 
 Set Hammer PredicatePatternRules.
 Hammer_cleanup.

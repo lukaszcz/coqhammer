@@ -324,8 +324,8 @@ let lifts_proposition ctx tm =
   | App _ -> false
   | _ -> Coq_typing.check_prop ctx tm
 
-(* A type whose occurrence as a term asks for its membership definition,
-   with Hammer MembershipBridge.  A proposition does not: its inhabitants
+(* A type whose occurrence as a term asks for its membership definition.  A
+   proposition does not: its inhabitants
    are erased proofs.  Nor does the statement of a proof whose head is such
    a type (as [wrap True], a proposition by template polymorphism), which
    [prop_to_formula] converts without the hook of [convert]; nor a type
@@ -333,7 +333,6 @@ let lifts_proposition ctx tm =
    guard at its body.  The head is read as written, before any reduction,
    so that only inductive types are classified for it. *)
 let is_membership_candidate ty =
-  !opt_membership_bridge &&
   match flatten_app ty with
   | Const c, _ ->
      begin match Coq_erasure.get_inductive c with
@@ -1018,62 +1017,6 @@ let shrinks_chain (_, ty) =
    the lifts and definitions built while it was.  Bound tentatively, as the
    definitions are. *)
 let definition_bundles = Hashtbl.create 17
-
-(* The name of the conjecture of a problem: the declaration of the goal. *)
-let conjecture_name = "_HAMMER_GOAL"
-
-(* The number of alternatives of the guard at [ty] in [ctx] when
-   [guard_leaf] expands it as an enumeration: one per constructor. *)
-let enum_alternatives ctx ty =
-  match ty with
-  | Prod(_) -> None
-  | _ ->
-     match expanded_occurrence ctx ty with
-     | Some (_, _, _, Coq_erasure.CEnum enum) ->
-        Some (List.length enum.Coq_erasure.enum_constructors)
-     | _ -> None
-
-(* A guarded binder of the leading prefix of a statement or of an applied
-   typing.  Its context holds it.  The alternatives are those of its guard
-   where that is an enumeration expanded in place, and none where it is an
-   atom; they are read lazily, after the guard is made, so that they come
-   from the classification the guard read. *)
-type prefix_binder = {
-  binder_name : string;
-  binder_context : coqcontext;
-  binder_type : coqterm;
-  binder_guard : fol;
-  binder_alternatives : int option Lazy.t;
-}
-
-(* A link of a leading prefix, outermost first: a premise, a proposition, by
-   its formula, or a guarded binder. *)
-type prefix_link =
-  | Prefix_premise of fol
-  | Prefix_binder of prefix_binder
-
-(* The formula of the prefix [links] over [body]: each premise an antecedent,
-   each binder universally quantified with its guard as an antecedent. *)
-let assemble_prefix links body =
-  List.fold_right
-    (fun link body ->
-       match link with
-       | Prefix_premise premise -> mk_impl premise body
-       | Prefix_binder binder ->
-          mk_forall binder.binder_name type_any
-            (mk_impl binder.binder_guard body))
-    links body
-
-(* The product of the alternatives of the binders of the prefix [links]: the
-   factor by which their expanded enumeration guards, as antecedents,
-   multiply the clauses of the formula.  It saturates at [max_int]. *)
-let prefix_product links =
-  List.fold_left
-    (fun product -> function
-       | Prefix_binder { binder_alternatives = lazy (Some n); _ } ->
-          if n > 0 && product > max_int / n then max_int else product * n
-       | Prefix_binder _ | Prefix_premise _ -> product)
-    1 links
 
 (***************************************************************************************)
 (* Inversion axioms for inductive types *)
@@ -2382,16 +2325,19 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
 (* Invariant: there is no variable covering in `tm'; the variables
    from ctx are pairwise distinct and they do not occur bound in `tm'.
    An [is_membership_candidate] is translated as any other term, with the
-   membership definition of its instance added. *)
+   membership definition of its instance added: a guard elsewhere may state
+   the membership in it by the atom [$HasType(x, T)], as a polymorphic guard
+   instantiated at it does, and the definition gives the atom its meaning. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
-     add_membership_bridge ctx tm >>
-     convert_unbridged ctx tm
+     add_occurrence_definition ctx tm >>
+     convert_bare ctx tm
   | _ ->
-     convert_unbridged ctx tm
+     convert_bare ctx tm
 
-and convert_unbridged ctx tm =
+(* [convert] without the membership definition of [tm]. *)
+and convert_bare ctx tm =
   debug 3 (fun () -> print_header "convert" tm ctx);
   match tm with
   | Quant(op, binder) ->
@@ -2641,39 +2587,19 @@ and convert_term ctx tm =
     convert ctx tm
 
 and prop_to_formula ctx tm =
-  statement_prefix ctx tm >>= fun (links, body) ->
-  return (assemble_prefix links body)
-
-(* The leading prefix of the proposition [tm] in [ctx], its premises and
-   guarded binders, and the formula of its body. *)
-and statement_prefix ctx tm =
   debug 3 (fun () -> print_header "prop_to_formula" tm ctx);
   match tm with
   | Prod(vname, ty1, ty2) ->
      if Coq_typing.check_prop ctx ty1 then
        prop_to_formula ctx ty1 >>= fun tm1 ->
-       statement_prefix ctx (subst_proof vname ty1 ty2) >>= fun (links, body) ->
-       return (Prefix_premise tm1 :: links, body)
+       prop_to_formula ctx (subst_proof vname ty1 ty2) >>= fun tm2 ->
+       return (mk_impl tm1 tm2)
      else
-       guarded_binder ctx vname ty1 >>= fun binder ->
-       statement_prefix ((vname, ty1) :: ctx) ty2 >>= fun (links, body) ->
-       return (Prefix_binder binder :: links, body)
+       make_guard ((vname, ty1) :: ctx) ty1 (Var(vname)) >>= fun tm1 ->
+       prop_to_formula ((vname, ty1) :: ctx) ty2 >>= fun tm2 ->
+       return (mk_forall vname type_any (mk_impl tm1 tm2))
   | _ ->
-     convert_unbridged ctx tm >>= fun body ->
-     return ([], body)
-
-(* The [prefix_binder] of [vname] at [ty], bound in [ctx]. *)
-and guarded_binder ctx vname ty =
-  let ctx = (vname, ty) :: ctx in
-  make_guard ctx ty (Var(vname)) >>= fun guard ->
-  let alternatives =
-    lazy
-      (match guard with
-       | App(App(Const("$HasType"), _), _) -> None
-       | _ -> enum_alternatives ctx ty)
-  in
-  return { binder_name = vname; binder_context = ctx; binder_type = ty;
-           binder_guard = guard; binder_alternatives = alternatives }
+     convert_bare ctx tm
 
 (* `x' does not get converted.  The guard at an enumeration or a subset is
    the membership atom [$HasType(x, T)] of its instance, with the definition
@@ -2718,7 +2644,7 @@ and instance_atom ctx x instance indname params indices =
   match
     tentatively (fun () ->
       let ty1 =
-        convert_unbridged ctx (mk_long_app (Const indname) (params @ indices))
+        convert_bare ctx (mk_long_app (Const indname) (params @ indices))
       in
       if !unshared_lifts = unshared then Some ty1 else None)
   with
@@ -2736,7 +2662,7 @@ and instance_atom ctx x instance indname params indices =
    [guard_leaf] states them. *)
 and expand_guard_leaf ctx ty x occurrence =
   let fallback () =
-    convert_unbridged ctx ty >>= fun ty1 ->
+    convert_bare ctx ty >>= fun ty1 ->
     return (mk_hastype x ty1)
   in
   let rec formulas ctx = function
@@ -2898,12 +2824,6 @@ and make_guard ctx ty x =
 
 (* `x' does not get converted *)
 and type_to_guard ctx ty x =
-  applied_prefix ctx ty x >>= fun (links, leaf) ->
-  return (assemble_prefix links leaf)
-
-(* The leading prefix of the type [ty] in [ctx] of [x], its argument binders
-   and premises, and the guard of the leaf. *)
-and applied_prefix ctx ty x =
   debug 3 (fun () -> print_header_nonl "type_to_guard" ty ctx; print_coqterm x; print_newline ());
   match ty with
   | Prod(vname, ty1, ty2) ->
@@ -2912,62 +2832,14 @@ and applied_prefix ctx ty x =
        (* Prop domains use pruned arity: proof arguments are formulas, not term
           arguments, so [x] is deliberately left unapplied across the implication,
           matching the erased program occurrence. *)
-       applied_prefix ctx (subst_proof vname ty1 ty2) x >>= fun (links, leaf) ->
-       return (Prefix_premise tm1 :: links, leaf)
+       type_to_guard ctx (subst_proof vname ty1 ty2) x >>= fun tm2 ->
+       return (mk_impl tm1 tm2)
      else
-       guarded_binder ctx vname ty1 >>= fun binder ->
-       applied_prefix ((vname, ty1) :: ctx) ty2 (App(x, (Var(vname))))
-       >>= fun (links, leaf) ->
-       return (Prefix_binder binder :: links, leaf)
+       make_guard ((vname, ty1) :: ctx) ty1 (Var(vname)) >>= fun tm1 ->
+       type_to_guard ((vname, ty1) :: ctx) ty2 (App(x, (Var(vname)))) >>= fun tm2 ->
+       return (mk_forall vname type_any (mk_impl tm1 tm2))
   | _ ->
-     guard_leaf ctx ty x >>= fun leaf ->
-     return ([], leaf)
-
-(* The formula of the prefix and body [prefix] of the statement or applied
-   typing of [axiom].  With Hammer MembershipBridge, when the product of the
-   alternatives of its enumeration guards expanded in place exceeds
-   [opt_guard_clause_factor], each such guard is stated by the membership
-   atom of its instance ([membership_atom]), whatever its size.  The
-   conjecture is exempt: after negation its guards are asserted, and an
-   asserted expansion is one clause.  The atoms are asked for after the prefix is translated, so that
-   the prefix is translated as without the switch.  The axioms added by a
-   replaced expansion stay; the definition adds them too. *)
-and prefix_formula axiom prefix =
-  prefix >>= fun (links, body) ->
-  let product =
-    if !opt_membership_bridge && axiom <> conjecture_name
-    then prefix_product links
-    else 1
-  in
-  if product <= opt_guard_clause_factor then
-    return (assemble_prefix links body)
-  else
-    let rec atomize = function
-      | [] -> return []
-      | Prefix_binder ({ binder_alternatives = lazy (Some _); _ } as binder)
-        :: links ->
-         membership_atom binder >>= fun atom ->
-         atomize links >>= fun links ->
-         let guard = Option.default binder.binder_guard atom in
-         return (Prefix_binder { binder with binder_guard = guard } :: links)
-      | link :: links ->
-         atomize links >>= fun links ->
-         return (link :: links)
-    in
-    atomize links >>= fun links ->
-    return (assemble_prefix links body)
-
-(* The membership atom for the guard of the prefix binder [x] at the
-   enumeration [T] ([instance_atom]), or [None] where no definition can
-   speak of it. *)
-and membership_atom binder =
-  let ctx = binder.binder_context and ty = binder.binder_type in
-  match expanded_occurrence ctx ty with
-  | Some (indname, params, indices, _) ->
-     instance_atom ctx (Var(binder.binder_name))
-       (guard_instance ctx indname params) indname params indices
-  | None ->
-     return None
+     guard_leaf ctx ty x
 
 and make_fol_forall ?(convert_body=prop_to_formula) ctx vars tm =
   let rec hlp ctx vars tm =
@@ -3414,10 +3286,9 @@ and add_type_unfolding_axiom axname fvars ty subject =
     end >>= fun r ->
   add_axiom (mk_axiom axname r)
 
-(* The membership definition of a type [ty] that occurs as a term, with
-   Hammer MembershipBridge: that of its instance, where its guard is not
-   [$HasType(x, T)] at a regular type. *)
-and add_membership_bridge ctx ty =
+(* The membership definition of a type [ty] that occurs as a term: that of
+   its instance, where its guard is not [$HasType(x, T)] at a regular type. *)
+and add_occurrence_definition ctx ty =
   match expanded_occurrence ctx ty with
   | Some (indname, params, _, _) ->
      membership_definition (guard_instance ctx indname params)
@@ -3487,7 +3358,7 @@ and add_membership_axiom name cctx cty =
      begin if slice_binds_type cctx cty then make_guarded_forall [] vars
        else close vars end
        begin fun ctx ->
-         convert_unbridged ctx cty >>= fun tp ->
+         convert_bare ctx cty >>= fun tp ->
          let ctx = (vname, cty) :: ctx in
          expand_guard_leaf ctx cty (Var(vname)) occurrence >>= fun guard ->
          return
@@ -3502,8 +3373,7 @@ and add_typing_axiom name ty =
     begin
       let axname = "$_typeof_" ^ name in
       let applied_form () =
-        prefix_formula axname
-          (applied_prefix [] (refresh_bvars ty) (Const(name)))
+        type_to_guard [] (refresh_bvars ty) (Const(name))
       in
       (* The typing axioms of [name] at [ty]; [erasable] says that [ty] has
          erasable content.  A product under type lifting has the membership
@@ -5242,7 +5112,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
   | _ ->
      begin
        if srt = SortProp then
-         prefix_formula name (statement_prefix [] ty) >>= fun r ->
+         prop_to_formula [] ty >>= fun r ->
          add_axiom (mk_axiom name r)
        else
          add_typing_axiom name ty >> add_def_eq_axiom def

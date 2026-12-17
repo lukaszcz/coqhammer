@@ -190,12 +190,10 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
     (p : packet n) (R : Prop) (w : canary_wrap R) (b : bool),
     ev n /\ v = v /\ andb b true = b.
   hammer_dump "consistency-options-default.p".
-  Set Hammer MembershipBridge.
   Set Hammer PredicatePatternRules.
   Set Hammer DataPatternRules.
   Set Hammer ClosureGuards.
   hammer_dump "consistency-options-on.p".
-  Unset Hammer MembershipBridge.
   Unset Hammer PredicatePatternRules.
   Unset Hammer DataPatternRules.
   Unset Hammer ClosureGuards.
