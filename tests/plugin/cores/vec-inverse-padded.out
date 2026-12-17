@@ -1,0 +1,6 @@
+% A hand-written CVC4 core: the inverse of vec and a lemma, which do not
+% prove the goal they are given for, and the conjecture.
+% SZS status Theorem
+'$_inversion_spec_defs.vec'
+'Stdlib.Arith.PeanoNat.Nat.add_comm'
+_HAMMER_GOAL

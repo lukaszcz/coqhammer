@@ -105,3 +105,20 @@ Set Hammer ReconstrRetries 1.
 (* fake-output: cores/g01-cvc4.out *)
 Lemma retry : forall n, packet n -> P n.
 Proof. intros n h. idtac "begin retry". hammer. Qed.
+
+(* An ATP proof equal to one already tried is skipped without using up a
+   retry. *)
+(* fake-output: cores/vec-inverse.out *)
+(* fake-output: cores/vec-inverse.out *)
+(* fake-output: cores/g01-cvc4.out *)
+Lemma retry_skips_repeated : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
+
+(* The proofs found together are tried fewest premises first, whichever
+   arrived first. *)
+Set Hammer GSMode 2.
+Set Hammer ReconstrRetries 0.
+(* fake-output: cores/vec-inverse-padded.out *)
+(* fake-output: cores/g01-cvc4.out *)
+Lemma fewest_premises_first : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
