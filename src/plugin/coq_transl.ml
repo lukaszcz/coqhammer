@@ -2329,7 +2329,8 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    the membership in it by the atom [$HasType(x, T)], as a polymorphic guard
    instantiated at it does, and the definition gives the atom its meaning.
    A candidate converted to a lift minted apart ([unshared_lifts]) gets no
-   definition, which would speak of a type that no other formula names. *)
+   definition: its instance is one that no guard can share, so the
+   definition would not be used. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
@@ -3386,9 +3387,9 @@ and add_typing_axiom name ty =
          be instantiated at [name], and the applied form, which spares the
          step through the unfolding axiom; with erasable content it has
          both, otherwise the applied form only with a target that is not a
-         proposition.  An applied form that concludes only its antecedents,
-         as for a subset constructor, is not emitted.  Any other type has
-         its applied form if it has erasable content, else its membership. *)
+         proposition.  An applied form that concludes only its antecedents
+         is not emitted.  Any other type has its applied form if it has
+         erasable content, else its membership. *)
       let add_typing_axioms erasable =
         match ty with
         | Prod(_) when opt_type_lifting &&
