@@ -17,6 +17,7 @@ Inductive app3 : nat -> Set := mk3 : forall n m : nat, app3 (S n + m).
 Parameter Q : forall A : Type, A -> Prop.
 Axiom q_bool : Q bool true.
 Axiom q_empty : forall x : Empty_set, Q _ x.
+Axiom q_dec : forall n m : nat, Q _ (PeanoNat.Nat.eq_dec n m).
 Inductive codes : Set :=
 | Code0 | Code1 | Code2 | Code3 | Code4 | Code5 | Code6 | Code7 | Code8 | Code9.
 Inductive mixed : forall b, match b return Type with true => True | _ => nat end
@@ -46,6 +47,7 @@ Hammer_dump_transl "even" "even.p".
 Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
 Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
 Redirect "spec_transl.d/d_q_empty" Hammer_transl "q_empty".
+Redirect "spec_transl.d/d_q_dec" Hammer_transl "q_dec".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
 Redirect "spec_transl.d/d_mixed" Hammer_transl "mixed".
 Redirect "spec_transl.d/d_lk" Hammer_transl "lk".

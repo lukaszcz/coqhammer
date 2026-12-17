@@ -2327,12 +2327,17 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    An [is_membership_candidate] is translated as any other term, with the
    membership definition of its instance added: a guard elsewhere may state
    the membership in it by the atom [$HasType(x, T)], as a polymorphic guard
-   instantiated at it does, and the definition gives the atom its meaning. *)
+   instantiated at it does, and the definition gives the atom its meaning.
+   A candidate converted to a lift minted apart ([unshared_lifts]) gets no
+   definition, which would speak of a type that no other formula names. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
-     add_occurrence_definition ctx tm >>
-     convert_bare ctx tm
+     let unshared = !unshared_lifts in
+     convert_bare ctx tm >>= fun tm1 ->
+     begin if !unshared_lifts = unshared then add_occurrence_definition ctx tm
+       else return () end >>
+     return tm1
   | _ ->
      convert_bare ctx tm
 

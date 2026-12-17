@@ -62,6 +62,10 @@ d_fc_ax.out - ^\$_member_.*\$True
 # A type that occurs as a term has the membership definition of its instance.
 d_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
 d_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
+# A type converted to propositions lifted at each occurrence has none: it
+# would speak of a type that no other formula names.
+d_q_dec.out + ^%Mq_dec: .*Corelib\.Init\.Specif\.sumbool
+d_q_dec.out - ^\$_member_
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n).
 d_ev.out - ^\$_inversion_%Dev\$
 rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$
