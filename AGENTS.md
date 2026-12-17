@@ -135,7 +135,7 @@ File conventions: `.mlg` files are Rocq grammar extensions (VERNAC/TACTIC EXTEND
 - Follow the existing indentation and formatting style.
 - Remove dead code instead of commenting it out.
 - Avoid code duplication. Abstract common logic into shared helper functions.
-- Keep commits focused; avoid unrelated or behavior-neutral changes unless the commit is explicitly a refactor.
+- Keep commits focused; avoid unrelated changes.
 
 ## Instructions
 
@@ -144,7 +144,6 @@ File conventions: `.mlg` files are Rocq grammar extensions (VERNAC/TACTIC EXTEND
 - NEVER add files under `.agent-files` to the main repo
 - Do not include session links or coding agent attribution in commit messages
 - When finished, verify with `just check`; if the change alters what the
-  translation emits, also run `make test-extraction`, which `just check` does
-  not cover
+  translation emits, also run `make test-extraction`
 - Commit when done
 - Do not add steps to the `check` recipe in the justfile
