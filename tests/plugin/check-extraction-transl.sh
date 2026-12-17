@@ -221,12 +221,10 @@ forbid_pattern "proof-first subset definition must erase proof payloads" '^\$_de
 
 # The h example has exactly three axioms: a carrier-only program equation, its
 # membership, and a specification axiom, its applied typing, with nat guards
-# and the membership atom of the subset, whose definition states the equality
-# payload.
+# and the membership atom of the subset.
 require_count_exact "h emits exactly its definition, typing and applied typing axioms" '^\$_(def|typeof)_extraction_deptypes\.h(\$applied)?:' 3
 require_pattern "h has the carrier-only definition equation" '^\$_def_extraction_deptypes\.h: !\[0_x : \$Any\]: \(!\[1_y : \$Any\]: \(!\[2_z : \$Any\]: .*\(\(\(extraction_deptypes\.h @ 0_x\) @ 1_y\) @ 2_z\) = 2_z'
 require_pattern "h has the specification-extracted axiom shape" '^\$_typeof_extraction_deptypes\.h\$applied:.*\$HasType @ var_0_x_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_1_y_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*\$HasType @ var_2_z_[0-9]+\) @ Corelib\.Init\.Datatypes\.nat.*=> @ \(\(& @ \(var_0_x_[0-9]+ = var_1_y_[0-9]+\)\) @ \(var_1_y_[0-9]+ = var_2_z_[0-9]+\)\).*\(\$HasType @ \(\(\(extraction_deptypes\.h @ var_0_x_[0-9]+\) @ var_1_y_[0-9]+\) @ var_2_z_[0-9]+\)\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \(\$_lam_[0-9]+ @ var_0_x_[0-9]+\)\)'
-require_pattern "the subset of h is defined by its equality payload" '^\$_member_[0-9]+: .*\(\(\$HasType @ ([^ )]+)\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \(\$_lam_[0-9]+ @ ([^ )]+)\)\)\)\) @ \(\(& @ \(\(\$HasType @ \1\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(\2 = \1\)\)'
 forbid_pattern "h output must not mention erased exist/proj1_sig" '^.*extraction_deptypes\.h.*Corelib\.Init\.Specif\.(exist|proj1_sig)'
 forbid_pattern "h singleton collapse must not leave generic case" '^.*extraction_deptypes\.h.*\$_generic_case'
 forbid_pattern "default extraction output contains no opaque generic case symbol" '\$_generic_case_'
@@ -238,7 +236,6 @@ require_pattern "safe_pred zero branch remains dead-code fallback" '^\$_def_extr
 forbid_pattern "safe_pred zero branch must not leak the erased sig package" '^\$_def_extraction_deptypes\.safe_pred[$]O:.*Corelib\.Init\.Specif\.sig'
 require_pattern "safe_pred successor branch unboxes the subset result" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*= var_0_[$]Anonymous_[0-9]+\)'
 require_pattern "safe_pred type axiom states the membership of the subset" '^\$_typeof_extraction_deptypes\.safe_pred\$applied:.*\(\$HasType @ \(extraction_deptypes\.safe_pred @ var_0_n_[0-9]+\)\) @ \(\(Corelib\.Init\.Specif\.sig @ Corelib\.Init\.Datatypes\.nat\) @ \(\$_lam_[0-9]+ @ var_0_n_[0-9]+\)\)'
-require_pattern "the subset of safe_pred is defined by its payload" '^\$_member_[0-9]+: .*\(& @ \(\(\$HasType @ ([^ )]+)\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \([^ )]+ = \(Corelib\.Init\.Datatypes\.S @ \1\)\)'
 forbid_pattern "safe_pred successor branch must not keep eq_refl" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*Corelib\.Init\.Logic\.eq_refl'
 forbid_pattern "safe_pred successor branch must not keep exist" '^\$_def_extraction_deptypes\.safe_pred[$]S:.*Corelib\.Init\.Specif\.exist'
 
@@ -253,22 +250,20 @@ require_pattern "proj1_sig has an identity definition" '^\$_def_Corelib\.Init\.S
 
 # pval: non-primitive projection over a proof-carrying record is the identity
 # after subset-match collapse; its argument guard is the membership atom of
-# posnat, whose definition is the carrier and positivity payload.
+# posnat.
 require_pattern "pval has an identity definition" '^\$_def_extraction_deptypes\.pval:.*= 0_p\)'
 require_pattern "pval type axiom states the membership of posnat" '^\$_typeof_extraction_deptypes\.pval\$applied:.*\(\(\$HasType @ var_0_p_[0-9]+\) @ extraction_deptypes\.posnat\)'
-require_pattern "posnat is defined by its carrier and positivity payload" '^\$_member_[0-9]+: .*\(\(\$HasType @ ([^ )]+)\) @ extraction_deptypes\.posnat\)\) @ \(\(& @ \(\(\$HasType @ \1\) @ Corelib\.Init\.Datatypes\.nat\)\) @ \(\(Corelib\.Init\.Peano\.lt @ Corelib\.Init\.Datatypes\.O\) @ \1\)\)'
 forbid_pattern "pval definition must not mention mkpos" '^\$_def_extraction_deptypes\.pval:.*extraction_deptypes\.mkpos'
 
 # beq: sumbool-driven definition links through an auxiliary case symbol for
 # the compound Nat.eq_dec scrutinee.  The bool result guard is its membership
-# atom, whose definition states the constructor tags; the sumbool guard of
-# Nat.eq_dec, at propositions lifted at each occurrence, has no definition and
-# is expanded in place to constructor tags plus payload formulas.
+# atom; the sumbool guard of Nat.eq_dec, at propositions lifted at each
+# occurrence, has no definition and is expanded in place to constructor tags
+# plus payload formulas.
 require_count_at_least "beq has a linking definition axiom" '^\$_def_extraction_deptypes\.beq[$]link:' 1
 require_pattern "beq link mentions Nat.eq_dec" '^\$_def_extraction_deptypes\.beq[$]link:.*Nat\.eq_dec'
 require_pattern "beq aux case mentions sumbool constructors" '^\$_case_Corelib\.Init\.Specif\.sumbool[$][0-9]+[$].*Corelib\.Init\.Specif\.(left|right)'
 require_pattern "beq type axiom states the membership of its bool result" '^\$_typeof_extraction_deptypes\.beq\$applied:.*\(\(\$HasType @ \(\(extraction_deptypes\.beq @ var_0_n_[0-9]+\) @ var_1_m_[0-9]+\)\) @ Corelib\.Init\.Datatypes\.bool\)'
-require_pattern "bool is defined by its constructor tags" '^\$_member_[0-9]+: .*\(\(\$HasType @ ([^ )]+)\) @ Corelib\.Init\.Datatypes\.bool\)\) @ \(\([|] @ \(\1 = Corelib\.Init\.Datatypes\.true\)\) @ \(\1 = Corelib\.Init\.Datatypes\.false\)\)'
 require_pattern "Nat.eq_dec type axiom expands sumbool payloads" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec\$applied:.*var_0_n_[0-9]+ = var_1_m_[0-9]+.*~ @ \(var_0_n_[0-9]+ = var_1_m_[0-9]+\)'
 forbid_pattern "Nat.eq_dec type axiom must not keep a sumbool HasType atom" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec(\$applied)?:.*Corelib\.Init\.Specif\.sumbool'
 

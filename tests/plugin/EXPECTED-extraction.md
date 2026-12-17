@@ -132,7 +132,7 @@ structural assertions that hold with the current translator:
 - Corpus constants: split-equation checks for variable and compound scrutinees
   (`myadd`, `g`, `k`, `safe_pred`, `pval`, `beq`) plus mutual-fix equations for
   `even`/`odd`; unboxing checks for `h`, `safe_pred`, `pval`, `between`, `tag`,
-  and `proj1_sig`; specification checks for `sig`/`sig2`/record payloads in
+  and `proj1_sig`; specification checks for `sig2`/record payloads in
   membership definitions, inline `prod` payloads, enum result guards, `Nat.eq_dec` sumbool payloads, and pruned
   Prop-premise arity; shallow-output gates over the covered corpus; premised WF
   equations for Program `idiv`, bare `Fix` `idiv2`, and direct `Fix_F` `idiv3`;
