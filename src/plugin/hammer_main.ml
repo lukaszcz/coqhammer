@@ -792,7 +792,7 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
 
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
    premises returned by its selection function. Each element of `seq`
-   is: (index, (prover description, enabled, enabled option ref,
+   is: (index, (prover description, enabled, enable ref,
    selection function)). *)
 (* Reports the prover that succeeded and what it used.  Both prover paths end
    here so that the message, the minimization and the dependency listing stay
@@ -845,6 +845,7 @@ let run_gs_provers hyps deps goal clean seq =
              Opt.eprover_enabled := false;
              Opt.z3_enabled := false;
              Opt.cvc5_enabled := false;
+             Opt.cvc5max_enabled := false;
              pref := true;
              Opt.parallel_mode := false;
              try
@@ -901,29 +902,29 @@ let run_gs_provers hyps deps goal clean seq =
   run_batches [] candidates
 
 let greedy_predictor_sequence () =
-  [("CVC5 (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 128);
-   ("Vampire (knn-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 1024);
+  [("CVC5 (knn-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 128);
+   ("Vampire (nbayes-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 128);
    ("CVC5 (knn-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 64);
+   ("CVC5 max-triggers (knn-256)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 256);
+   ("CVC5 (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 64);
+   ("CVC5 (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 256);
+   ("Vampire (nbayes-256)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 256);
+   ("Vampire (nbayes-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 1024);
+   ("Eprover (knn-32)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 32);
+   ("CVC5 max-triggers (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 128);
+   ("CVC5 max-triggers (knn-128)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 128);
    ("CVC5 (knn-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 256);
    ("Vampire (nbayes-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 64);
-   ("CVC5 (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 256);
-   ("Eprover (nbayes-64)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 64);
-   ("Z3 (nbayes-128)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 128);
-   ("Vampire (knn-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 64);
+   ("Vampire (knn-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 128);
    ("CVC5 (nbayes-32)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 32);
-   ("CVC5 (nbayes-1024)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 1024);
-   ("Z3 (nbayes-32)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 32);
-   ("Vampire (nbayes-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 128);
-   ("Eprover (knn-128)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 128);
-   ("Vampire (nbayes-32)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 32);
-   ("Z3 (knn-64)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 64);
-   ("Vampire (knn-256)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 256);
-   ("Eprover (nbayes-32)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 32);
-   ("Z3 (nbayes-64)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 64);
-   ("CVC5 (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 64);
-   ("Eprover (nbayes-256)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 256);
-   ("Vampire (nbayes-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 1024);
-   ("Z3 (nbayes-1024)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 1024)]
+   ("Z3 (nbayes-128)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 128);
+   ("CVC5 (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 128);
+   ("CVC5 max-triggers (knn-64)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 64);
+   ("CVC5 max-triggers (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 64);
+   ("CVC5 max-triggers (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 256);
+   ("Vampire (knn-32)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 32);
+   ("Eprover (knn-64)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 64);
+   ("CVC5 (nbayes-1024)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 1024)]
 
 (* The order fixes the indices [do_choice] launches its jobs under, so
    [retry_available] must compute retry availability from this very sequence:

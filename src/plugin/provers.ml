@@ -347,13 +347,14 @@ let extract_vampire_data outfile =
     raise (HammerError "Failed to extract Vampire data")
 
 (* cvc5's --tlimit aborts it with a core dump; --tlimit-per answers unknown
-   instead, but can be overrun, so htimeout is the real bound. *)
-let call_cvc5 infile outfile =
+   instead, but can be overrun, so htimeout is the real bound.  [opts] are
+   the options of the strategy beyond these. *)
+let call_cvc5 opts infile outfile =
   let tmt2 = string_of_int (!Opt.atp_timelimit + 1) in
   let cmd =
     "htimeout " ^ tmt2 ^ " cvc5 --tlimit-per=" ^ string_of_int (!Opt.atp_timelimit * 1000) ^
-      " --dump-unsat-cores " ^ Filename.quote infile ^ " " ^ Opt.stderr_redirect () ^
-      " > " ^ Filename.quote outfile
+      " --dump-unsat-cores" ^ String.concat "" (List.map (( ^ ) " ") opts) ^ " " ^
+      Filename.quote infile ^ " " ^ Opt.stderr_redirect () ^ " > " ^ Filename.quote outfile
   in
   invoke_prover "cvc5" cmd outfile "^unsat$"
 
@@ -387,7 +388,9 @@ let provers =
   [(Opt.vampire_enabled, "Vampire", Tptp_out.Tptp, call_vampire, extract_vampire_data);
    (Opt.z3_enabled, "Z3", Tptp_out.Tptp, call_z3, extract_z3_data);
    (Opt.eprover_enabled, "EProver", Tptp_out.Tptp, call_eprover, extract_eprover_data);
-   (Opt.cvc5_enabled, "CVC5", Tptp_out.Smtlib, call_cvc5, extract_cvc5_data)]
+   (Opt.cvc5_enabled, "CVC5", Tptp_out.Smtlib, call_cvc5 [], extract_cvc5_data);
+   (Opt.cvc5max_enabled, "CVC5-max-triggers", Tptp_out.Smtlib,
+    call_cvc5 ["--enum-inst"; "--trigger-sel=max"], extract_cvc5_data)]
 
 (* the problem files, named [base] plus extension, for the enabled provers *)
 let problem_files base =
