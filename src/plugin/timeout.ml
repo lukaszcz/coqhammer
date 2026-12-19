@@ -28,7 +28,8 @@ let ptimeout n tac =
           Unix._exit 0
         end;
       let clean () =
-        ignore (try Unix.kill pid2 Sys.sigterm with _ -> ())
+        ignore (try Unix.kill pid2 Sys.sigterm with _ -> ());
+        (try ignore (Unix.waitpid [] pid2) with _ -> ())
       in
       try
         let (_, status) = Unix.waitpid [] pid

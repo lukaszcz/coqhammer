@@ -812,10 +812,6 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
        end)
     (fun _ -> try_tactic msg_fail)
 
-(* Runs jobs from `seq` in parallel, each invoking one ATP on the
-   premises returned by its selection function. Each element of `seq`
-   is: (index, (prover description, enabled, enabled option ref,
-   selection function)). *)
 (* Reports the prover that succeeded and what it used.  Both prover paths end
    here so that the message, the minimization and the dependency listing stay
    in step; the greedy schedule reports from the parent, for a proof about to
@@ -838,6 +834,27 @@ let report_success pname info hyps deps goal =
     Msg.info msg;
   info
 
+(* The ATP proofs of a batch of provers, each with the slot of the job that
+   found it.  [next] waits for the next proof within the batch's time limit,
+   [ready] returns those that have already arrived, [slots] returns the slots
+   that are done (they returned a proof or failed) and those still running,
+   and [stop] stops the jobs still running.  The jobs keep running while a
+   proof is reconstructed and are not suspended, since each prover's time
+   limit is measured by the clock. *)
+type gs_batch = {
+  next : unit -> (int * string * Provers.atp_info) option;
+  ready : unit -> (int * string * Provers.atp_info) list;
+  slots : unit -> int list * int list;
+  stop : unit -> unit;
+}
+
+let atp_failure () =
+  raise (HammerFailure "ATPs failed to find a proof.\nYou may try increasing the ATP time limit with 'Set Hammer ATPLimit N' (default: 20s).")
+
+(* Starts the jobs of the first [!Opt.gs_mode] enabled elements of [seq], each
+   invoking one ATP on the premises returned by its selection function.  Each
+   element of [seq] is: (index, (prover description, enabled, enabled option
+   ref, selection function)). *)
 let run_gs_provers hyps deps goal clean seq =
   let candidates = List.filter (fun (_, (_, enabled, _, _)) -> enabled) seq in
   let rec split_batch n lst acc =
@@ -847,13 +864,9 @@ let run_gs_provers hyps deps goal clean seq =
       | [] -> (List.rev acc, [])
       | x :: xs -> split_batch (n - 1) xs (x :: acc)
   in
-  let failure () =
-    clean ();
-    raise (HammerFailure "ATPs failed to find a proof.\nYou may try increasing the ATP time limit with 'Set Hammer ATPLimit N' (default: 20s).")
-  in
   let run_batches candidates =
     match split_batch !Opt.gs_mode candidates [] with
-    | [], _ -> failure ()
+    | [], _ -> clean (); atp_failure ()
     | enabled_seq, _ ->
        let failed = ref [] in
        let report_failed idx =
@@ -895,38 +908,32 @@ let run_gs_provers hyps deps goal clean seq =
        in
        let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
        Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
-       (* Prover run times are heavy-tailed, so waiting for further proofs as
-          long again as the first one took (but at least a second) bounds the
-          added latency by a constant factor while catching proofs that other
-          provers and premise selections find about as fast. *)
-       let ret =
+       let batch =
          try
-           Parallel.gather_parallel (fun t -> Float.max t 1.) report_failed time jobs
+           Parallel.start report_failed time jobs
          with e ->
            clean (); raise e
        in
-       match ret with
-       | [], _ ->
-          failure ()
-       | proofs, unfinished ->
-          begin
-            let unfinished_idx =
-              List.map
-                (fun pos -> fst (List.nth enabled_seq pos))
-                unfinished
-            in
-            (* Explicit failure reports and results take precedence because
-               [unfinished] is deliberately an over-approximation. *)
-            let preempted =
+       let arrived = ref [] in
+       let note ((idx, _, _) as proof) =
+         arrived := idx :: !arrived;
+         proof
+       in
+       { next = (fun () -> Option.map note (Parallel.next batch));
+         ready = (fun () -> List.map note (Parallel.ready batch));
+         slots =
+           begin fun () ->
+             let finished = !arrived @ !failed in
+             (* Explicit failure reports and results take precedence because
+                [Parallel.unfinished] is deliberately an over-approximation. *)
+             (finished,
               List.filter
-                (fun unfinished_idx ->
-                   not (List.exists (fun (idx, _, _) -> idx = unfinished_idx) proofs) &&
-                   not (List.mem unfinished_idx !failed))
-                unfinished_idx
-            in
-            clean ();
-            (!failed, preempted, proofs)
-          end
+                (fun idx -> not (List.mem idx finished))
+                (List.map
+                   (fun pos -> fst (List.nth enabled_seq pos))
+                   (Parallel.unfinished batch)))
+           end;
+         stop = (fun () -> Parallel.stop batch; clean ()) }
   in
   run_batches candidates
 
@@ -976,9 +983,15 @@ let dump_deps ctx hyps goal =
      requested predictor/count even when GSMode is enabled. *)
   Features.predict ctx hyps goal
 
-(* With GSMode 0 the provers run in the parent and there are no slots to
-   exclude: [retry_available] is false. *)
-let no_slot pname info = ([], [], [(0, pname, info)])
+(* With GSMode 0 the provers run in the parent, so the batch is the one proof
+   they found and there are no slots to exclude: [retry_available] is
+   false. *)
+let no_slot pname info =
+  let proof = ref (Some (0, pname, info)) in
+  { next = (fun () -> let ret = !proof in proof := None; ret);
+    ready = (fun () -> []);
+    slots = (fun () -> ([], []));
+    stop = (fun () -> ()) }
 
 let do_predict ctx tried hyps deps goal =
   if !Opt.gs_mode > 0 then
@@ -1040,6 +1053,26 @@ let try_sauto () =
 
 let provers_detected = ref false
 
+(* Stops the batch of provers whose proofs a hammer call reconstructs.  An
+   exception raised by hammer's own code stops it at once; one escaping the
+   reconstruction tactics leaves it to the next hammer call. *)
+let stop_open_batch = ref (fun () -> ())
+
+let stopping_on_error f =
+  try f () with e ->
+    let e = Exninfo.capture e in
+    !stop_open_batch ();
+    Exninfo.iraise e
+
+(* A round's batch with what [hammer_main_tac] needs to go on from it:
+   [tried] and [once] as they were when it started. *)
+type round = {
+  batch : gs_batch;
+  stop : unit -> unit;
+  tried : int list;
+  once : int list;
+}
+
 let hammer_main_tac env sigma gl mode =
   let (goal, hyps, defs) = get_goal_context env sigma gl in
   let run_provers =
@@ -1085,47 +1118,82 @@ let hammer_main_tac env sigma gl mode =
      List.map Utils.constant_to_string defs,
      List.map Utils.inductive_to_string inverts)
   in
-  let unseen seen = List.filter (fun (key, _, _) -> not (List.mem key seen)) in
-  (* A round runs the provers once and tries the ATP proofs gathered, fewest
-     premises first, since sauto's search space grows with the premises it is
-     given; ties keep the arrival order.  The count is taken before
-     minimization, which runs only for a proof about to be tried.  Each round
-     adds its proofs' slots to [tried], and a candidate is launched at most
-     twice: once fresh and once more after preemption.  [round] counts the
-     ATP proofs tried after the first, [seen] the keys of those tried. *)
+  (* An ATP proof with its premise count (taken before minimization, which
+     runs only for a proof about to be tried) and its key. *)
+  let candidate (_, pname, info) =
+    let (_, deps, defs, inverts) as args = reconstruction_args info in
+    (List.length deps + List.length defs + List.length inverts,
+     args_key args, pname, info)
+  in
+  (* The batch's proofs that have arrived and are not yet tried, in arrival
+     order, without those whose key is in [seen]. *)
+  let arrived rd seen pending =
+    List.filter
+      (fun (_, key, _, _) -> not (List.mem key seen))
+      (pending @ List.map candidate (rd.batch.ready ()))
+  in
+  (* A round runs a batch of provers and reconstructs each ATP proof the
+     moment it is chosen, while the batch's other jobs go on running.  After
+     a failure, the proof with the fewest premises among those that have
+     arrived is tried next, since sauto's search space grows with the
+     premises it is given; ties keep the arrival order.  When none has
+     arrived, the next one is awaited, and when the batch has nothing left
+     the provers are rerun without the slots that are done.  A candidate is
+     launched at most twice: once fresh and once more after preemption.
+     [round] counts the ATP proofs tried after the first, [seen] the keys of
+     those tried. *)
   let rec attempt round tried once seen =
-    let (failed, preempted, proofs) =
-      Opt.with_temp_dir (fun () -> run_provers tried)
+    let (batch, remove_temp_dir) =
+      Opt.with_kept_temp_dir (fun () -> run_provers tried)
     in
-    let attempt_ids = List.map (fun (idx, _, _) -> idx) proofs @ failed in
-    let promoted =
-      List.filter (fun idx -> List.mem idx once) preempted
+    let stopped = ref false in
+    let stop () =
+      if not !stopped then
+        begin
+          stopped := true;
+          batch.stop ();
+          remove_temp_dir ()
+        end
     in
-    let tried' = promoted @ attempt_ids @ tried in
-    let once' =
-      List.filter
-        (fun idx ->
-           not (List.mem idx promoted) && not (List.mem idx attempt_ids))
-        once @
-      List.filter (fun idx -> not (List.mem idx once)) preempted
-    in
-    let proofs =
-      List.stable_sort (fun (n, _) (m, _) -> Int.compare n m)
-        (List.map
-           begin fun (_, pname, info) ->
-             let (_, deps, defs, inverts) as args = reconstruction_args info in
-             (List.length deps + List.length defs + List.length inverts,
-              (args_key args, pname, info))
-           end
-           proofs)
-    in
-    try_next round tried' once' seen (unseen seen (List.map snd proofs))
-  and try_next round tried once seen proofs =
-    match proofs with
-    | [] when retry_available tried -> attempt round tried once seen
-    | [] -> raise (HammerFailure reconstruction_failure_msg)
-    | proof :: rest -> try_proof round tried once seen proof rest
-  and try_proof round tried once seen (key, pname, info) rest =
+    stop_open_batch := stop;
+    let rd = { batch; stop; tried; once } in
+    match batch.next () with
+    | None -> atp_failure ()
+    | Some proof -> next_proof rd round seen [candidate proof]
+  and next_proof rd round seen pending =
+    match arrived rd seen pending with
+    | [] ->
+       begin
+         match rd.batch.next () with
+         | Some proof -> next_proof rd round seen [candidate proof]
+         | None ->
+            rd.stop ();
+            let (finished, preempted) = rd.batch.slots () in
+            let promoted =
+              List.filter (fun idx -> List.mem idx rd.once) preempted
+            in
+            let tried = promoted @ finished @ rd.tried in
+            let once =
+              List.filter
+                (fun idx ->
+                   not (List.mem idx promoted) && not (List.mem idx finished))
+                rd.once @
+              List.filter (fun idx -> not (List.mem idx rd.once)) preempted
+            in
+            if retry_available tried then
+              attempt round tried once seen
+            else
+              raise (HammerFailure reconstruction_failure_msg)
+       end
+    | first :: rest as pending ->
+       let best =
+         List.fold_left
+           (fun ((n, _, _, _) as best) ((m, _, _, _) as proof) ->
+              if m < n then proof else best)
+           first rest
+       in
+       try_proof rd round seen best (List.filter (fun p -> p != best) pending)
+  and try_proof rd round seen (_, key, pname, info) pending =
     let info =
       Opt.with_temp_dir (fun () -> report_success pname info hyps defs goal)
     in
@@ -1142,6 +1210,7 @@ let hammer_main_tac env sigma gl mode =
     Msg.info ("Reconstructing the proof...");
     run_tactics clear_ids deps defs inverts
       begin fun tac ->
+        rd.stop ();
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
                     tac ^ mk_lst_str " use:" sdeps ^
@@ -1149,28 +1218,35 @@ let hammer_main_tac env sigma gl mode =
                         mk_lst_str " inv:" sinverts ^ ".")
       end
       begin fun () ->
-        let rest = unseen seen rest in
-        let retry_exists = rest <> [] || retry_available tried in
-        if retry_exists && round < !Opt.reconstr_retries then
-          begin
-            Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
-            try_next (round + 1) tried once seen rest
-          end
-        else
-          let msg =
-            if retry_exists && round >= !Opt.reconstr_retries then
-              reconstruction_failure_msg ^
-              "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
-            else
-              reconstruction_failure_msg
+        stopping_on_error begin fun () ->
+          let pending = arrived rd seen pending in
+          let (finished, running) = rd.batch.slots () in
+          let retry_exists =
+            pending <> [] || running <> [] ||
+            retry_available (finished @ rd.tried)
           in
-          raise (HammerFailure msg)
+          if retry_exists && round < !Opt.reconstr_retries then
+            begin
+              Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
+              next_proof rd (round + 1) seen pending
+            end
+          else
+            let msg =
+              if retry_exists && round >= !Opt.reconstr_retries then
+                reconstruction_failure_msg ^
+                "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
+              else
+                reconstruction_failure_msg
+            in
+            raise (HammerFailure msg)
+        end
       end
       begin fun k ->
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
-  attempt 0 [] [] []
+  !stop_open_batch ();
+  stopping_on_error (fun () -> attempt 0 [] [] [])
 
 let hammer_tac mode =
   Proofview.Goal.enter

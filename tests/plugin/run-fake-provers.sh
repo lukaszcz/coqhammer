@@ -30,7 +30,7 @@ grep -Eq '^cvc4 (.* )?--tlimit 3000( |$)' "$tmp/argv" || fail "the --tlimit of C
 [[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||
   fail "minimize_fallback: $(tactic minimize_fallback)"
 retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
-[ "$(grep -cF "$retry_message" "$out")" -eq 2 ] || fail "two retries"
+[ "$(grep -cF "$retry_message" "$out")" -eq 3 ] || fail "three retries"
 awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "no_retry message"
 [ "$status" -eq 0 ] || cat "$out"

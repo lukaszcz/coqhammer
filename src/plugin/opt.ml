@@ -413,22 +413,32 @@ let sweep_stale_temp_dirs parent =
       with _ -> ()
     end
 
-(* Run [f] with a fresh invocation directory active, removing it (and
-   everything left inside it) afterwards. In debug mode, or when a
-   directory is already active (nested call), [f] is run as-is. *)
-let with_temp_dir (f : unit -> 'a) : 'a =
+(* Run [f] with a fresh invocation directory active and return its result
+   with a function removing the directory (and everything left inside it),
+   which children forked by [f] may go on using until then.  The directory is
+   removed at once if [f] raises. In debug mode, or when a directory is
+   already active (nested call), [f] is run as-is. *)
+let with_kept_temp_dir (f : unit -> 'a) : 'a * (unit -> unit) =
   if !debug_mode || !temp_dir_ref <> None then
-    f ()
+    (f (), fun () -> ())
   else
     begin
       let parent = temp_parent_dir () in
       let base = make_temp_dir parent in
       sweep_stale_temp_dirs parent;
       temp_dir_ref := Some base;
-      Fun.protect
-        ~finally:(fun () -> temp_dir_ref := None; remove_temp_dir base)
-        f
+      let remove () = remove_temp_dir base in
+      match f () with
+      | ret -> temp_dir_ref := None; (ret, remove)
+      | exception e -> temp_dir_ref := None; remove (); raise e
     end
+
+(* Run [f] with a fresh invocation directory active, removing it
+   afterwards. *)
+let with_temp_dir (f : unit -> 'a) : 'a =
+  let (ret, remove) = with_kept_temp_dir f in
+  remove ();
+  ret
 
 let error_log_file_ref = ref None
 
