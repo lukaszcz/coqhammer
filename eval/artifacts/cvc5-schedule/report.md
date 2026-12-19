@@ -39,8 +39,11 @@ corpora, ATP success for stdpp), out of 6,935.
 ## Schedule
 
 Greedy cover over (prover, premise) cells; ties go to the larger cell, then to
-the earlier prover and premise setting. The plugin keeps the previous 23 slots;
-slots after the 23rd add at most one goal each.
+the earlier prover and premise setting. The plugin stores the greedy order of
+all 50 cells and keeps the first 23 whose prover is available, as many slots as
+the previous schedule; slots after the 23rd add at most one goal each. Cells
+31–50 add no goal when all provers are present; their order (by cell size)
+matters only when provers are missing.
 
 | slot | prover | premises | new goals | covered |
 |---:|---|---|---:|---:|
@@ -71,3 +74,22 @@ slots after the 23rd add at most one goal each.
 The tail is within noise; the first ten slots carry 48.1 of the 49.0 points.
 The machine was shared during the runs (load average up to about 50), so
 timing-sensitive results are less precise than in a quiet run.
+
+### Missing provers
+
+Coverage of goals on the evaluation data. "@8" is the first batch of 8 parallel
+slots, which decides ATP success; "@23" is all slots. "before" is the 23-slot
+list with the missing provers' slots dropped; "after" is the first 23 available
+cells of the 50-cell order; "recomputed" is the greedy schedule recomputed for
+exactly the available provers.
+
+| available | before @8 | before @23 | after @8 | after @23 | recomputed @8 | recomputed @23 |
+|---|---:|---:|---:|---:|---:|---:|
+| all | 47.8% | 49.0% | 47.8% | 49.0% | 47.8% | 49.0% |
+| no cvc5 | 40.6% | 40.9% | 40.6% | 42.7% | 41.5% | 42.8% |
+| no Vampire | 47.0% | 48.2% | 47.0% | 48.4% | 47.4% | 48.5% |
+| no E | 47.8% | 48.9% | 47.8% | 49.0% | 47.8% | 49.0% |
+| no Z3 | 47.8% | 49.0% | 47.8% | 49.0% | 47.8% | 49.0% |
+| only Vampire | 39.8% | 39.8% | 40.5% | 41.2% | 41.0% | 41.2% |
+| only E | 32.2% | 32.2% | 36.7% | 37.2% | 36.7% | 37.2% |
+| only Z3 | 20.0% | 20.0% | 30.3% | 30.3% | 30.3% | 30.3% |
