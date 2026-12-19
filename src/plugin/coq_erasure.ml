@@ -1195,11 +1195,6 @@ let argument_types telescope args =
 let mask_of_types ctx types =
   List.map (fun ty -> not (check_prop ctx ty)) types
 
-(* Whether each of the arguments [args] in [ctx] of a head of the telescope
-   [telescope] is informative ([mask_of_types] of [argument_types]). *)
-let argument_mask ctx telescope args =
-  mask_of_types ctx (argument_types telescope args)
-
 (* Whether an informative argument of type [ty] stays informative at every
    instance of the variables [varying]: the conclusion of [ty], head-reduced
    as [reduce_head] reduces it, is a sort, a constant or a variable not in
@@ -1270,7 +1265,8 @@ let family_argument_mask ctx family args =
         if List.compare_lengths args (Coq_typing.get_type_args ind_ty) <> 0
         then None
         else
-          Option.map (fun formals -> argument_mask ctx formals args)
+          Option.map
+            (fun formals -> mask_of_types ctx (argument_types formals args))
             (split_arity (List.length args) ind_ty)
       with Not_classifiable -> None
       end
@@ -1285,9 +1281,6 @@ let mutual_block indname =
   let (mind, mib) = kernel_block indname in
   List.init (Array.length mib.Declarations.mind_packets)
     (fun k -> Hhutils.get_ind_name (mind, k))
-
-let same_mutual_block indname family =
-  List.mem family (mutual_block indname)
 
 let finite_inductive indname =
   Defhash.mem indname &&

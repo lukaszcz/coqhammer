@@ -124,6 +124,11 @@ let map_branch ~term ~var ~name br =
 
 let formal_name = function Informative (x, _) | Proof (x, _) -> x
 
+let informative_names formals =
+  List.filter_map
+    (function Informative (x, _) -> Some x | Proof _ -> None)
+    formals
+
 (* A name that the template does not bind, such as a variable of the
    context of a template at actual parameters, is left as it is. *)
 let refresh_template tm =
@@ -153,22 +158,10 @@ let refresh_template tm =
         (map_branch ~term:subst ~var:(fun x -> PVar (rename x)) ~name:rename)
         tm.tm_branches }
 
-(* The substitution, on terms and on pattern variables, that puts [tm] at
-   the parameters [params] and at [targets], one per informative index
-   formal.  [dsubst] renames the binders of a term it substitutes in, so
-   nothing is captured. *)
-let instance_substitution tm ~params ~targets =
-  let param_formals = List.map formal_name tm.tm_params in
-  let formals =
-    List.filter_map (function Informative (x, _) -> Some x | Proof _ -> None)
-      tm.tm_formals
-  in
-  let solutions =
-    List.filter
-      (fun (x, p) -> p <> PVar x)
-      (List.combine param_formals (List.map (fun p -> PVar p) params)
-       @ List.combine formals targets)
-  in
+(* The substitution, on terms and on pattern variables, of the patterns
+   [solutions] for their variables.  [dsubst] renames the binders of a term
+   it substitutes in, so nothing is captured. *)
+let solution_substitution solutions =
   let terms = List.map (fun (x, p) -> (x, lazy (term_of_pat p))) solutions in
   let term t =
     if List.exists (fun (x, _) -> var_occurs x t) solutions then
@@ -180,6 +173,18 @@ let instance_substitution tm ~params ~targets =
     match List.assoc_opt x solutions with Some p -> p | None -> PVar x
   in
   (term, var)
+
+(* The substitution ([solution_substitution]) that puts [tm] at the
+   parameters [params] and at [targets], one per informative index
+   formal. *)
+let instance_substitution tm ~params ~targets =
+  let param_formals = List.map formal_name tm.tm_params in
+  let formals = informative_names tm.tm_formals in
+  solution_substitution
+    (List.filter
+       (fun (x, p) -> p <> PVar x)
+       (List.combine param_formals (List.map (fun p -> PVar p) params)
+        @ List.combine formals targets))
 
 (* No field of [br] may occur free in a target.  The parameter formals and
    the field names are kept; the atom and the subject are the caller's. *)
@@ -488,18 +493,8 @@ let is_identity t =
    them at the solution, and a solution holds no field that a witness could
    capture.  A spine needs a subject. *)
 let alternative ~subject br solved residual =
-  let solutions = List.map (fun (y, p) -> (y, lazy (term_of_pat p))) solved in
-  let substitute t =
-    if List.exists (fun (y, _) -> var_occurs y t) solved then
-      dsubst solutions t
-    else
-      t
-  in
-  let at_solution =
-    map_pat ~term:substitute
-      ~var:(fun x ->
-        match List.assoc_opt x solved with Some p -> p | None -> PVar x)
-  in
+  let (substitute, var) = solution_substitution solved in
+  let at_solution = map_pat ~term:substitute ~var in
   let conjunct t =
     let t' = substitute t in
     if is_identity t' && not (is_identity t) then [] else [Conjunct t']

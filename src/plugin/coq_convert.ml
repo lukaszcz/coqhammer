@@ -272,7 +272,7 @@ let to_coqdef (def : hhdef) =
          case branch numbers both need the kernel's full constructor order. *)
       let ind = Hhutils.get_inductive indname in
       let constrs =
-        List.init (Inductiveops.nconstructors (Global.env ()) ind)
+        List.init (Hhutils.get_ind_nconstrs ind)
           (fun i -> Hhutils.get_global_name (Names.GlobRef.ConstructRef (ind, i + 1)))
       in
       log 2 ("to_coqdef: " ^ indname);

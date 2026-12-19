@@ -100,6 +100,9 @@ val refresh_template : template -> template
 (* The name of a variable of the outer part. *)
 val formal_name : formal -> string
 
+(* The names of the informative variables among [formals]. *)
+val informative_names : formal list -> string list
+
 (* [branch_at_targets tm ~targets br] is the branch [br] of [tm] with the
    targets, one per informative index formal, in the place of those
    formals. *)
@@ -178,9 +181,6 @@ val pattern_consequent :
    [outer (~ atom)], [outer (atom => c)] or [outer (atom => $True)]. *)
 val rule :
   outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
-
-(* A product of two counts, saturating at the cap of [clause_estimate]. *)
-val saturating_mul : int -> int -> int
 
 (* [clause_estimate fm] estimates the clauses of the clausal normal form of
    the first-order formula [fm] of the translation, in time linear in [fm];

@@ -646,16 +646,11 @@ type speculation = {
 }
 
 let speculate_translation make =
-  let dependencies = ref [] in
-  let previous_collectors = !(Lift_dependencies.collectors) in
-  Lift_dependencies.collectors := [dependencies];
-  let (result, effects) =
-    Fun.protect
-      ~finally:(fun () -> Lift_dependencies.collectors := previous_collectors)
-      (fun () -> Translation_effects.capture make)
+  let ((result, effects), dependencies) =
+    collecting_dependencies (fun () -> Translation_effects.capture make)
   in
   (result,
-   { spec_dependencies = Hhlib.sort_uniq String.compare !dependencies;
+   { spec_dependencies = Hhlib.sort_uniq String.compare dependencies;
      spec_effects = effects })
 
 let discarded_speculations = ref 0
@@ -663,8 +658,7 @@ let discarded_speculation_effects = ref 0
 
 let discard_speculation speculation =
   if not (Translation_effects.unchanged speculation.spec_effects) then
-    raise (Hammer_errors.HammerError
-             "internal translation error: discarded speculation leaked effects");
+    internal_error "discarded speculation leaked effects";
   let count =
     List.length speculation.spec_dependencies +
     List.length speculation.spec_effects
@@ -680,6 +674,22 @@ let speculation_stats () =
 let commit_speculation speculation =
   Translation_effects.commit speculation.spec_effects;
   List.iter Lift_dependencies.record speculation.spec_dependencies
+
+(* [make ()] on trial, with a function that settles the trial: given [true]
+   it commits the structural effects of [make] ([commit_speculation]); given
+   [false] it discards them ([discard_speculation]) and retracts the lifts
+   and cache entries [make] added ([Hashing.tentative_lifts]). *)
+let trial make =
+  let ((result, retract), speculation) =
+    speculate_translation (fun () -> Hashing.tentative_lifts make)
+  in
+  (result,
+   fun keep ->
+     if keep then commit_speculation speculation
+     else begin
+       discard_speculation speculation;
+       retract ()
+     end)
 
 (* A lift symbol as [Hashing.register_lift]/[Hashing.find_lift_link] mint it:
    a kind prefix followed by a [unique_id] of digits.  Axioms derived from a
@@ -970,29 +980,26 @@ let guard_instance ctx indname params =
   (Hashing.key_context key, Hashing.key_term key)
 
 (* [make ()], a translation kept where it is [Some _].  What a translation
-   that gives [None] did is retracted: the lifts it registered and the cache
-   entries it bound, membership definitions among them
-   ([Hashing.tentative_lifts]), its structural effects
-   ([discard_speculation]) and its count of unshared lifts. *)
+   that gives [None] did is retracted ([trial]), membership definitions
+   among the cache entries, and so is its count of unshared lifts. *)
 let tentatively make =
   let unshared = !unshared_lifts in
-  let ((result, retract), speculation) =
-    speculate_translation (fun () -> Hashing.tentative_lifts make)
-  in
-  match result with
-  | Some _ ->
-     commit_speculation speculation;
-     result
-  | None ->
-     discard_speculation speculation;
-     retract ();
-     unshared_lifts := unshared;
-     None
+  let (result, settle) = trial make in
+  let kept = Option.has_some result in
+  settle kept;
+  if not kept then unshared_lifts := unshared;
+  result
 
 (* The instances whose membership definitions are being built, innermost
    first, each with the symbol of its definition, or with none where its
    guard is expanded one level for want of a shared atom. *)
 let defining_guards = ref []
+
+(* [make ()] with [instance] and its [symbol] on [defining_guards]. *)
+let defining_guard instance symbol make =
+  let defining = !defining_guards in
+  defining_guards := (instance, symbol) :: defining;
+  Fun.protect ~finally:(fun () -> defining_guards := defining) make
 
 (* Whether the guard at [instance] may be defined, or expanded one level,
    while the instances on [defining_guards] are: where [instance] is smaller
@@ -1802,12 +1809,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
         match matched_term with
         | Var name ->
            begin try (name, List.assoc name vars) with Not_found ->
-             raise (Hammer_errors.HammerError
-                      "internal translation error: case scrutinee is not in scope")
+             internal_error "case scrutinee is not in scope"
            end
-        | _ ->
-           raise (Hammer_errors.HammerError
-                    "internal translation error: propositional case was not normalized")
+        | _ -> internal_error "propositional case was not normalized"
       in
       let index_formals = case_index_formals indty params params_num in
       (* The indices and their mask are used as one piece of information --
@@ -2121,10 +2125,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                             compile_case ?premise lhs vars axname body2
                        end
                     | Coq_erasure.CRegular | Coq_erasure.CSubset _ | Coq_erasure.CEnum _ ->
-                       raise (Hammer_errors.HammerError
-                                ("internal translation error: informative elimination from a non-singleton proposition " ^
-                                 indname ^ " with return predicate " ^
-                                 string_of_coqterm return_type))
+                       internal_error
+                         ("informative elimination from a non-singleton proposition " ^
+                          indname ^ " with return predicate " ^
+                          string_of_coqterm return_type)
                   end
                   | _ ->
                      record_case_dependency ();
@@ -2316,8 +2320,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
        >>= fun replacement ->
        compile_case (mk_long_app replacement (mk_vars lvars)) (fvars @ lvars) axname tm >>
        return replacement
-    | _ ->
-       raise (Hammer_errors.HammerError "internal translation error: expected case expression")
+    | _ -> internal_error "expected case expression"
 
 (*****************************************************************************************)
 (* Convert definitions to axioms *)
@@ -2628,9 +2631,7 @@ and guard_leaf ctx ty x =
      instance_atom ctx x instance indname params indices >>= begin function
      | Some atom -> return atom
      | None when shrinks_chain instance ->
-        let defining = !defining_guards in
-        defining_guards := (instance, None) :: defining;
-        Fun.protect ~finally:(fun () -> defining_guards := defining)
+        defining_guard instance None
           (fun () -> expand_guard_leaf ctx ty x occurrence)
      | None ->
         expand_guard_leaf ctx ty x None
@@ -2678,11 +2679,7 @@ and expand_guard_leaf ctx ty x occurrence =
        formulas ctx prop_tys >>= fun fs ->
        return (f :: fs)
   in
-  let internal_error msg =
-    raise
-      (Hammer_errors.HammerError
-         ("internal translation error: indexed guard " ^ msg))
-  in
+  let internal_error msg = internal_error ("indexed guard " ^ msg) in
   let nth_index indices pos =
     try List.nth indices pos with Failure _ ->
       internal_error "refers to an index outside the occurrence telescope"
@@ -2927,7 +2924,7 @@ and retained_context_arity ctx =
   List.length
     (List.filter
        (fun (name, _) ->
-          not (try Coq_typing.check_proof_var ctx name with _ -> false))
+          not (is_proof_var ctx name))
        (ctx_to_vars ctx))
 
 and translate_schema_application ctx schema_name schema_ctx subst =
@@ -3336,9 +3333,7 @@ and membership_definition instance =
            Hashing.find_or_insert_key "member" coqterm_hash key
              (fun cctx cty ->
                 let name = "$_member_" ^ unique_id () in
-                let defining = !defining_guards in
-                defining_guards := (instance, Some name) :: defining;
-                Fun.protect ~finally:(fun () -> defining_guards := defining)
+                defining_guard instance (Some name)
                   (fun () -> add_membership_axiom name cctx cty) >>
                 return (Const(name)))))
      in
@@ -3396,9 +3391,6 @@ and add_typing_axiom name ty =
                        (erasable ||
                         (!opt_applied_typing &&
                          not (Coq_typing.check_type_target_is_prop ty))) ->
-           let applied_name =
-             if !opt_applied_typing then axname ^ "$applied" else axname
-           in
            applied_form () >>= fun applied ->
            make_guard [] (refresh_bvars ty) (Const(name)) >>= fun memb ->
            if !opt_applied_typing then
@@ -3406,7 +3398,7 @@ and add_typing_axiom name ty =
              if concludes_its_antecedents applied then
                return ()
              else
-               add_axiom (mk_axiom applied_name applied)
+               add_axiom (mk_axiom (axname ^ "$applied") applied)
            else
              add_axiom (mk_axiom axname (mk_and memb applied))
         | _ ->
@@ -3811,7 +3803,7 @@ let recursive_entries indname ctx vars params subject ty translated =
   in
   match Option.map flatten_app atom with
   | Some (Const family, retained)
-       when Coq_erasure.same_mutual_block indname family ->
+       when List.mem family (Coq_erasure.mutual_block indname) ->
      let entry = entry family in
      let unknown = entry false None in
      begin match flatten_app ty, Coq_erasure.get_inductive family with
@@ -4146,11 +4138,7 @@ let inverse_antecedent tm body =
    index equations only with [opt_precise_inversion]. *)
 let root_match ~simplify tm br =
   let open Spec_rules in
-  let targets =
-    List.filter_map
-      (function Informative (x, _) -> Some (PVar x) | Proof _ -> None)
-      tm.tm_formals
-  in
+  let targets = List.map (fun x -> PVar x) (informative_names tm.tm_formals) in
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
   else if simplify then
@@ -4248,23 +4236,6 @@ type cover_node = {
   nd_side : bool;
 }
 
-(* The names of the informative variables among [variables]. *)
-let informative_names variables =
-  List.filter_map
-    (function Spec_rules.Informative (x, _) -> Some x | Proof _ -> None)
-    variables
-
-(* Whether the constructor term [c qs fields] is represented by a
-   constructor pattern in the context of [node] ([cover_child]), decided
-   with nothing translated. *)
-let split_represented node qs params_num c =
-  let (_, fields) =
-    Coq_erasure.constructor_index_data qs params_num c
-  in
-  Coq_erasure.constructor_argument_mask
-    ~varying:(informative_names node.nd_variables @ List.map fst fields)
-    (List.rev fields @ node.nd_ctx) c (qs @ mk_vars fields) <> None
-
 (* The constructors of the type [I qs] of the variable [k] of [node], with
    the number of parameters of [I] and [qs], where [k] is at a data position
    of a non-indexed inductive; [None] otherwise.  The constructors are all
@@ -4288,7 +4259,9 @@ let split_type node k =
    later types; the translated constructor term's pattern replaces [k] in
    the targets, as translation commutes with substitution.  There is a
    child only where that pattern is the constructor over the informative
-   fields.  With [guards] each field and each later variable whose type
+   fields, and none, with nothing translated, where [cname qs fields] has
+   no constructor pattern ([Coq_erasure.constructor_argument_mask]).  With
+   [guards] each field and each later variable whose type
    mentions [k] is stated as the generic inverse states a formal; without
    ClosureGuards the proofs are cast, the latest first.  The child is built
    on trial: its cache entries stay, so with the pattern rules set a
@@ -4300,6 +4273,10 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
   let (_, fields) =
     Coq_erasure.constructor_index_data qs params_num cname
   in
+  if Coq_erasure.constructor_argument_mask
+       ~varying:(informative_names node.nd_variables @ List.map fst fields)
+       (List.rev fields @ node.nd_ctx) cname (qs @ mk_vars fields) = None
+  then None else
   let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
   (* [casts] with the proof [y] of [ty] cast before the proofs it holds *)
   let cast_proof casts y ty =
@@ -4437,10 +4414,8 @@ let cover_split ~guards ~delivered node k =
                  term_size (coqdef_type (Defhash.find c)) + Lazy.force shared;
                ch_build =
                  (fun () ->
-                    if split_represented node qs params_num c then
-                      cover_child ~guards ~delivered node k (params_num, qs) c
-                    else
-                      None) })
+                    cover_child ~guards ~delivered node k (params_num, qs) c)
+             })
           (List.to_seq constrs))
 
 (* The visit of [node] of the cover of the family of the template [tm],
@@ -4772,12 +4747,8 @@ let local_fact_family name ty =
    It is translated on trial and retracted with its lifts and cache entries,
    since the axiom belongs to the bundle of [n]. *)
 let typing_formula n ty =
-  let ((((), axioms), retract), speculation) =
-    speculate_translation (fun () ->
-      Hashing.tentative_lifts (fun () -> add_typing_axiom n ty))
-  in
-  discard_speculation speculation;
-  retract ();
+  let (((), axioms), settle) = trial (fun () -> add_typing_axiom n ty) in
+  settle false;
   List.assoc_opt ("$_typeof_" ^ n) (axioms [])
 
 (* The typing axioms of the hypotheses among the solutions [solved], each
@@ -4828,8 +4799,7 @@ type sibling_trial = {
   sb_family : string;
   sb_template : (bool * Spec_rules.template) option;
   sb_axioms : fol_axioms -> fol_axioms;
-  sb_retract : unit -> unit;
-  sb_speculation : speculation;
+  sb_settle : bool -> unit;
 }
 
 (* What the hypothesis [name] of the family [indname] states of itself at
@@ -4936,10 +4906,8 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                if not (charge (declaration_nodes constrs params)) then
                  Error ()
                else begin
-                 let (((sibling, axioms), retract), speculation) =
-                   speculate_translation (fun () ->
-                     Hashing.tentative_lifts (fun () ->
-                       inverse_template family params))
+                 let ((sibling, axioms), settle) =
+                   trial (fun () -> inverse_template family params)
                  in
                  let sibling_data =
                    not (Coq_typing.check_type_target_is_prop sibling_arity)
@@ -4948,8 +4916,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                    { sb_family = family;
                      sb_template =
                        Option.map (fun tm -> (sibling_data, tm)) sibling;
-                     sb_axioms = axioms; sb_retract = retract;
-                     sb_speculation = speculation }
+                     sb_axioms = axioms; sb_settle = settle }
                  in
                  siblings := sb :: !siblings;
                  Ok sb.sb_template
@@ -4998,14 +4965,13 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
             when not (List.exists
                         (fun l -> l.ly_node.fn_family = sb.sb_family)
                         chain.lc_layers) ->
-          discard_speculation sb.sb_speculation;
-          sb.sb_retract ();
+          sb.sb_settle false;
           kept earlier
        | siblings -> siblings
      in
      List.fold_left
        (fun m sb ->
-          commit_speculation sb.sb_speculation;
+          sb.sb_settle true;
           m >>= fun () -> ((), sb.sb_axioms))
        (return ()) (List.rev (kept !siblings))
      >>= fun () ->
@@ -5038,15 +5004,14 @@ let add_local_fact name ty =
      if not (charge declarations) then
        return ()
      else begin
-       let (((chain, axioms), retract), speculation) =
-         speculate_translation (fun () ->
-           Hashing.tentative_lifts (fun () ->
-             local_fact_build name ~charge ~data ~equalities indname arity
-               params_num params indices))
+       let ((chain, axioms), settle) =
+         trial (fun () ->
+           local_fact_build name ~charge ~data ~equalities indname arity
+             params_num params indices)
        in
-       match chain.Spec_rules.lc_fact with
+       settle (Option.has_some chain.Spec_rules.lc_fact);
+       match chain.lc_fact with
        | Some fm ->
-          commit_speculation speculation;
           (chain, axioms) >>= fun _ ->
           add_axiom
             (mk_axiom
@@ -5054,10 +5019,7 @@ let add_local_fact name ty =
                   { Atp_names.hinv_owner = name; hinv_ind = indname;
                     hinv_eqs = chain.lc_equalities })
                fm)
-       | None ->
-          discard_speculation speculation;
-          retract ();
-          return ()
+       | None -> return ()
      end
 
 let add_def_axioms ((name, value, ty, srt) as def) =

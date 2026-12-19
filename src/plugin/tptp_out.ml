@@ -20,6 +20,10 @@ let sorted_bindings tbl =
 (* These reserved symbols are fresh FOL predicates, independent of [happ]. *)
 let is_constructor_bit_predicate c = String.starts_with ~prefix:"$_ctor_bit_" c
 
+(* The predicates that are no application of a constant: [$HasType] and the
+   constructor bits. *)
+let is_reserved_predicate c = c = "$HasType" || is_constructor_bit_predicate c
+
 (******************************************************************************)
 (* Constant hashes *)
 
@@ -100,7 +104,7 @@ let rec build_pred_hash tm =
     in
     begin
       match x with
-      | Const(c) when c <> "$HasType" && not (is_constructor_bit_predicate c) ->
+      | Const(c) when not (is_reserved_predicate c) ->
         let n = List.length args
         in
         assert (n > 0);
@@ -143,8 +147,7 @@ let rec build_mconst_hash tm =
         in
         begin
           match x with
-          | Const(c) when not (is_logop c) && c <> "$HasType" &&
-                          not (is_constructor_bit_predicate c) ->
+          | Const(c) when not (is_logop c || is_reserved_predicate c) ->
             let n = List.length args
             in
             Hashtbl.replace mconst_hash (c ^ "_$a" ^ string_of_int n) (n, c)

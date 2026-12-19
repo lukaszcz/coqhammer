@@ -474,85 +474,25 @@ let _ =
   in
   declare_bool_option gdopt
 
-let _ =
-  let gdopt=
+(* Declares the boolean option [Hammer <key>] reading and writing [r]. *)
+let declare_hammer_flag key r =
+  declare_bool_option
     { optdepr=None;
       optstage = Interp;
-      optkey=["Hammer";"InversionGuardOmission"];
-      optread=(fun () -> !Coq_transl_opts.opt_inversion_guard_omission);
-      optwrite=(fun b -> Coq_transl_opts.opt_inversion_guard_omission := b)}
-  in
-  declare_bool_option gdopt
+      optkey=["Hammer"; key];
+      optread=(fun () -> !r);
+      optwrite=(fun b -> r := b)}
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"AppliedTyping"];
-      optread=(fun () -> !Coq_transl_opts.opt_applied_typing);
-      optwrite=(fun b -> Coq_transl_opts.opt_applied_typing := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"MutualFixpoints"];
-      optread=(fun () -> !Coq_transl_opts.opt_mutual_fixpoints);
-      optwrite=(fun b -> Coq_transl_opts.opt_mutual_fixpoints := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"IndexTerms"];
-      optread=(fun () -> !Coq_transl_opts.opt_index_terms);
-      optwrite=(fun b -> Coq_transl_opts.opt_index_terms := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"InversionSimplification"];
-      optread=(fun () -> !Coq_transl_opts.opt_inversion_simplification);
-      optwrite=(fun b -> Coq_transl_opts.opt_inversion_simplification := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"PredicatePatternRules"];
-      optread=(fun () -> !Coq_transl_opts.opt_predicate_pattern_rules);
-      optwrite=(fun b -> Coq_transl_opts.opt_predicate_pattern_rules := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"DataPatternRules"];
-      optread=(fun () -> !Coq_transl_opts.opt_data_pattern_rules);
-      optwrite=(fun b -> Coq_transl_opts.opt_data_pattern_rules := b)}
-  in
-  declare_bool_option gdopt
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"LocalFacts"];
-      optread=(fun () -> !Coq_transl_opts.opt_local_facts);
-      optwrite=(fun b -> Coq_transl_opts.opt_local_facts := b)}
-  in
-  declare_bool_option gdopt
+let () =
+  let open Coq_transl_opts in
+  declare_hammer_flag "InversionGuardOmission" opt_inversion_guard_omission;
+  declare_hammer_flag "AppliedTyping" opt_applied_typing;
+  declare_hammer_flag "MutualFixpoints" opt_mutual_fixpoints;
+  declare_hammer_flag "IndexTerms" opt_index_terms;
+  declare_hammer_flag "InversionSimplification" opt_inversion_simplification;
+  declare_hammer_flag "PredicatePatternRules" opt_predicate_pattern_rules;
+  declare_hammer_flag "DataPatternRules" opt_data_pattern_rules;
+  declare_hammer_flag "LocalFacts" opt_local_facts
 
 let filter_program = ref true
 
@@ -620,15 +560,7 @@ let _ =
    on. *)
 let owner_retention = ref true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"OwnerRetention"];
-      optread=(fun () -> !owner_retention);
-      optwrite=(fun b -> owner_retention := b)}
-  in
-  declare_bool_option gdopt
+let () = declare_hammer_flag "OwnerRetention" owner_retention
 
 module FilterSet = Set.Make(Names.ModPath)
 

@@ -461,9 +461,9 @@ let call_provers_par fname ofname =
   in
   let time = float_of_int !Opt.atp_timelimit
   in
-  match Parallel.run_parallel (fun _ -> ()) time jobs with
-  | None, _ -> raise (HammerFailure "ATPs failed to find a proof")
-  | Some x, _ -> x
+  match Parallel.run_parallel time jobs with
+  | None -> raise (HammerFailure "ATPs failed to find a proof")
+  | Some x -> x
 
 (******************************************************************************)
 (* Main functions *)
@@ -545,8 +545,8 @@ let minimize info hyps deps goal =
     in
     let time = (float_of_int !Opt.atp_timelimit)
     in
-    match Parallel.run_parallel (fun _ -> ()) time jobs with
-    | None, _ ->
+    match Parallel.run_parallel time jobs with
+    | None ->
        begin
          if !Opt.debug_mode then
            begin
@@ -558,7 +558,7 @@ let minimize info hyps deps goal =
          clean ();
          info
        end
-    | Some (pname2, info2), _ -> clean (); pom pname2 info2
+    | Some (pname2, info2) -> clean (); pom pname2 info2
   in
   pom "" info
 

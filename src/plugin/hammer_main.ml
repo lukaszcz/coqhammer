@@ -30,10 +30,7 @@ let tuple (l : Hh_term.hhterm list) =
   | h :: t ->
     List.fold_left mk_app h t
 
-let global_name glob =
-  Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr glob))
-
-let hhterm_of_global glob = mk_id (global_name glob)
+let hhterm_of_global glob = mk_id (Utils.get_global_name glob)
 
 let hhterm_of_sort s = match s with
   (* SProp is intentionally collapsed to Prop: like Prop it is
@@ -857,85 +854,75 @@ let atp_failure () =
    ref, selection function)). *)
 let run_gs_provers hyps deps goal clean seq =
   let candidates = List.filter (fun (_, (_, enabled, _, _)) -> enabled) seq in
-  let rec split_batch n lst acc =
-    if n <= 0 then (List.rev acc, lst)
-    else
-      match lst with
-      | [] -> (List.rev acc, [])
-      | x :: xs -> split_batch (n - 1) xs (x :: acc)
-  in
-  let run_batches candidates =
-    match split_batch !Opt.gs_mode candidates [] with
-    | [], _ -> clean (); atp_failure ()
-    | enabled_seq, _ ->
-       let failed = ref [] in
-       let report_failed idx =
-         if not (List.mem idx !failed) then
-           failed := idx :: !failed
-       in
-       let jobs =
-         List.map
-           begin fun (idx, (pname, enabled, pref, select)) progress ->
-             if not enabled then
-               begin
-                 progress idx;
-                 Unix._exit 1
-               end;
-             Opt.vampire_enabled := false;
-             Opt.eprover_enabled := false;
-             Opt.z3_enabled := false;
-             Opt.cvc4_enabled := false;
-             pref := true;
-             Opt.parallel_mode := false;
-             try
-               let deps1 = select () in
-               (* All hypotheses are always passed to the ATPs (only deps
-                  are subject to premise selection) *)
-               (* The schedule's own label names the premise selection this
-                  slot used, which the prover itself knows nothing about. *)
-               let (_, info) = Provers.predict deps1 hyps deps goal in
-               (idx, pname, info)
-             with
-             | HammerError(msg) ->
-                Msg.error ("Hammer error: " ^ msg);
-                progress idx;
-                Unix._exit 1
-             | _ ->
-                progress idx;
-                Unix._exit 1
-           end
-           enabled_seq
-       in
-       let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
-       Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
-       let batch =
-         try
-           Parallel.start report_failed time jobs
-         with e ->
-           clean (); raise e
-       in
-       let arrived = ref [] in
-       let note ((idx, _, _) as proof) =
-         arrived := idx :: !arrived;
-         proof
-       in
-       { next = (fun () -> Option.map note (Parallel.next batch));
-         ready = (fun () -> List.map note (Parallel.ready batch));
-         slots =
-           begin fun () ->
-             let finished = !arrived @ !failed in
-             (* Explicit failure reports and results take precedence because
-                [Parallel.unfinished] is deliberately an over-approximation. *)
-             (finished,
-              List.filter
-                (fun idx -> not (List.mem idx finished))
-                (List.map
-                   (fun pos -> fst (List.nth enabled_seq pos))
-                   (Parallel.unfinished batch)))
-           end;
-         stop = (fun () -> Parallel.stop batch; clean ()) }
-  in
-  run_batches candidates
+  match Hhlib.take !Opt.gs_mode candidates with
+  | [] -> clean (); atp_failure ()
+  | enabled_seq ->
+     let failed = ref [] in
+     let report_failed idx =
+       if not (List.mem idx !failed) then
+         failed := idx :: !failed
+     in
+     let jobs =
+       List.map
+         begin fun (idx, (pname, enabled, pref, select)) progress ->
+           if not enabled then
+             begin
+               progress idx;
+               Unix._exit 1
+             end;
+           Opt.vampire_enabled := false;
+           Opt.eprover_enabled := false;
+           Opt.z3_enabled := false;
+           Opt.cvc4_enabled := false;
+           pref := true;
+           Opt.parallel_mode := false;
+           try
+             let deps1 = select () in
+             (* All hypotheses are always passed to the ATPs (only deps
+                are subject to premise selection) *)
+             (* The schedule's own label names the premise selection this
+                slot used, which the prover itself knows nothing about. *)
+             let (_, info) = Provers.predict deps1 hyps deps goal in
+             (idx, pname, info)
+           with
+           | HammerError(msg) ->
+              Msg.error ("Hammer error: " ^ msg);
+              progress idx;
+              Unix._exit 1
+           | _ ->
+              progress idx;
+              Unix._exit 1
+         end
+         enabled_seq
+     in
+     let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
+     Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
+     let batch =
+       try
+         Parallel.start report_failed time jobs
+       with e ->
+         clean (); raise e
+     in
+     let arrived = ref [] in
+     let note ((idx, _, _) as proof) =
+       arrived := idx :: !arrived;
+       proof
+     in
+     { next = (fun () -> Option.map note (Parallel.next batch));
+       ready = (fun () -> List.map note (Parallel.ready batch));
+       slots =
+         begin fun () ->
+           let finished = !arrived @ !failed in
+           (* Explicit failure reports and results take precedence because
+              [Parallel.unfinished] is deliberately an over-approximation. *)
+           (finished,
+            List.filter
+              (fun idx -> not (List.mem idx finished))
+              (List.map
+                 (fun pos -> fst (List.nth enabled_seq pos))
+                 (Parallel.unfinished batch)))
+         end;
+       stop = (fun () -> Parallel.stop batch; clean ()) }
 
 let greedy_predictor_sequence () =
   [("CVC4 (nbayes-128)", !Opt.cvc4_enabled, Opt.cvc4_enabled, "nbayes", 128);
