@@ -678,17 +678,23 @@ let commit_speculation speculation =
 (* [make ()] on trial, with a function that settles the trial: given [true]
    it commits the structural effects of [make] ([commit_speculation]); given
    [false] it discards them ([discard_speculation]) and retracts the lifts
-   and cache entries [make] added ([Hashing.tentative_lifts]). *)
+   and cache entries [make] added ([Hashing.tentative_lifts]) and the
+   unshared lifts it counted, which a conversion that encloses the trial
+   then does not see ([unshared_lifts]).  The count is retracted by
+   difference, as the trial may be settled after other counted work. *)
 let trial make =
+  let unshared = !unshared_lifts in
   let ((result, retract), speculation) =
     speculate_translation (fun () -> Hashing.tentative_lifts make)
   in
+  let counted = !unshared_lifts - unshared in
   (result,
    fun keep ->
      if keep then commit_speculation speculation
      else begin
        discard_speculation speculation;
-       retract ()
+       retract ();
+       unshared_lifts := !unshared_lifts - counted
      end)
 
 (* A lift symbol as [Hashing.register_lift]/[Hashing.find_lift_link] mint it:
@@ -981,13 +987,10 @@ let guard_instance ctx indname params =
 
 (* [make ()], a translation kept where it is [Some _].  What a translation
    that gives [None] did is retracted ([trial]), membership definitions
-   among the cache entries, and so is its count of unshared lifts. *)
+   among the cache entries. *)
 let tentatively make =
-  let unshared = !unshared_lifts in
   let (result, settle) = trial make in
-  let kept = Option.has_some result in
-  settle kept;
-  if not kept then unshared_lifts := unshared;
+  settle (Option.has_some result);
   result
 
 (* The instances whose membership definitions are being built, innermost
