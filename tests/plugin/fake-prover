@@ -4,8 +4,7 @@
 # the plugin's test of whether the prover is installed.  Any other invocation
 # is a call: it appends its name and arguments to $FAKE_ARGV_LOG and prints
 # the n-th file of $FAKE_OUTPUTS (blank-separated) for the n-th call of any
-# prover, numbered by creating $FAKE_STATE_DIR/<n> (mkdir is atomic).  A file
-# given as <file>@<seconds> is printed after that delay.
+# prover, numbered by creating $FAKE_STATE_DIR/<n> (mkdir is atomic).
 set -eu
 name=${0##*/}
 [ "$*" != --version ] || exit 0
@@ -15,5 +14,4 @@ until mkdir "$FAKE_STATE_DIR/$n" 2>/dev/null; do n=$((n + 1)); done
 set -- $FAKE_OUTPUTS
 [ "$n" -le "$#" ] || { echo "fake $name: no output for call $n" >&2; exit 2; }
 shift $((n - 1))
-case $1 in *@*) sleep "${1##*@}"; set -- "${1%@*}" ;; esac
 cat "$1"

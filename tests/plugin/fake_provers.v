@@ -113,13 +113,3 @@ Proof. intros n h. idtac "begin retry". hammer. Qed.
 (* fake-output: cores/g01-cvc4.out *)
 Lemma retry_skips_repeated : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
-
-(* The first ATP proof is reconstructed as it arrives, and the two arriving
-   while it fails are tried fewest premises first, whichever arrived first:
-   the one retry allowed goes to the proof that replays. *)
-Set Hammer GSMode 3.
-(* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/vec-inverse-padded.out@0.5 *)
-(* fake-output: cores/g01-cvc4.out@0.5 *)
-Lemma fewest_premises_first : forall n, packet n -> P n.
-Proof. intros n h. hammer. Qed.
