@@ -382,17 +382,24 @@ let extract_cvc5_data outfile =
 
 (******************************************************************************)
 
-(* each prover with the format of the problem it reads *)
-let provers =
-  [(Opt.vampire_enabled, "Vampire", Tptp_out.Tptp, call_vampire, extract_vampire_data);
-   (Opt.z3_enabled, "Z3", Tptp_out.Tptp, call_z3, extract_z3_data);
-   (Opt.eprover_enabled, "EProver", Tptp_out.Tptp, call_eprover, extract_eprover_data);
-   (Opt.cvc5_enabled, "CVC5", Tptp_out.Smtlib, call_cvc5 [], extract_cvc5_data);
-   (Opt.cvc5max_enabled, "CVC5-max-triggers", Tptp_out.Smtlib,
-    call_cvc5 ["--enum-inst"; "--trigger-sel=max"], extract_cvc5_data)]
+(* each prover with the user option enabling it and the format of the problem
+   it reads *)
+type prover =
+  bool ref * string * Tptp_out.format * (string -> string -> bool) * (string -> atp_info)
 
-let disable_all () =
-  List.iter (fun (enabled, _, _, _, _) -> enabled := false) provers
+let vampire = (Opt.vampire_enabled, "Vampire", Tptp_out.Tptp, call_vampire, extract_vampire_data)
+let z3 = (Opt.z3_enabled, "Z3", Tptp_out.Tptp, call_z3, extract_z3_data)
+let eprover = (Opt.eprover_enabled, "EProver", Tptp_out.Tptp, call_eprover, extract_eprover_data)
+let cvc5 = (Opt.cvc5_enabled, "CVC5", Tptp_out.Smtlib, call_cvc5 [], extract_cvc5_data)
+let cvc5max =
+  (Opt.cvc5_enabled, "CVC5-max-triggers", Tptp_out.Smtlib,
+   call_cvc5 ["--enum-inst"; "--trigger-sel=max"], extract_cvc5_data)
+
+let prover_enabled ((enabled, _, _, _, _) : prover) = !enabled
+
+(* the provers run when no single one is asked for: cvc5max is a strategy of
+   the greedy schedule only *)
+let provers = [vampire; z3; eprover; cvc5]
 
 let remove_files files =
   if not !Opt.debug_mode then
@@ -425,7 +432,7 @@ let call_prover (enabled, pname, fmt, call, extract) base ofname cont =
   else
     cont ()
 
-let call_provers base ofname =
+let call_provers provers base ofname =
   let rec pom lst =
     match lst with
     | [] -> raise (HammerFailure "ATPs failed to find a proof")
@@ -433,7 +440,7 @@ let call_provers base ofname =
   in
   pom provers
 
-let call_provers_par base ofname =
+let call_provers_par provers base ofname =
   (* Allocate the debug log in the parent so that the forked workers
      below all append to the same file. *)
   if !Opt.debug_mode then
@@ -494,10 +501,10 @@ let write_atp_files files deps1 hyps deps goal =
       files;
   Coq_transl.write_problem files name depnames
 
-(* Writes the problem, in the format of each enabled prover, to temporary files
-   named [base] plus extension, and applies [f] to [base] and the name of the
-   prover output file; the files are removed afterwards. *)
-let with_problem_files deps1 hyps deps goal f =
+(* Writes the problem, in the format of each enabled prover of [provers], to
+   temporary files named [base] plus extension, and applies [f] to [base] and
+   the name of the prover output file; the files are removed afterwards. *)
+let with_problem_files provers deps1 hyps deps goal f =
   let base = Opt.temp_file "coqhammer" "" in
   let files =
     List.sort_uniq compare
@@ -521,7 +528,7 @@ let minimize info hyps deps goal =
   in
   let rec pom pname1 info =
     let result =
-      with_problem_files (get_atp_deps info) hyps deps goal
+      with_problem_files provers (get_atp_deps info) hyps deps goal
         begin fun base ofname ->
           let jobs =
             List.map
@@ -562,10 +569,13 @@ let minimize info hyps deps goal =
   in
   pom "" info
 
-let predict deps1 hyps deps goal =
-  let call = if !Opt.parallel_mode then call_provers_par else call_provers
+let predict ?only deps1 hyps deps goal =
+  let call, provers =
+    match only with
+    | Some prover -> call_provers, [prover]
+    | None -> (if !Opt.parallel_mode then call_provers_par else call_provers), provers
   in
-  with_problem_files deps1 hyps deps goal call
+  with_problem_files provers deps1 hyps deps goal (call provers)
 
 (******************************************************************************)
 

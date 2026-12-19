@@ -184,11 +184,6 @@ let _ =
   in
   declare_bool_option gdopt
 
-(* cvc5 with --enum-inst --trigger-sel=max: not a user option but a strategy
-   of the greedy schedule, which turns it on only in its forked jobs, under
-   [cvc5_enabled]. *)
-let cvc5max_enabled = ref false
-
 let predict_path = ref "predict"
 
 let _ =

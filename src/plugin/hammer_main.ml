@@ -792,7 +792,7 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
 
 (* Runs jobs from `seq` in parallel, each invoking one ATP on the
    premises returned by its selection function. Each element of `seq`
-   is: (index, (prover description, enabled, enable ref,
+   is: (index, (prover description, enabled, prover,
    selection function)). *)
 (* Reports the prover that succeeded and what it used.  Both prover paths end
    here so that the message, the minimization and the dependency listing stay
@@ -835,22 +835,19 @@ let run_gs_provers hyps deps goal clean seq =
        in
        let jobs =
          List.map
-           begin fun (idx, (pname, enabled, pref, select)) progress ->
+           begin fun (idx, (pname, enabled, prover, select)) progress ->
              if not enabled then
                begin
                  progress idx;
                  Unix._exit 1
                end;
-             Provers.disable_all ();
-             pref := true;
-             Opt.parallel_mode := false;
              try
                let deps1 = select () in
                (* All hypotheses are always passed to the ATPs (only deps
                   are subject to premise selection) *)
                (* The schedule's own label names the premise selection this
                   slot used, which the prover itself knows nothing about. *)
-               let (_, info) = Provers.predict deps1 hyps deps goal in
+               let (_, info) = Provers.predict ~only:prover deps1 hyps deps goal in
                (idx, pname, info)
              with
              | HammerError(msg) ->
@@ -897,22 +894,21 @@ let run_gs_provers hyps deps goal clean seq =
   in
   run_batches [] candidates
 
-(* Each prover of the schedules: its name, the user option that enables it, and
-   the ref that selects it in a schedule job. *)
-let cvc5 = ("CVC5", Opt.cvc5_enabled, Opt.cvc5_enabled)
-let cvc5max = ("CVC5 max-triggers", Opt.cvc5_enabled, Opt.cvc5max_enabled)
-let vampire = ("Vampire", Opt.vampire_enabled, Opt.vampire_enabled)
-let eprover = ("Eprover", Opt.eprover_enabled, Opt.eprover_enabled)
-let z3 = ("Z3", Opt.z3_enabled, Opt.z3_enabled)
+(* Each prover of the schedules with the name the schedules report it by *)
+let cvc5 = ("CVC5", Provers.cvc5)
+let cvc5max = ("CVC5 max-triggers", Provers.cvc5max)
+let vampire = ("Vampire", Provers.vampire)
+let eprover = ("Eprover", Provers.eprover)
+let z3 = ("Z3", Provers.z3)
 
 (* All (prover, premise) combinations in the greedy order of the cvc5
    evaluation, so that the available provers take the slots of missing ones;
    GSMode and ReconstrRetries bound how many of them run. *)
 let greedy_predictor_sequence () =
   List.map
-    begin fun ((pname, enabled, pref), pred_method, preds_num) ->
+    begin fun ((pname, prover), pred_method, preds_num) ->
       (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
-       !enabled, pref, pred_method, preds_num)
+       Provers.prover_enabled prover, prover, pred_method, preds_num)
     end
     [(cvc5max, "knn", 128);
      (cvc5, "knn", 256);
@@ -971,7 +967,7 @@ let greedy_predictor_sequence () =
    to the launched jobs. *)
 let choice_prover_sequence () =
   List.map
-    (fun (pname, enabled, pref) -> (pname, !enabled, pref))
+    (fun (pname, prover) -> (pname, Provers.prover_enabled prover, prover))
     [cvc5; vampire; eprover; z3]
 
 let greedy_selected_deps ctx pred_method preds_num fname =
@@ -990,9 +986,9 @@ let do_predict ctx tried hyps deps goal =
     let fname = Features.extract ctx hyps goal in
     let seq =
       List.mapi
-        begin fun idx (pname, enabled, pref, pred_method, preds_num) ->
+        begin fun idx (pname, enabled, prover, pred_method, preds_num) ->
           (idx,
-           (pname, enabled && not (List.mem idx tried), pref,
+           (pname, enabled && not (List.mem idx tried), prover,
             fun () -> greedy_selected_deps ctx pred_method preds_num fname))
         end
         (greedy_predictor_sequence ())
@@ -1019,8 +1015,8 @@ let do_choice tried hyps deps goal lems =
   if !Opt.gs_mode > 0 then
     let seq =
       List.mapi
-        (fun idx (pname, enabled, pref) ->
-           (idx, (pname, enabled && not (List.mem idx tried), pref, fun () -> deps1)))
+        (fun idx (pname, enabled, prover) ->
+           (idx, (pname, enabled && not (List.mem idx tried), prover, fun () -> deps1)))
         (choice_prover_sequence ())
     in
     run_gs_provers hyps deps goal (fun () -> ()) seq
