@@ -3566,12 +3566,14 @@ let output_problem_axioms fmt oc name axioms =
 let output_problem fmt oc name deps =
   output_problem_axioms fmt oc name (get_axioms (name :: deps))
 
-let write_problem fname name deps =
+let write_problem files name deps =
   let axioms = get_axioms (name :: deps) in
-  let oc = open_out fname in
-  (* [flush] inside the body so a write error still reaches the caller, which
-     [close_out_noerr] in the finally would swallow. *)
-  Fun.protect ~finally:(fun () -> close_out_noerr oc)
-    (fun () ->
-       output_problem_axioms (Tptp_out.format_of_file fname) oc name axioms;
-       flush oc)
+  List.iter
+    begin fun (fmt, fname) ->
+      let oc = open_out fname in
+      (* [flush] inside the body so a write error still reaches the caller,
+         which [close_out_noerr] in the finally would swallow. *)
+      Fun.protect ~finally:(fun () -> close_out_noerr oc)
+        (fun () -> output_problem_axioms fmt oc name axioms; flush oc)
+    end
+    files

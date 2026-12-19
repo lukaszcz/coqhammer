@@ -25,9 +25,13 @@ val write_atp : hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) ->
   Tptp_out.format -> out_channel -> unit
 (* Translates the problem once and writes it to each file, in the format
-   [Tptp_out.format_of_file] gives the file name. *)
-val write_atp_files : string list (* file names *) -> hhdef list (* filtered deps *) ->
+   paired with it. *)
+val write_atp_files : (Tptp_out.format * string (* file name *)) list ->
+  hhdef list (* filtered deps *) ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) -> unit
+
+(* Disables every prover, including the strategies that are not user options *)
+val disable_all : unit -> unit
 
 val minimize : atp_info ->
   hhdef list (* hyps *) -> hhdef list (* all deps *) -> hhdef (* goal *) ->

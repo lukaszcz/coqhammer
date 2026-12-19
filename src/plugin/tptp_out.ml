@@ -281,8 +281,8 @@ let write_app out ?(sep=",") pred f args =
        out f
      else
        begin
-         out ("(" ^ f);
-         List.iter (fun a -> out " "; a ()) args;
+         out ("(" ^ f ^ " ");
+         oiter out (fun a -> a ()) " " args;
          out ")"
        end
 
@@ -317,16 +317,19 @@ let write_quant out op vars body =
      body ();
      out ")"
 
+type role = Axiom | Conjecture
+
 (* a named formula; SMT-LIB asserts the negation of the conjecture *)
-let write_named out what name body =
+let write_named out role name body =
   match !out_format with
   | Tptp ->
-     out ("fof(" ^ escape_thm name ^ ", " ^ what ^ ", ");
+     let role = match role with Axiom -> "axiom" | Conjecture -> "conjecture" in
+     out ("fof(" ^ escape_thm name ^ ", " ^ role ^ ", ");
      body ();
      out ").\n"
   | Smtlib ->
      out "(assert (! ";
-     if what = "conjecture" then write_neg out body else body ();
+     if role = Conjecture then write_neg out body else body ();
      out (" :named " ^ escape_thm name ^ "))\n")
 
 (******************************************************************************)
@@ -457,8 +460,8 @@ let rec write_fol_formula out tm =
   | _ ->
       write_p out tm
 
-let write_fol what out (name, formula) =
-  write_named out what name (fun () -> write_fol_formula out formula)
+let write_fol role out (name, formula) =
+  write_named out role name (fun () -> write_fol_formula out formula)
 
 let write_mult_arity_axioms out =
   let do_write k v n m =
@@ -484,7 +487,7 @@ let write_mult_arity_axioms out =
         in
         hlp (vname :: lst) (n - 1)
     in
-    write_named out "axiom" ("$adef_" ^ k) (fun () -> hlp [] n)
+    write_named out Axiom ("$adef_" ^ k) (fun () -> hlp [] n)
   in
   Hashtbl.iter
     begin fun k (n, v) ->
@@ -525,18 +528,21 @@ let write_type_axioms out =
   in
   Hashtbl.iter
     begin fun c n ->
-      write_named out "axiom" ("$tdef_" ^ c) (fun () -> hlp c [] n)
+      write_named out Axiom ("$tdef_" ^ c) (fun () -> hlp c [] n)
     end
     tconst_hash
 
-let write_fol_problem fmt out axioms thm =
-  log 1 ("write_fol_problem: " ^ fst thm);
-  out_format := fmt;
+let clear_hashes () =
   Hashtbl.clear tconst_hash;
   Hashtbl.clear mconst_hash;
   Hashtbl.clear const_hash;
   Hashtbl.clear pred_hash;
-  Hashtbl.clear smt_hash;
+  Hashtbl.clear smt_hash
+
+let write_fol_problem fmt out axioms thm =
+  log 1 ("write_fol_problem: " ^ fst thm);
+  out_format := fmt;
+  clear_hashes ();
   if opt_hastype then
     begin
       List.iter build_tconst_hash (List.map snd axioms);
@@ -557,33 +563,36 @@ let write_fol_problem fmt out axioms thm =
       List.iter build_pred_hash (List.map snd axioms);
       build_pred_hash (snd thm)
     end;
-  (* SMT-LIB declares the symbols before the assertions that use them *)
-  let buf = Buffer.create 65536 in
-  let body = if fmt = Tptp then out else Buffer.add_string buf in
-  List.iter (write_fol "axiom" body) axioms;
-  if opt_multiple_arity_optimization then
-    begin
-      write_mult_arity_axioms body
-    end;
-  if opt_hastype then
-    begin
-      write_type_axioms body
-    end;
-  write_fol "conjecture" body thm;
-  if fmt = Smtlib then
-    begin
-      out "(set-logic UF)\n(declare-sort U 0)\n";
-      Hashtbl.iter
-        begin fun f (pred, n) ->
-          out ("(declare-fun " ^ f ^ " (" ^ String.concat " " (List.init n (fun _ -> "U")) ^
-                 ") " ^ (if pred then "Bool" else "U") ^ ")\n")
-        end
-        smt_hash;
-      out (Buffer.contents buf);
-      out "(check-sat)\n"
-    end;
-  Hashtbl.clear tconst_hash;
-  Hashtbl.clear mconst_hash;
-  Hashtbl.clear const_hash;
-  Hashtbl.clear pred_hash;
-  Hashtbl.clear smt_hash
+  let write_body out =
+    List.iter (write_fol Axiom out) axioms;
+    if opt_multiple_arity_optimization then
+      begin
+        write_mult_arity_axioms out
+      end;
+    if opt_hastype then
+      begin
+        write_type_axioms out
+      end;
+    write_fol Conjecture out thm
+  in
+  begin
+    match fmt with
+    | Tptp ->
+       write_body out
+    | Smtlib ->
+       (* SMT-LIB declares the symbols before the assertions that use them, so
+          the assertions are buffered until writing them has collected the
+          symbols *)
+       let buf = Buffer.create 65536 in
+       write_body (Buffer.add_string buf);
+       out "(set-logic UF)\n(declare-sort U 0)\n";
+       Hashtbl.iter
+         begin fun f (pred, n) ->
+           out ("(declare-fun " ^ f ^ " (" ^ String.concat " " (List.init n (fun _ -> "U")) ^
+                  ") " ^ (if pred then "Bool" else "U") ^ ")\n")
+         end
+         smt_hash;
+       out (Buffer.contents buf);
+       out "(check-sat)\n"
+  end;
+  clear_hashes ()

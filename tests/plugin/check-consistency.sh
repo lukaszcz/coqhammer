@@ -4,10 +4,9 @@ set -eu
 TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
-# The statuses `timeout` reports when it has to kill the command it wraps: 124
-# for its default SIGTERM, and 128 + 9 for the SIGKILL we ask it for.
+# The status `timeout` reports when it has to kill the command it wraps with
+# its default SIGTERM.
 TIMEOUT_SIGTERM_STATUS=124
-TIMEOUT_SIGKILL_STATUS=137
 
 # The statuses a prover job reports to reap_jobs.  2 is a definitive failure
 # that must fail the whole canary run; 3 says the prover delivered no verdict
@@ -193,9 +192,7 @@ note_nonzero_exit() {
   # prover that never delivered one.
   prover_inconclusive=0
 
-  if [ -n "$wall_limit" ] &&
-     { [ "$status" -eq "$TIMEOUT_SIGTERM_STATUS" ] ||
-       [ "$status" -eq "$TIMEOUT_SIGKILL_STATUS" ]; }; then
+  if [ -n "$wall_limit" ] && [ "$status" -eq "$TIMEOUT_SIGTERM_STATUS" ]; then
     prover_inconclusive=1
     echo "NOTE: $prover was killed at the ${wall_limit}s wall-clock limit on $label; treating the result as inconclusive"
     return 0

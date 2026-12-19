@@ -841,11 +841,7 @@ let run_gs_provers hyps deps goal clean seq =
                  progress idx;
                  Unix._exit 1
                end;
-             Opt.vampire_enabled := false;
-             Opt.eprover_enabled := false;
-             Opt.z3_enabled := false;
-             Opt.cvc5_enabled := false;
-             Opt.cvc5max_enabled := false;
+             Provers.disable_all ();
              pref := true;
              Opt.parallel_mode := false;
              try
@@ -901,70 +897,82 @@ let run_gs_provers hyps deps goal clean seq =
   in
   run_batches [] candidates
 
+(* Each prover of the schedules: its name, the user option that enables it, and
+   the ref that selects it in a schedule job. *)
+let cvc5 = ("CVC5", Opt.cvc5_enabled, Opt.cvc5_enabled)
+let cvc5max = ("CVC5 max-triggers", Opt.cvc5_enabled, Opt.cvc5max_enabled)
+let vampire = ("Vampire", Opt.vampire_enabled, Opt.vampire_enabled)
+let eprover = ("Eprover", Opt.eprover_enabled, Opt.eprover_enabled)
+let z3 = ("Z3", Opt.z3_enabled, Opt.z3_enabled)
+
 (* All (prover, premise) combinations in the greedy order of the cvc5
    evaluation, so that the available provers take the slots of missing ones;
    GSMode and ReconstrRetries bound how many of them run. *)
 let greedy_predictor_sequence () =
-  [("CVC5 max-triggers (knn-128)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 128);
-   ("CVC5 (knn-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 256);
-   ("CVC5 (knn-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 64);
-   ("Vampire (nbayes-256)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 256);
-   ("CVC5 max-triggers (knn-32)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 32);
-   ("Vampire (nbayes-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 1024);
-   ("CVC5 (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 128);
-   ("CVC5 max-triggers (knn-64)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 64);
-   ("CVC5 (knn-1024)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 1024);
-   ("CVC5 max-triggers (knn-256)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 256);
-   ("Vampire (nbayes-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 128);
-   ("CVC5 (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 256);
-   ("CVC5 (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 64);
-   ("Vampire (knn-128)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 128);
-   ("Vampire (knn-1024)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 1024);
-   ("CVC5 (knn-128)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 128);
-   ("CVC5 (nbayes-32)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 32);
-   ("Eprover (knn-32)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 32);
-   ("CVC5 max-triggers (nbayes-128)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 128);
-   ("Vampire (knn-256)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 256);
-   ("Vampire (nbayes-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 64);
-   ("Eprover (knn-1024)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 1024);
-   ("Z3 (nbayes-128)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 128);
-   ("CVC5 max-triggers (nbayes-64)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 64);
-   ("Vampire (knn-32)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 32);
-   ("CVC5 max-triggers (nbayes-32)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 32);
-   ("CVC5 (nbayes-1024)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "nbayes", 1024);
-   ("Eprover (knn-64)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 64);
-   ("Eprover (knn-128)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 128);
-   ("Eprover (nbayes-1024)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 1024);
-   ("CVC5 max-triggers (nbayes-256)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 256);
-   ("Vampire (knn-64)", !Opt.vampire_enabled, Opt.vampire_enabled, "knn", 64);
-   ("CVC5 (knn-32)", !Opt.cvc5_enabled, Opt.cvc5_enabled, "knn", 32);
-   ("Vampire (nbayes-32)", !Opt.vampire_enabled, Opt.vampire_enabled, "nbayes", 32);
-   ("CVC5 max-triggers (nbayes-1024)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "nbayes", 1024);
-   ("CVC5 max-triggers (knn-1024)", !Opt.cvc5_enabled, Opt.cvc5max_enabled, "knn", 1024);
-   ("Eprover (nbayes-64)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 64);
-   ("Eprover (nbayes-32)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 32);
-   ("Z3 (knn-32)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 32);
-   ("Eprover (nbayes-128)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 128);
-   ("Z3 (knn-64)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 64);
-   ("Z3 (nbayes-32)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 32);
-   ("Z3 (nbayes-64)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 64);
-   ("Z3 (knn-128)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 128);
-   ("Eprover (nbayes-256)", !Opt.eprover_enabled, Opt.eprover_enabled, "nbayes", 256);
-   ("Eprover (knn-256)", !Opt.eprover_enabled, Opt.eprover_enabled, "knn", 256);
-   ("Z3 (knn-256)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 256);
-   ("Z3 (nbayes-256)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 256);
-   ("Z3 (nbayes-1024)", !Opt.z3_enabled, Opt.z3_enabled, "nbayes", 1024);
-   ("Z3 (knn-1024)", !Opt.z3_enabled, Opt.z3_enabled, "knn", 1024)]
+  List.map
+    begin fun ((pname, enabled, pref), pred_method, preds_num) ->
+      (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
+       !enabled, pref, pred_method, preds_num)
+    end
+    [(cvc5max, "knn", 128);
+     (cvc5, "knn", 256);
+     (cvc5, "knn", 64);
+     (vampire, "nbayes", 256);
+     (cvc5max, "knn", 32);
+     (vampire, "nbayes", 1024);
+     (cvc5, "nbayes", 128);
+     (cvc5max, "knn", 64);
+     (cvc5, "knn", 1024);
+     (cvc5max, "knn", 256);
+     (vampire, "nbayes", 128);
+     (cvc5, "nbayes", 256);
+     (cvc5, "nbayes", 64);
+     (vampire, "knn", 128);
+     (vampire, "knn", 1024);
+     (cvc5, "knn", 128);
+     (cvc5, "nbayes", 32);
+     (eprover, "knn", 32);
+     (cvc5max, "nbayes", 128);
+     (vampire, "knn", 256);
+     (vampire, "nbayes", 64);
+     (eprover, "knn", 1024);
+     (z3, "nbayes", 128);
+     (cvc5max, "nbayes", 64);
+     (vampire, "knn", 32);
+     (cvc5max, "nbayes", 32);
+     (cvc5, "nbayes", 1024);
+     (eprover, "knn", 64);
+     (eprover, "knn", 128);
+     (eprover, "nbayes", 1024);
+     (cvc5max, "nbayes", 256);
+     (vampire, "knn", 64);
+     (cvc5, "knn", 32);
+     (vampire, "nbayes", 32);
+     (cvc5max, "nbayes", 1024);
+     (cvc5max, "knn", 1024);
+     (eprover, "nbayes", 64);
+     (eprover, "nbayes", 32);
+     (z3, "knn", 32);
+     (eprover, "nbayes", 128);
+     (z3, "knn", 64);
+     (z3, "nbayes", 32);
+     (z3, "nbayes", 64);
+     (z3, "knn", 128);
+     (eprover, "nbayes", 256);
+     (eprover, "knn", 256);
+     (z3, "knn", 256);
+     (z3, "nbayes", 256);
+     (z3, "nbayes", 1024);
+     (z3, "knn", 1024)]
 
 (* The order fixes the indices [do_choice] launches its jobs under, so
    [retry_available] must compute retry availability from this very sequence:
    a membership or order mismatch would test indices that no longer correspond
    to the launched jobs. *)
 let choice_prover_sequence () =
-  [("CVC5", !Opt.cvc5_enabled, Opt.cvc5_enabled);
-   ("Vampire", !Opt.vampire_enabled, Opt.vampire_enabled);
-   ("Eprover", !Opt.eprover_enabled, Opt.eprover_enabled);
-   ("Z3", !Opt.z3_enabled, Opt.z3_enabled)]
+  List.map
+    (fun (pname, enabled, pref) -> (pname, !enabled, pref))
+    [cvc5; vampire; eprover; z3]
 
 let greedy_selected_deps ctx pred_method preds_num fname =
   let predicted = Features.run_predict ctx fname preds_num pred_method in
@@ -1291,7 +1299,8 @@ let hammer_dump_tac fname =
       let (goal, hyps, defs) = get_goal_context env sigma gl in
       let ctx = make_extraction_ctx hyps defs goal in
       let defs1 = Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal) in
-      Provers.write_atp_files [Opt.resolve_dump_path fname] defs1 hyps defs goal;
+      let path = Opt.resolve_dump_path fname in
+      Provers.write_atp_files [(Tptp_out.format_of_file path, path)] defs1 hyps defs goal;
       Tacticals.tclIDTAC
     end
 
