@@ -40,10 +40,13 @@ corpora, ATP success for stdpp), out of 6,935.
 
 Greedy cover over (prover, premise) cells; ties go to the larger cell, then to
 the earlier prover and premise setting. The plugin stores the greedy order of
-all 50 cells and keeps the first 23 whose prover is available, as many slots as
-the previous schedule; slots after the 23rd add at most one goal each. Cells
-31–50 add no goal when all provers are present; their order (by cell size)
-matters only when provers are missing.
+all 50 cells and skips those whose prover is unavailable. Each round runs the
+first GSMode (default 8) untried slots in parallel, and a further round starts
+only after a reconstruction failure (at most ReconstrRetries, default 3), so the
+first 8 available slots decide whether an ATP proof is found. The table lists
+the first 23 slots; each later slot adds at most one goal. Cells 31–50 add no
+goal when all provers are present; their order (by cell size) matters only when
+provers are missing.
 
 | slot | prover | premises | new goals | covered |
 |---:|---|---|---:|---:|
@@ -78,9 +81,10 @@ timing-sensitive results are less precise than in a quiet run.
 ### Missing provers
 
 Coverage of goals on the evaluation data. "@8" is the first batch of 8 parallel
-slots, which decides ATP success; "@23" is all slots. "before" is the 23-slot
-list with the missing provers' slots dropped; "after" is the first 23 available
-cells of the 50-cell order; "recomputed" is the greedy schedule recomputed for
+slots, which decides ATP success; "@23" is the first 23 slots, the length of
+the previous schedule. "before" is the previous 23-slot list (this schedule's
+first 23 cells) with the missing provers' slots dropped; "after" is the 50-cell
+order with them skipped; "recomputed" is the greedy schedule recomputed for
 exactly the available provers.
 
 | available | before @8 | before @23 | after @8 | after @23 | recomputed @8 | recomputed @23 |
