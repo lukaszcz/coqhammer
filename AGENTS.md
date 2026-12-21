@@ -83,9 +83,8 @@ they do not create a separate test installation.
 
 `just check` does **not** cover the translation-shape assertions. `quicktest`'s
 plugin half is `test-no-provers`, and `extraction_matches.v`,
-`extraction_deptypes.v`, `case_prop_transl.v`, `extraction_transl.v` and
-`spec_transl.v` are outside its `NO_PROVER_VOS` set because they discharge
-goals, or check what the emitted axioms entail, through the ATPs.
+`extraction_deptypes.v`, `case_prop_transl.v` and `extraction_transl.v` are
+outside its `NO_PROVER_VOS` set because they discharge goals through the ATPs.
 So a change to what `coq_transl.ml` emits can leave those assertions stale while
 `just check` still passes. Run `make test-extraction` yourself after such a
 change (it needs the provers, and takes about two minutes); `just check-extra`

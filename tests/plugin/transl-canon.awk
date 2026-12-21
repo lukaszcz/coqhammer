@@ -229,7 +229,7 @@ BEGIN {
   reset_names()
 }
 
-mode == "resolve" && FNR != NR { print resolve_formula($0); next }
+mode == "resolve" && FILENAME != ARGV[1] { print resolve_formula($0); next }
 mode == "resolve" { rename_line($0); next }
 mode == "lines" { reset_names(); print rename_line($0); next }
 mode == "key" { reset_names(); print rename_line($0) "\t" $0; next }

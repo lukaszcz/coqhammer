@@ -16,8 +16,8 @@
 #                          makes it the form for comparing two outputs
 #
 # Entailment.  These run ATPs (E and Vampire, whichever are installed) for
-# $MEANING_TIMEOUT seconds (default 10), so a test using them runs under the
-# prover lock and outside the no-prover tests:
+# $MEANING_TIMEOUT seconds (default 10), so a test using them runs outside the
+# no-prover tests:
 #   entails PROBLEM AXIOMS LABEL FORMULA [LABEL FORMULA]...
 #     some prover proves every FORMULA from the AXIOMS of PROBLEM
 #   not_entails PROBLEM AXIOMS LABEL FORMULA [LABEL FORMULA]...
@@ -102,34 +102,50 @@ meaning_fail() {
   return 1
 }
 
-# Run the provers on a problem; print the verdict of the first that decides,
-# proved, countersat or error, or else unknown.  Each prover runs in its own
-# process group (set -m), so that stopping it stops the processes it forks.
-meaning_verdict() {
-  local problem=$1 dir=$2 prover pid verdict=unknown
-  local -A out=()
-  set -m
-  [ "$have_eprover" -eq 0 ] ||
-    { atp_invoke E "$problem" "${MEANING_TIMEOUT:-10}" "$dir/E.out" & out[$!]=$dir/E.out; }
-  [ "$have_vampire" -eq 0 ] ||
-    { atp_invoke Vampire "$problem" "${MEANING_TIMEOUT:-10}" "$dir/Vampire.out" & out[$!]=$dir/Vampire.out; }
-  while [ "$verdict" = unknown ] && [ "${#out[@]}" -gt 0 ]; do
-    wait -n -p pid "${!out[@]}" || true
-    prover=$(basename "${out[$pid]}" .out)
-    if atp_parse_error "${out[$pid]}"; then
-      cat "${out[$pid]}" >&2
-      verdict=error
-    elif atp_proved "$prover" "${out[$pid]}"; then
-      verdict=proved
-    elif atp_countersat "${out[$pid]}"; then
-      verdict=countersat
-    fi
-    unset "out[$pid]"
-  done
-  for pid in "${!out[@]}"; do
+# Stop the provers meaning_verdict still runs, each with what it forked.
+meaning_stop() {
+  local pid
+  for pid in "${!meaning_jobs[@]}"; do
     kill -- -"$pid" 2>/dev/null || true
   done
+}
+
+# Run the provers on a problem; print the verdict of the first that decides,
+# proved, countersat or error, or else unknown.  Each prover runs in its own
+# process group (set -m), which meaning_stop kills when another prover has
+# decided, and on an interrupt or exit, since an interrupt no longer reaches
+# it.  Call it in a subshell, as $(meaning_verdict ...): it sets traps and -m.
+meaning_verdict() {
+  local problem=$1 dir=$2 prover pid out verdict=unknown
+  declare -gA meaning_jobs=()
+  trap meaning_stop EXIT
+  trap 'exit 130' INT TERM
+  set -m
+  [ "$have_eprover" -eq 0 ] || {
+    atp_invoke E "$problem" "${MEANING_TIMEOUT:-10}" "$dir/E.out" &
+    meaning_jobs[$!]=E
+  }
+  [ "$have_vampire" -eq 0 ] || {
+    atp_invoke Vampire "$problem" "${MEANING_TIMEOUT:-10}" "$dir/Vampire.out" &
+    meaning_jobs[$!]=Vampire
+  }
+  while [ "$verdict" = unknown ] && [ "${#meaning_jobs[@]}" -gt 0 ]; do
+    wait -n -p pid "${!meaning_jobs[@]}" || true
+    prover=${meaning_jobs[$pid]}
+    unset "meaning_jobs[$pid]"
+    out=$dir/$prover.out
+    if atp_parse_error "$out"; then
+      cat "$out" >&2
+      verdict=error
+    elif atp_proved "$prover" "$out"; then
+      verdict=proved
+    elif atp_countersat "$out"; then
+      verdict=countersat
+    fi
+  done
+  meaning_stop
   wait
+  meaning_jobs=()
   echo "$verdict"
 }
 
