@@ -184,6 +184,18 @@ let _ =
   in
   declare_bool_option gdopt
 
+(* CVC5 replaced CVC4: the old name still controls the SMT prover, so that
+   scripts which disable it keep doing so. *)
+let _ =
+  let gdopt=
+    { optdepr=Some (Deprecation.make ~note:"Use Hammer CVC5 instead." ());
+      optstage = Interp;
+      optkey=["Hammer";"CVC4"];
+      optread=(fun () -> !cvc5_enabled);
+      optwrite=(fun b -> cvc5_enabled := b)}
+  in
+  declare_bool_option gdopt
+
 let predict_path = ref "predict"
 
 let _ =

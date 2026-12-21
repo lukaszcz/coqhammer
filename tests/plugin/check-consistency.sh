@@ -4,9 +4,11 @@ set -eu
 TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
-# The status `timeout` reports when it has to kill the command it wraps with
-# its default SIGTERM.
+# The statuses `timeout` reports when it has to kill the command it wraps: 124
+# when its SIGTERM sufficed, and 128 + 9 when the command outlived the grace
+# period and was killed outright.
 TIMEOUT_SIGTERM_STATUS=124
+TIMEOUT_SIGKILL_STATUS=137
 
 # The statuses a prover job reports to reap_jobs.  2 is a definitive failure
 # that must fail the whole canary run; 3 says the prover delivered no verdict
@@ -192,7 +194,9 @@ note_nonzero_exit() {
   # prover that never delivered one.
   prover_inconclusive=0
 
-  if [ -n "$wall_limit" ] && [ "$status" -eq "$TIMEOUT_SIGTERM_STATUS" ]; then
+  if [ -n "$wall_limit" ] &&
+     { [ "$status" -eq "$TIMEOUT_SIGTERM_STATUS" ] ||
+       [ "$status" -eq "$TIMEOUT_SIGKILL_STATUS" ]; }; then
     prover_inconclusive=1
     echo "NOTE: $prover was killed at the ${wall_limit}s wall-clock limit on $label; treating the result as inconclusive"
     return 0
@@ -385,7 +389,9 @@ run_z3() {
 # CVC5 does not reliably honour its --tlimit-per on these problems: it can run
 # on for minutes inside quantifier instantiation, so the external wrapper is
 # the real bound.  (Its --tlimit is honoured but exits through abort(), dumping
-# core.)
+# core.)  The wrapper's SIGTERM, which cvc5 handles by printing statistics, is
+# backed by a SIGKILL a few seconds later, so that a handler that never
+# returns cannot hang the run.
 invoke_cvc5() {
   problem=$1
   timeout=$2
@@ -396,7 +402,7 @@ invoke_cvc5() {
     # that limit did not; cvc5_wall_limit records the bound it enforces for the
     # diagnostics.
     cvc5_wall_limit=$((timeout + 1))
-    timeout "$cvc5_wall_limit" cvc5 --tlimit-per="$((timeout * 1000))" "$problem" >"$out" 2>&1
+    timeout -k 5 "$cvc5_wall_limit" cvc5 --tlimit-per="$((timeout * 1000))" "$problem" >"$out" 2>&1
   else
     cvc5_wall_limit=
     cvc5 --tlimit-per="$((timeout * 1000))" "$problem" >"$out" 2>&1
@@ -522,7 +528,8 @@ try_cvc5_theorem() {
 }
 
 # Helper kept separate for negative consistency checks: those tests can pass an
-# already-formed conjecture here and assert that ATPs do not prove it.
+# already-formed conjecture here and assert that ATPs do not prove it.  CVC5
+# checks the SMT-LIB twin of the problem, which sits next to it.
 assert_unprovable_problem() {
   problem=$1
   timeout=$2
@@ -537,6 +544,32 @@ assert_unprovable_problem() {
   if [ "$have_z3" -eq 1 ]; then
     start_job negative Z3 "$problem" "$label" ""
   fi
+  if [ "$have_cvc5" -eq 1 ]; then
+    start_job negative CVC5 "${problem%.p}.smt2" "$label" ""
+  fi
+}
+
+# Copy the SMT-LIB twin of a dumped TPTP problem to the twin of a derived one,
+# replacing the assertion of the negated conjecture by the given assertion, or
+# dropping it when that is empty, which leaves the problem with a $false
+# conjecture.  Only needed, and only done, when CVC5 will read the copy.
+derive_smt_problem() {
+  source_smt=${1%.p}.smt2
+  target_smt=${2%.p}.smt2
+  assertion=$3
+
+  [ "$have_cvc5" -eq 1 ] || return 0
+  [ -f "$source_smt" ] || fail "missing dumped problem $source_smt"
+  goal_name=":named |'_HAMMER_GOAL'|))"
+  conjectures=$(grep -c "$goal_name\$" "$source_smt" || true)
+  [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_smt, found $conjectures"
+  awk -v goal="$goal_name" -v assertion="$assertion" '
+    substr($0, length($0) - length(goal) + 1) == goal {
+      if (assertion != "") print assertion
+      next
+    }
+    { print }
+  ' "$source_smt" >"$target_smt"
 }
 
 check_index=0
@@ -552,21 +585,9 @@ assert_unprovable() {
   [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_problem, found $conjectures"
   sed 's/^fof(.*,[[:space:]]*conjecture,[[:space:]]*.*$/fof(goal, conjecture, $false)./' \
     "$source_problem" >"$false_problem"
+  derive_smt_problem "$source_problem" "$false_problem" ""
 
   assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
-
-  # The SMT-LIB dump of the same goal asserts the negated conjecture, so
-  # dropping that assertion leaves the problem with a $false conjecture.
-  if [ "$have_cvc5" -eq 1 ]; then
-    source_smt=${source_problem%.p}.smt2
-    false_smt=${false_problem%.p}.smt2
-    [ -f "$source_smt" ] || fail "missing dumped problem $source_smt"
-    goal_assertion=":named |'_HAMMER_GOAL'|))\$"
-    conjectures=$(grep -c "$goal_assertion" "$source_smt" || true)
-    [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_smt, found $conjectures"
-    grep -v "$goal_assertion" "$source_smt" >"$false_smt"
-    start_job negative CVC5 "$false_smt" "$source_smt" ""
-  fi
 }
 
 make_bad_successor_problem() {
@@ -599,6 +620,7 @@ make_bad_successor_problem() {
   arity=$(printf '%s\n' "$arglist" | awk -F, '{ print NF }')
 
   args=
+  smt_args=
   i=0
   while [ "$i" -lt "$arity" ]; do
     if [ "$i" -eq 0 ]; then
@@ -606,6 +628,7 @@ make_bad_successor_problem() {
     else
       args=$args,$zero_symbol
     fi
+    smt_args="$smt_args $zero_symbol"
     i=$((i + 1))
   done
 
@@ -615,6 +638,11 @@ make_bad_successor_problem() {
     /^fof\(.*,[[:space:]]*conjecture,[[:space:]]*/ { print conjecture; next }
     { print }
   ' "$source_problem" >"$bad_problem"
+
+  # The SMT-LIB dump names the symbols as the TPTP one does.
+  bad_smt_term="($function_symbol$smt_args)"
+  derive_smt_problem "$source_problem" "$bad_problem" \
+    "(assert (! (not (= $bad_smt_term ($successor_symbol $bad_smt_term))) :named |'_HAMMER_GOAL'|))"
 }
 
 assert_provable() {

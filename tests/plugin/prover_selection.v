@@ -25,7 +25,8 @@ Set Hammer SAutoLimit 0.
 Unset Hammer Vampire.
 Unset Hammer Z3.
 Unset Hammer Eprover.
-Unset Hammer CVC5.
+(* The deprecated name of Hammer CVC5, which must still disable it. *)
+Unset Hammer CVC4.
 
 Goal le 1 2.
   Fail hammer.

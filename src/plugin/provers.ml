@@ -517,6 +517,15 @@ let with_problem_files provers deps1 hyps deps goal f =
   Fun.protect
     ~finally:(fun () -> remove_files (base :: ofname :: List.map snd files))
     (fun () ->
+       (* [Opt.temp_file] reserves only [base]: create each problem file
+          exclusively too, since outside an invocation directory (in debug
+          mode) its name is predictable in the shared temp directory, and
+          writing it must not follow a file planted there. *)
+       List.iter
+         (fun (_, fname) ->
+            close_out
+              (open_out_gen [Open_wronly; Open_creat; Open_excl] 0o600 fname))
+         files;
        write_atp_files files deps1 hyps deps goal;
        f base ofname)
 

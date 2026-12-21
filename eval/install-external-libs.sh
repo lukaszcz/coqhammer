@@ -95,27 +95,37 @@ mapfile -t held < <(opam list --installed --short --columns=package \
 log "holding: ${held[*]}"
 
 # Succeeds iff the opam plan on stdin (from --show-actions, with colour and
-# UTF-8 off) only installs new packages: every action line reads
+# UTF-8 off) only installs new packages, apart from any action on the package
+# named by $1 (none if empty): every other action line reads
 # "  - install ...", whereas upgrades, downgrades, recompiles and removals
 # read "  - upgrade ...", "  - recompile ..." and so on.
 plan_only_installs() {
-  awk '/^[[:space:]]+- / && $2 != "install" { bad = 1 } END { exit bad }'
+  awk -v pkg="$1" '/^[[:space:]]+- / && $2 != "install" && $3 != pkg { bad = 1 }
+                   END { exit bad }'
 }
 
-# Install the given packages with the held packages pinned to their installed
-# versions, after checking opam's plan for exactly that command.
-held_install() {
-  local cmd=(opam install -y "$@" "${held[@]}") plan
+# Run the opam command given after $1, after checking opam's plan for exactly
+# that command; it may act on the package $1 (none if empty) in any way, but
+# may only install others.
+checked_opam() {
+  local pkg="$1" plan
+  shift
   if [ "$dry_run" = false ]; then
-    if ! plan=$(OPAMCOLOR=never OPAMUTF8=never "${cmd[@]}" --show-actions 2>&1) \
-       || ! plan_only_installs <<<"$plan"; then
-      echo "Refusing to run: ${cmd[*]}" >&2
+    if ! plan=$(OPAMCOLOR=never OPAMUTF8=never "$@" --show-actions 2>&1) \
+       || ! plan_only_installs "$pkg" <<<"$plan"; then
+      echo "Refusing to run: $*" >&2
       echo "opam's plan changes installed packages (or failed):" >&2
       printf '%s\n' "$plan" >&2
       exit 1
     fi
   fi
-  run "${cmd[@]}"
+  run "$@"
+}
+
+# Install the given packages with the held packages pinned to their installed
+# versions, after checking opam's plan for exactly that command.
+held_install() {
+  checked_opam "" opam install -y "$@" "${held[@]}"
 }
 
 install_pkg() {
@@ -129,20 +139,23 @@ install_pkg() {
 }
 
 # --- 1. released repo, ranked below default --------------------------------
+# The repo may be registered, by another switch, without being attached to
+# this one: its URL comes from all registered repos, its rank from this
+# switch's.
+repo_url=$(opam repo list --all --color=never 2>/dev/null |
+  awk -v name="$RELEASED_REPO_NAME" '$1 == name { print $2 }')
+if [ -n "$repo_url" ] && [ "$repo_url" != "$RELEASED_REPO_URL" ]; then
+  log "$RELEASED_REPO_NAME repo registered at $repo_url, want $RELEASED_REPO_URL; updating"
+  run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
+fi
 repos=$(opam repo list --this-switch --color=never 2>/dev/null)
-read -r repo_rank repo_url < <(awk -v name="$RELEASED_REPO_NAME" \
-  '$2 == name { print $1, $3 }' <<<"$repos") || true
+repo_rank=$(awk -v name="$RELEASED_REPO_NAME" '$2 == name { print $1 }' <<<"$repos")
 default_rank=$(awk '$2 == "default" { print $1 }' <<<"$repos")
-if [ -z "$repo_url" ]; then
+if [ -z "$repo_rank" ]; then
   run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --this-switch \
     --rank="$(( ${default_rank:-0} + 1 ))"
 else
-  if [ "$repo_url" = "$RELEASED_REPO_URL" ]; then
-    log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
-  else
-    log "$RELEASED_REPO_NAME repo attached at $repo_url, want $RELEASED_REPO_URL; updating"
-    run opam repo set-url "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL"
-  fi
+  log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
   if [ -n "$default_rank" ] && [ "$repo_rank" -lt "$default_rank" ]; then
     log "$RELEASED_REPO_NAME ranked $repo_rank, above default; moving it below"
     run opam repo priority "$RELEASED_REPO_NAME" "$default_rank" --this-switch
@@ -173,16 +186,23 @@ fi
 
 # --- 4. install rocq-equations from the checkout ---------------------------
 # Pin without installing, labelled dev (the checkout's opam file has no
-# version), then install through the held and plan-checked path.
+# version), then install through the plan-checked path.  A dev build that was
+# installed from another pin target is rebuilt from the checkout.
 pin_url="git+file://$checkout#HEAD"
 if opam pin list --color=never 2>/dev/null | awk -v url="$pin_url" \
      '$1 == "rocq-equations.dev" && index($0, " " url " ") { found = 1 }
       END { exit !found }'; then
   log "rocq-equations.dev already pinned to the checkout"
+  install_pkg rocq-equations dev
 else
   run opam pin add -n -y rocq-equations.dev "$pin_url"
+  if [ "$(installed_version rocq-equations)" = dev ]; then
+    log "rocq-equations dev was built from another source; rebuilding it"
+    checked_opam rocq-equations opam reinstall -y rocq-equations
+  else
+    install_pkg rocq-equations dev
+  fi
 fi
-install_pkg rocq-equations dev
 
 # --- 5. build the examples the equations-examples corpus reads --------------
 # --root . keeps dune inside the checkout: it is nested under the coqhammer
