@@ -123,11 +123,25 @@ require_def_names() {
   [ "$actual" = "$expected" ] || fail "$label (definition axioms: $actual; expected: $expected)"
 }
 
-# Some output line is the given one once its fresh names are canonical.
+# Whether some output line beginning with PREFIX contains TEXT once its fresh
+# names are canonical.
+canon_text_present() {
+  local lines
+  lines=$(lines_with_prefix "$1" | canon_lines)
+  grep -Fq -- "$2" <<<"$lines"
+}
+
 require_canon_line() {
-  local label=$1 line=$2
-  lines_with_prefix "${line%%:*}:" | canon_lines | grep -Fxq -- "$line" ||
-    fail "$label (missing line, up to fresh names: $line)"
+  local label=$1 prefix=$2 text=$3
+  canon_text_present "$prefix" "$text" ||
+    fail "$label (no line beginning with $prefix holds, up to fresh names: $text)"
+}
+
+forbid_canon_line() {
+  local label=$1 prefix=$2 text=$3
+  if canon_text_present "$prefix" "$text"; then
+    fail "$label (a line beginning with $prefix holds, up to fresh names: $text)"
+  fi
 }
 
 # The AXIOMS argument of entails selecting the axioms with the given names.
@@ -200,7 +214,7 @@ forbid_pattern "default extraction output contains no opaque generic case symbol
 sflag='{extraction_transl.sflag}'
 sprop_arg_term='{extraction_transl.sprop_arg_term}'
 require_canon_line "SProp argument's membership names a lifted type" \
-  '$_typeof_extraction_transl.sprop_arg_term: (($HasType @ extraction_transl.sprop_arg_term) @ $_type_1)'
+  '$_typeof_extraction_transl.sprop_arg_term:' ' (($HasType @ extraction_transl.sprop_arg_term) @ $_type_1)'
 entails "$(problem sprop_arg_term)" \
   "$(axioms_named typeof_extraction_transl.sprop_arg_term)|^\\\$_type_" \
   "SProp argument's membership takes the argument as a premise" \
@@ -219,6 +233,8 @@ not_entails "$(problem sprop_arg_term)" \
 # A Prop premise must leave the extracted term unapplied across the implication
 # (proof argument pruned from arity); its subset result is a membership.
 spec_pruned='{extraction_transl.spec_pruned_$a1}'
+require_canon_line "spec_pruned typing keeps its proof premise" \
+  '$_typeof_extraction_transl.spec_pruned$applied:' '((=> @ (var_0_n_1 = var_0_n_1)) @ (($HasType @ (extraction_transl.spec_pruned @ var_0_n_1))'
 forbid_pattern "spec_pruned proof premise must not be applied as a term" '^\$_typeof_extraction_transl\.spec_pruned(\$applied)?:.*extraction_transl\.spec_pruned @ .*\$Proof'
 entails "$(problem spec_pruned)" \
   "$(axioms_named 'typeof_extraction_transl.spec_pruned$applied')|^\\\$_(member|lam)_" \
@@ -293,6 +309,8 @@ not_entails "$(problem mutual_ref_identity)" "$(axioms_named typeof_extraction_t
 require_line "parameter-dependent refinement keeps constructor injectivity" '$_inj_extraction_transl.poly_ref_intro:'
 not_entails "$(problem poly_ref)" "$(axioms_named inj_extraction_transl.poly_ref_intro)" \
   "erased constructor injectivity does not infer parameter equality" "![A,B]: A = B"
+forbid_canon_line "erased constructor injectivity states no parameter equality" \
+  '$_inj_extraction_transl.poly_ref_intro:' 'var_0_A_1 = var_0_A_2'
 entails "$(problem poly_ref)" "$(axioms_named inversion_extraction_transl.poly_ref)" \
   "parameter-dependent refinement keeps inversion" \
   "![A,X]: ({extraction_transl.poly_ref_\$t}(A,X) => t(X,A))"
@@ -305,6 +323,8 @@ forbid_pattern "myadd split equations are guard/existential/disjunction free" '^
 entails "$(problem myadd)" '^\$_def_' \
   "myadd zero split equation" "![M]: $myadd($zero,M) = M" \
   "myadd successor split equation" "![N,M]: $myadd($succ(N),M) = $succ($myadd(N,M))"
+not_entails "$(problem myadd)" '^\$_def_' \
+  "myadd zero equation is restricted to zero" "![N,M]: $myadd(N,M) = M"
 
 fn_g='{extraction_matches.g_$a1}'
 require_def_names "g splits on its nested scrutinees" extraction_matches.g '$O' '$S$O' '$S$S'
@@ -363,7 +383,8 @@ entails "$(problem h)" "$h_spec_axioms" \
   "h has the specification-extracted typing" \
   "![X,Y,Z]: (($is_nat(X) & $is_nat(Y) & $is_nat(Z) & X = Y & Y = Z) => ($is_nat($fn_h(X,Y,Z)) & X = $fn_h(X,Y,Z)))"
 not_entails "$(problem h)" "$h_spec_axioms" \
-  "h's specification rests on its proof premise" "![X,Y,Z]: (($is_nat(X) & $is_nat(Y) & $is_nat(Z)) => X = $fn_h(X,Y,Z))" \
+  "h's specification rests on its premise y = z" "![X,Y,Z]: (($is_nat(X) & $is_nat(Y) & $is_nat(Z) & X = Y) => X = $fn_h(X,Y,Z))" \
+  "h's specification rests on its premise x = y" "![X,Y,Z]: (($is_nat(X) & $is_nat(Y) & $is_nat(Z) & Y = Z) => X = $fn_h(X,Y,Z))" \
   "h's typing guards its arguments by nat" "![X,Y,Z]: ((X = Y & Y = Z) => $is_nat($fn_h(X,Y,Z)))"
 
 # safe_pred: the dependent match still splits on nat and now keeps a definition
@@ -432,6 +453,8 @@ entails "$(problem Nat.eq_dec)" "$(axioms_named 'typeof_Stdlib.Arith.PeanoNat.Na
   "![N,M]: (($is_nat(N) & $is_nat(M) & N = M) => ?[A,B]: $nat_eq_dec(N,M) = $left(A,B))" \
   "Nat.eq_dec type axiom tags distinct arguments right" \
   "![N,M]: (($is_nat(N) & $is_nat(M) & N != M) => ?[A,B]: $nat_eq_dec(N,M) = $right(A,B))"
+not_entails "$(problem Nat.eq_dec)" "$(axioms_named 'typeof_Stdlib.Arith.PeanoNat.Nat.eq_dec$applied')" \
+  "Nat.eq_dec type axiom keeps both of its branches" "![N,M]: (($is_nat(N) & $is_nat(M)) => N = M)"
 
 # between: sig2 is declaration-level subset-like and erases to its carrier while
 # both payload propositions are stated in the membership definition of the
