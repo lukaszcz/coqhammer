@@ -11,5 +11,10 @@
 
 open Hammer_lib
 
-(* ptimeout implements timeout by running the tactic in a forked worker first *)
-let ptimeout n tac = Hhpartac.partac n [tac] (fun _ tac -> tac)
+(* ptimeout implements timeout by running the tactic in a forked worker first.
+   A limit of 0 is an expired one, which [partac] would take as no limit. *)
+let ptimeout n tac =
+  if n <= 0 then
+    Proofview.tclZERO Logic_monad.Tac_Timeout
+  else
+    Hhpartac.partac n [tac] (fun _ tac -> tac)
