@@ -29,7 +29,8 @@ it the goal as it was.
 
 OUT/runs.tsv gets a row per round, configuration, goal, cell and prover: the
 prover's SZS status ("-" for a goal without a problem in the cell), the user
-and system CPU seconds of the prover run and whether the output was
+and system CPU seconds of the prover run (the elapsed seconds, when it was
+killed at its limit and gave no status) and whether the output was
 reconstructed (1 or 0).  The summary, printed and written to OUT/summary.txt,
 counts per configuration and round the goals reconstructed from any output of
 any cell, of all goals of the run, then the same per cell.  It compares two
@@ -249,19 +250,22 @@ def generate(config, out, cells, provers, jobs):
 
 def prove(work, prover, goal, atp_time):
     """Run PROVER on the goal with the rule of eval/atp/Makefile: its SZS
-    status and its user and system CPU seconds."""
+    status and its CPU seconds."""
     problem = work / "i" / "f" / f"{goal}{problem_suffix(prover)}"
     output = work / "o" / prover / f"{goal}.p"
     timing = work / "t" / prover / f"{goal}.time"
     timing.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        ["/usr/bin/time", "-f", "%U %S", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
+        ["/usr/bin/time", "-f", "%U %S %e", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
          f"TIM={atp_time}", "FFILES=", f"o/{prover}/{goal}.p"],
         cwd=work, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if not output.is_file():
         fail(f"no output of {prover} for {problem}:\n{result.stdout}")
     status = SZS.search(output.read_text(errors="replace"))
-    cpu = sum(float(x) for x in timing.read_text().splitlines()[-1].split())
+    user, system, elapsed = map(float, timing.read_text().splitlines()[-1].split())
+    # htimeout dies with the prover that it kills, so nothing collects the CPU
+    # time of such a run and the user and system times are 0.
+    cpu = user + system if status else elapsed
     return (status.group(1) if status else "none"), cpu, result.stdout
 
 

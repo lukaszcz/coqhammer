@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""The goals run-configs.py draws from a corpus, and the summary it computes
-from a runs.tsv; neither needs a prover or Rocq."""
+"""The goals run-configs.py draws from a corpus, the CPU time of a prover run
+that is killed, and the summary it computes from a runs.tsv; none needs a
+prover or Rocq."""
 
+import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 DRIVER = Path(__file__).resolve().parents[1] / "run-configs.py"
 
@@ -35,6 +39,22 @@ class RunConfigsTest(unittest.TestCase):
             short = driver("--corpus", corpus, "--goals", "--sample", 5, "--cap", 2, "--seed", 7)
             self.assertNotEqual(short.returncode, 0)
             self.assertIn("only 4 can be drawn", short.stderr)
+
+    def test_killed_prover(self):
+        spec = importlib.util.spec_from_file_location("run_configs", DRIVER)
+        run_configs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(run_configs)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "i" / "f").mkdir(parents=True)
+            (work / "i" / "f" / "g.smt2").write_text("(check-sat)\n")
+            # As htimeout at the limit: it dies without waiting for the prover.
+            (work / "htimeout").write_text("#!/bin/sh\nsleep 1\nkill -KILL $$\n")
+            (work / "htimeout").chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}"):
+                status, cpu, _ = run_configs.prove(work, "cvc5", "g", 1)
+        self.assertEqual(status, "none")
+        self.assertGreaterEqual(cpu, 1)
 
     def test_summary(self):
         rows = ["round\tconfiguration\tgoal\tcell\tprover\tstatus\tcpu_seconds\treconstructed"]
