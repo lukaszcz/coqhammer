@@ -1,14 +1,26 @@
-(* Writing already translated problems to FOF TPTP format *)
+(* Writing already translated problems in TPTP FOF or SMT-LIB format *)
 
 open Hammer_lib
 open Coqterms
 open Coq_transl_opts
 open Hhlib
 
+type format = Tptp | Smtlib
+
+let extension = function Tptp -> ".p" | Smtlib -> ".smt2"
+
+let format_of_file fname =
+  if Filename.check_suffix fname (extension Smtlib) then Smtlib else Tptp
+
+let out_format = ref Tptp
+
 let const_hash = Hashtbl.create 100
 let pred_hash = Hashtbl.create 100
 let mconst_hash = Hashtbl.create 100
 let tconst_hash = Hashtbl.create 100
+(* the SMT-LIB signature (is a predicate, arity) of each symbol written, which
+   the preamble declares; the translation writes each name with one signature *)
+let smt_hash = Hashtbl.create 100
 
 (******************************************************************************)
 (* Constant hashes *)
@@ -216,7 +228,7 @@ let add_prime s =
    rejects (it does not implement the backslash escapes and drops the whole
    problem), and any non-ASCII byte, which appears in Unicode Coq identifiers
    (e.g. a subscript such as l1) and which z3_tptp also refuses inside a quoted
-   atom.  EProver, Vampire and CVC4 tolerate both, but z3_tptp is the least
+   atom.  EProver and Vampire tolerate both, but z3_tptp is the least
    compliant, so encode everything it cannot read.  The tilde is the escape
    marker: a prime becomes ~q and a literal tilde ~t (a Coq identifier never
    contains a tilde), and every other byte outside the safe printable-ASCII
@@ -240,10 +252,85 @@ let escape_special_thm s =
 
 let escape_var s = "V" ^ escape_to_hex s
 let escape_const s = "c" ^ escape_to_hex s
+(* In SMT-LIB the quoted TPTP atom is itself quoted: its primes keep premise
+   names apart from the function symbols, which share their namespace. *)
 let escape_thm s =
-  if (s.[0] = '\'') then s
-  else
-    add_prime (escape_special_thm s)
+  let s = if (s.[0] = '\'') then s else add_prime (escape_special_thm s) in
+  match !out_format with
+  | Tptp -> s
+  | Smtlib -> "|" ^ s ^ "|"
+
+(******************************************************************************)
+(* Concrete syntax *)
+
+(* f(a1,...,an), or f when n = 0; each argument is written by a thunk *)
+let write_app out ?(sep=",") pred f args =
+  let n = List.length args in
+  match !out_format with
+  | Tptp ->
+     out f;
+     if n > 0 then
+       begin
+         out "(";
+         oiter out (fun a -> a ()) sep args;
+         out ")"
+       end
+  | Smtlib ->
+     Hashtbl.replace smt_hash f (pred, n);
+     if n = 0 then
+       out f
+     else
+       begin
+         out ("(" ^ f ^ " ");
+         oiter out (fun a -> a ()) " " args;
+         out ")"
+       end
+
+(* a binary connective or the equality *)
+let write_binop out op x y =
+  match !out_format with
+  | Tptp ->
+     out "("; x (); out (" " ^ op ^ " "); y (); out ")"
+  | Smtlib ->
+     let op =
+       match op with
+       | "&" -> "and" | "|" -> "or" | "<=>" -> "=" | _ -> op
+     in
+     out ("(" ^ op ^ " "); x (); out " "; y (); out ")"
+
+let write_neg out x =
+  match !out_format with
+  | Tptp -> out "~ ("; x (); out ")"
+  | Smtlib -> out "(not "; x (); out ")"
+
+let write_quant out op vars body =
+  match !out_format with
+  | Tptp ->
+     out (op ^ "[");
+     oiter out out "," vars;
+     out "]:";
+     body ()
+  | Smtlib ->
+     out (if op = "!" then "(forall (" else "(exists (");
+     oiter out (fun v -> out ("(" ^ v ^ " U)")) " " vars;
+     out ") ";
+     body ();
+     out ")"
+
+type role = Axiom | Conjecture
+
+(* a named formula; SMT-LIB asserts the negation of the conjecture *)
+let write_named out role name body =
+  match !out_format with
+  | Tptp ->
+     let role = match role with Axiom -> "axiom" | Conjecture -> "conjecture" in
+     out ("fof(" ^ escape_thm name ^ ", " ^ role ^ ", ");
+     body ();
+     out ").\n"
+  | Smtlib ->
+     out "(assert (! ";
+     if role = Conjecture then write_neg out body else body ();
+     out (" :named " ^ escape_thm name ^ "))\n")
 
 (******************************************************************************)
 (* Writing *)
@@ -253,27 +340,19 @@ let rec write_fol_rapp out write f args =
   | [] ->
       f ()
   | h :: t ->
-      out "happ(";
-      write_fol_rapp out write f t;
-      out ",";
-      write h;
-      out ")"
+      write_app out false "happ" [(fun () -> write_fol_rapp out write f t); (fun () -> write h)]
 
 let write_fol_app out write f args = write_fol_rapp out write f (List.rev args)
 
 let rec write_fol_term out tm =
   match tm with
   | Const(c) ->
-      out (escape_const c)
+      write_app out false (escape_const c) []
   | Var(v) ->
       out (escape_var v)
   | Equal(x, y) ->
-      out (escape_const "=");
-      out "(";
-      write_fol_term out x;
-      out ", ";
-      write_fol_term out y;
-      out ")"
+      write_app out ~sep:", " false (escape_const "=")
+        [(fun () -> write_fol_term out x); (fun () -> write_fol_term out y)]
   | App(_) ->
       let (x, args) = flatten_app tm
       in
@@ -284,7 +363,7 @@ let rec write_fol_term out tm =
             (opt_hastype && Hashtbl.mem tconst_hash c &&
                Hashtbl.find tconst_hash c = List.length args)
           then
-            write_fol_appterm out (c ^ "_$a" ^ string_of_int (List.length args)) args
+            write_fol_appterm out false (c ^ "_$a" ^ string_of_int (List.length args)) args
           else
             let n =
               if opt_arity_optimization then
@@ -307,21 +386,20 @@ let rec write_fol_term out tm =
       print_coqterm tm;
       failwith "write_fol_term"
 
-and write_fol_appterm out c args =
-  out (escape_const c);
-  match args with
-  | [] -> ()
-  | _ ->
-    out "(";
-    oiter out (write_fol_term out) "," args;
-    out ")"
+and write_fol_appterm out pred c args =
+  write_app out pred (escape_const c) (List.map (fun a () -> write_fol_term out a) args)
 
 and write_fol_papp out c n args =
   write_fol_app out (write_fol_term out)
     begin fun () ->
-      write_fol_appterm out c (Hhlib.take n args)
+      write_fol_appterm out false c (Hhlib.take n args)
     end
     (Hhlib.drop n args)
+
+let write_p out tm = write_app out true "p" [fun () -> write_fol_term out tm]
+
+let write_t out y ty =
+  write_app out ~sep:", " true "t" [(fun () -> write_fol_term out y); ty]
 
 let rec write_fol_formula out tm =
   assert (is_fol tm);
@@ -330,42 +408,22 @@ let rec write_fol_formula out tm =
       assert (ty = type_any);
       let (body2, vars) = flatten_fol_quant op tm
       in
-      out op;
-      out "[";
-      oiter out out "," (List.map escape_var vars);
-      out "]:";
-      write_fol_formula out body2
+      write_quant out op (List.map escape_var vars) (fun () -> write_fol_formula out body2)
   | Equal(x, y) ->
-      out "(";
-      write_fol_term out x;
-      out " = ";
-      write_fol_term out y;
-      out ")"
+      write_binop out "=" (fun () -> write_fol_term out x) (fun () -> write_fol_term out y)
   | App(App(Const(c), x), y) when is_bin_logop c ->
-      out "(";
-      write_fol_formula out x;
-      out " ";
-      out c;
-      out " ";
-      write_fol_formula out y;
-      out ")"
+      write_binop out c (fun () -> write_fol_formula out x) (fun () -> write_fol_formula out y)
   | App(Const("~"), x) ->
-      out "~ (";
-      write_fol_formula out x;
-      out ")"
+      write_neg out (fun () -> write_fol_formula out x)
   | App(App(Const("$HasType"), y), ty) ->
     let (x, args) = flatten_app ty
     in
     begin
       match x with
       | Const(c) when Hashtbl.find tconst_hash c = List.length args ->
-        write_fol_appterm out (c ^ "_$t") (args @ [y])
+        write_fol_appterm out true (c ^ "_$t") (args @ [y])
       | _ ->
-        out "t(";
-        write_fol_term out y;
-        out ", ";
-        write_fol_term out ty;
-        out ")"
+        write_t out y (fun () -> write_fol_term out ty)
     end
   | App(_) when opt_predicate_optimization ->
       let (x, args) = flatten_app tm
@@ -380,13 +438,9 @@ let rec write_fol_formula out tm =
               let c2 = (c ^ "_$a" ^ string_of_int n)
               in
               if Hashtbl.find pred_hash c2 <> (-1) then
-                write_fol_appterm out c2 args
+                write_fol_appterm out true c2 args
               else
-                begin
-                  out "p(";
-                  write_fol_term out tm;
-                  out ")"
-                end
+                write_p out tm
             end
           else
             begin
@@ -395,70 +449,45 @@ let rec write_fol_formula out tm =
               if n >= 0 then
                 begin
                   assert (n = List.length args);
-                  write_fol_appterm out c args
+                  write_fol_appterm out true c args
                 end
               else
-                begin
-                  out "p(";
-                  write_fol_term out tm;
-                  out ")"
-                end
+                write_p out tm
             end
         | _ ->
-          out "p(";
-          write_fol_term out tm;
-          out ")"
+          write_p out tm
       end
   | _ ->
-      out "p(";
-      write_fol_term out tm;
-      out ")"
+      write_p out tm
 
-let write_fol what out (name, formula) =
-  out "fof(";
-  out (escape_thm name);
-  out ", ";
-  out what;
-  out ", ";
-  write_fol_formula out formula;
-  out ").\n"
+let write_fol role out (name, formula) =
+  write_named out role name (fun () -> write_fol_formula out formula)
 
 let write_mult_arity_axioms out =
   let do_write k v n m =
     let rec hlp lst n =
       if n = 0 then
         begin
-          let lst2 = List.map escape_var lst
-          and args = List.map (fun name -> Var(name)) lst
+          let args = List.map (fun name -> Var(name)) lst
           in
-          out "![";
-          oiter out out "," lst2;
-          out "]:(";
-          if opt_predicate_optimization && Hashtbl.find pred_hash k <> (-1) then
-            begin
-              out "p(";
-              write_fol_papp out v m args;
-              out ") <=> ";
-              write_fol_appterm out k args
+          write_quant out "!" (List.map escape_var lst)
+            begin fun () ->
+              if opt_predicate_optimization && Hashtbl.find pred_hash k <> (-1) then
+                write_binop out "<=>"
+                  (fun () -> write_app out true "p" [fun () -> write_fol_papp out v m args])
+                  (fun () -> write_fol_appterm out true k args)
+              else
+                write_binop out "="
+                  (fun () -> write_fol_papp out v m args)
+                  (fun () -> write_fol_appterm out false k args)
             end
-          else
-            begin
-              write_fol_papp out v m args;
-              out " = ";
-              write_fol_appterm out k args
-            end;
-          out ")"
         end
       else
         let vname = "$X" ^ string_of_int n
         in
         hlp (vname :: lst) (n - 1)
     in
-    out "fof(";
-    out (escape_thm ("$adef_" ^ k));
-    out ", axiom, ";
-    hlp [] n;
-    out ").\n"
+    write_named out Axiom ("$adef_" ^ k) (fun () -> hlp [] n)
   in
   Hashtbl.iter
     begin fun k (n, v) ->
@@ -476,9 +505,7 @@ let write_type_axioms out =
   let rec hlp c lst n =
     if n = 0 then
       begin
-        let lst2 = List.map escape_var lst
-        and args = List.map (fun name -> Var(name)) lst
-        and v = escape_var "$Y"
+        let args = List.map (fun name -> Var(name)) lst
         in
         let k = List.length args
         in
@@ -487,16 +514,12 @@ let write_type_axioms out =
           else if opt_multiple_arity_optimization then c ^ "_$a" ^ string_of_int k
           else c
         in
-        out "![";
-        oiter out out "," (lst2 @ [v]);
-        out "]:(";
-        write_fol_appterm out (c ^ "_$t") (args @ [Var("$Y")]);
-        out " <=> ";
-        out "t(";
-        out v;
-        out ", ";
-        write_fol_appterm out c2 args;
-        out "))"
+        write_quant out "!" (List.map escape_var (lst @ ["$Y"]))
+          begin fun () ->
+            write_binop out "<=>"
+              (fun () -> write_fol_appterm out true (c ^ "_$t") (args @ [Var("$Y")]))
+              (fun () -> write_t out (Var("$Y")) (fun () -> write_fol_appterm out false c2 args))
+          end
       end
     else
       let vname = "$X" ^ string_of_int n
@@ -505,20 +528,21 @@ let write_type_axioms out =
   in
   Hashtbl.iter
     begin fun c n ->
-      out "fof(";
-      out (escape_thm ("$tdef_" ^ c));
-      out ", axiom, ";
-      hlp c [] n;
-      out ").\n"
+      write_named out Axiom ("$tdef_" ^ c) (fun () -> hlp c [] n)
     end
     tconst_hash
 
-let write_fol_problem out axioms thm =
-  log 1 ("write_fol_problem: " ^ fst thm);
+let clear_hashes () =
   Hashtbl.clear tconst_hash;
   Hashtbl.clear mconst_hash;
   Hashtbl.clear const_hash;
   Hashtbl.clear pred_hash;
+  Hashtbl.clear smt_hash
+
+let write_fol_problem fmt out axioms thm =
+  log 1 ("write_fol_problem: " ^ fst thm);
+  out_format := fmt;
+  clear_hashes ();
   if opt_hastype then
     begin
       List.iter build_tconst_hash (List.map snd axioms);
@@ -539,17 +563,36 @@ let write_fol_problem out axioms thm =
       List.iter build_pred_hash (List.map snd axioms);
       build_pred_hash (snd thm)
     end;
-  List.iter (write_fol "axiom" out) axioms;
-  if opt_multiple_arity_optimization then
-    begin
-      write_mult_arity_axioms out
-    end;
-  if opt_hastype then
-    begin
-      write_type_axioms out
-    end;
-  write_fol "conjecture" out thm;
-  Hashtbl.clear tconst_hash;
-  Hashtbl.clear mconst_hash;
-  Hashtbl.clear const_hash;
-  Hashtbl.clear pred_hash
+  let write_body out =
+    List.iter (write_fol Axiom out) axioms;
+    if opt_multiple_arity_optimization then
+      begin
+        write_mult_arity_axioms out
+      end;
+    if opt_hastype then
+      begin
+        write_type_axioms out
+      end;
+    write_fol Conjecture out thm
+  in
+  begin
+    match fmt with
+    | Tptp ->
+       write_body out
+    | Smtlib ->
+       (* SMT-LIB declares the symbols before the assertions that use them, so
+          the assertions are buffered until writing them has collected the
+          symbols *)
+       let buf = Buffer.create 65536 in
+       write_body (Buffer.add_string buf);
+       out "(set-logic UF)\n(declare-sort U 0)\n";
+       Hashtbl.iter
+         begin fun f (pred, n) ->
+           out ("(declare-fun " ^ f ^ " (" ^ String.concat " " (List.init n (fun _ -> "U")) ^
+                  ") " ^ (if pred then "Bool" else "U") ^ ")\n")
+         end
+         smt_hash;
+       out (Buffer.contents buf);
+       out "(check-sat)\n"
+  end;
+  clear_hashes ()

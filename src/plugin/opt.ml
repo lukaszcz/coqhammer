@@ -16,6 +16,36 @@ let _ =
   in
   declare_int_option gdopt
 
+let definition_premises = ref 32
+
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"DefinitionPremises"];
+      optread=(fun ()->Some !definition_premises);
+      optwrite=
+   (function
+        None -> definition_premises := 32
+      | Some i -> definition_premises := (max i 0))}
+  in
+  declare_int_option gdopt
+
+let definition_features = ref 16
+
+let _ =
+  let gdopt=
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer";"DefinitionFeatures"];
+      optread=(fun ()->Some !definition_features);
+      optwrite=
+   (function
+        None -> definition_features := 16
+      | Some i -> definition_features := (max i 0))}
+  in
+  declare_int_option gdopt
+
 let sauto_timelimit = ref 1
 
 let _ =
@@ -142,15 +172,27 @@ let _ =
   in
   declare_bool_option gdopt
 
-let cvc4_enabled = ref true
+let cvc5_enabled = ref true
 
 let _ =
   let gdopt=
     { optdepr=None;
       optstage = Interp;
+      optkey=["Hammer";"CVC5"];
+      optread=(fun () -> !cvc5_enabled);
+      optwrite=(fun b -> cvc5_enabled := b)}
+  in
+  declare_bool_option gdopt
+
+(* CVC5 replaced CVC4: the old name still controls the SMT prover, so that
+   scripts which disable it keep doing so. *)
+let _ =
+  let gdopt=
+    { optdepr=Some (Deprecation.make ~note:"Use Hammer CVC5 instead." ());
+      optstage = Interp;
       optkey=["Hammer";"CVC4"];
-      optread=(fun () -> !cvc4_enabled);
-      optwrite=(fun b -> cvc4_enabled := b)}
+      optread=(fun () -> !cvc5_enabled);
+      optwrite=(fun b -> cvc5_enabled := b)}
   in
   declare_bool_option gdopt
 

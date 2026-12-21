@@ -23,7 +23,7 @@ PREMISES = (
     "nbayes-256",
     "nbayes-1024",
 )
-PROVERS = ("eprover", "vampire", "z3", "cvc4")
+PROVERS = ("eprover", "vampire", "z3", "cvc5", "cvc5max")
 CONSISTENCY_PROVERS = ("eprover", "vampire")
 CORPORA = (
     "stdlib-regression",
@@ -328,7 +328,7 @@ def attempt_maps(root: Path, label: str) -> tuple[set[AttemptKey], set[AttemptKe
                         atp.add(key)
                     if is_reconstructable(output):
                         reconstructable.add(key)
-                        rpath = corpus_dir / "reconstr-outputs" / f"{prover}-{premise}" / name.replace(".p", ".out")
+                        rpath = corpus_dir / "reconstr-outputs" / f"{prover}-{premise}" / Path(name).with_suffix(".out")
                         try:
                             if rpath.read_text(errors="replace").startswith("Success "):
                                 recon.add(key)
@@ -355,6 +355,31 @@ def special_problem_summary(root: Path, label: str, problem_stem: str) -> dict[s
     }
 
 
+def greedy_schedule(recon: set[AttemptKey], total: int) -> list[dict[str, object]]:
+    goals: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for corpus, premise, prover, name in recon:
+        goals[prover, premise].add((corpus, name))
+    # Ties in new goals go to the larger cell; max keeps the first of equal
+    # keys, so remaining ties go to the earlier prover, then premise setting.
+    cells = [(prover, premise) for prover in PROVERS for premise in PREMISES]
+    covered: set[tuple[str, str]] = set()
+    steps: list[dict[str, object]] = []
+    while True:
+        prover, premise = max(cells, key=lambda c: (len(goals[c] - covered), len(goals[c])))
+        new = goals[prover, premise] - covered
+        if not new:
+            return steps
+        covered |= new
+        steps.append({
+            "step": len(steps) + 1,
+            "prover": prover,
+            "premise": premise,
+            "new_goals": len(new),
+            "covered_goals": len(covered),
+            "covered_rate": len(covered) / total,
+        })
+
+
 def write_analysis(rows: list[dict[str, object]], root: Path, out: Path) -> None:
     by_label = aggregate(rows, "label", "config")
     by_corpus = aggregate(rows, "label", "corpus")
@@ -369,7 +394,7 @@ def write_analysis(rows: list[dict[str, object]], root: Path, out: Path) -> None
         "# Extraction confirmation analysis",
         "",
         f"Rows summarized: {len(rows)}.",
-        f"Grid: {{knn,nbayes}} x {{32,64,128,256,1024}} x {{E prover,Vampire,Z3,CVC4}} over {len(corpus_names)} extraction corpora ({', '.join(corpus_names)}).",
+        f"Grid: {{knn,nbayes}} x {{32,64,128,256,1024}} x {{E prover,Vampire,Z3,CVC5,CVC5 with `--enum-inst --trigger-sel=max` (cvc5max)}} over {len(corpus_names)} extraction corpora ({', '.join(corpus_names)}).",
         f"Consistency hits: {consistency_hits}.",
         "Consistency scope: the lemmas listed in each corpus's consistency-lemmas.txt, run with E prover and Vampire after rewriting the conjecture to `$false`. The list is curated rather than exhaustive because a vacuously true lemma is refutable however faithful the translation is: the rewritten problem keeps the goal's own hypotheses as axioms, so only lemmas with satisfiable hypotheses can distinguish a sound translation from an unsound one.",
         "",
@@ -396,11 +421,19 @@ def write_analysis(rows: list[dict[str, object]], root: Path, out: Path) -> None
     ]
     current = next((row for row in by_label if row["label"] == CURRENT), None)
     if current:
+        # Every premise setting of a corpus generates the same goals.
+        goals = sum(int(r["generated"]) for r in rows if r["label"] == CURRENT and r["premise"] == PREMISES[0] and r["prover"] == PROVERS[0])
         lines.extend([
             "## Current configuration",
             "",
             f"ATP success rate: {100*current['success_rate']:.1f}%.",
             f"Reconstruction-on-ATP rate: {100*current['recon_rate_on_atp']:.1f}%.",
+            "",
+            "## Greedy schedule",
+            "",
+            f"Greedy cover of the {goals} goals by reconstructed proofs, pooled over corpora: each step takes the (prover, premise) cell that reconstructs the most goals not yet covered.",
+            "",
+            md_table(greedy_schedule(attempt_maps(root, CURRENT)[2], goals), ["step", "prover", "premise", "new_goals", "covered_goals", "covered_rate"]),
             "",
         ])
     out.parent.mkdir(parents=True, exist_ok=True)
