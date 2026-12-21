@@ -1,12 +1,16 @@
 open Hammer_lib
 
-let is_alpha = function 'A'..'Z'|'a'..'z'|'_' -> true | _ -> false
+(* No initial-letter test applies: qualified Rocq names and locals can start
+   with a Unicode letter. *)
+let is_reserved_name s =
+  s = "" || s.[0] = '$' || s = "HAMMER_GOAL"
+  || Hhlib.string_begins_with s "_HAMMER_"
 
-let is_good_dep s = String.length s > 0 && is_alpha (String.get s 0) && not (Hhlib.string_begins_with s "_HAMMER_")
+let drop_reserved lst = List.filter (fun s -> not (is_reserved_name s)) lst
 
 let remove_duplicates = Hhlib.sort_uniq Stdlib.compare
 
-let get_deps lst = List.filter is_good_dep lst
+let get_deps lst = drop_reserved lst
 
 let strip_dollar_suffix s =
   try
@@ -42,8 +46,7 @@ let prefixed_subjects prefix subject lst =
 (* Keep the names carrying [prefix], strip it, and recover the constant behind
    each one with [subject]. *)
 let get_prefixed prefix subject lst =
-  List.filter is_good_dep
-    (prefixed_subjects prefix (fun s -> Some (subject s)) lst)
+  drop_reserved (prefixed_subjects prefix (fun s -> Some (subject s)) lst)
 
 let get_defs lst =
   remove_duplicates (get_prefixed "$_def_" strip_dollar_suffix lst)
@@ -75,20 +78,13 @@ let get_hinvs lst =
              None)
        lst)
 
-let is_reserved_name s =
-  s = "" || s.[0] = '$' || s = "HAMMER_GOAL"
-  || Hhlib.string_begins_with s "_HAMMER_"
-
-let drop_reserved lst = List.filter (fun s -> not (is_reserved_name s)) lst
-
 (* The subjects of the names carrying [prefix], with any split suffix
-   stripped.  No initial-letter filter applies: qualified Rocq names and
-   locals can start with a Unicode letter. *)
+   stripped. *)
 let stripped_subjects prefix lst =
   prefixed_subjects prefix (fun s -> Some (strip_dollar_suffix s)) lst
 
 let get_inversion_premises lst =
-  remove_duplicates (drop_reserved (stripped_subjects "$_inversion_" lst))
+  remove_duplicates (get_prefixed "$_inversion_" strip_dollar_suffix lst)
 
 let get_inversions lst =
   remove_duplicates
@@ -123,13 +119,28 @@ let get_constructor_code_types lst =
     (fun s ->
        match String.index_opt s '$' with
        | Some stop when 0 < stop && stop + 1 < String.length s ->
-          (* Qualified Rocq names can start with a Unicode letter. *)
           Some (String.sub s 0 stop)
        | _ -> None)
     lst
 
+let get_types ~head lst =
+  let first_type s =
+    Option.map (fun stop -> String.sub s 0 stop) (String.index_opt s '$')
+  in
+  let subjects =
+    stripped_subjects "$_inversion_" lst
+    @ prefixed_subjects "$_inj_" (fun s -> Some s) lst
+    @ prefixed_subjects "$_discrim_" first_type lst
+    @ prefixed_subjects "$_case_" (fun s -> Some (case_name_subject s)) lst
+  in
+  remove_duplicates
+    (drop_reserved
+       (get_constructor_code_types lst
+        @ List.filter_map head subjects))
+
 let get_discrims lst =
-  List.filter (fun (x, y) -> is_good_dep x && is_good_dep y)
+  List.filter
+    (fun (x, y) -> not (is_reserved_name x || is_reserved_name y))
     (List.map
        begin fun s ->
          let s = String.sub s 10 (String.length s - 10) in

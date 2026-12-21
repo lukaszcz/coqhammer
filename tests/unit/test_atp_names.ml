@@ -86,6 +86,28 @@ let () =
   check_strings "duplicates collapsed" [ "Foo.bar" ]
     (Atp_names.get_defs [ "$_def_Foo.bar$conj"; "$_def_Foo.bar$S" ])
 
+(* A hypothesis and a qualified name may start with a Unicode letter. *)
+let () =
+  check_strings "unicode deps" [ "ε"; "Δ.lem" ]
+    (Atp_names.get_deps [ "ε"; "Δ.lem"; "$_def_Δ.lem"; "HAMMER_GOAL" ])
+
+(* The types are those of the constructor codes and the heads of the types
+   of the subjects of the other constructor-derived axioms, reserved or
+   missing heads left out. *)
+let () =
+  let head = function
+    | "Foo.L" | "Foo.N" -> Some "Foo.tree"
+    | "Foo.Z" -> Some "$True"
+    | "Δ.t" -> Some "Δ.t"
+    | "Foo.f" -> Some "Foo.wrong"
+    | _ -> None
+  in
+  check_strings "types" [ "Foo.codes"; "Foo.tree"; "Δ.t" ]
+    (Atp_names.get_types ~head
+       [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.N";
+         "$_inversion_Δ.t$2"; "$_case_$_case_Foo.Z$2$O"; "$_case_Bar.u$1$link";
+         "$_def_Foo.f" ])
+
 let () =
   if !failures > 0 then
     begin

@@ -2,9 +2,10 @@
    ones tptp_out emitted, so recovering the Coq constant behind one is a matter
    of stripping the axiom-kind prefix and the suffix that a split axiom carries.
    This module holds the part of that decoding which needs nothing from Rocq, so
-   that it can be exercised by a plain OCaml unit test (tests/unit). *)
-
-val is_good_dep : string -> bool
+   that it can be exercised by a plain OCaml unit test (tests/unit).  The
+   get_ functions but [get_hinvs] leave out the reserved names, which the
+   translation invents: empty, '$'-initial, HAMMER_GOAL, or with the prefix
+   _HAMMER_.  No other filter applies, so a Unicode-initial name is kept. *)
 
 val remove_duplicates : string list -> string list
 
@@ -33,9 +34,7 @@ val hinv_name : hinv -> string
 val is_hinv_name : string -> bool
 
 (* The inversion hints: the families of the $_inversion_ axioms and of the
-   local facts.  Reserved names (empty, '$'-initial, HAMMER_GOAL, or with the
-   prefix _HAMMER_) are excluded; no initial-letter filter applies, so a Unicode-initial
-   family is kept. *)
+   local facts. *)
 val get_inversions : string list -> string list
 
 (* [inversion_hints ~block hinvs hints] is [hints] with each family of a
@@ -46,15 +45,18 @@ val inversion_hints :
   block:(string -> string list) -> hinv list -> string list -> string list
 
 (* The families of the $_inversion_ axioms only: the declarations a minimized
-   problem must keep (a local fact travels with its hypothesis).  Filtered as
-   for [get_inversions]. *)
+   problem must keep (a local fact travels with its hypothesis). *)
 val get_inversion_premises : string list -> string list
 
 (* The names that may own an axiom of the core: bare premise names, the
    subjects of $_typeof_ and $_def_ axioms, and the hypotheses and equalities
-   of local facts, filtered as for [get_inversions].  Which of them are local
-   hypotheses is for the caller to decide. *)
+   of local facts.  Which of them are local hypotheses is for the caller to
+   decide. *)
 val get_owners : string list -> string list
 val get_injections : string list -> string list
-val get_constructor_code_types : string list -> string list
 val get_discrims : string list -> (string * string) list
+
+(* The (co)inductive types: those of the $_ctor_code_ axioms, and the heads
+   [head s] of the types of the subjects [s] of the $_inversion_, $_inj_,
+   $_discrim_ (its first type) and $_case_ axioms. *)
+val get_types : head:(string -> string option) -> string list -> string list

@@ -120,42 +120,22 @@ let axiom_name_of_line ln =
     let name = String.trim (String.sub ln !start (!stop - !start)) in
     if name = "" then raise (Parse_error ln) else name
 
-let get_types lst =
-  remove_duplicates
-    (get_constructor_code_types lst @ List.filter is_good_dep
-       (List.map
-          begin fun s ->
-            try
-              let s =
-                if Hhlib.string_begins_with s "$_inversion_" then
-                  strip_dollar_suffix (String.sub s 12 (String.length s - 12))
-                else if Hhlib.string_begins_with s "$_inj_" then
-                  String.sub s 6 (String.length s - 6)
-                else if Hhlib.string_begins_with s "$_discrim_" then
-                  let s = String.sub s 10 (String.length s - 10) in
-                  let i = String.index s '$' in
-                  String.sub s 0 i
-                else if Hhlib.string_begins_with s "$_case_" then
-                  case_name_subject (String.sub s 7 (String.length s - 7))
-                else
-                  "$none"
-              in
-              let tgt =
-                Coq_typing.get_type_app_target (Coqterms.coqdef_type (Defhash.find s))
-              in
-              match tgt with
-              | Coqterms.Const(x) -> x
-              | _ -> "$none"
-            with _ ->
-              "$none"
-          end
-          lst))
+(* The head of the type of the declaration [s] in Defhash. *)
+let type_head s =
+  try
+    match
+      Coq_typing.get_type_app_target (Coqterms.coqdef_type (Defhash.find s))
+    with
+    | Coqterms.Const(x) -> Some x
+    | _ -> None
+  with _ ->
+    None
 
 let get_atp_info names =
   { deps = get_deps names; defs = get_defs names; typings = get_typings names;
     cases = get_cases names; inversions = get_inversions names;
     injections = get_injections names; discrims = get_discrims names;
-    types = get_types names; owners = get_owners names;
+    types = get_types ~head:type_head names; owners = get_owners names;
     inversion_premises = get_inversion_premises names;
     hinvs = get_hinvs names }
 

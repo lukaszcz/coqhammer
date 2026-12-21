@@ -3,28 +3,26 @@ open Hh_term
 (* What the ATP used in the proof, read off the decoded names of the axioms
    of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
    subject of a prefixed name is what follows the prefix, without the
-   suffix ($...) of a split axiom.  Each field names its filter: "good" is
-   Atp_names.is_good_dep (an ASCII letter or '_' first, no _HAMMER_ prefix);
-   "unreserved" is not empty, not '$'-initial, not HAMMER_GOAL and not
-   beginning with _HAMMER_, so a Unicode-initial name passes it.  Every list
-   but [deps], [injections] and [discrims] is sorted, without duplicates. *)
+   suffix ($...) of a split axiom.  No field holds a name Atp_names reserves.
+   Every list but [deps], [injections] and [discrims] is sorted, without
+   duplicates. *)
 type atp_info = {
-  deps : string list; (* bare names, hypotheses included; good *)
-  defs : string list; (* subjects of $_def_; good *)
-  typings : string list; (* subjects of $_typeof_; good *)
-  cases : string list; (* suffixed subjects of $_case_, every such prefix peeled; good *)
-  inversions : string list; (* [inversion_premises] and the families of [hinvs]; unreserved *)
-  injections : string list; (* subjects of $_inj_, suffix kept; good *)
-  discrims : (string * string) list; (* the two types of $_discrim_<a>$<b>; good *)
-  (* (co)inductive types: of the $_ctor_code_ axioms, unfiltered, and the
-     good heads of the target types (in Defhash) of the subjects of
-     $_inversion_, $_inj_, $_discrim_ and $_case_ *)
+  deps : string list; (* bare names, hypotheses included *)
+  defs : string list; (* subjects of $_def_ *)
+  typings : string list; (* subjects of $_typeof_ *)
+  cases : string list; (* suffixed subjects of $_case_, every such prefix peeled *)
+  inversions : string list; (* [inversion_premises] and the families of [hinvs] *)
+  injections : string list; (* subjects of $_inj_, suffix kept *)
+  discrims : (string * string) list; (* the two types of $_discrim_<a>$<b> *)
+  (* (co)inductive types: of the $_ctor_code_ axioms, and the heads of the
+     target types (in Defhash) of the subjects of $_inversion_, $_inj_,
+     $_discrim_ and $_case_ *)
   types : string list;
   (* bare names, subjects of $_typeof_ and of $_def_, and the hypotheses and
-     equalities of [hinvs]; unreserved *)
+     equalities of [hinvs] *)
   owners : string list;
-  inversion_premises : string list; (* subjects of $_inversion_; unreserved *)
-  hinvs : Atp_names.hinv list; (* the $_hinv_ names; unfiltered *)
+  inversion_premises : string list; (* subjects of $_inversion_ *)
+  hinvs : Atp_names.hinv list; (* the $_hinv_ names *)
 }
 
 val prn_atp_info : atp_info -> string
