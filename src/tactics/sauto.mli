@@ -73,12 +73,6 @@ val scongruence : s_opts -> unit Proofview.tactic
 val sfirstorder : s_opts -> unit Proofview.tactic
 val strivial : s_opts -> unit Proofview.tactic
 
-val add_unfold_hint : Constant.t -> unit
-val add_ctrs_hint : inductive -> unit
-val add_simple_split_hint : inductive -> unit
-val add_case_split_hint : inductive -> unit
-val add_inversion_hint : inductive -> unit
-
 val print_actions : s_opts -> unit Proofview.tactic
 
 val unshelve : 'a Proofview.tactic -> unit Proofview.tactic

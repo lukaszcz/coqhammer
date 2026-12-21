@@ -10,11 +10,7 @@ val intern_constr : Environ.env -> Evd.evar_map -> Constrexpr.constr_expr ->
 val body_of_constant : Constant.t ->
   (Constr.constr * unit Opaqueproof.delayed_universes * UVars.AbstractContext.t) option
 
-val exists_global : string -> bool
-
 val match_globref : ModPath.t -> GlobRef.t -> bool
-
-val get_constr : string -> EConstr.t
 
 val get_global : string -> GlobRef.t
 
@@ -22,13 +18,9 @@ val get_global_from_id : Id.t -> GlobRef.t
 
 val get_inductive : string -> inductive
 
-val get_inductive_from_id : Id.t -> inductive
-
 val get_inductive_from_qualid : Libnames.qualid -> inductive
 
 val get_const : string -> Constant.t
-
-val get_const_from_id : Id.t -> Constant.t
 
 val get_const_from_qualid : Libnames.qualid -> Constant.t
 
@@ -37,8 +29,6 @@ val get_global_name : GlobRef.t -> string
 val get_ind_name : inductive -> string
 
 val lib_ref_name : string -> string
-
-val get_ind_nparams : inductive -> int
 
 val get_ind_constrs : inductive -> Constr.t list
 
@@ -59,14 +49,6 @@ val ltac_apply : string -> Tacexpr.glob_tactic_arg list -> unit Proofview.tactic
 val ltac_eval : string -> Tacinterp.Value.t list -> unit Proofview.tactic
 
 val get_hyps : Proofview.Goal.t -> (Id.t * EConstr.t) list
-
-val drop_lambdas : Evd.evar_map -> int -> EConstr.t -> EConstr.t
-
-val take_lambdas : Evd.evar_map -> int -> EConstr.t -> (Name.t EConstr.binder_annot * EConstr.t) list
-
-val drop_prods : Evd.evar_map -> int -> EConstr.t -> EConstr.t
-
-val take_prods : Evd.evar_map -> int -> EConstr.t -> (Name.t EConstr.binder_annot * EConstr.t) list
 
 val drop_all_lambdas : Evd.evar_map -> EConstr.t -> EConstr.t
 
@@ -100,16 +82,10 @@ val map_fold_constr_ker : (int -> 'a -> Constr.t -> 'a * Constr.t) ->
                           'a -> Constr.t ->
                           'a * Constr.t
 
-val map_constr_ker : (int -> Constr.t -> Constr.t) -> Constr.t -> Constr.t
-
 val fold_constr_ker : (int -> 'a -> Constr.t -> 'a) -> 'a -> Constr.t -> 'a
 
 (* De Bruijn indices in Rel are 1-based *)
 val rel_occurs : Evd.evar_map -> EConstr.t -> int list -> bool
-
-val shift_binders_down : Evd.evar_map -> int -> EConstr.t -> EConstr.t
-
-val shift_binders_up : Evd.evar_map -> int -> EConstr.t -> EConstr.t
 
 val is_False : Evd.evar_map -> EConstr.t -> bool
 
@@ -117,17 +93,9 @@ val is_atom : Evd.evar_map -> EConstr.t -> bool
 
 val is_ind_atom : Evd.evar_map -> EConstr.t -> bool
 
-val is_product : Evd.evar_map -> EConstr.t -> bool
-
 val get_app_head : Evd.evar_map -> EConstr.t -> EConstr.t
 
-val get_head : Evd.evar_map -> EConstr.t -> EConstr.t
-
-val get_app_head_red : Evd.evar_map -> EConstr.t -> EConstr.t
-
 val get_head_red : Evd.evar_map -> EConstr.t -> EConstr.t
-
-val print_constr : Evd.evar_map -> EConstr.t -> unit
 
 val constr_to_string : Evd.evar_map -> EConstr.t -> string
 
@@ -136,8 +104,6 @@ val constr_expr_to_string : Evd.evar_map -> Constrexpr.constr_expr -> string
 val constant_to_string : Constant.t -> string
 
 val inductive_to_string : inductive -> string
-
-val globref_to_string : GlobRef.t -> string
 
 type hint
 

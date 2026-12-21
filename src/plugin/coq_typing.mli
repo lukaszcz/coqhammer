@@ -26,5 +26,4 @@ val destruct_type_app : coqterm (* type *) ->
   coqterm (* app target *) * coqterm list (* targs *) * (string * coqterm) list (* args *)
 
 val get_type_args : coqterm (* type *) -> (string * coqterm) list
-val get_type_target : coqterm (* type *) -> coqterm
 val get_type_app_target : coqterm (* type *) -> coqterm

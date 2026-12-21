@@ -400,5 +400,4 @@ let destruct_type_app ty =
   (tgt, targs, cargs)
 
 let get_type_args ty = snd (destruct_type_eval ty)
-let get_type_target ty = fst (destruct_type ty)
 let get_type_app_target ty = let (t, _, _) = destruct_type_app ty in t

@@ -77,5 +77,3 @@ let rec const_gt c1 c2 =
     end
 
 let lpo = gt const_gt
-
-let clear_cache () = Hashtbl.clear lpo_cache

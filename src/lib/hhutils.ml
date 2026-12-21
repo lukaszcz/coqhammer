@@ -5,13 +5,6 @@ open Ltac_plugin
 let intern_constr env evd cexpr =
   Constrintern.interp_constr_evars env evd cexpr
 
-let to_constr r =
-  match r with
-  | Names.GlobRef.VarRef(v) -> EConstr.mkVar v
-  | Names.GlobRef.ConstRef(c) -> EConstr.UnsafeMonomorphic.mkConst c
-  | Names.GlobRef.IndRef(i) -> EConstr.UnsafeMonomorphic.mkInd i
-  | Names.GlobRef.ConstructRef(cr) -> EConstr.UnsafeMonomorphic.mkConstruct cr
-
 (* Access the (possibly opaque) body of a constant. [Library.indirect_accessor]
    is deprecated (Rocq 8.20) in favour of coqpp's "opaque_access" state
    specifier, but that specifier is only available in VERNAC EXTEND bodies --
@@ -29,12 +22,6 @@ let get_global_from_id id =
 let get_global s =
   Nametab.locate (Libnames.qualid_of_string s)
 
-let exists_global s =
-  try
-    ignore (get_global s);
-    true
-  with Not_found -> false
-
 let match_globref m g =
   let (p2, id2) = Libnames.repr_path (Nametab.path_of_global g)
   in
@@ -49,16 +36,8 @@ let match_globref m g =
   in
   pom l1 l2
 
-let get_constr s =
-  to_constr (get_global s)
-
 let get_inductive s =
   match get_global s with
-  | Names.GlobRef.IndRef(i) -> i
-  | _ -> failwith "not an inductive type"
-
-let get_inductive_from_id id =
-  match get_global_from_id id with
   | Names.GlobRef.IndRef(i) -> i
   | _ -> failwith "not an inductive type"
 
@@ -72,11 +51,6 @@ let get_inductive_from_qualid q =
 
 let get_const s =
   match get_global s with
-  | Names.GlobRef.ConstRef(c) -> c
-  | _ -> failwith "not a constant"
-
-let get_const_from_id id =
-  match get_global_from_id id with
   | Names.GlobRef.ConstRef(c) -> c
   | _ -> failwith "not a constant"
 
@@ -105,11 +79,6 @@ let lib_ref_name =
        let name = get_global_name (Rocqlib.lib_ref s) in
        Hashtbl.add cache s name;
        name
-
-let get_ind_nparams ind =
-  let mind = fst (Inductive.lookup_mind_specif (Global.env ()) ind) in
-  let open Declarations in
-  mind.mind_nparams
 
 let get_ind_constrs ind =
   let mind = fst (Inductive.lookup_mind_specif (Global.env ()) ind) in
@@ -173,46 +142,6 @@ let get_hyps gl =
     (Proofview.Goal.hyps gl)
 
 (***************************************************************************************)
-
-let rec drop_lambdas evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    t
-  else
-    match kind evd t with
-    | Lambda (na, ty, body) -> drop_lambdas evd (n - 1) body
-    | _ -> t
-
-let rec take_lambdas evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    []
-  else
-    match kind evd t with
-    | Lambda (na, ty, body) -> (na, ty) :: take_lambdas evd (n - 1) body
-    | _ -> []
-
-let rec drop_prods evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    t
-  else
-    match kind evd t with
-    | Prod (na, ty, body) -> drop_prods evd (n - 1) body
-    | _ -> t
-
-let rec take_prods evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    []
-  else
-    match kind evd t with
-    | Prod (na, ty, body) -> (na, ty) :: take_prods evd (n - 1) body
-    | _ -> []
 
 let rec drop_all_lambdas evd t =
   let open Constr in
@@ -556,8 +485,6 @@ let map_fold_constr_ker f acc t =
   in
   hlp 0 acc t
 
-let map_constr_ker f x = snd (map_fold_constr_ker (fun m () t -> ((), f m t)) () x)
-
 let fold_constr_ker f acc x = fst (map_fold_constr_ker (fun m acc t -> (f m acc t, t)) acc x)
 
 let rel_occurs evd t lst =
@@ -572,32 +499,6 @@ let rel_occurs evd t lst =
     false
     evd
     t
-
-let do_shift evd k t =
-  let open Constr in
-  let open EConstr in
-  map_constr
-    begin fun n t ->
-      match kind evd t with
-      | Rel i when i > n -> mkRel (i + k)
-      | _ -> t
-    end
-    evd
-    t
-
-let shift_binders_down evd k t =
-  assert (k >= 0);
-  if k = 0 then
-    t
-  else
-    do_shift evd (-k) t
-
-let shift_binders_up evd k t =
-  assert (k >= 0);
-  if k = 0 then
-    t
-  else
-    do_shift evd k t
 
 let is_False evd t =
   let open Constr in
@@ -627,23 +528,9 @@ let rec is_ind_atom evd t =
   | Ind _ -> true
   | _ -> false
 
-let is_product evd t =
-  let open Constr in
-  let open EConstr in
-  match kind evd t with
-  | Prod _ when not (is_atom evd t) -> true
-  | _ -> false
-
 let get_app_head evd t = match destruct_app evd t with (h, _) -> h
 
-let get_head evd t = match destruct_prod evd t with (_, h, _) -> h
-
-let get_app_head_red evd t = match destruct_app_red evd t with (_, h, _) -> h
-
 let get_head_red evd t = match destruct_prod_red evd t with (_, _, h, _) -> h
-
-let print_constr evd t =
-  Feedback.msg_notice (Printer.pr_constr_env (Global.env ()) evd (EConstr.to_constr evd t))
 
 let constr_to_string evd t =
   Pp.string_of_ppcmds (Printer.pr_constr_env (Global.env ()) evd (EConstr.to_constr evd t))
@@ -656,9 +543,6 @@ let constant_to_string c =
 
 let inductive_to_string ind =
   Pp.string_of_ppcmds (Printer.pr_inductive (Global.env ()) ind)
-
-let globref_to_string g =
-  Pp.string_of_ppcmds (Printer.pr_global g)
 
 (******************************************************************************************)
 (* Code copied from eauto.ml with minor modifications *)

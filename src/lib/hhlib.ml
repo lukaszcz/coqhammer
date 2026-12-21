@@ -2,8 +2,6 @@ module StringSet = Set.Make(String)
 
 let comp f g x = f (g x)
 
-let flip f x y = f y x
-
 let strset_from_lst lst = List.fold_left (fun a x -> StringSet.add x a) StringSet.empty lst
 
 let mk_pairs lst =
@@ -92,12 +90,6 @@ let massoc x lst =
     Some (List.assoc x lst)
   with Not_found ->
     None
-
-let string_contains s1 s2 =
-  let re = Str.regexp_string s2
-  in
-  try ignore (Str.search_forward re s1 0); true
-  with Not_found -> false
 
 let string_begins_with s1 s2 =
   try

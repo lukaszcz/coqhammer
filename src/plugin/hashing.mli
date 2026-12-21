@@ -90,7 +90,6 @@ type lift_counters = {
 
 val counters : string -> lift_counters
 val all_counters : unit -> (string * lift_counters) list
-val reset_counters : unit -> unit
 
 type 'a lift_fun = (coqterm -> coqterm) -> ('a -> 'a)
 

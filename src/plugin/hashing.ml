@@ -634,9 +634,6 @@ let all_counters () =
   List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
     (Hashtbl.fold (fun kind reg acc -> (kind, reg.lr_counters) :: acc) registries [])
 
-let reset_counters () =
-  Hashtbl.iter (fun _ reg -> reg.lr_counters <- zero_counters) registries
-
 (***************************************************************************************)
 
 type 'a lift_fun = (coqterm -> coqterm) -> 'a -> 'a

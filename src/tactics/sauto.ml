@@ -176,28 +176,6 @@ let split_inductives = lazy [
   Utils.get_inductive "Init.Specif.sigT";
 ]
 
-type 'a in_lazy_ref =
-  | LazyRef of 'a Lazy.t
-  | NotLazy of 'a
-
-let lazyref x = ref (LazyRef x)
-let lazyget x = match !x with
-  | LazyRef (lazy v) -> x := NotLazy v; v
-  | NotLazy v -> v
-let lazyset x v = x := NotLazy v
-
-let unfolding_hints = lazyref logic_constants
-let constructor_hints = lazyref logic_inductives
-let simple_split_hints = lazyref split_inductives
-let case_split_hints = ref []
-let inversion_hints = lazyref logic_inductives
-
-let add_unfold_hint c = lazyset unfolding_hints (c :: lazyget unfolding_hints)
-let add_ctrs_hint c = lazyset constructor_hints (c :: lazyget constructor_hints)
-let add_simple_split_hint c = lazyset simple_split_hints (c :: lazyget simple_split_hints)
-let add_case_split_hint c = case_split_hints := c :: !case_split_hints
-let add_inversion_hint c = lazyset inversion_hints (c :: lazyget inversion_hints)
-
 (*****************************************************************************************)
 
 type action =
@@ -494,7 +472,7 @@ let unfolding opts =
   match opts.s_unfolding with
   | SSome lst ->
      if opts.s_hints then
-       do_unfolding (lazyget unfolding_hints @ lst)
+       do_unfolding (Lazy.force logic_constants @ lst)
      else
        do_unfolding lst
   | SAll ->
@@ -584,7 +562,7 @@ let is_simple_split opts evd t =
   let head = Utils.get_head_red evd t in
   match kind evd head with
   | Ind (ind, _) when is_simple_ind ind ->
-     in_sopt_list_ind opts.s_hints (lazyget simple_split_hints) ind opts.s_simple_splits
+     in_sopt_list_ind opts.s_hints (Lazy.force split_inductives) ind opts.s_simple_splits
   | _ -> false
 
 let is_case_split opts evd t =
@@ -597,7 +575,7 @@ let is_case_split opts evd t =
         let open EConstr in
         match kind evd t with
         | Case (ci, _, _, _, _, _, _) when
-               in_sopt_list_ind opts.s_hints !case_split_hints ci.ci_ind opts.s_case_splits ->
+               in_sopt_list_ind opts.s_hints [] ci.ci_ind opts.s_case_splits ->
            raise Exit
         | _ -> acc
       end false evd t
@@ -605,7 +583,7 @@ let is_case_split opts evd t =
       true
 
 let is_inversion opts evd ind args =
-  in_sopt_list_ind opts.s_hints (lazyget inversion_hints) ind opts.s_inversions &&
+  in_sopt_list_ind opts.s_hints (Lazy.force logic_inductives) ind opts.s_inversions &&
     if eq_ind ind (Lazy.force coq_equality) then
       match args with
       | [|_; t1; t2|] ->
@@ -779,7 +757,7 @@ let case_splitting b_all opts =
          case_splitting_concl_on_tac opts
      in
      List.fold_left (fun tac ind -> tac <*> csplit ind) Tacticals.tclIDTAC
-       (!case_split_hints @ lst)
+       lst
 
 let eager_inverting opts =
   match opts.s_inversions with
@@ -929,7 +907,7 @@ let create_case_actions opts evd t acc =
     let open EConstr in
     match kind evd t with
     | Case (ci, _, _, _, _, c, _) when
-           in_sopt_list_ind opts.s_hints !case_split_hints ci.ci_ind opts.s_case_splits ->
+           in_sopt_list_ind opts.s_hints [] ci.ci_ind opts.s_case_splits ->
        let num_ctrs = Utils.get_ind_nconstrs ci.ci_ind in
        (40 + num_ctrs * 5, num_ctrs, ActDestruct c) :: acc
     | _ -> acc
@@ -1011,7 +989,7 @@ let create_case_unfolding_actions opts evd goal hyps =
     match opts.s_unfolding with
     | SSome lst ->
        if opts.s_hints then
-         create (lazyget unfolding_hints @ lst)
+         create (Lazy.force logic_constants @ lst)
        else
          create lst
     | SAll -> create (get_consts evd (goal :: List.map (fun (_, x, _, _, _) -> x) hyps))
@@ -1076,7 +1054,7 @@ let create_actions extra opts evd goal hyps gl =
     let open EConstr in
     match kind evd ghead with
     | Ind (ind, _) when
-           in_sopt_list_ind opts.s_hints (lazyget constructor_hints) ind opts.s_constructors ->
+           in_sopt_list_ind opts.s_hints (Lazy.force logic_inductives) ind opts.s_constructors ->
        (constrs_cost ind, constrs_nsubgoals ind, ActConstructor) :: actions
     | _ ->
        actions
@@ -1100,7 +1078,7 @@ let create_actions extra opts evd goal hyps gl =
     let open EConstr in
     match kind evd ghead0 with
     | Const (c, _) when
-           in_sopt_list_const opts.s_hints (lazyget unfolding_hints) c opts.s_unfolding ->
+           in_sopt_list_const opts.s_hints (Lazy.force logic_constants) c opts.s_unfolding ->
        (60, 1, ActUnfold c) :: actions
     | _ ->
        actions
