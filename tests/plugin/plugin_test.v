@@ -56,4 +56,4 @@ Proof. intros n m. try hammer. Abort.
    limit, so it stops a tactic that does not terminate. *)
 Ltac loop := idtac; loop.
 Goal True.
-Proof. Timeout 10 (try ptimeout 0 loop). exact I. Qed.
+Proof. Timeout 10 (tryif ptimeout 0 loop then fail else idtac). exact I. Qed.
