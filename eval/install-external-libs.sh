@@ -16,9 +16,10 @@
 # The switch's Rocq, dune and OCaml versions never change: every opam install
 # names rocq-core, rocq-runtime, rocq-stdlib, dune and the OCaml compiler
 # packages at their installed versions, and runs only after opam's plan for
-# that very command shows nothing but new installs.  Any upgrade, downgrade,
-# recompile or removal aborts the script.  rocq-released is ranked below
-# default, whose package definitions it would otherwise override.
+# that very command shows nothing but new installs, apart from the package it
+# installs or rebuilds.  Any other upgrade, downgrade, recompile or removal
+# aborts the script.  rocq-released is ranked below default, whose package
+# definitions it would otherwise override.
 #
 # The pinned versions match eval/artifacts/extraction-confirmation/provenance.env
 # (commit bf435563).  The script is idempotent: it skips a package already
@@ -40,7 +41,7 @@ dry_run=false
 case "${1:-}" in
   --dry-run) dry_run=true ;;
   -h|--help)
-    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
     exit 0 ;;
   "" ) ;;
   * ) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -122,10 +123,11 @@ checked_opam() {
   run "$@"
 }
 
-# Install the given packages with the held packages pinned to their installed
-# versions, after checking opam's plan for exactly that command.
+# Install version $2 of package $1 with the held packages pinned to their
+# installed versions, after checking opam's plan for exactly that command: it
+# may replace an installed $1 of another version, but may only install others.
 held_install() {
-  checked_opam "" opam install -y "$@" "${held[@]}"
+  checked_opam "$1" opam install -y "$1.$2" "${held[@]}"
 }
 
 install_pkg() {
@@ -134,7 +136,7 @@ install_pkg() {
   if [ "$have" = "$want" ]; then
     log "$pkg $want already installed; skipping"
   else
-    held_install "$pkg.$want"
+    held_install "$pkg" "$want"
   fi
 }
 
@@ -208,7 +210,7 @@ else
     log "rocq-equations dev is not known to be built from the checkout; rebuilding it"
     checked_opam rocq-equations opam reinstall -y rocq-equations
   else
-    held_install rocq-equations.dev
+    held_install rocq-equations dev
   fi
   [ "$dry_run" = true ] || printf '%s\n' "$want_stamp" > "$stamp"
 fi
