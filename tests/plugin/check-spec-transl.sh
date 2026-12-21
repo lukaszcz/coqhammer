@@ -1,153 +1,190 @@
-#!/bin/bash
-# Asserts on the outputs spec_transl.v writes to spec_transl.d/.  Each row
-# names an output, which must not be empty, + (some line matches) or - (no
-# line matches), and an extended regular expression in which %D, %M and %N
-# stand for the module prefixes spec_defs., spec_transl. and
-# Corelib.Init.Datatypes.
+#!/usr/bin/env bash
+# Asserts on the outputs spec_transl.v writes to spec_transl.d/: on the form
+# the translation options give the axioms, with has/lacks, and on what the
+# axioms state, with entails (transl-meaning-lib.sh).  has and lacks name an
+# output, which must not be empty, and an extended regular expression that
+# some line, renamed by canon_lines, must or must not match; in it %D, %M and
+# %N stand for the module prefixes spec_defs., spec_transl. and
+# Corelib.Init.Datatypes.  In a formula, {D.x}, {M.x} and {N.x} stand for
+# {spec_defs.x}, {spec_transl.x} and {Corelib.Init.Datatypes.x}.
 set -eu
 dir=${1:-spec_transl.d}
+assert_context=spec_transl
+# shellcheck source=tests/plugin/transl-meaning-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-meaning-lib.sh"
 status=0
 
-while read -r file sign regex; do
-  case "$file" in ''|'#'*) continue ;; esac
+matches() {
+  local regex=$2
   regex=${regex//%D/spec_defs\\.}
   regex=${regex//%M/spec_transl\\.}
   regex=${regex//%N/Corelib\\.Init\\.Datatypes\\.}
-  if [ ! -s "$dir/$file" ]; then
-    echo "spec_transl assertion FAILED: $file is missing or empty" >&2
-    status=1; continue
-  fi
-  if grep -Eq -- "$regex" "$dir/$file"; then found=+; else found=-; fi
-  if [ "$found" != "$sign" ]; then
-    echo "spec_transl assertion FAILED: $file $sign $regex" >&2
-    status=1
-  fi
-done <<'EOF'
+  [ -s "$dir/$1" ] || { meaning_fail "$1 is missing or empty"; return 2; }
+  canon_lines "$dir/$1" | grep -Eq -- "$regex"
+}
+has() { matches "$1" "$3" || meaning_fail "$2 ($1 has no line matching $3)" || status=1; }
+lacks() {
+  local found=0
+  matches "$1" "$3" || found=$?
+  [ "$found" -ne 0 ] || meaning_fail "$2 ($1 has a line matching $3)" || status=1
+  [ "$found" -ne 2 ] || status=1
+}
+holds() {
+  local i
+  local -a args=("$@")
+  for ((i = 3; i < ${#args[@]}; i += 2)); do
+    args[i]=${args[i]//\{D./\{spec_defs.}
+    args[i]=${args[i]//\{M./\{spec_transl.}
+    args[i]=${args[i]//\{N./\{Corelib.Init.Datatypes.}
+  done
+  entails "$dir/$1" "$2" "${args[@]:2}" || status=1
+}
+# The lines of $2 that contain $1, renamed together.
+lines() { grep -F -- "$1" "$dir/$2" | canon_names; }
+same() {
+  [ -n "$(lines "$2" "$3")" ] && [ "$(lines "$2" "$3")" = "$(lines "$2" "$4")" ] ||
+    meaning_fail "$1 ($3 and $4 differ on the lines with $2)" || status=1
+}
+
 # InversionGuardOmission: the inverse of ev has the bare ev premise, and the
 # typing guard of the index when unset.
-d_ev.out + ^\$_inversion_%Dev: !\[[^]]*\]: \(\(\(=> @ \(%Dev @
-guards_ev.out + ^\$_inversion_%Dev: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Nnat\)\) @ \(\(=> @ \(%Dev @
+has d_ev.out "the inverse omits the guard of the index" \
+  '^\$_inversion_%Dev: !\[[^]]*\]: \(\(\(=> @ \(%Dev @'
+has guards_ev.out "unset, the inverse guards the index" \
+  '^\$_inversion_%Dev: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Nnat\)\) @ \(\(=> @ \(%Dev @'
 # ClosureGuards: each universal of the inverse of vec is guarded by its type.
-d_vec.out - ^\$_inversion_%Dvec: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ Type\)\) @ !\[
-closure_vec.out + ^\$_inversion_%Dvec: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ Type\)\) @ !\[
+lacks d_vec.out "unset, the inverse has no closure guards" \
+  '^\$_inversion_%Dvec: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ Type\)\) @ !\['
+has closure_vec.out "the inverse has closure guards" \
+  '^\$_inversion_%Dvec: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ Type\)\) @ !\['
 # InversionSimplification: the index equal to a constructor argument is
 # substituted instead of being bound by an existential.
-d_tagged.out - ^\$_inversion_%Mtagged: .*\?\[
-unsimpl_tagged.out + ^\$_inversion_%Mtagged: .*\?\[
-# An alternative of an inverse without index equations is its conjuncts,
-# with no trivial conjunct.
-d_lk.out - ^\$_inversion_%Mlk: .*\$True
-# AppliedTyping: a function has a typing axiom for its applications.
-d_S.out + ^\$_typeof_%NS\$applied:
-unapplied_S.out + ^\$_typeof_%NS:
-unapplied_S.out - ^\$_typeof_%NS\$applied:
-facts.p + ^fof\('\$_typeof_g\$applied', axiom,
-noapplied.p - ^fof\('\$_typeof_g\$applied', axiom,
-# Unset, a type with erasable content has its membership and its applied
-# typing conjoined under the one typing axiom.
-unapplied_fb.out + ^\$_typeof_%Mfb: \(\(& @ \(\(\$HasType @ %Mfb\) @ .*\)\) @ !\[[^]]*\]: .*\(\$HasType @ \(%Mfb @ [^)]*\)\) @ %Nbool\)
+lacks d_tagged.out "the inverse substitutes the index" '^\$_inversion_%Mtagged: .*\?\['
+has unsimpl_tagged.out "unset, the inverse binds the index" '^\$_inversion_%Mtagged: .*\?\['
+lacks d_lk.out "an alternative without index equations has no trivial conjunct" \
+  '^\$_inversion_%Mlk: .*\$True'
+# AppliedTyping: a function has a typing axiom for its applications.  Unset,
+# a type with erasable content keeps its applied typing in the typing axiom.
+has d_S.out "a constructor has its applied typing" '^\$_typeof_%NS\$applied:'
+has unapplied_S.out "unset, a constructor has its typing" '^\$_typeof_%NS:'
+lacks unapplied_S.out "unset, a constructor has no applied typing" '^\$_typeof_%NS\$applied:'
+has facts.p "a hypothesis has its applied typing" "^fof\\('\\\$_typeof_g\\\$applied', axiom,"
+lacks noapplied.p "unset, a hypothesis has no applied typing" "^fof\\('\\\$_typeof_g\\\$applied',"
+holds unapplied_fb.p '^\$_typeof_spec_transl\.fb$' \
+  "unset, the typing of a function on a subset states its applied typing" \
+  '![X]: ({Corelib.Init.Specif.sig_$t}({N.nat}, {$_lam_1}, X) => {N.bool_$t}({M.fb_$a1}(X)))'
 # MutualFixpoints: the equations of even call the global odd, whose
 # equations the problem of even states, and a fresh copy of odd when unset.
-d_even.out + ^\$_def_%Meven\$S: .* = \(%Modd @
-unmutual_even.out + ^\$_def_%Meven\$S: .* = \(\$_fix_[^ ]*odd @
-even.p + ^fof\('\$_def_%Modd\$S',
+holds even.p '^\$_def_spec_transl\.(even|odd)\$' \
+  "the equations of even call the global odd" \
+  '![X]: ({M.even_$a1}({N.S_$a1}(X)) = {M.odd_$a1}(X))' \
+  "the problem of even states the equations of odd" \
+  '![X]: ({M.odd_$a1}({N.S_$a1}(X)) = {M.even_$a1}(X))'
+has unmutual_even.out "unset, the equations of even call a fresh copy of odd" \
+  '^\$_def_%Meven\$S: .* = \(\$_fix_1_[^ ]*odd @'
 # IndexTerms: a computed constructor index stays a term.
-d_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
-unindexed_app3.out + ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(\(\$_fix_[^ ]* @
-unindexed_app3.out - ^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @
+has d_app3.out "the inverse states the computed index" \
+  '^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @'
+has unindexed_app3.out "unset, the inverse lifts the computed index" \
+  '^\$_inversion_%Mapp3: .* = \(%NS @ \(\(\(\$_fix_1_[^ ]* @'
+lacks unindexed_app3.out "unset, the inverse does not state the computed index" \
+  '^\$_inversion_%Mapp3: .* = \(%NS @ \(\(Corelib\.Init\.Nat\.add @'
 # The guards at an enumeration are the membership atom of its type, whose
-# definition states its constructors with no trivial conjunct.
-d_fc_ax.out + ^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)
-d_fc_ax.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ \(\([|] @ \([^ ]* = %MCode0\)\)
-d_fc_ax.out - ^\$_member_.*\$True
+# definition, stated once, states its constructors with no trivial conjunct.
+has d_fc_ax.out "the guards at an enumeration are its membership atoms" \
+  '^%Mfc_ax: !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\) @ !\[[^]]*\]: \(\(\(=> @ \(\(\$HasType @ [^)]*\) @ %Mcodes\)\)'
+lacks d_fc_ax.out "the membership definition has no trivial conjunct" '^\$_member_.*\$True'
+[ "$(grep -c '^\$_member_' "$dir/d_fc_ax.out")" = 1 ] ||
+  meaning_fail "the two guards at codes share one membership definition" || status=1
+codes_def='![X]: ({M.codes_$t}(X) <=> (X = {M.Code0} | X = {M.Code1} | X = {M.Code2} | X = {M.Code3} | X = {M.Code4} | X = {M.Code5} | X = {M.Code6} | X = {M.Code7} | X = {M.Code8} | X = {M.Code9}))'
+holds fc_ax.p '^\$_member_' \
+  "the membership definition of an enumeration states its constructors" "$codes_def"
 # A type that occurs as a term has the membership definition of its instance.
-d_q_bool.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %Nbool\)\) @ \(\([|] @
-d_q_empty.out + ^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ %NEmpty_set\)\) @ \$False\)\)$
+holds q_bool.p '^\$_member_' "the membership definition of bool" \
+  '![X]: ({N.bool_$t}(X) <=> (X = {N.true} | X = {N.false}))'
+holds q_empty.p '^(\$_member_|_HAMMER_COQ_FALSE$)' "the membership definition of Empty_set" \
+  '![X]: ~ {N.Empty_set_$t}(X)'
 # A type converted to propositions lifted at each occurrence has none: no
 # guard can share its instance.
-d_q_dec.out + ^%Mq_dec: .*Corelib\.Init\.Specif\.sumbool
-d_q_dec.out - ^\$_member_
-# PredicatePatternRules: the inversion of ev at 1 and at S (S n).
-d_ev.out - ^\$_inversion_%Dev\$
-rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: \(~ @ \(%Dev @ \(%NS @ %NO\)\)\)$
-rules_ev.out + ^\$_inversion_%Dev\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Dev @ \(%NS @ \(%NS @ [^)]*\)\)\)\) @ .*\(%Dev @ [^)]*\)\)\)\)$
+has d_q_dec.out "q_dec states its sumbool" '^%Mq_dec: .*Corelib\.Init\.Specif\.sumbool'
+lacks d_q_dec.out "a sumbool of lifted propositions has no membership definition" '^\$_member_'
+# PredicatePatternRules: the inversion of ev at 1 and at S (S n), the same
+# with 16 and with 128 selected premises.
+lacks d_ev.out "unset, ev has no rules" '^\$_inversion_%Dev\$'
+holds rules16.p '^\$_inversion_spec_defs\.ev\$' \
+  "the rule of ev at 1" '~ {D.ev_$a1}({N.S_$a1}({N.O}))' \
+  "the rule of ev at S (S n)" '![X]: ({D.ev_$a1}({N.S_$a1}({N.S_$a1}(X))) => {D.ev_$a1}(X))'
+same "the rules of ev do not depend on the premises" \
+  "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p
 # A split whose constructor term keeps a proof parameter, jc refl0 against
 # jc eq_refl, is not made: at_refl has its inverse and no rule.
-rules_at_refl.out + ^\$_inversion_%Mat_refl:
-rules_at_refl.out - ^\$_inversion_%Mat_refl\$
+has rules_at_refl.out "a family indexed by a proof has its inverse" '^\$_inversion_%Mat_refl:'
+lacks rules_at_refl.out "a family indexed by a proof has no rules" '^\$_inversion_%Mat_refl\$'
 # The declared type of huge2 is over the work of a split below the first:
 # huge has the rule at S x and none deeper.
-rules_huge.out + ^\$_inversion_%Mhuge\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Mhuge @ \(%NS @ var_[^ ()]*\)\)\)
-rules_huge.out - ^\$_inversion_%Mhuge\$[0-9]+: .*\(%Mhuge @ \(%NS @ \(%NS @
+has rules_huge.out "huge has the rule at S x" \
+  '^\$_inversion_%Mhuge\$[0-9]+: !\[[^]]*\]: \(\(\(=> @ \(%Mhuge @ \(%NS @ var_[^ ()]*\)\)\)'
+lacks rules_huge.out "huge has no rule below S x" '^\$_inversion_%Mhuge\$[0-9]+: .*\(%Mhuge @ \(%NS @ \(%NS @'
 # DataPatternRules: the inversion of vec at 0 and of fin at 0.
-d_vec.out - ^\$_inversion_%Dvec\$
-drules_vec.out + ^\$_inversion_%Dvec\$[0-9]+: .*\(%Dvec @ [^)]*\) @ %NO\)\)\) @ \([^ ]* = \(%Dvnil @
-drules_fin.out + ^\$_inversion_%Dfin\$[0-9]+: !\[[^]]*\]: \(\(~ @ \(\(\$HasType @ [^)]*\) @ \(%Dfin @ %NO\)\)\)\)$
+lacks d_vec.out "unset, vec has no rules" '^\$_inversion_%Dvec\$'
+holds drules_vec.p '^\$_inversion_spec_defs\.vec\$' \
+  "the rule of vec at 0" '![A, X]: ({D.vec_$t}(A, {N.O}, X) => X = {D.vnil_$a1}(A))'
+holds drules_fin.p '^\$_inversion_spec_defs\.fin\$' \
+  "the rule of fin at 0" '![X]: ~ {D.fin_$t}({N.O}, X)'
 # LocalFacts: the inversion of a hypothesis, ev n from ev (S (S n)), False
 # from fin 0, and the cases of fin k from k = S m.
-facts.p + ^fof\('\$_hinv_h[^']*', axiom, cspec__defs_2eev___24a1\(cn\)\)\.$
-facts.p + ^fof\('\$_hinv_x[^']*', axiom, p\(c_24False\)\)\.$
-facts.p + ^fof\('\$_hinv_y[^']*', axiom, \(\(cy = cspec__defs_2eF1___24a1\(cm\)\) [|]
-nofacts.p - ^fof\('\$_hinv_
+holds facts.p '^\$_hinv_h\$' "the local fact of ev (S (S n))" '{D.ev_$a1}({n})'
+holds facts.p '^\$_hinv_x\$' "the local fact of fin 0" 'p({$False})'
+holds facts.p '^\$_hinv_y\$' "the local fact of fin k at k = S m" \
+  '{y} = {D.F1_$a1}({m}) | ?[Z]: {y} = {D.FS_$a2}({m}, Z)'
+lacks nofacts.p "unset, no local facts" "^fof\\('\\\$_hinv_"
 # The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
 # layer: t states its fact.
-tyidx.p + ^fof\('\$_hinv_t[^']*', axiom,
+holds tyidx.p '^\$_hinv_t\$' "the local fact of a proof-indexed family" \
+  '{M.tyidx_$a2}({M.R}, {N.O})'
 # The declarations of huge are over the work of a local fact: h states none,
 # g its own.
-huge.p - ^fof\('\$_hinv_h
-huge.p + ^fof\('\$_hinv_g
+lacks huge.p "a local fact over the work has none" "^fof\\('\\\$_hinv_h"
+holds huge.p '^\$_hinv_g\$' "a local fact beside one over the work" '{D.ev_$a1}({n})'
 # The facts of h1 and h2 are the same but for their bound variables: only
 # the first is stated.
-repeated.p + ^fof\('\$_hinv_h1[^']*', axiom, \?\[
-repeated.p - ^fof\('\$_hinv_h2
+has repeated.p "the first of two equal facts is stated" "^fof\\('\\\$_hinv_h1[^']*', axiom, \\?\\["
+lacks repeated.p "a repeated fact is left out" "^fof\\('\\\$_hinv_h2"
 # A family with eight or more constructors has constructor codes.
-d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
+has d_codes.out "a family of ten constructors has constructor codes" \
+  '^\$_ctor_code_%Mcodes\$%MCode9:'
 # A proof at an index whose type is a match returning Type: the inverse of
 # mixed is stated.
-d_mixed.out + ^\$_inversion_%Mmixed:
+has d_mixed.out "a family indexed by a match on a sort has its inverse" '^\$_inversion_%Mmixed:'
 # A family whose arity is a definition outside the known ones.
-sj.p + ^fof\('_HAMMER_GOAL', conjecture,
+has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conjecture,"
 # A type that reaches itself through the variable of a let: the guard of the
 # conjecture is its membership atom, whose definition is recursive.
-lt.p + ^fof\('_HAMMER_GOAL', conjecture, !\[[^]]*\]:\(cspec__transl_2eLt___24t\(
-lt.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eLt___24t\([^)]*\) <=> .*cspec__transl_2eLt___24t\(
+has lt.p "the guard at a let-recursive type is its membership atom" \
+  "^fof\\('_HAMMER_GOAL', conjecture, !\\[[^]]*\\]:\\(cspec__transl_2eLt___24t\\("
+holds lt.p '^\$_member_' "the membership definition of a let-recursive type" \
+  '![X]: ({M.Lt_$t}(X) <=> (X = {M.lt0} | (X = {M.lt1} & ?[Y]: {M.Lt_$t}(Y))))'
 # A family that meets itself at a growing parameter: the typing of gr is the
 # membership atom of Grow 0, whose definition speaks of Grow 1.
-gr.p + ^fof\('\$_typeof_%Mgr', axiom, cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,
-gr.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eO,[^)]*\) <=> .*cspec__transl_2eGrow___24t\(cCorelib_2eInit_2eDatatypes_2eS___24a1\(cCorelib_2eInit_2eDatatypes_2eO\),
+holds gr.p '^\$_(typeof_spec_transl\.gr$|member_)' \
+  "the typing at an instance of a growing family" '{M.Grow_$t}({N.O}, {M.gr})' \
+  "the membership definition of an instance of a growing family" \
+  '![X]: ({M.Grow_$t}({N.O}, X) <=> (X = {M.grow0_$a1}({N.O}) | (X = {M.grow1_$a1}({N.O}) & ?[Y]: {M.Grow_$t}({N.S_$a1}({N.O}), Y))))'
 # The definition of an instance states the definition of the enumeration its
 # payload mentions.
-wr_nat.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eWr___24t\(
-wr_nat.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2ecodes___24t\(
+holds wr_nat.p '^\$_member_' "the membership definition of an instance" \
+  '![X]: ({M.Wr_$t}({N.nat}, X) <=> (X = {M.wr0_$a1}({N.nat}) | (X = {M.wr1_$a1}({N.nat}) & ?[Y]: {M.codes_$t}(Y))))' \
+  "the membership definition of the enumeration in its payload" "$codes_def"
 # ClosureGuards: the proof in the equation of kx_n at kx1 is guarded by its
 # proposition, an existential.
-closure_kx_n.p + ^fof\('\$_def_%Mkx_n\$kx1', axiom, .*\]:\(\?\[
+has closure_kx_n.p "the proof in an equation is guarded by its proposition" \
+  "^fof\\('\\\$_def_%Mkx_n\\\$kx1', axiom, .*\\]:\\(\\?\\["
 # The lift of nat -> Hf, built in the definition of Hf, states the atom of
-# Hf, so the definition comes with the lift where it is reused.
-sc_after.p + ^fof\('\$_member_[^']*', axiom, !\[[^]]*\]:\(cspec__transl_2eHf___24t\([^)]*\) <=>
-EOF
-
-# The two guards at codes share one definition.
-if [ "$(grep -c '^\$_member_' "$dir/d_fc_ax.out")" != 1 ]; then
-  echo "spec_transl assertion FAILED: d_fc_ax.out states other than one membership definition" >&2
-  status=1
-fi
-
-# Whether the lines that contain $1 are in $2 and the same in $3, up to the
-# numbering of fresh names.
-lines() { grep -F "$1" "$dir/$2" | sed 's/[0-9][0-9]*/N/g'; }
-same() { [ -n "$(lines "$1" "$2")" ] && [ "$(lines "$1" "$2")" = "$(lines "$1" "$3")" ]; }
-
-# The rules of ev are the same with 16 and with 128 selected premises.
-if ! same "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p; then
-  echo "spec_transl assertion FAILED: the rules of ev depend on the premises" >&2
-  status=1
-fi
-
-# The guard of sc_ax and the definition of Sc are stated the same way whether
-# or not the lift in the carrier guard of Sc was built before.
-if ! same "cspec__transl_2eSc___24t(" sc_fresh.p sc_after.p; then
-  echo "spec_transl assertion FAILED: the guard of sc_ax depends on the lifts built before" >&2
-  status=1
-fi
+# Hf, so the definition comes with the lift where it is reused; and the
+# guard of sc_ax and the definition of Sc, whose carrier guard has that lift,
+# are stated the same way whether or not the lift was built before.
+holds sc_after.p '^\$_member_' "the definition of a type comes with its reused lift" \
+  '![X]: ({M.Hf_$t}(X) <=> (X = {M.hf0} | X = {M.hf1} | X = {M.hf2} | X = {M.hf3} | X = {M.hf4} | X = {M.hf5} | X = {M.hf6} | X = {M.hf7} | (X = {M.hf8} & ?[Y]: {$_arrow_$t}({N.nat}, {M.Hf}, Y))))'
+same "the guard of sc_ax does not depend on the lifts built before" \
+  "cspec__transl_2eSc___24t(" sc_fresh.p sc_after.p
 exit $status

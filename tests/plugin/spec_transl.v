@@ -1,8 +1,9 @@
 (* The translation options, each at its default and flipped, on small
    declarations.  Every Redirect writes the output of one command to
-   spec_transl.d/<name>.out and every hammer_dump a problem to spec_transl.d/
-   (COQHAMMER_DUMP_DIR); check-spec-transl.sh asserts on them.  Every flip is
-   followed by Hammer_cleanup, which empties the translation cache. *)
+   spec_transl.d/<name>.out and every hammer_dump and Hammer_dump_transl a
+   problem to spec_transl.d/ (COQHAMMER_DUMP_DIR); check-spec-transl.sh
+   asserts on them.  Every flip is followed by Hammer_cleanup, which empties
+   the translation cache. *)
 
 From Hammer Require Import Hammer.
 Require Import spec_defs.
@@ -42,11 +43,10 @@ Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
 Redirect "spec_transl.d/d_tagged" Hammer_transl "tagged".
 Redirect "spec_transl.d/d_S" Hammer_transl "S".
-Redirect "spec_transl.d/d_even" Hammer_transl "even".
 Hammer_dump_transl "even" "even.p".
 Redirect "spec_transl.d/d_app3" Hammer_transl "app3".
-Redirect "spec_transl.d/d_q_bool" Hammer_transl "q_bool".
-Redirect "spec_transl.d/d_q_empty" Hammer_transl "q_empty".
+Hammer_dump_transl "q_bool" "q_bool.p".
+Hammer_dump_transl "q_empty" "q_empty.p".
 Redirect "spec_transl.d/d_q_dec" Hammer_transl "q_dec".
 Redirect "spec_transl.d/d_codes" Hammer_transl "codes".
 Redirect "spec_transl.d/d_mixed" Hammer_transl "mixed".
@@ -101,7 +101,7 @@ Set Hammer InversionSimplification.
 Unset Hammer AppliedTyping.
 Hammer_cleanup.
 Redirect "spec_transl.d/unapplied_S" Hammer_transl "S".
-Redirect "spec_transl.d/unapplied_fb" Hammer_transl "fb".
+Hammer_dump_transl "fb" "unapplied_fb.p".
 Set Hammer AppliedTyping.
 
 Unset Hammer MutualFixpoints.
@@ -116,7 +116,6 @@ Set Hammer IndexTerms.
 
 Set Hammer PredicatePatternRules.
 Hammer_cleanup.
-Redirect "spec_transl.d/rules_ev" Hammer_transl "ev".
 Redirect "spec_transl.d/rules_at_refl" Hammer_transl "at_refl".
 Redirect "spec_transl.d/rules_huge" Hammer_transl "huge".
 Goal forall n (h : ev (S (S n))), ev n.
@@ -130,8 +129,8 @@ Unset Hammer PredicatePatternRules.
 
 Set Hammer DataPatternRules.
 Hammer_cleanup.
-Redirect "spec_transl.d/drules_vec" Hammer_transl "vec".
-Redirect "spec_transl.d/drules_fin" Hammer_transl "fin".
+Hammer_dump_transl "vec" "drules_vec.p".
+Hammer_dump_transl "fin" "drules_fin.p".
 Unset Hammer DataPatternRules.
 
 (* The guard of Lt reaches Lt again through the variable of a let: the
@@ -177,6 +176,7 @@ Hammer_cleanup.
 Parameter fc : codes -> codes -> nat.
 Axiom fc_ax : forall x y : codes, fc x y = 0.
 Redirect "spec_transl.d/d_fc_ax" Hammer_transl "fc_ax".
+Hammer_dump_transl "fc_ax" "fc_ax.p".
 
 (* The membership atom of Wr nat has a definition, which states the one of
    codes its payload mentions. *)
