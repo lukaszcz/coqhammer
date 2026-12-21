@@ -113,3 +113,10 @@ Proof. intros n h. idtac "begin retry". hammer. Qed.
 (* fake-output: cores/g01-cvc5.out *)
 Lemma retry_skips_repeated : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
+
+(* When the retry finds no ATP proof, the failure reported is that of the
+   reconstruction. *)
+(* fake-output: cores/vec-inverse.out *)
+(* fake-output: cores/g05-eprover.timeout.out *)
+Lemma retry_unproved : forall n, packet n -> P n.
+Proof. intros n h. idtac "begin unproved". Fail hammer. Abort.

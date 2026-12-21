@@ -31,8 +31,10 @@ grep -Eq '^cvc5 .*--trigger-sel=max .*\.smt2$' "$tmp/argv" || fail "the CVC5 max
 [[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||
   fail "minimize_fallback: $(tactic minimize_fallback)"
 retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
-[ "$(grep -cF "$retry_message" "$out")" -eq 2 ] || fail "two retries"
+[ "$(grep -cF "$retry_message" "$out")" -eq 3 ] || fail "three retries"
 awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "no_retry message"
+awk '/^begin unproved/ { on = 1 } on' "$out" |
+  grep -qF "Hammer failed: proof reconstruction failed." || fail "retry_unproved message"
 [ "$status" -eq 0 ] || cat "$out"
 exit $status

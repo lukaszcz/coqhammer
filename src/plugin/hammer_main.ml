@@ -834,7 +834,7 @@ let report_success pname info hyps deps goal =
 (* The ATP proofs of a batch of provers, each with the slot of the job that
    found it.  [next] waits for the next proof within the batch's time limit,
    [ready] returns those that have already arrived, [slots] returns the slots
-   that are done (they returned a proof or failed) and those still running,
+   that are done (they returned a proof or reported a failure) and the others,
    and [stop] stops the jobs still running.  The jobs keep running while a
    proof is reconstructed and are not suspended, since each prover's time
    limit is measured by the clock. *)
@@ -901,14 +901,10 @@ let run_gs_provers hyps deps goal clean seq =
        slots =
          begin fun () ->
            let finished = !arrived @ !failed in
-           (* Explicit failure reports and results take precedence because
-              [Parallel.unfinished] is deliberately an over-approximation. *)
            (finished,
             List.filter
               (fun idx -> not (List.mem idx finished))
-              (List.map
-                 (fun pos -> fst (List.nth enabled_seq pos))
-                 (Parallel.unfinished batch)))
+              (List.map fst enabled_seq))
          end;
        stop = (fun () -> Parallel.stop batch; clean ()) }
 
@@ -1130,8 +1126,8 @@ let hammer_main_tac env sigma gl mode =
     (List.length deps + List.length defs + List.length inverts,
      args_key args, pname, info)
   in
-  (* The batch's proofs that have arrived and are not yet tried, in arrival
-     order, without those whose key is in [seen]. *)
+  (* The batch's proofs that have arrived and are not yet tried, without those
+     whose key is in [seen]. *)
   let arrived rd seen pending =
     List.filter
       (fun (_, key, _, _) -> not (List.mem key seen))
@@ -1141,7 +1137,7 @@ let hammer_main_tac env sigma gl mode =
      moment it is chosen, while the batch's other jobs go on running.  After
      a failure, the proof with the fewest premises among those that have
      arrived is tried next, since sauto's search space grows with the
-     premises it is given; ties keep the arrival order.  When none has
+     premises it is given; ties keep their order.  When none has
      arrived, the next one is awaited, and when the batch has nothing left
      the provers are rerun without the slots that are done.  A candidate is
      launched at most twice: once fresh and once more after preemption.
@@ -1165,6 +1161,7 @@ let hammer_main_tac env sigma gl mode =
     stop_open_batch := stop;
     let rd = { batch = { batch with stop }; tried; once } in
     match batch.next () with
+    | None when seen <> [] -> raise (HammerFailure reconstruction_failure_msg)
     | None -> atp_failure ()
     | Some proof -> next_proof rd round seen [candidate proof]
   and next_proof rd round seen pending =

@@ -13,8 +13,8 @@ BUILD := _build
 LIB := hhlib hammer_errors
 # plugin modules compiled from $(ROOT)/src/plugin, in dependency order; every
 # test is linked against all of them
-MODULES := atp_names coq_transl_opts coqterms hashing paired_output
-TESTS := test_atp_names test_coqterms test_hashing_match test_paired_output
+MODULES := atp_names coq_transl_opts coqterms hashing paired_output parallel
+TESTS := test_atp_names test_coqterms test_hashing_match test_paired_output test_parallel
 
 .PHONY: all clean
 

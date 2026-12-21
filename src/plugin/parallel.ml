@@ -1,76 +1,63 @@
 (* Parallel function invocation (for Unix) *)
 
-type ('a, 'b) sum = Inl of 'a | Inr of 'b | Err of int
+type ('a, 'b) sum = Inl of 'a | Inr of 'b
 
-(* Jobs running in forked children, whose results the parent receives in
-   arrival order. *)
+(* Jobs running in forked children: the pid of each with the read end of its
+   pipe.  A child is the only writer of its pipe, since a message too long for
+   the pipe is written in parts, between which other children could write. *)
 type ('a, 'b) t = {
   progress_fn : 'a -> unit;
-  piper : Unix.file_descr;
-  inc : in_channel;
   deadline : float;
-  (* An over-approximation: a child which reported failure or returned a
-     result and exited remains here until [stop] unless its [Err] message
-     was also received.  Callers must give explicit failure reports and
-     results precedence over membership in this list. *)
-  mutable subprocesses : (int * int) list;
+  mutable jobs : (int * in_channel) list;
 }
 
+let pipe_of (_, ic) = Unix.descr_of_in_channel ic
+
 (* Starts the jobs of [lst], each in a forked child, to run for at most
-   [time] seconds.  The parent holds only the read end of the pipe, so the
-   children it forks later cannot keep the jobs' channel open, and it reaps
-   each job by its pid. *)
+   [time] seconds.  The parent holds only the read ends of the pipes, so the
+   children it forks later cannot keep a job's pipe open, and it reaps each
+   job by its pid.  Each child is the leader of a process group of its own, so
+   that [stop] reaches the commands it runs. *)
 let start (progress_fn : 'a -> unit) time (lst : (('a -> unit) -> 'b) list) =
-  let piper, pipew = Unix.pipe () in
   let start f =
+    let (r, w) = Unix.pipe ~cloexec:true () in
     let pid = Unix.fork () in
     if pid = 0 then
       begin
-        let oc = Unix.out_channel_of_descr pipew in
         try
-          Unix.close piper;
-          let progress_sub_fn a =
-            output_value oc (Inl a); flush oc
-          in
-          let ret = f progress_sub_fn in
-          output_value oc (Inr ret);
-          flush oc;
+          ignore (Unix.setsid ());
+          Unix.close r;
+          let oc = Unix.out_channel_of_descr w in
+          let send msg = output_value oc msg; flush oc in
+          send (Inr (f (fun a -> send (Inl a))));
           Unix._exit 0
-        with _ ->
-          try output_value oc (Err (Unix.getpid ())); flush oc; Unix._exit 0
-          with _ -> Unix._exit 0
+        with _ -> Unix._exit 1
       end;
-    pid
+    Unix.close w;
+    (pid, Unix.in_channel_of_descr r)
   in
   let deadline = Unix.gettimeofday () +. time in
-  let subprocesses = List.mapi (fun pos f -> (start f, pos)) lst in
-  Unix.close pipew;
-  Unix.set_nonblock piper;
-  { progress_fn; piper; inc = Unix.in_channel_of_descr piper; deadline;
-    subprocesses }
+  { progress_fn; deadline; jobs = List.map start lst }
 
 (* Waits until the next result arrives, every job has finished or [deadline]
    passes, and returns the result if any. *)
 let rec receive p deadline =
-  if p.subprocesses = [] then None else
-    match input_value p.inc with
-    | Inl pr -> p.progress_fn pr; receive p deadline
-    | Inr value -> Some value
-    | Err pid ->
-       p.subprocesses <-
-         List.filter (fun (child_pid, _) -> child_pid <> pid) p.subprocesses;
-       ignore (Unix.waitpid [] pid);
-       receive p deadline
-    | exception End_of_file -> None
-    | exception (Sys_blocked_io | Unix.Unix_error _) ->
-       let remaining = deadline -. Unix.gettimeofday () in
-       if remaining > 0. then
-         begin
-           ignore (Unix.select [p.piper] [] [] remaining);
-           receive p deadline
-         end
-       else
-         None
+  if p.jobs = [] then None else
+    let remaining = Float.max 0. (deadline -. Unix.gettimeofday ()) in
+    match Unix.select (List.map pipe_of p.jobs) [] [] remaining with
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> receive p deadline
+    | ([], _, _) -> None
+    | (fd :: _, _, _) ->
+       let (pid, ic) as job = List.find (fun job -> pipe_of job = fd) p.jobs in
+       match input_value ic with
+       | Inl pr -> p.progress_fn pr; receive p deadline
+       | Inr value -> Some value
+       | exception (End_of_file | Failure _) ->
+          (* the job has exited, or was killed while writing *)
+          p.jobs <- List.filter (fun job' -> job' != job) p.jobs;
+          close_in_noerr ic;
+          ignore (Unix.waitpid [] pid);
+          receive p deadline
 
 (* The next result, waiting for it within the jobs' time limit. *)
 let next p = receive p p.deadline
@@ -84,14 +71,16 @@ let ready p =
   in
   drain []
 
-(* The positions of the jobs not reported finished. *)
-let unfinished p = List.map snd p.subprocesses
-
-(* Stops the remaining jobs and reaps them. *)
+(* Stops the remaining jobs, with the commands they run, and reaps them. *)
 let stop p =
-  List.iter (fun (pid, _) -> try Unix.kill pid Sys.sigterm with _ -> ()) p.subprocesses;
-  Unix.close p.piper;
-  List.iter (fun (pid, _) -> try ignore (Unix.waitpid [] pid) with _ -> ()) p.subprocesses
+  let kill pid = try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> () in
+  (* The group does not exist yet if the job has only just been forked. *)
+  List.iter (fun (pid, _) -> kill (- pid); kill pid) p.jobs;
+  List.iter
+    (fun (pid, ic) ->
+       close_in_noerr ic;
+       try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ())
+    p.jobs
 
 (* Runs the jobs and returns the first result. *)
 let run_parallel time lst =
