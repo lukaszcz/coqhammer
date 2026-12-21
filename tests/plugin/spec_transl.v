@@ -77,6 +77,12 @@ Proof.
   hammer_dump "huge.p".
 Abort.
 
+Goal forall m (h1 : lk m) (h2 : lk m), False.
+Proof.
+  intros m h1 h2.
+  hammer_dump "repeated.p".
+Abort.
+
 Unset Hammer InversionGuardOmission.
 Hammer_cleanup.
 Redirect "spec_transl.d/guards_ev" Hammer_transl "ev".

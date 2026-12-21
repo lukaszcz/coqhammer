@@ -5154,16 +5154,14 @@ let named_siblings lst =
     lst
 
 (* The local fact of the registered proof hypothesis [owner] in its bundle,
-   with the position of [owner] in the context. *)
+   with the position of [owner] in the context.  A bundle holds at most one
+   local fact, its owner's: [add_local_fact] runs only from [add_def_axioms]
+   for the same name, and the bundles [translate] composes in are those of
+   membership definitions, which have none. *)
 let proof_fact (owner, bundle) =
   if Hashtbl.mem local_hypotheses owner then
     Option.bind
-      (List.find_opt
-         (fun (axiom, _) ->
-            match Atp_names.get_hinvs [axiom] with
-            | [h] -> h.Atp_names.hinv_owner = owner
-            | _ -> false)
-         bundle)
+      (List.find_opt (fun (axiom, _) -> Atp_names.is_hinv_name axiom) bundle)
       (fun fact ->
          if coqdef_sort (Defhash.find owner) = SortProp then
            Some (Hashtbl.find local_hypotheses owner, fact)

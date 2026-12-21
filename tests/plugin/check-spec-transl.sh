@@ -96,6 +96,10 @@ tyidx.p + ^fof\('\$_hinv_t[^']*', axiom,
 # g its own.
 huge.p - ^fof\('\$_hinv_h
 huge.p + ^fof\('\$_hinv_g
+# The facts of h1 and h2 are the same but for their bound variables: only
+# the first is stated.
+repeated.p + ^fof\('\$_hinv_h1[^']*', axiom, \?\[
+repeated.p - ^fof\('\$_hinv_h2
 # A family with eight or more constructors has constructor codes.
 d_codes.out + ^\$_ctor_code_%Mcodes\$%MCode9:
 # A proof at an index whose type is a match returning Type: the inverse of

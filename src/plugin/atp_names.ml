@@ -56,12 +56,16 @@ let get_cases lst =
 
 type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 
+let hinv_prefix = "$_hinv_"
+
 let hinv_name h =
-  "$_hinv_" ^ String.concat "$" (h.hinv_owner :: h.hinv_ind :: h.hinv_eqs)
+  hinv_prefix ^ String.concat "$" (h.hinv_owner :: h.hinv_ind :: h.hinv_eqs)
+
+let is_hinv_name s = Hhlib.string_begins_with s hinv_prefix
 
 let get_hinvs lst =
   Hhlib.sort_uniq Stdlib.compare
-    (prefixed_subjects "$_hinv_"
+    (prefixed_subjects hinv_prefix
        (fun s ->
           (* Hypothesis and inductive names contain no '$'. *)
           match String.split_on_char '$' s with

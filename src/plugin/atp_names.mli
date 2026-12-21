@@ -29,6 +29,9 @@ val get_hinvs : string list -> hinv list
 (* The name of the local fact [h], which [get_hinvs] reads back. *)
 val hinv_name : hinv -> string
 
+(* Whether [s] is the name of a local fact. *)
+val is_hinv_name : string -> bool
+
 (* The inversion hints: the families of the $_inversion_ axioms and of the
    local facts.  Reserved names (empty, '$'-initial, HAMMER_GOAL, or with the
    prefix _HAMMER_) are excluded; no initial-letter filter applies, so a Unicode-initial
