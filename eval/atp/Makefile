@@ -16,7 +16,8 @@ TIM=30
 # Only the backstop for a wedged process moves; no prover's search budget grows.
 KILLTIM=$$(($(TIM) + 5))
 
-# extra cvc5 options, e.g. make cvc5 CVC5_OPTS=--enum-inst
+# extra cvc5 options, e.g. make cvc5 CVC5_OPTS=--enum-inst; outputs are not
+# rebuilt when they change, so give each option set a fresh o/cvc5
 CVC5_OPTS=
 
 all: eprover vampire z3 cvc5 cvc5max

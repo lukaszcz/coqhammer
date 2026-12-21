@@ -359,8 +359,8 @@ def greedy_schedule(recon: set[AttemptKey], total: int) -> list[dict[str, object
     goals: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
     for corpus, premise, prover, name in recon:
         goals[prover, premise].add((corpus, name))
-    # max keeps the first of equal keys, so ties go to the earlier prover, then
-    # the earlier premise setting.
+    # Ties in new goals go to the larger cell; max keeps the first of equal
+    # keys, so remaining ties go to the earlier prover, then premise setting.
     cells = [(prover, premise) for prover in PROVERS for premise in PREMISES]
     covered: set[tuple[str, str]] = set()
     steps: list[dict[str, object]] = []

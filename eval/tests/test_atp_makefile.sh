@@ -17,19 +17,21 @@ if printf '%s\n' "$output" | grep -F '.meta' >/dev/null; then
   exit 1
 fi
 
-for pair in eprover:goal.p vampire:goal.p z3_tptp:goal.p cvc5:goal.smt2; do
-  prover=${pair%%:*} input=${pair#*:}
-  if ! printf '%s\n' "$output" | grep -F "$prover " | grep -F "i/f/nested/$input\"" >/dev/null; then
-    echo "ATP Makefile did not pass $input to $prover" >&2
+for prover in eprover vampire z3_tptp; do
+  if ! printf '%s\n' "$output" | grep -F "$prover " | grep -F 'i/f/nested/goal.p"' >/dev/null; then
+    echo "ATP Makefile did not pass goal.p to $prover" >&2
     exit 1
   fi
 done
 
-# cvc5max runs cvc5 with its option set; the plain cvc5 run keeps the defaults.
-if ! printf '%s\n' "$output" | grep -F '> "o/cvc5max/nested/goal.p"' |
-     grep -F -- '--enum-inst --trigger-sel=max "i/f/nested/goal.smt2"' >/dev/null ||
-   printf '%s\n' "$output" | grep -F '> "o/cvc5/nested/goal.p"' | grep -F -- '--trigger-sel' >/dev/null; then
-  echo "ATP Makefile did not run cvc5max, and only it, with its options" >&2
+# Both cvc5 strategies read the SMT-LIB twin; only cvc5max adds its options.
+# Each run is found by its own output path, so one cannot stand in for the other.
+plain=$(printf '%s\n' "$output" | grep -F '> "o/cvc5/nested/goal.p"' || true)
+max=$(printf '%s\n' "$output" | grep -F '> "o/cvc5max/nested/goal.p"' || true)
+if ! printf '%s\n' "$plain" | grep -F 'cvc5 ' | grep -F 'i/f/nested/goal.smt2"' >/dev/null ||
+   printf '%s\n' "$plain" | grep -F -- '--trigger-sel' >/dev/null ||
+   ! printf '%s\n' "$max" | grep -F -- '--enum-inst --trigger-sel=max "i/f/nested/goal.smt2"' >/dev/null; then
+  echo "ATP Makefile did not run cvc5 on goal.smt2, and cvc5max with its options" >&2
   exit 1
 fi
 

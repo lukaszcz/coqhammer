@@ -186,22 +186,31 @@ fi
 
 # --- 4. install rocq-equations from the checkout ---------------------------
 # Pin without installing, labelled dev (the checkout's opam file has no
-# version), then install through the plan-checked path.  A dev build that was
-# installed from another pin target is rebuilt from the checkout.
+# version), then install through the plan-checked path.  The stamp records the
+# switch and commit of the last completed install: a dev build from another
+# source or commit, or one left behind by a run interrupted after it changed
+# the pin, is rebuilt from the checkout.
 pin_url="git+file://$checkout#HEAD"
-if opam pin list --color=never 2>/dev/null | awk -v url="$pin_url" \
-     '$1 == "rocq-equations.dev" && index($0, " " url " ") { found = 1 }
-      END { exit !found }'; then
-  log "rocq-equations.dev already pinned to the checkout"
-  install_pkg rocq-equations dev
+stamp="$eval_dir/_external/rocq-equations.installed"
+want_stamp="$prefix $EQUATIONS_COMMIT"
+pinned() {
+  opam pin list --color=never 2>/dev/null | awk -v url="$pin_url" '
+    $1 == "rocq-equations.dev" { for (i = 2; i <= NF; i++) if ($i == url) found = 1 }
+    END { exit !found }'
+}
+if [ "$(installed_version rocq-equations)" = dev ] \
+   && [ "$(cat "$stamp" 2>/dev/null)" = "$want_stamp" ] && pinned; then
+  log "rocq-equations dev already installed from the checkout at $EQUATIONS_COMMIT"
 else
-  run opam pin add -n -y rocq-equations.dev "$pin_url"
+  run rm -f "$stamp"
+  pinned || run opam pin add -n -y rocq-equations.dev "$pin_url"
   if [ "$(installed_version rocq-equations)" = dev ]; then
-    log "rocq-equations dev was built from another source; rebuilding it"
+    log "rocq-equations dev is not known to be built from the checkout; rebuilding it"
     checked_opam rocq-equations opam reinstall -y rocq-equations
   else
-    install_pkg rocq-equations dev
+    held_install rocq-equations.dev
   fi
+  [ "$dry_run" = true ] || printf '%s\n' "$want_stamp" > "$stamp"
 fi
 
 # --- 5. build the examples the equations-examples corpus reads --------------

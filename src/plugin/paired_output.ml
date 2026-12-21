@@ -83,7 +83,9 @@ let write ~commit_path ~write_commit ~companions =
     (* The problem/commit file is the publication marker, so it is renamed
        last. The pre-rename absence checks avoid silently replacing a
        concurrently published file; gen-atp's per-goal paths exclude a
-       same-target race between the checks and renames. *)
+       same-target race between the checks and renames.  [written] keeps the
+       order of [targets], whose head is the commit file, so reversing it
+       renames the commit file last. *)
     List.iter
       (fun (path, _, ids, temporary) ->
          ensure_absent path;

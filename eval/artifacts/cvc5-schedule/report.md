@@ -82,10 +82,11 @@ timing-sensitive results are less precise than in a quiet run.
 
 Coverage of goals on the evaluation data. "@8" is the first batch of 8 parallel
 slots, which decides ATP success; "@23" is the first 23 slots, the length of
-the previous schedule. "before" is the previous 23-slot list (this schedule's
-first 23 cells) with the missing provers' slots dropped; "after" is the 50-cell
-order with them skipped; "recomputed" is the greedy schedule recomputed for
-exactly the available provers.
+the previous schedule. "before" is this schedule's first 23 cells, the list an
+earlier revision of this change used, with the missing provers' slots dropped;
+it is not the CVC4 schedule this change replaces, whose cells were not
+measured. "after" is the 50-cell order with them skipped; "recomputed" is the
+greedy schedule recomputed for exactly the available provers.
 
 | available | before @8 | before @23 | after @8 | after @23 | recomputed @8 | recomputed @23 |
 |---|---:|---:|---:|---:|---:|---:|
