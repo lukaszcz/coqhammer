@@ -491,7 +491,6 @@ module Case_dependencies = struct
     if not (List.mem indname previous) then
       Hashtbl.replace table owner (indname :: previous)
   let find owner = try Hashtbl.find table owner with Not_found -> []
-  let mem owner indname = List.mem indname (find owner)
   let remove owner = Hashtbl.remove table owner
 end
 
@@ -511,16 +510,15 @@ module Lift_owners = struct
   let table : (string, (string, unit) Hashtbl.t) Hashtbl.t = Hashtbl.create 128
   let clear () = Hashtbl.clear table
   let add name owner =
-    if owner <> "" then
-      let symbols =
-        match Hashtbl.find_opt table owner with
-        | Some symbols -> symbols
-        | None ->
-           let symbols = Hashtbl.create 16 in
-           Hashtbl.add table owner symbols;
-           symbols
-      in
-      Hashtbl.replace symbols name ()
+    let symbols =
+      match Hashtbl.find_opt table owner with
+      | Some symbols -> symbols
+      | None ->
+         let symbols = Hashtbl.create 16 in
+         Hashtbl.add table owner symbols;
+         symbols
+    in
+    Hashtbl.replace symbols name ()
   let mem name owner =
     match Hashtbl.find_opt table owner with
     | Some symbols -> Hashtbl.mem symbols name
@@ -558,17 +556,15 @@ module Translation_effects = struct
 
   let collectors = ref []
 
-  let is_applied = function
-    | Case_dependency(owner, indname) -> Case_dependencies.mem owner indname
-    | Lift_owner(name, owner) -> Lift_owners.mem name owner
-
   let apply = function
     | Case_dependency(owner, indname) -> Case_dependencies.add owner indname
     | Lift_owner(name, owner) -> Lift_owners.add name owner
 
+  (* During capture, even a nested commit goes through [record] and only
+     appends to the active collector. The tables are updated outside capture. *)
   let record delivery =
     match !collectors with
-    | effects :: _ -> effects := (delivery, is_applied delivery) :: !effects
+    | effects :: _ -> effects := delivery :: !effects
     | [] -> apply delivery
 
   let case_dependency owner indname =
@@ -586,12 +582,7 @@ module Translation_effects = struct
     in
     (result, List.rev !effects)
 
-  let commit effects = List.iter (fun (delivery, _) -> record delivery) effects
-
-  let unchanged effects =
-    List.for_all
-      (fun (delivery, was_applied) -> is_applied delivery = was_applied)
-      effects
+  let commit effects = List.iter record effects
 end
 
 (* Delivers the structural theory of [dependencies] to the declaration being
@@ -671,7 +662,7 @@ let with_lift_dependencies ?reuses_lift make =
    register. *)
 type speculation = {
   spec_dependencies : string list;
-  spec_effects : (Translation_effects.delivery * bool) list;
+  spec_effects : Translation_effects.delivery list;
 }
 
 let speculate_translation make =
@@ -686,8 +677,6 @@ let discarded_speculations = ref 0
 let discarded_speculation_effects = ref 0
 
 let discard_speculation speculation =
-  if not (Translation_effects.unchanged speculation.spec_effects) then
-    internal_error "discarded speculation leaked effects";
   let count =
     List.length speculation.spec_dependencies +
     List.length speculation.spec_effects

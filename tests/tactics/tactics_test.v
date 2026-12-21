@@ -1897,7 +1897,7 @@ Lemma lem_unfold_mixed : forall n, # n = myid2 n.
 Proof. sauto unfold: "#", myid2. Qed.
 
 (* Head aliases: an abbreviation whose RHS is a partially applied constant
-   resolves to the head constant (behavior of the former get_const_from_qualid). *)
+   resolves to the head constant. *)
 Definition myadd (n m : nat) := n + m.
 Abbreviation add0 := (myadd 0).
 

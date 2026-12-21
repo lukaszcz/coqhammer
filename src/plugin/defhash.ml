@@ -8,7 +8,7 @@ let defhash = Hashtbl.create 1024
 let add_entry name x source =
   if Hashtbl.mem defhash name then
     failwith ("duplicate global definition of " ^ name);
-  Hashtbl.add defhash name (ref x, source)
+  Hashtbl.add defhash name (x, source)
 
 let add_lazy ~source name x = add_entry name x (Some source)
 
@@ -21,7 +21,7 @@ let clear () = Hashtbl.clear defhash
 
 let find name =
   try
-    Lazy.force !(fst (Hashtbl.find defhash name))
+    Lazy.force (fst (Hashtbl.find defhash name))
   with Not_found ->
     failwith ("Defhash.find: " ^ name)
 

@@ -35,6 +35,20 @@ let gt cgt evd =
 
 let lpo_cache = Hashtbl.create 128
 
+let constants_in_body env owner body =
+  let open Constr in
+  let rec collect acc t =
+    match kind t with
+    | Const(c, _) when not (QConstant.equal env c owner) -> c :: acc
+    | Evar _ -> assert false
+    (* Preserve the traversal order of the dependency search. *)
+    | LetIn(_, value, ty, body) -> collect (collect (collect acc ty) value) body
+    | Fix(_, (_, types, bodies)) | CoFix(_, (_, types, bodies)) ->
+       Array.fold_left collect (Array.fold_left collect acc types) bodies
+    | _ -> fold collect acc t
+  in
+  collect [] body
+
 let rec const_gt c1 c2 =
   try
     Hashtbl.find lpo_cache (c1, c2)
@@ -47,17 +61,7 @@ let rec const_gt c1 c2 =
           match Utils.body_of_constant c1 with
           | Some (b, _, _) ->
              let env = Global.env () in
-             let consts =
-               Utils.fold_constr_ker
-                 begin fun _ acc t ->
-                 let open Constr in
-                 match kind t with
-                 | Const(c, _) when not (QConstant.equal env c c1) -> c :: acc
-                 | _ -> acc
-                 end
-                 []
-                 b
-             in
+             let consts = constants_in_body env c1 b in
              let rec go lst =
                match lst with
                | c :: lst' ->

@@ -14,15 +14,11 @@ val match_globref : ModPath.t -> GlobRef.t -> bool
 
 val get_global : string -> GlobRef.t
 
-val get_global_from_id : Id.t -> GlobRef.t
-
 val get_inductive : string -> inductive
 
 val get_inductive_from_qualid : Libnames.qualid -> inductive
 
 val get_const : string -> Constant.t
-
-val get_const_from_qualid : Libnames.qualid -> Constant.t
 
 val get_global_name : GlobRef.t -> string
 
@@ -68,21 +64,9 @@ val destruct_prod : Evd.evar_map -> EConstr.t ->
 val destruct_prod_red : Evd.evar_map -> EConstr.t ->
   (Name.t EConstr.binder_annot * EConstr.t) list (* prods *) * EConstr.t (* head *) * EConstr.t (* head after red *) * EConstr.t array (* args after red *)
 
-val map_fold_constr : (int -> 'a -> EConstr.t -> 'a * EConstr.t) ->
-                      'a -> Evd.evar_map -> EConstr.t ->
-                      'a * EConstr.t
-
-val map_constr : (int -> EConstr.t -> EConstr.t) -> Evd.evar_map -> EConstr.t -> EConstr.t
-
 val fold_constr : (int -> 'a -> EConstr.t -> 'a) -> 'a -> Evd.evar_map -> EConstr.t -> 'a
 
 val fold_constr_shallow : ('a -> EConstr.t -> 'a) -> 'a -> Evd.evar_map -> EConstr.t -> 'a
-
-val map_fold_constr_ker : (int -> 'a -> Constr.t -> 'a * Constr.t) ->
-                          'a -> Constr.t ->
-                          'a * Constr.t
-
-val fold_constr_ker : (int -> 'a -> Constr.t -> 'a) -> 'a -> Constr.t -> 'a
 
 (* De Bruijn indices in Rel are 1-based *)
 val rel_occurs : Evd.evar_map -> EConstr.t -> int list -> bool

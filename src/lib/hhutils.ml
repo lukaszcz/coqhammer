@@ -1,4 +1,3 @@
-open Util
 open Names
 open Ltac_plugin
 
@@ -15,9 +14,6 @@ let intern_constr env evd cexpr =
 let body_of_constant c =
   Global.body_of_constant Library.indirect_accessor c
   [@@alert "-deprecated"]
-
-let get_global_from_id id =
-  Nametab.locate (Libnames.qualid_of_ident id)
 
 let get_global s =
   Nametab.locate (Libnames.qualid_of_string s)
@@ -51,13 +47,6 @@ let get_inductive_from_qualid q =
 
 let get_const s =
   match get_global s with
-  | Names.GlobRef.ConstRef(c) -> c
-  | _ -> failwith "not a constant"
-
-let get_const_from_qualid q =
-  (* [~head:true] resolves abbreviations that expand to a (partially) applied
-     constant to the head constant (e.g. for [unfold:]). *)
-  match Smartlocate.global_with_alias ~head:true q with
   | Names.GlobRef.ConstRef(c) -> c
   | _ -> failwith "not a constant"
 
@@ -207,86 +196,6 @@ let destruct_prod_red evd t =
 
 (***************************************************************************************)
 
-let map_fold_constr f acc evd t =
-  let open Constr in
-  let open EConstr in
-  let rec hlp m acc t =
-    let fold_arr k ac ar =
-      let (ac1, lst) =
-        Array.fold_left
-          (fun (ac,l) x -> let (ac',x') = hlp k ac x in (ac',x'::l))
-          (ac, [])
-          ar
-      in
-      (ac1, Array.of_list (List.rev lst))
-    in
-    let fold_list k ac lst =
-      let (ac, ar) = fold_arr k ac (Array.of_list lst) in
-      (ac, Array.to_list ar)
-    in
-    let fold_ctx k ac (nas, c) =
-      let (ac, c') = hlp (k + Array.length nas) ac c in
-      (ac, (nas, c'))
-    in
-    match kind evd t with
-    | Rel _ | Meta _ | Var _ | Sort _ | Const _ | Ind _ | Construct _ | Int _ | Float _ | String _ ->
-       f m acc t
-    | Cast (ty1,ck,ty2) ->
-       let (acc1, ty1') = hlp m acc ty1 in
-       let (acc2, ty2') = hlp m acc1 ty2 in
-       f m acc2 (mkCast(ty1',ck,ty2'))
-    | Prod (na,ty,c)    ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkProd(na,ty',c'))
-    | Lambda (na,ty,c)  ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkLambda(na,ty',c'))
-    | LetIn (na,b,ty,c) ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, c') = hlp (m+1) acc2 c in
-       f m acc3 (mkLetIn(na,b',ty',c'))
-    | App (a,args) ->
-       let (acc1, a') = hlp m acc a in
-       let (acc2, args') = fold_arr m acc1 args in
-       f m acc2 (mkApp(a',args'))
-    | Proj (p,r,c) ->
-       let (acc1, c') = hlp m acc c in
-       f m acc1 (mkProj(p,r,c'))
-    | Evar ((evk, _) as ev) ->
-       let cl = Evd.expand_existential evd ev in
-       let (acc1, cl') = fold_list m acc cl in
-       f m acc1 (mkLEvar evd (evk,cl'))
-    | Case (ci,u,pms,(p,r),iv,c,bl) ->
-       let (acc, pms') = fold_arr m acc pms in
-       let (acc, p') = fold_ctx m acc p in
-       let (acc, iv') = Constr.fold_map_invert (hlp m) acc iv in
-       let (acc, c') = hlp m acc c in
-       let (acc, bl') = CArray.fold_left_map (fun acc c -> fold_ctx m acc c) acc bl in
-       f m acc (mkCase(ci,u,pms',(p',r),iv',c',bl'))
-    | Fix (nvn,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkFix(nvn,(fnames,typs',bodies')))
-    | CoFix (n,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkCoFix(n,(fnames,typs',bodies')))
-    | Array (u,arr,b,ty) ->
-       let (acc1, arr') = fold_arr m acc arr in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, ty') = hlp m acc2 ty in
-       f m acc3 (mkArray(u,arr',b',ty'))
-
-  in
-  hlp 0 acc t
-
-let map_constr f evd x = snd (map_fold_constr (fun m () t -> ((), f m t)) () evd x)
-
 let fold_constr f acc evd t =
   let open Constr in
   let open EConstr in
@@ -415,77 +324,6 @@ let fold_constr_shallow f acc evd t =
        f acc3 t
   in
   hlp acc t
-
-let map_fold_constr_ker f acc t =
-  let open Constr in
-  let rec hlp m acc t =
-    let fold_arr k ac ar =
-      let (ac1, lst) =
-        Array.fold_left
-          (fun (ac,l) x -> let (ac',x') = hlp k ac x in (ac',x'::l))
-          (ac, [])
-          ar
-      in
-      (ac1, Array.of_list (List.rev lst))
-    in
-    let fold_ctx k ac (nas, c) =
-      let (ac, c') = hlp (k + Array.length nas) ac c in
-      (ac, (nas, c'))
-    in
-    match kind t with
-    | Rel _ | Meta _ | Var _ | Sort _ | Const _ | Ind _ | Construct _ | Int _ | Float _ | String _ ->
-       f m acc t
-    | Cast (ty1,ck,ty2) ->
-       let (acc1, ty1') = hlp m acc ty1 in
-       let (acc2, ty2') = hlp m acc1 ty2 in
-       f m acc2 (mkCast(ty1',ck,ty2'))
-    | Prod (na,ty,c)    ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkProd(na,ty',c'))
-    | Lambda (na,ty,c)  ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkLambda(na,ty',c'))
-    | LetIn (na,b,ty,c) ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, c') = hlp (m+1) acc2 c in
-       f m acc3 (mkLetIn(na,b',ty',c'))
-    | App (a,args) ->
-       let (acc1, a') = hlp m acc a in
-       let (acc2, args') = fold_arr m acc1 args in
-       f m acc2 (mkApp(a',args'))
-    | Proj (p,r,c) ->
-       let (acc1, c') = hlp m acc c in
-       f m acc1 (mkProj(p,r,c'))
-    | Evar _ -> assert false
-    | Case (ci,u,pms,(p,r),iv,c,bl) ->
-       let (acc, pms') = fold_arr m acc pms in
-       let (acc, p') = fold_ctx m acc p in
-       let (acc, iv') = Constr.fold_map_invert (hlp m) acc iv in
-       let (acc, c') = hlp m acc c in
-       let (acc, bl') = CArray.fold_left_map (fun acc c -> fold_ctx m acc c) acc bl in
-       f m acc (mkCase(ci,u,pms',(p',r),iv',c',bl'))
-    | Fix (nvn,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkFix(nvn,(fnames,typs',bodies')))
-    | CoFix (n,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkCoFix(n,(fnames,typs',bodies')))
-    | Array (u,arr,b,ty) ->
-       let (acc1, arr') = fold_arr m acc arr in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, ty') = hlp m acc2 ty in
-       f m acc3 (mkArray(u,arr',b',ty'))
-  in
-  hlp 0 acc t
-
-let fold_constr_ker f acc x = fst (map_fold_constr_ker (fun m acc t -> (f m acc t, t)) acc x)
 
 let rel_occurs evd t lst =
   let open Constr in
