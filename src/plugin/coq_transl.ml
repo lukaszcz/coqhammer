@@ -2082,7 +2082,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
               in
               if returns_proposition (List.rev vars) return_type
               then
-                if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
+                if not opt_dependent_types ||
+                   not (Coq_erasure.complete_inductive constrs)
+                then begin
                   (* Both propositional bounds quantify over all branches. *)
                   log 2 ("case-axiom-omitted: propositional bounds unavailable " ^ axname);
                   return ()
@@ -2098,7 +2100,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                        return_type raw_return_type params_num branches indty true
                 end
               else if Coq_typing.check_type_target_is_prop indty then
-                if not opt_dependent_types || not (List.for_all Defhash.mem constrs) then begin
+                if not opt_dependent_types ||
+                   not (Coq_erasure.complete_inductive constrs)
+                then begin
                   log 2 ("case-axiom-omitted: proof elimination unavailable " ^ axname);
                   return ()
                 end
@@ -3914,7 +3918,7 @@ let template_stages indname instance =
   | None -> internal_error ("no inductive declaration of " ^ indname)
   | Some (constrs, params_num, indtype, _) ->
      let data = not (Coq_typing.check_type_target_is_prop indtype) in
-     if not (List.for_all Defhash.mem constrs) ||
+     if not (Coq_erasure.complete_inductive constrs) ||
           (data &&
              skip_refinement_decl_axioms indname)
      then
@@ -4087,7 +4091,7 @@ let inversion_switched_on indname ~prop =
    inverse that has a branch. *)
 let optional_scope ctx indname params =
   match Coq_erasure.get_inductive indname with
-  | Some (constrs, _, indtype, _) when List.for_all Defhash.mem constrs ->
+  | Some (constrs, _, indtype, _) when Coq_erasure.complete_inductive constrs ->
      if Coq_typing.check_type_target_is_prop indtype then
        inversion_switched_on indname ~prop:true && constrs <> []
      else

@@ -147,10 +147,12 @@ let get_inductive name =
   else
     None
 
-(* Premise selection can omit a constructor independently of its inductive, so
-   this lookup fails on well-formed input.  Report it the way the case path
-   always did, instead of letting the bare [Failure] surface as an unexplained
-   internal bug. *)
+let complete_inductive constrs = List.for_all Defhash.mem constrs
+
+(* A blacklisted constructor of a visible inductive (see [complete_inductive])
+   makes this lookup fail on well-formed input.  Report it the way the case
+   path always did, instead of letting the bare [Failure] surface as an
+   unexplained internal bug. *)
 let constructor_def cname =
   try Defhash.find cname with Failure _ ->
     raise (Hammer_errors.HammerError
@@ -1011,10 +1013,9 @@ let classifiable_instance indname params =
          substitute them and [check_prop] would be handed unbound formals.
          Such occurrences stay on the status-quo path. *)
       None
-  | Some (constrs, _, _, _) when not (List.for_all Defhash.mem constrs) ->
-      (* Premise selection can omit a constructor independently of its
-         inductive.  There is then no complete set of telescopes to classify,
-         and an occurrence outside a match must not be turned into the
+  | Some (constrs, _, _, _) when not (complete_inductive constrs) ->
+      (* There is then no complete set of telescopes to classify, and an
+         occurrence outside a match must not be turned into the
          missing-declaration error the case path reports. *)
       None
   | Some (constrs, params_num, ind_ty, ind_sort) ->
@@ -1235,7 +1236,7 @@ let constructor_argument_mask ~varying ctx cname args =
       | Some (indname, (constrs, params_num, ind_ty, ind_sort), _, telescope)
            when List.compare_lengths args telescope = 0 &&
                 not (is_prop_inductive ind_sort ind_ty) &&
-                List.for_all Defhash.mem constrs ->
+                complete_inductive constrs ->
           begin match
             classify ctx indname (Hhlib.take params_num args)
           with

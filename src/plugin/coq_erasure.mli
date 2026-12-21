@@ -96,6 +96,13 @@ val get_inductive : string -> (string list * int * coqterm * coqterm) option
 (** The constructors, number of parameters, arity and sort of the inductive
     [name] in [Defhash]; [None] when [name] is not an inductive there. *)
 
+val complete_inductive : string list -> bool
+(** Whether every constructor in [constrs], an inductive's kernel constructor
+    list, is declared in [Defhash].  [Defhash] holds every searchable global,
+    but a Search Blacklist entry can hide a constructor while its inductive
+    stays visible; a translation that quantifies over all constructors is then
+    omitted, since a blacklisted constructor never enters the problem. *)
+
 val telescope_length : coqterm -> int
 (** The number of products of [ty], read syntactically through [let]s. *)
 
