@@ -118,6 +118,16 @@ holds q_empty.p '^(\$_member_|_HAMMER_COQ_FALSE$)' "the membership definition of
 # guard can share its instance.
 has d_q_dec.out "q_dec states its sumbool" '^%Mq_dec: .*Corelib\.Init\.Specif\.sumbool'
 lacks d_q_dec.out "a sumbool of lifted propositions has no membership definition" '^\$_member_'
+# A let lifted within the shared lift of a predicate does not: where that
+# lift is built, the guard of sl is the membership atom of the subset and
+# q_sl states its definition.
+has d_sl.out "a let inside a shared lift keeps the subset atom as the guard" \
+  '^\$_typeof_%Msl: \(\(\$HasType @ %Msl\) @ \(\(Corelib\.Init\.Specif\.sig @'
+has d_q_sl.out "a let inside a shared lift keeps the membership definition" \
+  '^\$_member_[^:]*: !\[[^]]*\]: \(\(\(<=> @ \(\(\$HasType @ [^)]*\) @ \(\(Corelib\.Init\.Specif\.sig @'
+# Nor does a let that the subset mentions as written.
+has d_q_let.out "a subset mentioning a let symbol keeps its membership definition" \
+  '^\$_member_[^:]*: .*\(\(\$HasType @ [^)]*\) @ \(\(Corelib\.Init\.Specif\.sig @ \$_let_'
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n), the same
 # with 16 and with 128 selected premises.
 lacks d_ev.out "unset, ev has no rules" '^\$_inversion_%Dev\$'

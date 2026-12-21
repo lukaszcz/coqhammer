@@ -265,15 +265,34 @@ let coqterm_hash = Hashing.create ~compact:compact_axioms lift
    dependencies are delivered with the declaration that introduced them. *)
 let translation_owner = ref ""
 
-(* The number of lifts minted so far whose symbol is not determined by the
-   lifted term in its context, so that two conversions of one term may give
-   two symbols: a proposition in term position, a [let], a cast, and a case
-   cached under a key of its occurrence ([case_occurrence_key]). *)
-let unshared_lifts = ref 0
+(* The lift symbols minted so far that are not determined by the lifted term
+   in its context, so that two conversions of one term may give two symbols:
+   a proposition in term position, a [let], a cast, and a case cached under a
+   key of its occurrence ([find_or_insert_case]).  The names are unique
+   within a problem, and no term that outlives a retracted translation
+   mentions those it minted, so they are not retracted with it. *)
+let unshared_symbols : (string, unit) Hashtbl.t = Hashtbl.create 64
+
+let record_unshared name = Hashtbl.replace unshared_symbols name ()
 
 let unshared_lift_name prefix =
-  incr unshared_lifts;
-  prefix ^ unique_id ()
+  let name = prefix ^ unique_id () in
+  record_unshared name;
+  name
+
+(* Whether [tm1], converted from [tm], may differ at another conversion of
+   [tm]: whether it mentions an unshared symbol that [tm] does not, as [tm]
+   mentions that of a [let] substituted into it.  A lift cached under its
+   term states the symbols minted in its body among its axioms and stands as
+   its own symbol applied to its free variables.  An arrow over its converted
+   domain and codomain, and a schema applied to its converted substitution,
+   are cached terms that may mention them, and are then taken as unshared. *)
+let converted_apart tm tm1 =
+  Hashtbl.length unshared_symbols > 0 &&
+  let source = get_const_names tm in
+  List.exists
+    (fun c -> Hashtbl.mem unshared_symbols c && not (List.mem c source))
+    (get_const_names tm1)
 
 (* The ordinal separates erased proof-case occurrences within one declaration.
    Structurally identical occurrences at the same ordinal in other declarations
@@ -282,7 +301,6 @@ let proof_case_counter = ref 0
 
 let fresh_proof_case_key () =
   incr proof_case_counter;
-  incr unshared_lifts;
   "$proof-case\000" ^ string_of_int !proof_case_counter
 
 (* Whether the variable [name] of [ctx] is a proof, a variable whose type
@@ -448,8 +466,18 @@ let case_occurrence_key ctx tm =
   | None -> fresh_proof_case_key ()
   | Some [] -> ""
   | Some proof_dependencies ->
-     incr unshared_lifts;
      !translation_owner ^ "\000" ^ String.concat "\000" proof_dependencies
+
+(* The lift of the case [tm] in [ctx] under its [case_occurrence_key] [key],
+   built by [make] where it is not cached; under a key of its occurrence, its
+   symbol is recorded unshared. *)
+let find_or_insert_case key ctx tm make =
+  let lift = Hashing.find_or_insert_keyed key coqterm_hash ctx tm make in
+  begin match flatten_app (fst lift) with
+  | Const name, _ when key <> "" -> record_unshared name
+  | _ -> ()
+  end;
+  lift
 
 (* Split equations are meaningful together with the structural theory of the
    type they inspect.  Keep that semantic dependency separately from ordinary
@@ -678,23 +706,17 @@ let commit_speculation speculation =
 (* [make ()] on trial, with a function that settles the trial: given [true]
    it commits the structural effects of [make] ([commit_speculation]); given
    [false] it discards them ([discard_speculation]) and retracts the lifts
-   and cache entries [make] added ([Hashing.tentative_lifts]) and the
-   unshared lifts it counted, which a conversion that encloses the trial
-   then does not see ([unshared_lifts]).  The count is retracted by
-   difference, as the trial may be settled after other counted work. *)
+   and cache entries [make] added ([Hashing.tentative_lifts]). *)
 let trial make =
-  let unshared = !unshared_lifts in
   let ((result, retract), speculation) =
     speculate_translation (fun () -> Hashing.tentative_lifts make)
   in
-  let counted = !unshared_lifts - unshared in
   (result,
    fun keep ->
      if keep then commit_speculation speculation
      else begin
        discard_speculation speculation;
-       retract ();
-       unshared_lifts := !unshared_lifts - counted
+       retract ()
      end)
 
 (* A lift symbol as [Hashing.register_lift]/[Hashing.find_lift_link] mint it:
@@ -2003,7 +2025,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
           case_occurrence_key ctx aux_case
       in
       with_lift_dependencies (fun () ->
-        Hashing.find_or_insert_keyed occurrence_key coqterm_hash ctx aux_case
+        find_or_insert_case occurrence_key ctx aux_case
           begin fun cctx ctm ->
             match ctm with
             | Lam(_, _, Case(indname2, _, _, _, _, _)) ->
@@ -2328,16 +2350,15 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    membership definition of its instance added: a guard elsewhere may state
    the membership in it by the atom [$HasType(x, T)], as a polymorphic guard
    instantiated at it does, and the definition gives the atom its meaning.
-   A candidate converted to a lift minted apart ([unshared_lifts]) gets no
-   definition: its instance is one that no guard can share, so the
-   definition would not be used. *)
+   A candidate converted to a term that mentions a lift minted apart
+   ([converted_apart]) gets no definition: its instance is one that no
+   guard can share, so the definition would not be used. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
-     let unshared = !unshared_lifts in
      convert_bare ctx tm >>= fun tm1 ->
-     begin if !unshared_lifts = unshared then add_occurrence_definition ctx tm
-       else return () end >>
+     begin if converted_apart tm tm1 then return ()
+       else add_occurrence_definition ctx tm end >>
      return tm1
   | _ ->
      convert_bare ctx tm
@@ -2644,13 +2665,11 @@ and guard_leaf ctx ty x =
    type is converted without the hook of [convert], which would ask for the
    same definition. *)
 and instance_atom ctx x instance indname params indices =
-  let unshared = !unshared_lifts in
   match
     tentatively (fun () ->
-      let ty1 =
-        convert_bare ctx (mk_long_app (Const indname) (params @ indices))
-      in
-      if !unshared_lifts = unshared then Some ty1 else None)
+      let ty = mk_long_app (Const indname) (params @ indices) in
+      let ty1 = convert_bare ctx ty in
+      if converted_apart ty (fst ty1) then None else Some ty1)
   with
   | Some ty1 ->
      ty1 >>= fun ty1 ->
@@ -3069,7 +3088,7 @@ and remove_lambda ctx tm =
 and remove_case ctx tm =
   debug 3 (fun () -> print_header "remove_case" tm ctx);
   with_lift_dependencies (fun () ->
-    Hashing.find_or_insert_keyed (case_occurrence_key ctx tm) coqterm_hash ctx tm
+    find_or_insert_case (case_occurrence_key ctx tm) ctx tm
       begin fun cctx ctm ->
         (* [case_lifting] mints its symbols internally, so the diagnostic
            identifies the entry by a fresh name of its own; it uses the name
@@ -3308,9 +3327,7 @@ and add_occurrence_definition ctx ty =
    dependencies, so that it is stated wherever they are
    ([definition_dependencies]).  A definition asked for while others are
    being built, and not built before, is built only where [shrinks_chain]
-   allows it; otherwise it is not stated, and its atom says nothing.  The
-   count of unshared lifts is restored on return, so that the definition
-   does not count for the conversion that asks for it. *)
+   allows it; otherwise it is not stated, and its atom says nothing. *)
 and membership_definition instance =
   let (cctx, cty) = instance in
   let key = Hashing.canonical_pair_key cctx cty in
@@ -3323,16 +3340,14 @@ and membership_definition instance =
             not (shrinks_chain instance) ->
      return ()
   | None ->
-     let unshared = !unshared_lifts in
      let definition =
-       Fun.protect ~finally:(fun () -> unshared_lifts := unshared) (fun () ->
-         with_lift_dependencies (fun () ->
-           Hashing.find_or_insert_key "member" coqterm_hash key
-             (fun cctx cty ->
-                let name = "$_member_" ^ unique_id () in
-                defining_guard instance (Some name)
-                  (fun () -> add_membership_axiom name cctx cty) >>
-                return (Const(name)))))
+       with_lift_dependencies (fun () ->
+         Hashing.find_or_insert_key "member" coqterm_hash key
+           (fun cctx cty ->
+              let name = "$_member_" ^ unique_id () in
+              defining_guard instance (Some name)
+                (fun () -> add_membership_axiom name cctx cty) >>
+              return (Const(name))))
      in
      begin match definition with
      | (Const(name), _) ->
@@ -5247,6 +5262,7 @@ let cleanup () =
   Hashtbl.clear type_unfolding_hash;
   translation_owner := "";
   Hashtbl.clear definition_bundles;
+  Hashtbl.clear unshared_symbols;
   Hashing.clear coqterm_hash
 
 let reinit_problem defs hyps =

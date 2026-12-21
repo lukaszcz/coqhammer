@@ -200,3 +200,18 @@ Hammer_dump_transl "sc_ax" "sc_fresh.p".
 Hammer_cleanup.
 Hammer_dump_transl "hf" "hf.p".
 Hammer_dump_transl "sc_ax" "sc_after.p".
+
+(* The let in the predicate of a subset is lifted within the lift of the
+   predicate, which is shared: where that lift is built, the guard of sl is
+   the membership atom of the subset and q_sl states its definition. *)
+Parameter sl : {n : nat | let m := n in 0 < m}.
+Axiom q_sl : Q _ sl.
+Hammer_cleanup.
+Redirect "spec_transl.d/d_sl" Hammer_transl "sl".
+Hammer_cleanup.
+Redirect "spec_transl.d/d_q_sl" Hammer_transl "q_sl".
+
+(* The let of q_let stands as its symbol in the subset of its body, which
+   every conversion of the subset mentions: the subset has its definition. *)
+Axiom q_let : let T := nat in forall s : {n : T | 0 < n}, Q _ s.
+Redirect "spec_transl.d/d_q_let" Hammer_transl "q_let".
