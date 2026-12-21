@@ -264,6 +264,14 @@ run_negative() {
   label=$4
   out=$5
 
+  # From a large problem E's relevancy filter drops every axiom not connected to
+  # the conjecture, which is all of them for $false; it keeps hypotheses.
+  if [ "$prover" = E ]; then
+    sed -E "s/^fof\\(('[^']*'|[^,']*),[[:space:]]*axiom,/fof(\\1, hypothesis,/" \
+      "$problem" >"$out.p"
+    problem=$out.p
+  fi
+
   echo "CHECK: $prover consistency on $label"
   if atp_invoke "$prover" "$problem" "$timeout" "$out"; then
     :
