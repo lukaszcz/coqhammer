@@ -966,19 +966,21 @@ let erase_transport_head tm =
   else
     None
 
-(* The inductive, parameters, indices and class of the type [ty] at which a
-   guard has an expansion ([expand_guard_leaf]), or [None] where the guard is
-   the typing atom, as for a regular, unavailable or malformed inductive. *)
+(* The inductive, parameters, indices, class tag and suspended class of the
+   type [ty] at which a guard has an expansion ([expand_guard_leaf]), or
+   [None] where the guard is the typing atom, as for a regular, unavailable
+   or malformed inductive.  The class itself is wanted only where the guard
+   is expanded, not where it is a membership atom. *)
 let expanded_occurrence ctx ty =
   if opt_dependent_types then
     try
       match Coq_erasure.saturated_occurrence ty with
       | Some (indname, params, indices) ->
-          begin match Coq_erasure.classify ctx indname params with
-          | (Coq_erasure.CSubset _ | Coq_erasure.CEnum _ |
-             Coq_erasure.CEmpty) as cls ->
-              Some (indname, params, indices, cls)
-          | Coq_erasure.CPropSingleton | Coq_erasure.CRegular -> None
+          begin match Coq_erasure.classify_tagged ctx indname params with
+          | (Coq_erasure.TSubset | Coq_erasure.TEnum | Coq_erasure.TEmpty
+             as tag), cls ->
+              Some (indname, params, indices, tag, cls)
+          | (Coq_erasure.TPropSingleton | Coq_erasure.TRegular), _ -> None
           end
       | None -> None
     with e when CErrors.noncritical e -> None
@@ -1060,15 +1062,15 @@ let definition_bundles = Hashtbl.create 17
 let solving_index_vars ctx ty =
   let (indices, positions) =
     match expanded_occurrence ctx ty with
-    | Some (_, _, indices, Coq_erasure.CEnum enum) ->
+    | Some (_, _, indices, _, lazy (Coq_erasure.CEnum enum)) ->
        (indices,
         List.concat_map
           (fun ctor -> List.map snd ctor.Coq_erasure.enum_solved)
           enum.Coq_erasure.enum_constructors)
-    | Some (_, _, indices, Coq_erasure.CSubset { solved; _ }) ->
+    | Some (_, _, indices, _, lazy (Coq_erasure.CSubset { solved; _ })) ->
        (indices, List.map snd solved)
-    | Some (_, _, _, (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
-                      Coq_erasure.CRegular))
+    | Some (_, _, _, _, lazy (Coq_erasure.CEmpty | Coq_erasure.CPropSingleton |
+                              Coq_erasure.CRegular))
     | None ->
        ([], [])
   in
@@ -2645,7 +2647,7 @@ and guard_leaf ctx ty x =
   debug 3 (fun () -> print_header_nonl "guard_leaf" ty ctx; print_coqterm x; print_newline ());
   match expanded_occurrence ctx ty with
   | Some (indname, params, indices,
-          (Coq_erasure.CSubset _ | Coq_erasure.CEnum _)) as occurrence ->
+          (Coq_erasure.TSubset | Coq_erasure.TEnum), _) as occurrence ->
      let instance = guard_instance ctx indname params in
      instance_atom ctx x instance indname params indices >>= begin function
      | Some atom -> return atom
@@ -2753,10 +2755,10 @@ and expand_guard_leaf ctx ty x occurrence =
   match occurrence with
     | None ->
        fallback ()
-    | Some (_, _, indices, Coq_erasure.CSubset {
+    | Some (_, _, indices, _, lazy (Coq_erasure.CSubset {
         carrier_idx; carrier_name; subset_args; prop_args; solved; index_eqs;
         index_formals
-      }) ->
+      })) ->
        (* A refinement guard is the carrier guard conjoined with the
           translated payload and residual result-index equations.  The
           retained named telescope lets solved arguments, erased proofs and
@@ -2782,7 +2784,7 @@ and expand_guard_leaf ctx ty x occurrence =
        formulas ctx
          (index_equations index_formals indices env index_eqs) >>= fun equations ->
        return (join_right mk_and (carrier_guard :: payloads @ equations))
-    | Some (_, params, indices, Coq_erasure.CEnum enum) ->
+    | Some (_, params, indices, _, lazy (Coq_erasure.CEnum enum)) ->
        let one_ctor ctor =
          let proof_names =
            List.map fst ctor.Coq_erasure.enum_payloads
@@ -2820,11 +2822,12 @@ and expand_guard_leaf ctx ty x occurrence =
           declaration-level inversion axiom. *)
        disjs enum.Coq_erasure.enum_constructors >>= fun fs ->
        return (match fs with [] -> Const("$False") | _ -> join_right mk_or fs)
-    | Some (_, _, _, Coq_erasure.CEmpty) ->
+    | Some (_, _, _, _, lazy Coq_erasure.CEmpty) ->
        (* The guard for an empty classified type is false, matching the
           zero-constructor inversion scheme. *)
        return (Const("$False"))
-    | Some (_, _, _, (Coq_erasure.CPropSingleton | Coq_erasure.CRegular)) ->
+    | Some (_, _, _, _,
+            lazy (Coq_erasure.CPropSingleton | Coq_erasure.CRegular)) ->
        internal_error "received a non-expandable classification"
 
 (* `x' does not get converted *)
@@ -3310,7 +3313,7 @@ and add_type_unfolding_axiom axname fvars ty subject =
    its instance, where its guard is not [$HasType(x, T)] at a regular type. *)
 and add_occurrence_definition ctx ty =
   match expanded_occurrence ctx ty with
-  | Some (indname, params, _, _) ->
+  | Some (indname, params, _, _, _) ->
      membership_definition (guard_instance ctx indname params)
   | None ->
      return ()
@@ -3336,11 +3339,9 @@ and membership_definition instance =
   | Some symbol ->
      Option.iter Lift_dependencies.record symbol;
      return ()
-  | None
-       when Hashing.find_key "member" coqterm_hash key = None &&
-            not (shrinks_chain instance) ->
-     return ()
   | None ->
+     let cached = Hashing.find_key "member" coqterm_hash key <> None in
+     if not (cached || shrinks_chain instance) then return () else
      let definition =
        with_lift_dependencies (fun () ->
          Hashing.find_or_insert_key "member" coqterm_hash key
@@ -3350,7 +3351,9 @@ and membership_definition instance =
                 (fun () -> add_membership_axiom name cctx cty) >>
               return (Const(name))))
      in
-     begin match definition with
+     (* A definition found in the cache has its bundle already, bound in the
+        same scope as the cache entry. *)
+     if not cached then begin match definition with
      | (Const(name), _) ->
         Hashing.bind_tentatively definition_bundles name
           (extract_axioms definition)

@@ -263,6 +263,16 @@ val classify :
     [Coq_typing.check_prop].  Unknown or unsupported shapes conservatively
     return [CRegular]. *)
 
+(** The constructor of an [ind_class], without its data. *)
+type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
+
+val classify_tagged :
+  coqcontext -> string -> coqterm list -> class_tag * ind_class Lazy.t
+(** [classify ctx indname params], suspended, with its tag.  Once an
+    occurrence at the same key has been classified, the tag is read from the
+    memo of [classify], and only forcing the class rebuilds a [CSubset] or
+    [CEnum] record. *)
+
 val classify_decl : string -> ind_class option
 (** Declaration-level classification when the result is independent of a
     particular parameter instance.  This is useful for optional declaration-level

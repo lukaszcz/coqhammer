@@ -1059,14 +1059,6 @@ let classifiable_instance indname params =
   | Some (constrs, params_num, ind_ty, ind_sort) ->
       Some (constrs, params_num, ind_ty, ind_sort, Hhlib.take params_num params)
 
-(* The key [is_erasable_instance] may look up, or [None] when [classify] would
-   not have keyed the occurrence at all, so that a lookup cannot answer for a
-   key no classification ever filled. *)
-let classifiable_key ctx indname params =
-  match classifiable_instance indname params with
-  | Some (_, _, _, _, params) -> Some (occurrence_key ctx indname params)
-  | None -> None
-
 (* Whether the family of a [classifiable_instance] has indices, and the data
    of each of its constructors at the occurrence. *)
 let constructor_infos ctx (constrs, params_num, ind_ty, _, params) =
@@ -1137,12 +1129,38 @@ let declaration_formals indname =
                 (Hhlib.take params_num (Coq_typing.get_type_args ind_ty)))
       with Failure _ -> None
 
-let classify ctx indname params =
+type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
+
+let class_tag = function
+  | CEmpty -> TEmpty
+  | CPropSingleton -> TPropSingleton
+  | CSubset _ -> TSubset
+  | CEnum _ -> TEnum
+  | CRegular -> TRegular
+
+(* The memo answers the tag of a key, and with it every class but [CSubset]
+   and [CEnum], whose record is rebuilt only where it is forced.  The record
+   is not memoized: it escapes into emitted terms -- guard expansion
+   substitutes through [subset_args] and instantiates [enum_args] into
+   constructor tags -- and its binders are globally fresh per
+   classification, which nested guards over one formula rely on.  (The
+   [constructor_formals_hash] of [Coq_transl] caches such a telescope, but
+   only [Coq_typing.check_prop] ever reads it and nothing from it reaches an
+   axiom.)  Returning one record twice would put the same binder names in
+   two places of one formula. *)
+let classify_tagged ctx indname params =
+  let regular = (TRegular, Lazy.from_val CRegular) in
   try
     match classifiable_instance indname params with
-    | None -> CRegular
+    | None -> regular
     | Some ((_, _, ind_ty, ind_sort, params) as instance) ->
         let key = occurrence_key ctx indname params in
+        let rebuilt shape =
+          lazy (try
+                  occurrence_class indname instance
+                    (constructor_infos ctx instance) shape
+                with Not_classifiable | Failure _ -> CRegular)
+        in
         (* Destructing the constructor telescopes is by far the expensive part
            of the classification, and [classify] runs at every occurrence of
            every premise type.  It is therefore reached only when the memo
@@ -1154,13 +1172,13 @@ let classify ctx indname params =
                [MRegular], or a shape [validate_subset]/[validate_enum] or the
                parameter-dependence demotion of [occurrence_class] rejected.
                There is nothing to rebuild the telescopes for. *)
-            CRegular
-        | Some { memo_shape = MEmpty; _ } -> CEmpty
-        | Some { memo_shape = MPropSingleton; _ } -> CPropSingleton
-        | Some { memo_shape = (MSubset _ | MEnum _) as shape; _ } ->
-            occurrence_class indname instance
-              (constructor_infos ctx instance) shape
-        | Some { memo_shape = MRegular; _ } -> CRegular
+            regular
+        | Some { memo_shape = MEmpty; _ } -> (TEmpty, Lazy.from_val CEmpty)
+        | Some { memo_shape = MPropSingleton; _ } ->
+            (TPropSingleton, Lazy.from_val CPropSingleton)
+        | Some { memo_shape = MSubset _ as shape; _ } -> (TSubset, rebuilt shape)
+        | Some { memo_shape = MEnum _ as shape; _ } -> (TEnum, rebuilt shape)
+        | Some { memo_shape = MRegular; _ } -> regular
         | None ->
             let (has_indices, ctor_infos) as infos =
               constructor_infos ctx instance
@@ -1172,33 +1190,20 @@ let classify ctx indname params =
             let cls = occurrence_class indname instance infos shape in
             Hashtbl.add memo key
               { memo_shape = shape; memo_erasable = is_erasable_class cls };
-            cls
+            (class_tag cls, Lazy.from_val cls)
         end
-  with Not_classifiable | Failure _ -> CRegular
+  with Not_classifiable | Failure _ -> regular
+
+let classify ctx indname params =
+  Lazy.force (snd (classify_tagged ctx indname params))
 
 (* [has_erasable_content] asks for nothing but this bit at every application
    node of every premise type, and discards the rest of the classification.
    Answering it from the memo is what keeps a [bool] or [sumbool] occurrence
    from rebuilding a constructor telescope per occurrence; only the first
-   occurrence of a key runs the classification.
-
-   The bit is memoized rather than the [CSubset]/[CEnum] record itself.  Those
-   records escape into emitted terms -- guard expansion substitutes through
-   [subset_args] and instantiates [enum_args] into constructor tags -- and
-   their binders are globally fresh per classification, which nested guards
-   over one formula rely on.  (The [constructor_formals_hash] of [Coq_transl]
-   caches such a telescope, but only [Coq_typing.check_prop] ever reads it and
-   nothing from it reaches an axiom.)  Returning one record twice would put the
-   same binder names in two places of one formula, so the record is rebuilt and
-   only the verdict is remembered. *)
+   occurrence of a key runs the classification. *)
 let is_erasable_instance ctx indname params =
-  match classifiable_key ctx indname params with
-  | None -> false
-  | Some key ->
-      begin match Hashtbl.find_opt memo key with
-      | Some entry -> entry.memo_erasable
-      | None -> is_erasable_class (classify ctx indname params)
-      end
+  fst (classify_tagged ctx indname params) <> TRegular
 
 let classify_decl indname =
   (* Declaration-level skips are optional, so use the conservative
