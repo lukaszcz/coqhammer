@@ -23,6 +23,14 @@
 #   not_entails PROBLEM AXIOMS LABEL FORMULA [LABEL FORMULA]...
 #     some prover shows that no FORMULA follows (CounterSatisfiable) and none
 #     proves one; use it only where a prover decides that quickly
+# The first prover that decides (proves, or finds the conjecture
+# CounterSatisfiable) settles a question; the other is stopped.  Before its
+# first question to a selection, entails asks whether the selection forces a
+# one-element domain, in which every equation follows: unless a prover finds
+# ![X, Y]: X = Y CounterSatisfiable, as for not_entails, the check fails.  A
+# regressed axiom such as ![N, M]: f(N) = M collapses the domain, as the
+# selections carry no distinctness axioms.  The answer is cached per problem
+# and AXIOMS.  not_entails needs no such check: a countermodel is one.
 # PROBLEM is a TPTP problem the plugin dumped; its conjecture is dropped.
 # AXIOMS is an extended regular expression on the axiom names, unquoted (e.g.
 # '^\$_hinv_h\$'), saying which axioms a formula must follow from; empty means
@@ -56,6 +64,9 @@
 meaning_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tests/plugin/atp-lib.sh
 . "$meaning_dir/atp-lib.sh"
+
+# The selections entails found to have a model of two or more elements.
+declare -gA meaning_spread=()
 
 canon_awk() {
   LC_ALL=C awk -f "$meaning_dir/transl-canon.awk" "$@"
@@ -91,28 +102,34 @@ meaning_fail() {
   return 1
 }
 
-# Run the provers on a problem; print proved, countersat or unknown.
+# Run the provers on a problem; print the verdict of the first that decides,
+# proved, countersat or error, or else unknown.  Each prover runs in its own
+# process group (set -m), so that stopping it stops the processes it forks.
 meaning_verdict() {
-  local problem=$1 dir=$2 prover verdict=unknown
-  local -a provers=()
-  [ "$have_eprover" -eq 1 ] && provers+=(E)
-  [ "$have_vampire" -eq 1 ] && provers+=(Vampire)
-  for prover in "${provers[@]}"; do
-    atp_invoke "$prover" "$problem" "${MEANING_TIMEOUT:-10}" "$dir/$prover.out" &
-  done
-  wait
-  for prover in "${provers[@]}"; do
-    if atp_parse_error "$dir/$prover.out"; then
-      cat "$dir/$prover.out" >&2
+  local problem=$1 dir=$2 prover pid verdict=unknown
+  local -A out=()
+  set -m
+  [ "$have_eprover" -eq 0 ] ||
+    { atp_invoke E "$problem" "${MEANING_TIMEOUT:-10}" "$dir/E.out" & out[$!]=$dir/E.out; }
+  [ "$have_vampire" -eq 0 ] ||
+    { atp_invoke Vampire "$problem" "${MEANING_TIMEOUT:-10}" "$dir/Vampire.out" & out[$!]=$dir/Vampire.out; }
+  while [ "$verdict" = unknown ] && [ "${#out[@]}" -gt 0 ]; do
+    wait -n -p pid "${!out[@]}" || true
+    prover=$(basename "${out[$pid]}" .out)
+    if atp_parse_error "${out[$pid]}"; then
+      cat "${out[$pid]}" >&2
       verdict=error
-      break
-    elif atp_proved "$prover" "$dir/$prover.out"; then
+    elif atp_proved "$prover" "${out[$pid]}"; then
       verdict=proved
-      break
-    elif atp_countersat "$dir/$prover.out"; then
+    elif atp_countersat "${out[$pid]}"; then
       verdict=countersat
     fi
+    unset "out[$pid]"
   done
+  for pid in "${!out[@]}"; do
+    kill -- -"$pid" 2>/dev/null || true
+  done
+  wait
   echo "$verdict"
 }
 
@@ -132,6 +149,16 @@ meaning_check() {
   fi
   dir=$(mktemp -d)
   canon_order < <(select_axioms "$problem" "$axioms") >"$dir/axioms.p"
+  if [ "$want" = proved ] && [ -z "${meaning_spread[$problem$'\t'$axioms]:-}" ]; then
+    { cat "$dir/axioms.p"; echo "fof(meaning_goal, conjecture, ![X, Y]: X = Y)."; } >"$dir/goal.p"
+    if [ "$(meaning_verdict "$dir/goal.p" "$dir")" != countersat ]; then
+      rm -rf "$dir"
+      meaning_fail "$1 (${axioms:-all axioms} of $problem may force a one-element domain:" \
+        "no prover found ![X, Y]: X = Y CounterSatisfiable)"
+      return
+    fi
+    meaning_spread[$problem$'\t'$axioms]=1
+  fi
   local -a labels=() formulas=()
   while [ $# -gt 0 ]; do
     labels+=("$1")
