@@ -8,7 +8,15 @@ Overview of changes
 * Extraction-factored first-order translation: per-constructor match
   equations, proof/singleton erasure, shallow refinement/specification
   expansion, and premised well-founded-recursion equations.
-* `hammer_eqdec` - extensible hint database of equality deciders used for axiom-free UIP rewriting, with fallback to UIP_refl (eq_rect_eq) when no decider is registered
+* Index-specific inversion facts for local hypotheses, with impossible
+  constructor cases removed before ATP search, and separate result-typing
+  axioms for fully applied constants.
+* `hammer_eqdec` - extensible hint database of equality deciders used
+  for axiom-free UIP rewriting, with fallback to UIP_refl (eq_rect_eq)
+  when no decider is registered
+* hammer reconstructs proofs while other provers are still running and
+  can retry with another proof (Hammer ReconstrRetries).
+* Replaced CVC4 with cvc5 via SMT-LIB and updated the greedy prover schedule.
 * `Hammer_dump`/`hammer_dump` for writing the current goal's TPTP problem.
 * Fixed temporary file leaks.
 * Fixed parsing of unquoted bare names in TPTP ouput.
