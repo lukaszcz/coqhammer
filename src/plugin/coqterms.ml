@@ -150,8 +150,6 @@ let mk_eq x y = Equal(x, y)
 let is_bin_logop c = (c = "&" || c = "|" || c = "=>" || c = "<=>")
 let is_logop c = is_bin_logop c || c = "~" || c = "?" || c = "!" || c = "="
 
-let strip_suffix name = try String.sub name 0 (String.rindex name '$') with Not_found -> name
-
 (* the last dot-separated segment of a (possibly qualified) name *)
 let short_name name =
   try
@@ -356,8 +354,6 @@ let map_fold_coqterm0 f acc tm =
       f n ctx acc3 tm2
   in
   do_map_fold 0 [] acc tm
-
-let map_fold_coqterm f = map_fold_coqterm0 (fun _ ctx acc x -> f ctx acc x)
 
 let map_coqterm0 f tm = fst (map_fold_coqterm0 (fun n ctx acc x -> (f n ctx x, acc)) () tm)
 let map_coqterm f = map_coqterm0 (fun _ ctx x -> f ctx x)
