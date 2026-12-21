@@ -102,7 +102,7 @@ cd tests/tactics && rocq c tactics_test.v
 ### Testing guidelines
 
 - Avoid brittle tests. Test user workflows, not implementation details.
-- Do NOT add heavy ungated validation or defensive assertions (defense-in-depth) to the code. Write appropriate tests instead. Defense-in-depth assertions are allowed ONLY if they are trivial preconditions or gated behind a test-only flag.
+- Do NOT add heavy ungated validation or defensive assertions (defense-in-depth) to the code. Write appropriate tests instead.
 
 ## Automation (`just`)
 
