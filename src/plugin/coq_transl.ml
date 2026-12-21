@@ -3464,15 +3464,14 @@ and add_typing_axiom name ty =
 and add_def_eq_axiom (name, value, ty, srt) =
   debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
   let axname = "$_def_" ^ name
+  and siblings () = Coq_erasure.fixpoint_siblings name
   in
   match definition_statement name value ty with
   | Def_lambda ->
-     let siblings = Coq_erasure.fixpoint_siblings name in
-     lambda_lifting ~siblings [] axname name [] [] value >>
+     lambda_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
      return ()
   | Def_fixpoint ->
-     let siblings = Coq_erasure.fixpoint_siblings name in
-     fix_lifting ~siblings [] axname name [] [] value >>
+     fix_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
      return ()
   | Def_case ->
      case_lifting [] axname name [] [] value >>= fun replacement ->

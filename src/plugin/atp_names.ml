@@ -12,12 +12,15 @@ let remove_duplicates = Hhlib.sort_uniq Stdlib.compare
 
 let get_deps lst = drop_reserved lst
 
+(* Drop the suffix a split axiom carries: $_def_c$conj -> c *)
 let strip_dollar_suffix s =
   try
     let i = String.index s '$' in
     if i > 0 then String.sub s 0 i else s
   with Not_found -> s
 
+(* The type a case axiom is about, with any number of $_case_ prefixes peeled
+   off, or "$none" when the name carries no subject. *)
 let case_name_subject s =
   let rec peel s =
     if Hhlib.string_begins_with s "$_case_" then

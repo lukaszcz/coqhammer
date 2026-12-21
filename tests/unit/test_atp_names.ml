@@ -19,9 +19,6 @@ let check_pairs label expected actual =
   let show l = String.concat "; " (List.map (fun (x, y) -> x ^ "/" ^ y) l) in
   if expected <> actual then report label (show expected) (show actual)
 
-let check_string label expected actual =
-  if expected <> actual then report label expected actual
-
 (* The names a split axiom set produces: a definition split over its conjuncts,
    a case axiom split over its constructors and its linking axiom, and a lifted
    lambda.  Only the constant each one belongs to may survive the decoding. *)
@@ -55,20 +52,16 @@ let () =
   check_strings "nested cases"
     [ "Corelib.Init.Datatypes.nat" ]
     (Atp_names.get_cases [ "$_case_$_case_Corelib.Init.Datatypes.nat$3$O" ]);
-  check_string "nested case subject" "Corelib.Init.Datatypes.nat"
-    (Atp_names.case_name_subject
-       "$_case_$_case_Corelib.Init.Datatypes.nat$3$O");
   (* A name carrying no subject must not be mistaken for one. *)
-  check_string "subjectless case" "$none" (Atp_names.case_name_subject "$2$O")
+  check_strings "subjectless case" [] (Atp_names.get_cases [ "$_case_$2$O" ])
 
 (* A definition axiom that was not split keeps its name whole, and one that was
    loses only the suffix -- never a leading segment of the constant. *)
 let () =
-  check_string "unsplit name" "Foo.bar" (Atp_names.strip_dollar_suffix "Foo.bar");
-  check_string "split name" "Foo.bar"
-    (Atp_names.strip_dollar_suffix "Foo.bar$conj");
   check_strings "unsplit def" [ "Foo.bar" ]
-    (Atp_names.get_defs [ "$_def_Foo.bar" ])
+    (Atp_names.get_defs [ "$_def_Foo.bar" ]);
+  check_strings "split def" [ "Foo.bar" ]
+    (Atp_names.get_defs [ "$_def_Foo.bar$conj" ])
 
 (* The constructor-derived axioms carry their own prefixes. *)
 let () =
@@ -92,21 +85,25 @@ let () =
     (Atp_names.get_deps [ "ε"; "Δ.lem"; "$_def_Δ.lem"; "HAMMER_GOAL" ])
 
 (* The types are those of the constructor codes and the heads of the types
-   of the subjects of the other constructor-derived axioms, reserved or
-   missing heads left out. *)
+   of the subjects of the other constructor-derived axioms (of a
+   discrimination, its first type), reserved or missing heads left out. *)
 let () =
   let head = function
-    | "Foo.L" | "Foo.N" -> Some "Foo.tree"
-    | "Foo.Z" -> Some "$True"
+    | "Foo.N" -> Some "Foo.tree"
+    | "Foo.L" -> Some "Foo.list"
+    | "Foo.M" -> Some "Foo.other"
     | "Δ.t" -> Some "Δ.t"
+    | "Bar.u" -> Some "Bar.k"
+    | "Foo.Z" -> Some "$True"
     | "Foo.f" -> Some "Foo.wrong"
     | _ -> None
   in
-  check_strings "types" [ "Foo.codes"; "Foo.tree"; "Δ.t" ]
+  check_strings "types"
+    [ "Bar.k"; "Foo.codes"; "Foo.list"; "Foo.tree"; "Δ.t" ]
     (Atp_names.get_types ~head
-       [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.N";
-         "$_inversion_Δ.t$2"; "$_case_$_case_Foo.Z$2$O"; "$_case_Bar.u$1$link";
-         "$_def_Foo.f" ])
+       [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.M";
+         "$_inversion_Δ.t$2"; "$_case_$_case_Bar.u$2$O"; "$_case_Foo.Z$1$link";
+         "$_case_Baz.v$1$link"; "$_def_Foo.f" ])
 
 let () =
   if !failures > 0 then

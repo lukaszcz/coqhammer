@@ -7,15 +7,6 @@
    translation invents: empty, '$'-initial, HAMMER_GOAL, or with the prefix
    _HAMMER_.  No other filter applies, so a Unicode-initial name is kept. *)
 
-val remove_duplicates : string list -> string list
-
-(* Drop the suffix a split axiom carries: $_def_c$conj -> c *)
-val strip_dollar_suffix : string -> string
-
-(* The type a case axiom is about, with any number of $_case_ prefixes peeled
-   off, or "$none" when the name carries no subject. *)
-val case_name_subject : string -> string
-
 val get_deps : string list -> string list
 val get_defs : string list -> string list
 val get_typings : string list -> string list

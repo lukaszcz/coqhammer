@@ -3,9 +3,9 @@ open Hh_term
 (* What the ATP used in the proof, read off the decoded names of the axioms
    of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
    subject of a prefixed name is what follows the prefix, without the
-   suffix ($...) of a split axiom.  No field holds a name Atp_names reserves.
-   Every list but [deps], [injections] and [discrims] is sorted, without
-   duplicates. *)
+   suffix ($...) of a split axiom.  No field but [hinvs] holds a name
+   Atp_names reserves.  Every list but [deps], [injections] and [discrims] is
+   sorted, without duplicates. *)
 type atp_info = {
   deps : string list; (* bare names, hypotheses included *)
   defs : string list; (* subjects of $_def_ *)
