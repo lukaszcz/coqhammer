@@ -52,8 +52,7 @@ Proof. hammer. Qed.
 Goal forall n m, s_eq_nat n m -> n = m.
 Proof. intros n m. try hammer. Abort.
 
-(* A zero time limit of "ptimeout" is an expired one, not the absence of a
-   limit, so it stops a tactic that does not terminate. *)
-Ltac loop := idtac; loop.
+(* A zero time limit of "ptimeout" is an expired one, neither a short one nor
+   the absence of a limit, so even a tactic that succeeds at once fails. *)
 Goal True.
-Proof. Timeout 10 (tryif ptimeout 0 loop then fail else idtac). exact I. Qed.
+Proof. tryif ptimeout 0 idtac then fail else idtac. exact I. Qed.
