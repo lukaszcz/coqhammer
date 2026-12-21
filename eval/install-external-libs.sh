@@ -157,7 +157,7 @@ if [ -z "$repo_rank" ]; then
   run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --this-switch --rank=-1
 elif [ "$repo_rank" != "$last_rank" ]; then
   log "$RELEASED_REPO_NAME ranked $repo_rank; moving it last"
-  run opam repo priority "$RELEASED_REPO_NAME" -1 --this-switch
+  run opam repo priority "$RELEASED_REPO_NAME" "$last_rank" --this-switch
 else
   log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL and ranked last"
 fi
