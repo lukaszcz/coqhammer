@@ -215,3 +215,9 @@ Redirect "spec_transl.d/d_q_sl" Hammer_transl "q_sl".
    every conversion of the subset mentions: the subset has its definition. *)
 Axiom q_let : let T := nat in forall s : {n : T | 0 < n}, Q _ s.
 Redirect "spec_transl.d/d_q_let" Hammer_transl "q_let".
+
+(* The case in the parameter of Wr is on the proof p, so it is lifted apart
+   at each occurrence: the instance has no definition. *)
+Axiom q_case : forall (b : bool) (p : b = true),
+  Q (Wr (match p in _ = c return Set with eq_refl => nat end)) (wr0 _).
+Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".

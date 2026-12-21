@@ -128,6 +128,10 @@ has d_q_sl.out "a let inside a shared lift keeps the membership definition" \
 # Nor does a let that the subset mentions as written.
 has d_q_let.out "a subset mentioning a let symbol keeps its membership definition" \
   '^\$_member_[^:]*: .*\(\(\$HasType @ [^)]*\) @ \(\(Corelib\.Init\.Specif\.sig @ \$_let_'
+# A case lifted apart, on a proof, still does.
+has d_q_case.out "q_case mentions the case lifted on its proof" '^%Mq_case: .*\(%MWr @ \(\$_case_'
+lacks d_q_case.out "a case lifted on a proof has no membership definition" \
+  '^\$_member_[^:]*: .*\(\$HasType @ [^)]*\) @ \(%MWr @'
 # PredicatePatternRules: the inversion of ev at 1 and at S (S n), the same
 # with 16 and with 128 selected premises.
 lacks d_ev.out "unset, ev has no rules" '^\$_inversion_%Dev\$'

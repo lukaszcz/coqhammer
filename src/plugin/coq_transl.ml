@@ -268,9 +268,10 @@ let translation_owner = ref ""
 (* The lift symbols minted so far that are not determined by the lifted term
    in its context, so that two conversions of one term may give two symbols:
    a proposition in term position, a [let], a cast, and a case cached under a
-   key of its occurrence ([find_or_insert_case]).  The names are unique
-   within a problem, and no term that outlives a retracted translation
-   mentions those it minted, so they are not retracted with it. *)
+   key of its occurrence ([find_or_insert_case]).  The set only grows within
+   a problem, also by the names of a retracted or discarded translation: a
+   name left over can only make a term that mentions it unshared, which
+   costs a definition or an atom and never states one wrongly. *)
 let unshared_symbols : (string, unit) Hashtbl.t = Hashtbl.create 64
 
 let record_unshared name = Hashtbl.replace unshared_symbols name ()
@@ -288,11 +289,11 @@ let unshared_lift_name prefix =
    domain and codomain, and a schema applied to its converted substitution,
    are cached terms that may mention them, and are then taken as unshared. *)
 let converted_apart tm tm1 =
-  Hashtbl.length unshared_symbols > 0 &&
-  let source = get_const_names tm in
-  List.exists
-    (fun c -> Hashtbl.mem unshared_symbols c && not (List.mem c source))
-    (get_const_names tm1)
+  match List.filter (Hashtbl.mem unshared_symbols) (get_const_names tm1) with
+  | [] -> false
+  | unshared ->
+     let source = get_const_names tm in
+     List.exists (fun c -> not (List.mem c source)) unshared
 
 (* The ordinal separates erased proof-case occurrences within one declaration.
    Structurally identical occurrences at the same ordinal in other declarations
