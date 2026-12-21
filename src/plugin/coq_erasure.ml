@@ -129,9 +129,16 @@ let memo :
 let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
   Hashtbl.create 64
 
+(* The readings of [read_constructor], by the name of the constructor, each
+   as the number of its fields and the closed term binding them over its
+   result. *)
+let constructor_readings : (string, int * coqterm) Hashtbl.t =
+  Hashtbl.create 64
+
 let clear () =
   Hashtbl.clear memo;
-  Hashtbl.clear fixpoint_siblings_memo
+  Hashtbl.clear fixpoint_siblings_memo;
+  Hashtbl.clear constructor_readings
 
 exception Not_classifiable
 
@@ -579,7 +586,7 @@ let expose_indices ctx index_formals indices =
    set, the declared type is split syntactically and its term indices
    exposed ([expose_indices]); otherwise, or when it cannot be split, it is
    evaluated by [Coq_typing.destruct_type_app]. *)
-let read_constructor cname =
+let read_constructor_afresh cname =
   let evaluated () =
     let (head, args, fields) =
       Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
@@ -606,6 +613,37 @@ let read_constructor cname =
         end
     | None ->
         evaluated ()
+
+(* [read_constructor_afresh], made once per constructor: a reading depends
+   on nothing but the declarations it reads from [Defhash] and the options,
+   which change only where [clear] runs.  Every later call gets a copy with
+   all its binders renamed ([refresh_bvars_again]), since the callers rely
+   on binders that are globally fresh at every call ([ford_indices],
+   [classify_tagged]).  A reading that raises, only for a missing or
+   malformed declaration, is not kept. *)
+let read_constructor cname =
+  match Hashtbl.find_opt constructor_readings cname with
+  | Some (fields_num, reading) ->
+      let rec unpack n tm fields =
+        match tm with
+        | Prod (name, ty, body) when n > 0 ->
+            unpack (n - 1) body ((name, ty) :: fields)
+        | _ ->
+            match flatten_app tm with
+            | _, head :: exposed ->
+                { result_head = head; result_exposed = exposed;
+                  result_fields = List.rev fields }
+            | _ -> assert false
+      in
+      unpack fields_num (refresh_bvars_again reading) []
+  | None ->
+      let result = read_constructor_afresh cname in
+      Hashtbl.add constructor_readings cname
+        (List.length result.result_fields,
+         mk_long_prod result.result_fields
+           (mk_long_app (Const "$reading")
+              (result.result_head :: result.result_exposed)));
+      result
 
 let read_occurrence ctx index_formals indices =
   if !opt_index_terms then expose_indices ctx index_formals indices

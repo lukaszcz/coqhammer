@@ -466,12 +466,12 @@ let term_fvars_subset names tm =
 let vars_to_ctx = List.rev
 let ctx_to_vars = List.rev
 
-let dsubst lst tm =
+let dsubst ?(fresh = refresh_varname) lst tm =
   let getname x i acc =
     try
       (List.assoc i acc, acc)
     with _ ->
-      let name = refresh_varname x
+      let name = fresh x
       in
       (name, (i, name) :: acc)
   in
@@ -482,7 +482,7 @@ let dsubst lst tm =
       ((name2, ty, v), List.remove_assoc n acc)
     with _ ->
       (* we're in this case if Var(name) does not occur free *)
-      ((refresh_varname name, ty, v), acc)
+      ((fresh name, ty, v), acc)
   in
   let rename_fix_names names n acc =
     let (names2, acc2, _) =
@@ -563,6 +563,22 @@ let rec subst_params formals params tm =
           if var_occurs name tm2 then substvar name param tm2 else tm2
 
 let refresh_bvars = substvar "dummy" (Var("dummy"))
+
+(* [refresh_bvars], but a binder [var_x_n] that [refresh_varname] made of
+   [x] is renamed [var_x_m], not [var_var_x_n_m]: a term refreshed again
+   has the binder names of a term refreshed once. *)
+let refresh_bvars_again =
+  let fresh name =
+    let is_digit c = c >= '0' && c <= '9' in
+    match String.rindex_opt name '_' with
+    | Some i when i >= 4 && i + 1 < String.length name &&
+                  String.starts_with ~prefix:"var_" name &&
+                  String.for_all is_digit
+                    (String.sub name (i + 1) (String.length name - i - 1)) ->
+        refresh_varname (String.sub name 4 (i - 4))
+    | _ -> refresh_varname name
+  in
+  dsubst ~fresh [("dummy", lazy (Var("dummy")))]
 
 (* `simple_subst' assumes that the free variables of `value' cannot be captured *)
 let simple_subst vname value =

@@ -235,7 +235,8 @@ val occurrence_indices : string -> coqterm -> coqterm list option
     the lowered representation [Equal (a, b)] returns [Some [b]]. *)
 
 val clear : unit -> unit
-(** Clear the classification memo table.  The memo does not record [Defhash],
+(** Clear the memo tables of the classification and of the constructor
+    readings.  The memo does not record [Defhash],
     which the classification reads for the declaration itself and for the type
     of every constant its key mentions -- a local hypothesis among them, since
     hypotheses reach the translation as constants.  It is therefore valid for
