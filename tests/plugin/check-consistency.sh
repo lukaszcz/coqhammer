@@ -113,15 +113,9 @@ run_job() {
   label=$5
   out=$6
 
-  case "$mode:$prover" in
-    negative:E) run_eprover "$problem" "$timeout" "$label" "$out" ;;
-    negative:Vampire) run_vampire "$problem" "$timeout" "$label" "$out" ;;
-    negative:Z3) run_z3 "$problem" "$timeout" "$label" "$out" ;;
-    negative:CVC4) run_cvc4 "$problem" "$timeout" "$label" "$out" ;;
-    positive:E) try_eprover_theorem "$problem" "$timeout" "$label" "$out" ;;
-    positive:Vampire) try_vampire_theorem "$problem" "$timeout" "$label" "$out" ;;
-    positive:Z3) try_z3_theorem "$problem" "$timeout" "$label" "$out" ;;
-    positive:CVC4) try_cvc4_theorem "$problem" "$timeout" "$label" "$out" ;;
+  case "$mode" in
+    negative) run_negative "$prover" "$problem" "$timeout" "$label" "$out" ;;
+    positive) try_theorem "$prover" "$problem" "$timeout" "$label" "$out" ;;
     *) echo "consistency canary FAILED: unknown ATP job $mode:$prover" >&2; exit 1 ;;
   esac
 }
@@ -226,52 +220,8 @@ note_nonzero_exit() {
   return 0
 }
 
-have_eprover=0
-have_vampire=0
-have_z3=0
-have_cvc4=0
-z3_bin=
-z3_style=
-
-if command -v eprover >/dev/null 2>&1; then
-  have_eprover=1
-else
-  echo "SKIP: eprover not found; skipping E consistency checks"
-fi
-if command -v vampire >/dev/null 2>&1; then
-  have_vampire=1
-else
-  echo "SKIP: vampire not found; skipping Vampire consistency checks"
-fi
-
-z3_detect_problem=$tmpdir/z3-detect.p
-printf '%s\n' 'fof(coqhammer_z3_detect, conjecture, $true).' >"$z3_detect_problem"
-if command -v z3_tptp >/dev/null 2>&1 &&
-   z3_tptp -c -t:1 -file:"$z3_detect_problem" >/dev/null 2>&1; then
-  have_z3=1
-  z3_bin=z3_tptp
-  z3_style=z3_tptp
-elif command -v z3 >/dev/null 2>&1 &&
-     z3 -tptp -t:1000 "$z3_detect_problem" >/dev/null 2>&1; then
-  have_z3=1
-  z3_bin=z3
-  z3_style=z3
-else
-  echo "SKIP: z3 with TPTP support not found; skipping Z3 consistency checks"
-fi
-
-if command -v cvc4 >/dev/null 2>&1; then
-  have_cvc4=1
-else
-  echo "SKIP: cvc4 not found; skipping CVC4 consistency checks"
-fi
-
-if command -v timeout >/dev/null 2>&1; then
-  have_timeout=1
-else
-  have_timeout=0
-  echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
-fi
+. "$(dirname "$0")/atp-lib.sh"
+atp_detect
 
 if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
    [ "$have_z3" -eq 0 ] && [ "$have_cvc4" -eq 0 ]; then
@@ -288,7 +238,7 @@ check_unprovable_status() {
     fail "$prover proved a false consistency canary for $label"
   fi
 
-  if grep -Eiq '(syntax|parse|parser)[[:space:]_-]*error' "$out"; then
+  if atp_parse_error "$out"; then
     show_prover_output "$prover" "$out" "$label"
     fail "$prover reported a parser error on $label"
   fi
@@ -298,7 +248,7 @@ check_unprovable_status() {
     return 0
   fi
 
-  if grep -Eq 'SZS status (CounterSatisfiable|Satisfiable)|^sat$' "$out"; then
+  if atp_countersat "$out"; then
     return 0
   fi
 
@@ -306,210 +256,34 @@ check_unprovable_status() {
   return 0
 }
 
-check_provable_status() {
+run_negative() {
   prover=$1
-  out=$2
-  label=$3
+  problem=$2
+  timeout=$3
+  label=$4
+  out=$5
 
-  if grep -Eiq '(syntax|parse|parser)[[:space:]_-]*error' "$out"; then
-    show_prover_output "$prover" "$out" "$label"
-    echo "consistency canary FAILED: $prover reported a parser error on $label" >&2
-    return "$JOB_FAILED_STATUS"
-  fi
-
-  grep -Eq 'SZS status Theorem' "$out"
-}
-
-run_eprover() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: E consistency on $label"
-  if eprover -s --cpu-limit="$timeout" --auto-schedule -R --print-statistics -p --tstp-format "$problem" >"$out" 2>&1; then
+  echo "CHECK: $prover consistency on $label"
+  if atp_invoke "$prover" "$problem" "$timeout" "$out"; then
     :
   else
-    status=$?
-    if ! note_nonzero_exit "E" "$status" "$out" "$label"; then
-      return 1
-    fi
+    note_nonzero_exit "$prover" "$?" "$out" "$label" "$atp_wall_limit"
   fi
-  check_unprovable_status "E" "$out" "$label"
+  check_unprovable_status "$prover" "$out" "$label"
 }
 
-run_vampire() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
+try_theorem() {
+  prover=$1
+  problem=$2
+  timeout=$3
+  label=$4
+  out=$5
 
-  echo "CHECK: Vampire consistency on $label"
-  if vampire --mode casc -t "$timeout" --proof tptp --output_axiom_names on "$problem" >"$out" 2>&1; then
+  echo "CHECK: $prover proves $label"
+  if atp_invoke "$prover" "$problem" "$timeout" "$out"; then
     :
   else
-    status=$?
-    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label"; then
-      return 1
-    fi
-  fi
-  check_unprovable_status "Vampire" "$out" "$label"
-}
-
-run_z3() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: Z3 consistency on $label"
-  if [ "$z3_style" = z3_tptp ]; then
-    if "$z3_bin" -c -t:"$timeout" -file:"$problem" >"$out" 2>&1; then
-      :
-    else
-      status=$?
-      if ! note_nonzero_exit "Z3" "$status" "$out" "$label"; then
-        return 1
-      fi
-    fi
-  else
-    if "$z3_bin" -tptp -t:$((timeout * 1000)) "$problem" >"$out" 2>&1; then
-      :
-    else
-      status=$?
-      if ! note_nonzero_exit "Z3" "$status" "$out" "$label"; then
-        return 1
-      fi
-    fi
-  fi
-  check_unprovable_status "Z3" "$out" "$label"
-}
-
-# CVC4 does not reliably honour its own --tlimit on these problems: it can run
-# for minutes past the limit inside quantifier instantiation, so the external
-# wrapper is the real bound.  Kill it outright rather than with the wrapper's
-# default SIGTERM, whose handler in CVC4 exits through abort(): that leaves a
-# core file behind for every check and makes `timeout` announce the core dump
-# in the captured output.
-invoke_cvc4() {
-  problem=$1
-  timeout=$2
-  out=$3
-
-  if [ "$have_timeout" -eq 1 ]; then
-    # A second beyond CVC4's own --tlimit, so that the wrapper fires only when
-    # --tlimit did not; cvc4_wall_limit records the bound it enforces for the
-    # diagnostics.
-    cvc4_wall_limit=$((timeout + 1))
-    timeout -s KILL "$cvc4_wall_limit" cvc4 --tlimit "$((timeout * 1000))" "$problem" >"$out" 2>&1
-  else
-    cvc4_wall_limit=
-    cvc4 --tlimit "$((timeout * 1000))" "$problem" >"$out" 2>&1
-  fi
-}
-
-run_cvc4() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: CVC4 consistency on $label"
-  if invoke_cvc4 "$problem" "$timeout" "$out"; then
-    :
-  else
-    status=$?
-    if ! note_nonzero_exit "CVC4" "$status" "$out" "$label" "$cvc4_wall_limit"; then
-      return 1
-    fi
-  fi
-  check_unprovable_status "CVC4" "$out" "$label"
-}
-
-try_eprover_theorem() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: E proves $label"
-  if eprover -s --cpu-limit="$timeout" --auto-schedule -R --print-statistics -p --tstp-format "$problem" >"$out" 2>&1; then
-    :
-  else
-    status=$?
-    if ! note_nonzero_exit "E" "$status" "$out" "$label"; then
-      return 1
-    fi
-  fi
-  check_provable_status "E" "$out" "$label"
-}
-
-try_vampire_theorem() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: Vampire proves $label"
-  if vampire --mode casc -t "$timeout" --proof tptp --output_axiom_names on "$problem" >"$out" 2>&1; then
-    :
-  else
-    status=$?
-    if ! note_nonzero_exit "Vampire" "$status" "$out" "$label"; then
-      return 1
-    fi
-  fi
-  check_provable_status "Vampire" "$out" "$label"
-}
-
-try_z3_theorem() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: Z3 proves $label"
-  if [ "$z3_style" = z3_tptp ]; then
-    if "$z3_bin" -c -t:"$timeout" -file:"$problem" >"$out" 2>&1; then
-      :
-    else
-      status=$?
-      if ! note_nonzero_exit "Z3" "$status" "$out" "$label"; then
-        return 1
-      fi
-    fi
-  else
-    if "$z3_bin" -tptp -t:$((timeout * 1000)) "$problem" >"$out" 2>&1; then
-      :
-    else
-      status=$?
-      if ! note_nonzero_exit "Z3" "$status" "$out" "$label"; then
-        return 1
-      fi
-    fi
-  fi
-  if grep -Eiq '(syntax|parse|parser)[[:space:]_-]*error' "$out"; then
-    show_prover_output "Z3" "$out" "$label"
-    echo "consistency canary FAILED: Z3 reported a parser error on $label" >&2
-    return "$JOB_FAILED_STATUS"
-  fi
-  grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$out"
-}
-
-try_cvc4_theorem() {
-  problem=$1
-  timeout=$2
-  label=$3
-  out=$4
-
-  echo "CHECK: CVC4 proves $label"
-  if invoke_cvc4 "$problem" "$timeout" "$out"; then
-    :
-  else
-    status=$?
-    if ! note_nonzero_exit "CVC4" "$status" "$out" "$label" "$cvc4_wall_limit"; then
-      return 1
-    fi
+    note_nonzero_exit "$prover" "$?" "$out" "$label" "$atp_wall_limit"
     # A prover that was killed or crashed left no verdict behind: report it as
     # inconclusive rather than classifying its truncated output below, which
     # would read the missing proof as a definitive "did not prove".  Any other
@@ -518,12 +292,12 @@ try_cvc4_theorem() {
       return "$JOB_INCONCLUSIVE_STATUS"
     fi
   fi
-  if grep -Eiq '(syntax|parse|parser)[[:space:]_-]*error' "$out"; then
-    show_prover_output "CVC4" "$out" "$label"
-    echo "consistency canary FAILED: CVC4 reported a parser error on $label" >&2
+  if atp_parse_error "$out"; then
+    show_prover_output "$prover" "$out" "$label"
+    echo "consistency canary FAILED: $prover reported a parser error on $label" >&2
     return "$JOB_FAILED_STATUS"
   fi
-  grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$out"
+  atp_proved "$prover" "$out"
 }
 
 # Helper kept separate for negative consistency checks: those tests can pass an

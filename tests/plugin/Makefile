@@ -26,6 +26,9 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # running it here would not test detection.
 NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_transl.vo fake_provers.vo hook_modes.vo
 
+# The helpers of the translation checks; see transl-meaning-lib.sh.
+MEANING_LIB := transl-assert-lib.sh transl-meaning-lib.sh transl-canon.awk atp-lib.sh
+
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
 
@@ -564,13 +567,13 @@ premise_isolation.vo: premise_isolation.v
 	  rm -f premise_isolation.vo premise_isolation.out; exit 1; }; \
 	rm -f premise_isolation.out
 
-extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo check-extraction-transl.sh transl-assert-lib.sh
+extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo check-extraction-transl.sh $(MEANING_LIB)
 	@set -e; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) extraction_transl.v > extraction_transl.out 2>&1 || { \
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; }; \
-	if ! ./check-extraction-transl.sh extraction_transl.out; then \
+	if ! ./check-extraction-transl.sh extraction_transl.out "$$tmp"; then \
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; \
 	fi; \
 	dump_extractions=$$(grep -Fc 'Extracting features...' extraction_transl.out || true); \

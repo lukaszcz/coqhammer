@@ -2,9 +2,13 @@
 set -euo pipefail
 
 out=${1:-extraction_transl.out}
+# The problems extraction_transl.v dumps; see transl-meaning-lib.sh.
+dump_dir=${2:-}
 assert_context=extraction_transl
 # shellcheck source=tests/plugin/transl-assert-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-assert-lib.sh"
+# shellcheck source=tests/plugin/transl-meaning-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-meaning-lib.sh"
 
 # These assertions match an extended regular expression anywhere in a line; the
 # require_line/forbid_line of the shared library match a literal line prefix.

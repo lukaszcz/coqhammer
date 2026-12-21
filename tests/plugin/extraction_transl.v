@@ -1,7 +1,7 @@
 (* Translation-shape regression harness for extraction-factored translation.
    The Makefile redirects this file's Hammer_transl output to extraction_transl.out,
    and check-extraction-transl.sh performs line-based assertions over the printed
-   axioms. *)
+   axioms and checks what the dumped problems at the end of this file state. *)
 
 From Hammer Require Import Hammer.
 
@@ -231,3 +231,87 @@ Proof.
   intros Hp.
   hammer_transl.
 Abort.
+
+(* The axioms of each declaration above as a TPTP problem, NAME.p in the
+   directory check-extraction-transl.sh reads as $dump_dir, for its checks of
+   what they state.  Dumped last, so that the printed axioms above stay those
+   of a translation that dumped nothing. *)
+Hammer_dump_transl "sprop_arg_term" "sprop_arg_term.p".
+Hammer_dump_transl "spec_pruned" "spec_pruned.p".
+Hammer_dump_transl "proof_first_make" "proof_first_make.p".
+Hammer_dump_transl "ShadowTransport.eq_rect" "ShadowTransport.eq_rect.p".
+Hammer_dump_transl "shadow_eq_rect_user" "shadow_eq_rect_user.p".
+Hammer_dump_transl "ShadowProofNames.False_rect" "ShadowProofNames.False_rect.p".
+Hammer_dump_transl "shadow_false_rect_user" "shadow_false_rect_user.p".
+Hammer_dump_transl "shadow_eq_refl_user" "shadow_eq_refl_user.p".
+Hammer_dump_transl "shadow_eq_trans_user" "shadow_eq_trans_user.p".
+Hammer_dump_transl "shadow_eq_sym_user" "shadow_eq_sym_user.p".
+Hammer_dump_transl "shadow_jmeq_refl_user" "shadow_jmeq_refl_user.p".
+Hammer_dump_transl "box_arg_collision" "box_arg_collision.p".
+Hammer_dump_transl "depbox_project" "depbox_project.p".
+Hammer_dump_transl "mutual_ref_identity" "mutual_ref_identity.p".
+Hammer_dump_transl "poly_ref" "poly_ref.p".
+Hammer_dump_transl "myadd" "myadd.p".
+Hammer_dump_transl "g" "g.p".
+Hammer_dump_transl "k" "k.p".
+Hammer_dump_transl "even" "even.p".
+Hammer_dump_transl "odd" "odd.p".
+Hammer_dump_transl "h" "h.p".
+Hammer_dump_transl "safe_pred" "safe_pred.p".
+Hammer_dump_transl "tr" "tr.p".
+Hammer_dump_transl "proj1_sig" "proj1_sig.p".
+Hammer_dump_transl "pval" "pval.p".
+Hammer_dump_transl "beq" "beq.p".
+Hammer_dump_transl "between" "between.p".
+Hammer_dump_transl "tag" "tag.p".
+Hammer_dump_transl "extraction_deptypes.vhead" "extraction_deptypes.vhead.p".
+Hammer_dump_transl "idiv" "idiv.p".
+Hammer_dump_transl "idiv2" "idiv2.p".
+Hammer_dump_transl "idiv3" "idiv3.p".
+Hammer_dump_transl "dsize" "dsize.p".
+Hammer_dump_transl "dheight" "dheight.p".
+Hammer_dump_transl "dstack_size" "dstack_size.p".
+Hammer_dump_transl "fstack_value" "fstack_value.p".
+Hammer_dump_transl "dnested" "dnested.p".
+Hammer_dump_transl "dcomputed" "dcomputed.p".
+Hammer_dump_transl "dcomputed_deep" "dcomputed_deep.p".
+Hammer_dump_transl "breflect" "breflect.p".
+Hammer_dump_transl "tagged" "tagged.p".
+Hammer_dump_transl "untag" "untag.p".
+Hammer_dump_transl "ibounded" "ibounded.p".
+Hammer_dump_transl "ibval" "ibval.p".
+Hammer_dump_transl "ibidx" "ibidx.p".
+Hammer_dump_transl "ibpart" "ibpart.p".
+Hammer_dump_transl "istack_index" "istack_index.p".
+Hammer_dump_transl "istack_index_deep" "istack_index_deep.p".
+Hammer_dump_transl "indexed_poly_subset" "indexed_poly_subset.p".
+Hammer_dump_transl "indexed_poly_value" "indexed_poly_value.p".
+Hammer_dump_transl "okp" "okp.p".
+Hammer_dump_transl "fromok" "fromok.p".
+Hammer_dump_transl "isT" "isT.p".
+Hammer_dump_transl "fromisT" "fromisT.p".
+Hammer_dump_transl "istrue" "istrue.p".
+Hammer_dump_transl "fromtrue" "fromtrue.p".
+Hammer_dump_transl "cast" "cast.p".
+Hammer_dump_transl "vec" "vec.p".
+Hammer_dump_transl "extraction_indexed.vhead" "extraction_indexed.vhead.p".
+Hammer_dump_transl "dheight2" "dheight2.p".
+Hammer_dump_transl "jmeq_match" "jmeq_match.p".
+Hammer_dump_transl "Nat.add" "Nat.add.p".
+Hammer_dump_transl "app" "app.p".
+Hammer_dump_transl "Forall" "Forall.p".
+Hammer_dump_transl "eq_rect" "eq_rect.p".
+Hammer_dump_transl "eq_ind" "eq_ind.p".
+Hammer_dump_transl "eq_ind_r" "eq_ind_r.p".
+Hammer_dump_transl "proj1" "proj1.p".
+Hammer_dump_transl "Acc_rect" "Acc_rect.p".
+Hammer_dump_transl "Nat.eq_dec" "Nat.eq_dec.p".
+Hammer_dump_transl "Nat.eqb_spec" "Nat.eqb_spec.p".
+Hammer_dump_transl "sumbool" "sumbool.p".
+Hammer_dump_transl "reflect" "reflect.p".
+Hammer_dump_transl "introT" "introT.p".
+Hammer_dump_transl "sig" "sig.p".
+Hammer_dump_transl "prod" "prod.p".
+Hammer_dump_transl "Vector.hd" "Vector.hd.p".
+Hammer_dump_transl "Streams.hd" "Streams.hd.p".
+Hammer_dump_transl "Equivalence_Reflexive" "Equivalence_Reflexive.p".
