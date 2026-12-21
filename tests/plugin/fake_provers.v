@@ -1,5 +1,5 @@
 (* hammer with fake provers: run-fake-provers.sh puts fake-prover first on
-   PATH as vampire, eprover and cvc4, and each prover call prints the next
+   PATH as vampire, eprover and cvc5, and each prover call prints the next
    file of the "fake-output" lines below, in order.  The script then checks
    the messages and the prover command lines.  Every prover is off and each
    lemma turns on the one it tests; SAutoLimit 0 sends every goal to the
@@ -18,7 +18,7 @@ Set Hammer MinimizationThreshold 1000.
 Unset Hammer Vampire.
 Unset Hammer Eprover.
 Unset Hammer Z3.
-Unset Hammer CVC4.
+Unset Hammer CVC5.
 
 Set Hammer Vampire.
 (* fake-output: cores/g01-vampire.out *)
@@ -86,11 +86,11 @@ Lemma local_fact_mutual : forall n (h : evn (S (S n))), evn n.
 Proof. intros n h. hammer. Qed.
 Unset Hammer Eprover.
 
-Set Hammer CVC4.
-(* The time limit of CVC4 is in milliseconds. *)
+Set Hammer CVC5.
+(* The time limit of CVC5 is in milliseconds. *)
 Set Hammer ATPLimit 3.
-(* fake-output: cores/g01-cvc4.out *)
-Lemma cvc4_limit : forall n, packet n -> P n.
+(* fake-output: cores/g01-cvc5.out *)
+Lemma cvc5_limit : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
 Set Hammer ATPLimit 20.
 
@@ -102,7 +102,7 @@ Lemma no_retry : forall n, packet n -> P n.
 Proof. intros n h. idtac "begin no_retry". Fail hammer. Abort.
 Set Hammer ReconstrRetries 1.
 (* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/g01-cvc4.out *)
+(* fake-output: cores/g01-cvc5.out *)
 Lemma retry : forall n, packet n -> P n.
 Proof. intros n h. idtac "begin retry". hammer. Qed.
 
@@ -110,6 +110,6 @@ Proof. intros n h. idtac "begin retry". hammer. Qed.
    retry. *)
 (* fake-output: cores/vec-inverse.out *)
 (* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/g01-cvc4.out *)
+(* fake-output: cores/g01-cvc5.out *)
 Lemma retry_skips_repeated : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.

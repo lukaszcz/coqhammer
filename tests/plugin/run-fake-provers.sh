@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compiles fake_provers.v with fake-prover first on PATH as vampire, eprover
-# and cvc4, serving the "fake-output" files in order, and checks what hammer
+# and cvc5, serving the "fake-output" files in order, and checks what hammer
 # printed and how it ran the provers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -8,7 +8,7 @@ read -r -a coqc <<< "${COQC:-rocq c}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/coqhammer-fake.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/state"
-for p in vampire eprover cvc4; do ln -s "$here/fake-prover" "$tmp/bin/$p"; done
+for p in vampire eprover cvc5; do ln -s "$here/fake-prover" "$tmp/bin/$p"; done
 outputs=$(sed -n "s|^(\* fake-output: \(.*\) \*)\$|$here/\1|p" "$here/fake_provers.v")
 out=$tmp/out
 PATH=$tmp/bin:$PATH FAKE_OUTPUTS=$outputs FAKE_ARGV_LOG=$tmp/argv \
@@ -24,7 +24,8 @@ tactic() {
 
 calls=$(wc -l < "$tmp/argv")
 [ "$calls" -eq "$(wc -w <<< "$outputs")" ] || fail "$calls prover calls"
-grep -Eq '^cvc4 (.* )?--tlimit 3000( |$)' "$tmp/argv" || fail "the --tlimit of CVC4 at ATPLimit 3"
+grep -Eq '^cvc5 (.* )?--tlimit-per=3000( |$)' "$tmp/argv" || fail "the --tlimit-per of CVC5 at ATPLimit 3"
+grep -Eq '^cvc5 .*--trigger-sel=max .*\.smt2$' "$tmp/argv" || fail "the CVC5 max-trigger strategy on SMT-LIB"
 [ -n "$(tactic minimize_accepted)" ] && [[ $(tactic minimize_accepted) != *use:* ]] ||
   fail "minimize_accepted: $(tactic minimize_accepted)"
 [[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||

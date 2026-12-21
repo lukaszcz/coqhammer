@@ -1,10 +1,10 @@
 # The ATPs the plugin tests run on dumped problems, and how they are invoked:
 # shared by check-consistency.sh and transl-meaning-lib.sh.  POSIX sh.
 #
-#   atp_detect               set have_eprover, have_vampire, have_z3, have_cvc4
+#   atp_detect               set have_eprover, have_vampire, have_z3, have_cvc5
 #                            (0 or 1) and have_timeout, printing a SKIP line for
 #                            each prover not found; uses $tmpdir for a probe
-#   atp_invoke P FILE T OUT  run prover P (E, Vampire, Z3 or CVC4) on FILE for T
+#   atp_invoke P FILE T OUT  run prover P (E, Vampire, Z3 or CVC5) on FILE for T
 #                            seconds, its output to OUT; returns its exit status
 #                            and sets atp_wall_limit to the bound an external
 #                            `timeout` enforced, or to empty
@@ -17,7 +17,7 @@ atp_detect() {
   have_eprover=0
   have_vampire=0
   have_z3=0
-  have_cvc4=0
+  have_cvc5=0
   z3_bin=
   z3_style=
 
@@ -48,27 +48,23 @@ atp_detect() {
     echo "SKIP: z3 with TPTP support not found; skipping Z3 checks"
   fi
 
-  if command -v cvc4 >/dev/null 2>&1; then
-    have_cvc4=1
+  if command -v cvc5 >/dev/null 2>&1; then
+    have_cvc5=1
   else
-    echo "SKIP: cvc4 not found; skipping CVC4 checks"
+    echo "SKIP: cvc5 not found; skipping CVC5 checks"
   fi
 
   if command -v timeout >/dev/null 2>&1; then
     have_timeout=1
   else
     have_timeout=0
-    echo "SKIP: timeout not found; CVC4 is bounded only by its own --tlimit" >&2
+    echo "SKIP: timeout not found; CVC5 is bounded only by its own --tlimit-per" >&2
   fi
 }
 
-# CVC4 does not reliably honour its own --tlimit on these problems: it can run
-# for minutes past the limit inside quantifier instantiation, so the external
-# wrapper is the real bound.  Kill it outright rather than with the wrapper's
-# default SIGTERM, whose handler in CVC4 exits through abort(): that leaves a
-# core file behind for every check and makes `timeout` announce the core dump
-# in the captured output.  The wrapper fires a second beyond --tlimit, so only
-# when --tlimit did not.
+# CVC5 can overrun --tlimit-per during quantifier instantiation, so the
+# wrapper is the real bound. It sends SIGTERM a second after that limit, and
+# SIGKILL if the solver's handler does not return.
 atp_invoke() {
   atp_wall_limit=
   case "$1" in
@@ -82,12 +78,12 @@ atp_invoke() {
       else
         "$z3_bin" -tptp -t:$(($3 * 1000)) "$2" >"$4" 2>&1
       fi ;;
-    CVC4)
+    CVC5)
       if [ "$have_timeout" -eq 1 ]; then
         atp_wall_limit=$(($3 + 1))
-        timeout -s KILL "$atp_wall_limit" cvc4 --tlimit "$(($3 * 1000))" "$2" >"$4" 2>&1
+        timeout -k 5 "$atp_wall_limit" cvc5 --tlimit-per="$(($3 * 1000))" "$2" >"$4" 2>&1
       else
-        cvc4 --tlimit "$(($3 * 1000))" "$2" >"$4" 2>&1
+        cvc5 --tlimit-per="$(($3 * 1000))" "$2" >"$4" 2>&1
       fi ;;
     *)
       echo "unknown ATP $1" >&2
@@ -104,7 +100,8 @@ atp_parse_error() {
 atp_proved() {
   case "$1" in
     E|Vampire) grep -Eq 'SZS status Theorem' "$2" ;;
-    *) grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$2" ;;
+    Z3) grep -Eq 'SZS status (Theorem|Unsatisfiable)|^unsat$' "$2" ;;
+    CVC5) grep -Eq '^unsat$' "$2" ;;
   esac
 }
 

@@ -77,7 +77,8 @@ HOOK = re.compile(rb' hammer_hook "([^"\n]*)" "([^"\n]*)"\.')
 SZS = re.compile(r"^[#%]?[ \t]*SZS[ \t]+status[ \t]+([A-Za-z]+)", re.M)
 PROVED = ("Theorem", "ContradictoryAxioms")
 BINARIES = {"eprover": ["eprover"], "vampire": ["vampire", "htimeout"],
-            "z3": ["z3_tptp", "htimeout"], "cvc4": ["cvc4", "htimeout"]}
+            "z3": ["z3_tptp", "htimeout"], "cvc5": ["cvc5", "htimeout"],
+            "cvc5max": ["cvc5", "htimeout"]}
 COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
            "cpu_seconds", "reconstructed"]
 # The limit of the compilation of one file, and what a compilation in the mode
@@ -210,9 +211,13 @@ def make(work, mode, target, jobs, timeout, env, files=None):
         cwd=work, env=env)
 
 
-def generate(config, out, cells, jobs):
+def problem_suffix(prover):
+    return ".smt2" if prover in ("cvc5", "cvc5max") else ".p"
+
+
+def generate(config, out, cells, provers, jobs):
     """The problems of the goals under CONFIG, in OUT/configs/NAME/cells/CELL:
-    the sha256 of each by (goal, cell)."""
+    the sha256 of each by (goal, cell, suffix)."""
     print(f"generating {config.name}", flush=True)
     work = out / "configs" / config.name
     shutil.rmtree(work, ignore_errors=True)
@@ -230,7 +235,11 @@ def generate(config, out, cells, jobs):
             fail(f"no problem of the cell {cell} under {config.name}; the hook made: {' '.join(made)}")
         generated.rename(work / "cells" / cell)
         for path in (work / "cells" / cell).glob("*.p"):
-            digests[path.stem, cell] = hashlib.sha256(path.read_bytes()).hexdigest()
+            for suffix in dict.fromkeys(map(problem_suffix, provers)):
+                problem = path.with_suffix(suffix)
+                if not problem.is_file():
+                    fail(f"missing problem {problem} under {config.name}")
+                digests[path.stem, cell, suffix] = hashlib.sha256(problem.read_bytes()).hexdigest()
     shutil.rmtree(work / "atp")
     return digests
 
@@ -239,8 +248,9 @@ def generate(config, out, cells, jobs):
 # The rounds
 
 def prove(work, prover, goal, atp_time):
-    """Run PROVER on WORK/i/f/GOAL.p with the rule of eval/atp/Makefile: its
-    SZS status and its user and system CPU seconds."""
+    """Run PROVER on the goal with the rule of eval/atp/Makefile: its SZS
+    status and its user and system CPU seconds."""
+    problem = work / "i" / "f" / f"{goal}{problem_suffix(prover)}"
     output = work / "o" / prover / f"{goal}.p"
     timing = work / "t" / prover / f"{goal}.time"
     timing.parent.mkdir(parents=True, exist_ok=True)
@@ -249,7 +259,7 @@ def prove(work, prover, goal, atp_time):
          f"TIM={atp_time}", "FFILES=", f"o/{prover}/{goal}.p"],
         cwd=work, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if not output.is_file():
-        fail(f"no output of {prover} for {work}/i/f/{goal}.p:\n{result.stdout}")
+        fail(f"no output of {prover} for {problem}:\n{result.stdout}")
     status = SZS.search(output.read_text(errors="replace"))
     cpu = sum(float(x) for x in timing.read_text().splitlines()[-1].split())
     return (status.group(1) if status else "none"), cpu, result.stdout
@@ -262,17 +272,18 @@ def run_round(number, configs, goal_names, digests, goal_file, args, out):
     groups = []
     for cell in args.cells:
         for goal in sorted(goal_names):
-            tied = defaultdict(list)
-            for config in order:
-                digest = digests[config.name].get((goal, cell))
-                if digest is not None:
-                    tied[digest].append(config.name)
-            groups += [(cell, goal, members) for members in tied.values()]
+            for prover in args.provers:
+                tied = defaultdict(list)
+                for config in order:
+                    digest = digests[config.name].get((goal, cell, problem_suffix(prover)))
+                    if digest is not None:
+                        tied[digest].append(config.name)
+                groups.extend((cell, goal, prover, members) for members in tied.values())
     names = [config.name for config in order]
     jobs = sorted(((names.index(members[0]), args.cells.index(cell), args.provers.index(prover), goal),
                    cell, goal, prover, members)
-                  for cell, goal, members in groups for prover in args.provers)
-    ties = sum(len(members) - 1 for _, _, members in groups) * len(args.provers)
+                  for cell, goal, prover, members in groups)
+    ties = sum(len(members) - 1 for _, _, _, members in groups)
     print(f"round {number}: order {' '.join(names)}; {len(jobs)} prover runs, "
           f"{ties} shared by a tied configuration", flush=True)
     for cell in args.cells:
@@ -292,7 +303,8 @@ def run_round(number, configs, goal_names, digests, goal_file, args, out):
             status, cpu, log = future.result()
             statuses[prover].add(status)
             if status == "none":
-                silent[prover] = f"{out}/rounds/r{number}/{members[0]}/{cell}/i/f/{goal}.p:\n{log}"
+                suffix = problem_suffix(prover)
+                silent[prover] = f"{out}/rounds/r{number}/{members[0]}/{cell}/i/f/{goal}{suffix}:\n{log}"
             for name in members:
                 results[name, goal, cell, prover] = (status, cpu, members[0])
     finally:
@@ -453,7 +465,7 @@ def main():
     (out / "corpus").mkdir(parents=True)
     goal_file = copy_goals(args.corpus, found, names, args.intros, out / "corpus")
     print(f"{len(names)} goals in {len(set(goal_file.values()))} files", flush=True)
-    digests = {config.name: generate(config, out, args.cells, args.jobs) for config in configs}
+    digests = {config.name: generate(config, out, args.cells, args.provers, args.jobs) for config in configs}
     with open(out / "runs.tsv", "w", newline="") as stream:
         writer = csv.DictWriter(stream, COLUMNS, delimiter="\t", lineterminator="\n")
         writer.writeheader()

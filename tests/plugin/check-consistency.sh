@@ -5,7 +5,8 @@ TIMEOUT=${CONSISTENCY_TIMEOUT:-15}
 TMPDIR_BASE=${TMPDIR:-/tmp}
 
 # The statuses `timeout` reports when it has to kill the command it wraps: 124
-# for its default SIGTERM, and 128 + 9 for the SIGKILL we ask it for.
+# when its SIGTERM sufficed, and 128 + 9 when the command outlived the grace
+# period and was killed outright.
 TIMEOUT_SIGTERM_STATUS=124
 TIMEOUT_SIGKILL_STATUS=137
 
@@ -224,7 +225,7 @@ note_nonzero_exit() {
 atp_detect
 
 if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
-   [ "$have_z3" -eq 0 ] && [ "$have_cvc4" -eq 0 ]; then
+   [ "$have_z3" -eq 0 ] && [ "$have_cvc5" -eq 0 ]; then
   fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
 fi
 
@@ -301,7 +302,8 @@ try_theorem() {
 }
 
 # Helper kept separate for negative consistency checks: those tests can pass an
-# already-formed conjecture here and assert that ATPs do not prove it.
+# already-formed conjecture here and assert that ATPs do not prove it.  CVC5
+# checks the SMT-LIB twin of the problem, which sits next to it.
 assert_unprovable_problem() {
   problem=$1
   timeout=$2
@@ -316,9 +318,32 @@ assert_unprovable_problem() {
   if [ "$have_z3" -eq 1 ]; then
     start_job negative Z3 "$problem" "$label" ""
   fi
-  if [ "$have_cvc4" -eq 1 ]; then
-    start_job negative CVC4 "$problem" "$label" ""
+  if [ "$have_cvc5" -eq 1 ]; then
+    start_job negative CVC5 "${problem%.p}.smt2" "$label" ""
   fi
+}
+
+# Copy the SMT-LIB twin of a dumped TPTP problem to the twin of a derived one,
+# replacing the assertion of the negated conjecture by the given assertion, or
+# dropping it when that is empty, which leaves the problem with a $false
+# conjecture.  Only needed, and only done, when CVC5 will read the copy.
+derive_smt_problem() {
+  source_smt=${1%.p}.smt2
+  target_smt=${2%.p}.smt2
+  assertion=$3
+
+  [ "$have_cvc5" -eq 1 ] || return 0
+  [ -f "$source_smt" ] || fail "missing dumped problem $source_smt"
+  goal_name=":named |'_HAMMER_GOAL'|))"
+  conjectures=$(grep -c "$goal_name\$" "$source_smt" || true)
+  [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_smt, found $conjectures"
+  awk -v goal="$goal_name" -v assertion="$assertion" '
+    substr($0, length($0) - length(goal) + 1) == goal {
+      if (assertion != "") print assertion
+      next
+    }
+    { print }
+  ' "$source_smt" >"$target_smt"
 }
 
 check_index=0
@@ -334,6 +359,7 @@ assert_unprovable() {
   [ "$conjectures" -eq 1 ] || fail "expected exactly one conjecture in $source_problem, found $conjectures"
   sed 's/^fof(.*,[[:space:]]*conjecture,[[:space:]]*.*$/fof(goal, conjecture, $false)./' \
     "$source_problem" >"$false_problem"
+  derive_smt_problem "$source_problem" "$false_problem" ""
 
   assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
 }
@@ -368,6 +394,7 @@ make_bad_successor_problem() {
   arity=$(printf '%s\n' "$arglist" | awk -F, '{ print NF }')
 
   args=
+  smt_args=
   i=0
   while [ "$i" -lt "$arity" ]; do
     if [ "$i" -eq 0 ]; then
@@ -375,6 +402,7 @@ make_bad_successor_problem() {
     else
       args=$args,$zero_symbol
     fi
+    smt_args="$smt_args $zero_symbol"
     i=$((i + 1))
   done
 
@@ -384,6 +412,11 @@ make_bad_successor_problem() {
     /^fof\(.*,[[:space:]]*conjecture,[[:space:]]*/ { print conjecture; next }
     { print }
   ' "$source_problem" >"$bad_problem"
+
+  # The SMT-LIB dump names the symbols as the TPTP one does.
+  bad_smt_term="($function_symbol$smt_args)"
+  derive_smt_problem "$source_problem" "$bad_problem" \
+    "(assert (! (not (= $bad_smt_term ($successor_symbol $bad_smt_term))) :named |'_HAMMER_GOAL'|))"
 }
 
 assert_provable() {
@@ -394,7 +427,7 @@ assert_provable() {
   positive_eprover_out="$tmpdir/jobs/positive-eprover.out"
   positive_vampire_out="$tmpdir/jobs/positive-vampire.out"
   positive_z3_out="$tmpdir/jobs/positive-z3.out"
-  positive_cvc4_out="$tmpdir/jobs/positive-cvc4.out"
+  positive_cvc5_out="$tmpdir/jobs/positive-cvc5.out"
 
   [ -f "$problem" ] || fail "missing dumped problem $problem"
   if [ "$have_eprover" -eq 1 ]; then
@@ -406,8 +439,8 @@ assert_provable() {
   if [ "$have_z3" -eq 1 ]; then
     start_job positive Z3 "$problem" "$label" "$positive_z3_out"
   fi
-  if [ "$have_cvc4" -eq 1 ]; then
-    start_job positive CVC4 "$problem" "$label" "$positive_cvc4_out"
+  if [ "$have_cvc5" -eq 1 ]; then
+    start_job positive CVC5 "${problem%.p}.smt2" "$label" "$positive_cvc5_out"
   fi
   if [ "$job_count" -gt 0 ]; then
     reap_jobs
@@ -416,7 +449,7 @@ assert_provable() {
     [ "$have_eprover" -eq 1 ] && show_prover_output "E" "$positive_eprover_out" "$label"
     [ "$have_vampire" -eq 1 ] && show_prover_output "Vampire" "$positive_vampire_out" "$label"
     [ "$have_z3" -eq 1 ] && show_prover_output "Z3" "$positive_z3_out" "$label"
-    [ "$have_cvc4" -eq 1 ] && show_prover_output "CVC4" "$positive_cvc4_out" "$label"
+    [ "$have_cvc5" -eq 1 ] && show_prover_output "CVC5" "$positive_cvc5_out" "$label"
     fail "no available prover reported a proving status for $label"
   fi
 }

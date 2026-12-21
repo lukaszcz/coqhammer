@@ -22,7 +22,10 @@ val begin_problem : hhdef list -> string list -> unit
    keeps. *)
 val reinit_problem : hhdef list -> string list -> unit
 val speculation_stats : unit -> int * int
-val output_problem : out_channel -> string (* conjecture name *) ->
+val output_problem : Tptp_out.format -> out_channel -> string (* conjecture name *) ->
   string list (* dependency names *) -> unit
-val write_problem : string (* file name *) -> string (* conjecture name *) ->
+(* [write_problem] writes the problem to each file, in the format paired with
+   it *)
+val write_problem : (Tptp_out.format * string (* file name *)) list ->
+  string (* conjecture name *) ->
   string list (* dependency names *) -> unit

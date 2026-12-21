@@ -1,7 +1,7 @@
 (* ATP-level consistency canaries for the extraction-factored translation plan.
-   Each goal is dumped with Hammer_dump; check-consistency.sh replaces the
-   conjecture by $false and asks ATPs to ensure the selected axiom set is not
-   already inconsistent. *)
+   Each goal is dumped with Hammer_dump, in TPTP (.p) and for CVC5 in SMT-LIB
+   (.smt2); check-consistency.sh replaces the conjecture by $false and asks
+   ATPs to ensure the selected axiom set is not already inconsistent. *)
 
 From Hammer Require Import Hammer.
 
@@ -45,6 +45,7 @@ Goal
     (forall (P : Prop) b (r : reflect P b),
         reflect_negative_canary P b r = b).
   hammer_dump "consistency-prop-or-match.p".
+  hammer_dump "consistency-prop-or-match.smt2".
 Abort.
 
 Goal
@@ -52,18 +53,22 @@ Goal
     (forall (P : Prop) (p : P),
         reflect_positive_canary P p = ReflectT _ p).
   hammer_dump "consistency-false-case-prop.p".
+  hammer_dump "consistency-false-case-prop.smt2".
 Abort.
 
 Goal forall a b p, b <> 0 -> a < b -> idiv a b p = 0.
   hammer_dump "consistency-idiv.p".
+  hammer_dump "consistency-idiv.smt2".
 Abort.
 
 Goal forall b Hb a, b <> 0 -> a < b -> idiv2 b Hb a = 0.
   hammer_dump "consistency-idiv2.p".
+  hammer_dump "consistency-idiv2.smt2".
 Abort.
 
 Goal forall b Hb a, b <> 0 -> a < b -> idiv3 b Hb a = 0.
   hammer_dump "consistency-idiv3.p".
+  hammer_dump "consistency-idiv3.smt2".
 Abort.
 
 (* An indexed refinement at index zero has the refutable payload [k < 0].
@@ -88,6 +93,7 @@ Goal
     (forall b : canary_ibounded 0,
         False_rect Prop (canary_ibounded0_empty b)).
   hammer_dump "consistency-h.p".
+  hammer_dump "consistency-h.smt2".
 Abort.
 
 (* If these constructor occurrences were both collapsed to [x] while
@@ -109,6 +115,7 @@ Goal forall (A : Type) (x : A) (pf : True),
     canary_indexed_poly_value A 1
       (CanaryIndexedPolySubset A 1 x pf) = x.
   hammer_dump "consistency-indexed-poly-subset.p".
+  hammer_dump "consistency-indexed-poly-subset.smt2".
 Abort.
 
 (* Case index guards read off a type-level function's own arguments relate
@@ -137,16 +144,19 @@ Goal
     (forall n (x : nat) (t : dtree n), dsize (dnode n x t) = S n) /\
     (forall (A : Type) (v : canary_vec A 0), canary_vec_zero A v = 0).
   hammer_dump "consistency-dsize.p".
+  hammer_dump "consistency-dsize.smt2".
 Abort.
 
 Goal
     (forall n (b : dbox dred n), dheight (dbox_succ dred n b) = S n) /\
     (forall f : Fin.t 0, False_rect Prop (canary_fin0 f)).
   hammer_dump "consistency-dheight.p".
+  hammer_dump "consistency-dheight.smt2".
 Abort.
 
 Goal forall (P : nat -> Set) a (e : a = a) x, tr P a a e x = x.
   hammer_dump "transport-tr-refl.p".
+  hammer_dump "transport-tr-refl.smt2".
 Abort.
 
 (* F*-#1542 guard: the impossible equality lets a dependent match return the
@@ -174,10 +184,12 @@ Goal
         equality_match_1542 e = ReflectF _ Bool.diff_false_true /\
         multi_type_transports_1542 e_nb e_bs n = EmptyString).
   hammer_dump "consistency-eq-rect.p".
+  hammer_dump "consistency-eq-rect.smt2".
 Abort.
 
 Goal 2 + 2 = 4.
   hammer_dump "consistency-nat-add.p".
+  hammer_dump "consistency-nat-add.smt2".
 Abort.
 
 (* The translation options: one goal over indexed families dumped with every
@@ -190,10 +202,12 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
     (p : packet n) (R : Prop) (w : canary_wrap R) (b : bool),
     ev n /\ v = v /\ andb b true = b.
   hammer_dump "consistency-options-default.p".
+  hammer_dump "consistency-options-default.smt2".
   Set Hammer PredicatePatternRules.
   Set Hammer DataPatternRules.
   Set Hammer ClosureGuards.
   hammer_dump "consistency-options-on.p".
+  hammer_dump "consistency-options-on.smt2".
   Unset Hammer PredicatePatternRules.
   Unset Hammer DataPatternRules.
   Unset Hammer ClosureGuards.
@@ -204,6 +218,7 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
   Unset Hammer AppliedTyping.
   Unset Hammer LocalFacts.
   hammer_dump "consistency-options-off.p".
+  hammer_dump "consistency-options-off.smt2".
   Set Hammer InversionGuardOmission.
   Set Hammer InversionSimplification.
   Set Hammer MutualFixpoints.
@@ -231,4 +246,5 @@ Inductive fam_p : nat -> Set := mkp : fam_p (Nat.pow 2 9).
 
 Goal forall z : fam_p 512, x7 = x7 /\ le0 = le0 /\ z = z.
   hammer_dump "consistency-nested-guards.p".
+  hammer_dump "consistency-nested-guards.smt2".
 Abort.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in for the provers vampire, eprover and cvc4, run under those names
+# A stand-in for the provers vampire, eprover and cvc5, run under those names
 # (links to this file first on PATH).  It answers --version with status 0,
 # the plugin's test of whether the prover is installed.  Any other invocation
 # is a call: it appends its name and arguments to $FAKE_ARGV_LOG and prints

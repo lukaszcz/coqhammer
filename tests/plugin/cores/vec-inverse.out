@@ -1,5 +1,5 @@
-% A hand-written CVC4 core: the inverse of vec, which does not prove the
-% goal it is given for, and the conjecture.
-% SZS status Theorem
-'$_inversion_spec_defs.vec'
-_HAMMER_GOAL
+unsat
+(
+|'$_inversion_spec_defs.vec'|
+|'_HAMMER_GOAL'|
+)

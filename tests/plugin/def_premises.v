@@ -13,7 +13,7 @@ Set Hammer ATPLimit 5.
 Set Hammer GSMode 0.
 Set Hammer Predictions 16.
 Set Hammer PredictMethod "nbayes".
-Unset Hammer CVC4.
+Unset Hammer CVC5.
 Unset Hammer Eprover.
 Unset Hammer Z3.
 Set Hammer Vampire.
@@ -66,7 +66,7 @@ Set Hammer ATPLimit 20.
 Set Hammer GSMode 8.
 Set Hammer Predictions 1024.
 Set Hammer PredictMethod "knn".
-Set Hammer CVC4.
+Set Hammer CVC5.
 Set Hammer Eprover.
 Set Hammer Z3.
 Set Hammer Vampire.
