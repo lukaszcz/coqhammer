@@ -257,5 +257,11 @@ let partac time lst0 cont =
 (* [tac], failing with a timeout unless it succeeds within [time]
    seconds.  The tactic is first run in a worker process, which can be
    killed whatever it does (see [await] for why Rocq's own timeout is
-   not used); on success it is replayed in the calling process. *)
-let ptimeout time tac = partac time [tac] (fun _ tac -> tac)
+   not used); on success it is replayed in the calling process.  A
+   non-positive [time] leaves no time to run [tac], so it fails at
+   once, whereas [partac] would take it as the absence of a limit. *)
+let ptimeout time tac =
+  if time <= 0 then
+    Proofview.tclZERO Logic_monad.Tac_Timeout
+  else
+    partac time [tac] (fun _ tac -> tac)

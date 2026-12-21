@@ -51,3 +51,9 @@ Proof. hammer. Qed.
    exception that "try" cannot swallow, so it would fail this file. *)
 Goal forall n m, s_eq_nat n m -> n = m.
 Proof. intros n m. try hammer. Abort.
+
+(* A zero time limit of "ptimeout" is an expired one, not the absence of a
+   limit, so it stops a tactic that does not terminate. *)
+Ltac loop := idtac; loop.
+Goal True.
+Proof. Timeout 10 (try ptimeout 0 loop). exact I. Qed.
