@@ -221,3 +221,7 @@ Redirect "spec_transl.d/d_q_let" Hammer_transl "q_let".
 Axiom q_case : forall (b : bool) (p : b = true),
   Q (Wr (match p in _ = c return Set with eq_refl => nat end)) (wr0 _).
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
+
+(* A lemma applying an eliminator to an argument per constructor of a large
+   enumeration translates in time that lets the provers run. *)
+Timeout 10 Hammer_dump_transl "Corelib.Init.Byte.byte_rect" "byte_rect.p".

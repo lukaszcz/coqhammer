@@ -2345,7 +2345,12 @@ and convert_bare ctx tm =
         in
         try
           match flatten_app tm with
-          | Const cname, args ->
+          (* The type of any other constant is not evaluated: this runs at
+             every prefix of a spine, and the eliminator of a large
+             enumeration has an argument per constructor. *)
+          | Const cname, args
+               when Option.bind (Defhash.source cname)
+                      Hh_term.constructor_inductive <> None ->
              let (target, _, cargs) = Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname)) in
              begin
                match target with
