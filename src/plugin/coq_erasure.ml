@@ -615,8 +615,10 @@ let read_constructor_afresh cname =
         evaluated ()
 
 (* [read_constructor_afresh], made once per constructor: a reading depends
-   on nothing but the declarations it reads from [Defhash] and the options,
-   which change only where [clear] runs.  Every later call gets a copy with
+   on nothing but the declarations it reads from [Defhash] and the options.
+   The options change only where [clear] runs, and within a translation
+   [Defhash] gains only the freshly named lifts, which no constructor type
+   or definition it unfolds can mention.  Every later call gets a copy with
    all its binders renamed ([refresh_bvars_again]), since the callers rely
    on binders that are globally fresh at every call ([ford_indices],
    [classify_tagged]).  A reading that raises, only for a missing or
