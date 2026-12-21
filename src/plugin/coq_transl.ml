@@ -1270,7 +1270,7 @@ let rec emit_definition_equation ?premise axname name fvars lvars body =
   >>
   convert (List.rev fvars) (mk_long_app (Const(name)) (mk_vars fvars))
 
-and lambda_lifting wf_fix_names axname name fvars lvars1 tm =
+and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
   debug 3 (fun () -> print_header "lambda_lifting" tm (fvars @ lvars1));
   let rec extract_lambdas tm acc =
     match tm with
@@ -1387,13 +1387,13 @@ and lambda_lifting wf_fix_names axname name fvars lvars1 tm =
   | None ->
   match body2 with
   | Fix(_) ->
-     fix_lifting wf_fix_names axname name fvars lvars body2
+     fix_lifting ?siblings wf_fix_names axname name fvars lvars body2
   | Case(_) ->
      case_lifting wf_fix_names axname name fvars lvars body2
   | _ ->
      emit_definition_equation axname name fvars lvars body2
 
-and fix_lifting wf_fix_names axname dname fvars lvars tm =
+and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
   debug 3 (fun () -> print_header "fix_lifting" tm (fvars @ lvars));
   match tm with
   | Fix(cft, k, recargs, names, types, bodies) ->
@@ -1401,19 +1401,9 @@ and fix_lifting wf_fix_names axname dname fvars lvars tm =
       in
       let names1 = List.map ((^) fix_pref) names
       in
-      (* With Hammer MutualFixpoints, when the block is the value of the
-         definition being translated, a component that has a sibling
-         constant is named by it and not lifted: the sibling's own bundle
-         states its equations. *)
-      let siblings =
-        if !opt_mutual_fixpoints && axname <> "" && fvars = [] &&
-             dname = !translation_owner && Defhash.mem dname &&
-             coqdef_value (Defhash.find dname) = mk_long_lam lvars tm
-        then
-          Coq_erasure.fixpoint_siblings dname
-        else
-          []
-      in
+      (* A component that has a sibling constant ([siblings], given only
+         for the block that is the value of a definition) is named by it and
+         not lifted: the sibling's own bundle states its equations. *)
       let sibling j = Option.flatten (List.nth_opt siblings j)
       in
       let names2 =
@@ -3477,10 +3467,12 @@ and add_def_eq_axiom (name, value, ty, srt) =
   in
   match definition_statement name value ty with
   | Def_lambda ->
-     lambda_lifting [] axname name [] [] value >>
+     let siblings = Coq_erasure.fixpoint_siblings name in
+     lambda_lifting ~siblings [] axname name [] [] value >>
      return ()
   | Def_fixpoint ->
-     fix_lifting [] axname name [] [] value >>
+     let siblings = Coq_erasure.fixpoint_siblings name in
+     fix_lifting ~siblings [] axname name [] [] value >>
      return ()
   | Def_case ->
      case_lifting [] axname name [] [] value >>= fun replacement ->
