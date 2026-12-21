@@ -129,15 +129,15 @@ let kill_children unreaped =
             end)
         !unreaped)
 
-(* Bounds of the interval between two polls of the workers.  A poll
-   is a few non-blocking system calls: while the workers keep the CPUs
-   busy it takes some microseconds, so at the upper bound polling uses
-   under 0.1% of a core (waking an otherwise idle CPU costs more, up
-   to about 1%), while delaying the result by at most 10 ms.  The
-   interval starts short and doubles, so that fast tactics are not
-   delayed by the full bound. *)
+(* Bounds of the interval between two polls of the workers.  The
+   interval starts short and doubles, so a result arriving at time [t]
+   is noticed by about [2t] but at most 50 ms late.  The bound keeps
+   the delay small when sequential calls -- reconstruction batches --
+   add it up, while polling, a few non-blocking system calls each
+   time, costs about 0.1% of an otherwise idle core.  Waiting never
+   extends past the deadline, and a signal cuts the sleep short. *)
 let min_poll_interval = 0.001
-let max_poll_interval = 0.01
+let max_poll_interval = 0.05
 
 (* The parent waits by polling each of its own workers with
    [waitpid [WNOHANG]], sleeping in between, and checks the deadline
