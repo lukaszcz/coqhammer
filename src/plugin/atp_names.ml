@@ -8,7 +8,7 @@ let is_reserved_name s =
 
 let drop_reserved lst = List.filter (fun s -> not (is_reserved_name s)) lst
 
-let remove_duplicates = Hhlib.sort_uniq Stdlib.compare
+let remove_duplicates lst = Hhlib.sort_uniq Stdlib.compare lst
 
 let get_deps lst = drop_reserved lst
 
@@ -24,7 +24,7 @@ let strip_dollar_suffix s =
 let case_name_subject s =
   let rec peel s =
     if Hhlib.string_begins_with s "$_case_" then
-      peel (String.sub s 7 (String.length s - 7))
+      peel (Hhlib.drop_prefix s "$_case_")
     else
       s
   in
@@ -37,11 +37,10 @@ let case_name_subject s =
 (* Keep the names carrying [prefix], strip it, and recover what each one is
    about with [subject], which may reject the name. *)
 let prefixed_subjects prefix subject lst =
-  let n = String.length prefix in
   List.filter_map
     (fun s ->
        if Hhlib.string_begins_with s prefix then
-         subject (String.sub s n (String.length s - n))
+         subject (Hhlib.drop_prefix s prefix)
        else
          None)
     lst
@@ -70,7 +69,7 @@ let hinv_name h =
 let is_hinv_name s = Hhlib.string_begins_with s hinv_prefix
 
 let get_hinvs lst =
-  Hhlib.sort_uniq Stdlib.compare
+  remove_duplicates
     (prefixed_subjects hinv_prefix
        (fun s ->
           (* Hypothesis and inductive names contain no '$'. *)
@@ -80,11 +79,6 @@ let get_hinvs lst =
           | _ ->
              None)
        lst)
-
-(* The subjects of the names carrying [prefix], with any split suffix
-   stripped. *)
-let stripped_subjects prefix lst =
-  prefixed_subjects prefix (fun s -> Some (strip_dollar_suffix s)) lst
 
 let get_inversion_premises lst =
   remove_duplicates (get_prefixed "$_inversion_" strip_dollar_suffix lst)
@@ -110,8 +104,8 @@ let get_owners lst =
   remove_duplicates
     (drop_reserved
        (lst
-        @ stripped_subjects "$_typeof_" lst
-        @ stripped_subjects "$_def_" lst
+        @ get_typings lst
+        @ get_defs lst
         @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
             (get_hinvs lst)))
 
@@ -131,7 +125,7 @@ let get_types ~head lst =
     Option.map (fun stop -> String.sub s 0 stop) (String.index_opt s '$')
   in
   let subjects =
-    stripped_subjects "$_inversion_" lst
+    prefixed_subjects "$_inversion_" (fun s -> Some (strip_dollar_suffix s)) lst
     @ prefixed_subjects "$_inj_" (fun s -> Some s) lst
     @ prefixed_subjects "$_discrim_" first_type lst
     @ prefixed_subjects "$_case_" (fun s -> Some (case_name_subject s)) lst
@@ -144,13 +138,9 @@ let get_types ~head lst =
 let get_discrims lst =
   List.filter
     (fun (x, y) -> not (is_reserved_name x || is_reserved_name y))
-    (List.map
-       begin fun s ->
-         let s = String.sub s 10 (String.length s - 10) in
-         let i = String.index s '$' in
-         let s1 = String.sub s 0 i
-         and s2 = String.sub s (i + 1) (String.length s - i - 1)
-         in
-         (s1, s2)
-       end
-       (List.filter (fun s -> Hhlib.string_begins_with s "$_discrim_") lst))
+    (prefixed_subjects "$_discrim_"
+       (fun s ->
+          let i = String.index s '$' in
+          Some (String.sub s 0 i,
+                String.sub s (i + 1) (String.length s - i - 1)))
+       lst)

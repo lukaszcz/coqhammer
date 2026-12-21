@@ -200,6 +200,14 @@ let rec mapM f lst =
      mapM f t >>= fun rs ->
      return (r :: rs)
 
+(* [substvar] for each binding of [env] in turn.  A variable that does not
+   occur is skipped, since [substvar] draws fresh names for the binders. *)
+let subst_occurring env tm =
+  List.fold_left
+    (fun tm (name, value) ->
+       if var_occurs name tm then substvar name value tm else tm)
+    tm env
+
 let listM_nth lst n =
   let rec hlp i selected lst =
     match lst with
@@ -350,12 +358,15 @@ let lifts_proposition ctx tm =
    [prop_to_formula] converts without the hook of [convert]; nor a type
    definition, whose unfolding axiom already relates its membership to the
    guard at its body.  The head is read as written, before any reduction,
-   so that only inductive types are classified for it. *)
+   so that only inductive types are classified for it.  A partial
+   application, such as each prefix that [convert] visits, is no type. *)
 let is_membership_candidate ty =
   match flatten_app ty with
-  | Const c, _ ->
+  | Const c, args ->
      begin match Coq_erasure.get_inductive c with
-     | Some (_, _, ind_ty, _) -> Coq_typing.check_type_target_is_type ind_ty
+     | Some (_, _, ind_ty, _) ->
+        List.length args = Coq_erasure.telescope_length ind_ty &&
+          Coq_typing.check_type_target_is_type ind_ty
      | None -> false
      end
   | _ -> false
@@ -419,33 +430,6 @@ let rec returns_proposition ctx = function
         | _ -> false
       in
       raw_logic_head || Coq_typing.check_prop ctx target
-
-(* How [add_def_eq_axiom] states the definition of a symbol: by the lifting
-   of a function, a fixpoint or a case under its name, by nothing (a symbol
-   defined as itself), by the unfolding axiom of a type, by an equivalence,
-   also by an equation of terms when the flag is set, or by an equation. *)
-type definition_statement =
-  | Def_lambda
-  | Def_fixpoint
-  | Def_case
-  | Def_none
-  | Def_type_unfolding
-  | Def_equivalence of bool
-  | Def_equation
-
-(* A let or a cast with a free variable is defined by the function of its
-   free variables ([lift_definition]), so it is lifted as a function. *)
-let definition_statement name value ty =
-  match value with
-  | Lam _ -> Def_lambda
-  | Fix _ -> Def_fixpoint
-  | Case _ -> Def_case
-  | Const c when c = name -> Def_none
-  | _ ->
-      match ty with
-      | SortSet | SortType -> Def_type_unfolding
-      | SortProp -> Def_equivalence (has_term_equation value)
-      | _ -> Def_equation
 
 (* The definition of [name] by [value] at the closed type [ty], at
    [SortProp] when [ty] is a proposition and [SortType] otherwise. *)
@@ -575,11 +559,7 @@ module Translation_effects = struct
 
   let capture make =
     let effects = ref [] in
-    let previous = !collectors in
-    collectors := effects :: previous;
-    let result =
-      Fun.protect ~finally:(fun () -> collectors := previous) make
-    in
+    let result = Hhlib.with_ref collectors (effects :: !collectors) make in
     (result, List.rev !effects)
 
   let commit effects = List.iter record effects
@@ -598,13 +578,8 @@ let deliver_dependencies dependencies =
    on. *)
 let collecting_dependencies make =
   let dependencies = ref [] in
-  let previous_collectors = !(Lift_dependencies.collectors) in
-  Lift_dependencies.collectors := dependencies :: previous_collectors;
-  let result =
-    Fun.protect
-      ~finally:(fun () -> Lift_dependencies.collectors := previous_collectors)
-      make
-  in
+  let collectors = Lift_dependencies.collectors in
+  let result = Hhlib.with_ref collectors (dependencies :: !collectors) make in
   (result, !dependencies)
 
 (* [make] sets [reuses_lift] when the value it returns reuses a lift symbol
@@ -634,7 +609,7 @@ let with_lift_dependencies ?reuses_lift make =
   let delivered =
     match flatten_app (fst result) with
     | Const name, _
-         when String.length name >= 2 && String.sub name 0 2 = "$_" ->
+         when Hhlib.string_begins_with name "$_" ->
        if reused then
          Hhlib.sort_uniq String.compare
            (dependencies @ Lift_dependencies.find name)
@@ -1014,9 +989,7 @@ let defining_guards = ref []
 
 (* [make ()] with [instance] and its [symbol] on [defining_guards]. *)
 let defining_guard instance symbol make =
-  let defining = !defining_guards in
-  defining_guards := (instance, symbol) :: defining;
-  Fun.protect ~finally:(fun () -> defining_guards := defining) make
+  Hhlib.with_ref defining_guards ((instance, symbol) :: !defining_guards) make
 
 (* Whether the guard at [instance] may be defined, or expanded one level,
    while the instances on [defining_guards] are: where [instance] is smaller
@@ -1431,9 +1404,7 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
       in
       let env = List.map2 (fun name name2 -> (name, mk_long_app (Const(name2)) vars)) names names2
       in
-      let prep body =
-        List.fold_left (fun tm (name, value) -> simple_subst name value tm) body env
-      in
+      let prep = simple_substs env in
       List.iteri
         (fun j (name2, ty) ->
           let ty2 = mk_long_prod fvars (mk_long_prod lvars ty)
@@ -1484,35 +1455,8 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
 and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
   let dependency_owner =
-    let prefix = "$_def_" in
-    if String.length axname0 >= String.length prefix &&
-       String.sub axname0 0 (String.length prefix) = prefix
-    then String.sub axname0 (String.length prefix)
-           (String.length axname0 - String.length prefix)
-    else if axname0 <> "" then axname0 else !translation_owner
-  in
-  let get_case_type_args indty rt params_num =
-    let args = Coq_typing.get_type_args indty
-    in
-    let rec pom n tm =
-      match tm with
-      | Lam(_, ty, body) ->
-        if n = 0 then
-          let (_, tyargs) = flatten_app ty in
-          tyargs
-        else
-          pom (n - 1) body
-      | _ ->
-         internal_error
-           ("case return predicate is not eta-long: " ^ string_of_coqterm tm)
-    in
-    let n = List.length args
-    in
-    if n < params_num then
-      internal_error
-        ("case predicate has fewer arguments than its parameters: " ^ string_of_coqterm rt)
-    else
-      pom (n - params_num) rt
+    if axname0 = "" then !translation_owner
+    else Hhlib.drop_prefix axname0 "$_def_"
   in
   let get_case_scrutinee_type indty rt params_num =
     let rec pom n tm =
@@ -1520,16 +1464,18 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
       | Lam(_, ty, body) ->
          if n = 0 then ty else pom (n - 1) body
       | _ ->
-         internal_error "normalized case return predicate is not eta-long"
+         internal_error
+           ("case return predicate is not eta-long: " ^ string_of_coqterm tm)
     in
     let n = List.length (Coq_typing.get_type_args indty) in
     if n < params_num then
-      internal_error "normalized case predicate has fewer arguments than its parameters"
+      internal_error
+        ("case predicate has fewer arguments than its parameters: " ^ string_of_coqterm rt)
     else
       pom (n - params_num) rt
   in
   let get_params indty rt params_num =
-    let tyargs = get_case_type_args indty rt params_num in
+    let (_, tyargs) = flatten_app (get_case_scrutinee_type indty rt params_num) in
     if List.length tyargs < params_num then
       internal_error
         ("case predicate has fewer type arguments than its parameters: " ^
@@ -1644,12 +1590,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
             fording.Coq_erasure.ford_solved
         in
         let patterns = fording.Coq_erasure.ford_patterns in
-        let subst_solved tm =
-          List.fold_left
-            (fun tm (name, value) ->
-               if var_occurs name tm then substvar name value tm else tm)
-            tm solved
-        in
+        let subst_solved = subst_occurring solved in
         let spine =
           List.map
             (fun (name, _) ->
@@ -1821,24 +1762,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
         | _ -> internal_error "propositional case was not normalized"
       in
       let index_formals = case_index_formals indty params params_num in
-      (* The indices and their mask are used as one piece of information --
-         the mask says which of the indices are forded and which contribute an
-         index premise -- so a telescope position [check_prop] cannot classify
-         degrades the whole occurrence to the index-free path rather than
-         escaping.  That path is the one an occurrence which does not expose
-         the family already takes: nothing is forded, no index equality is
-         stated, and both bounds below merely quantify over the constructor
-         arguments the fording would have solved, which weakens each of them.
-         Escaping instead would abort the translation in every prover process
-         at once and lose the goal outright. *)
       let indexing =
-        match Coq_erasure.occurrence_indices indname scrutinee_ty with
-        | None -> None
-        | Some indices ->
-           begin
-             try Some (indices, Coq_erasure.informative_index_mask ctx index_formals)
-             with _ -> None
-           end
+        Coq_erasure.occurrence_indexing ctx indname scrutinee_ty
+          (lazy index_formals)
       in
       let () =
         match indexing with
@@ -1905,13 +1831,6 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
         quantify false args (mk_and branch_condition branch_formula) >>= fun upper ->
         return (lower, upper)
       in
-      let rec branches_fol = function
-        | cname :: rest ->
-           one_branch cname >>= fun branch ->
-           branches_fol rest >>= fun more ->
-           return (branch :: more)
-        | [] -> return []
-      in
       begin
         if Coq_typing.check_prop ctx scrutinee_ty then
           prop_to_formula ctx scrutinee_ty
@@ -1919,7 +1838,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
           make_guard ctx scrutinee_ty (Var scrutinee)
       end >>= fun inhabitation ->
       convert ctx lhs >>= fun predicate ->
-      branches_fol constrs >>= fun bounds ->
+      mapM one_branch constrs >>= fun bounds ->
       let lowers = List.map fst bounds and uppers = List.map snd bounds in
       let lower_conjs = match lowers with [] -> Const("$True") | _ -> join_right mk_and lowers in
       let upper_disjs = match uppers with [] -> Const("$False") | _ -> join_right mk_or uppers in
@@ -2172,35 +2091,14 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                              internal_error
                                "case scrutinee is absent from the normalized context"
                          in
-                         match Coq_erasure.occurrence_indices indname scrutinee_ty with
-                         | None -> None
-                         | Some indices ->
-                            (* The informative positions of the index telescope
-                               are the same for every branch, so decide
-                               propositional-ness once here rather than once per
-                               constructor.  A position [check_prop] cannot
-                               classify degrades the whole occurrence to the
-                               index-free path -- nothing forded, nothing
-                               pruned, every branch emitted, and for a
-                               carrier-collapsing family no equation at all --
-                               which is what an occurrence not exposing the
-                               family already takes.  Escaping instead would
-                               abort the translation in every prover process at
-                               once and lose the goal outright. *)
-                            let formals =
-                              case_index_formals indty params params_num
-                            in
-                            match
-                              try
-                                Some (Coq_erasure.informative_index_mask
-                                        (List.rev vars) formals)
-                              with _ -> None
-                            with
-                            | None ->
-                               log 2 ("case-index-unclassified: " ^ axname ^
-                                      " (" ^ indname ^ ")");
-                               None
-                            | Some informative -> Some (indices, informative)
+                         let indexing =
+                           Coq_erasure.occurrence_indexing (List.rev vars) indname
+                             scrutinee_ty
+                             (lazy (case_index_formals indty params params_num))
+                         in
+                         if indexing = None then
+                           log 2 ("case-index-omitted: " ^ axname);
+                         indexing
                      in
                      if collapses_solved_args && pruning_data = None then begin
                        (* Either the occurrence type does not expose the family
@@ -2680,23 +2578,11 @@ and expand_guard_leaf ctx ty x occurrence =
     convert_bare ctx ty >>= fun ty1 ->
     return (mk_hastype x ty1)
   in
-  let rec formulas ctx = function
-    | [] -> return []
-    | prop_ty :: prop_tys ->
-       prop_to_formula ctx prop_ty >>= fun f ->
-       formulas ctx prop_tys >>= fun fs ->
-       return (f :: fs)
-  in
+  let formulas ctx = mapM (prop_to_formula ctx) in
   let internal_error msg = internal_error ("indexed guard " ^ msg) in
   let nth_index indices pos =
     try List.nth indices pos with Failure _ ->
       internal_error "refers to an index outside the occurrence telescope"
-  in
-  let subst_env env tm =
-    List.fold_left
-      (fun tm (name, value) ->
-         if var_occurs name tm then substvar name value tm else tm)
-      tm env
   in
   let instantiate formals indices tm =
     if List.length formals <> List.length indices then
@@ -2716,7 +2602,7 @@ and expand_guard_leaf ctx ty x occurrence =
     let rec prepare env acc = function
       | [] -> (List.rev acc, env)
       | (name, ty) :: args2 ->
-         let ty = subst_env env (instantiate formals indices ty) in
+         let ty = subst_occurring env (instantiate formals indices ty) in
          let value =
            match Hhlib.massoc name solved with
            | Some pos -> nth_index indices pos
@@ -2732,7 +2618,7 @@ and expand_guard_leaf ctx ty x occurrence =
     prepare [] [] args
   in
   let prepare_term formals indices env tm =
-    simpl (subst_env env (instantiate formals indices tm))
+    simpl (subst_occurring env (instantiate formals indices tm))
   in
   let index_equations formals indices env eqs =
     List.map
@@ -2798,18 +2684,11 @@ and expand_guard_leaf ctx ty x occurrence =
               ctor.Coq_erasure.enum_index_eqs) >>= fun equations ->
          return (join_right mk_and (mk_eq x tag :: payloads @ equations))
        in
-       let rec disjs = function
-         | [] -> return []
-         | ctor :: ctors ->
-            one_ctor ctor >>= fun f ->
-            disjs ctors >>= fun fs ->
-            return (f :: fs)
-       in
        (* A CEnum guard reuses the existing inversion scheme as a self-contained
           disjunction of constructor tags, payload formulas and instantiated
           result-index equations; non-guard occurrences still use the ordinary
           declaration-level inversion axiom. *)
-       disjs enum.Coq_erasure.enum_constructors >>= fun fs ->
+       mapM one_ctor enum.Coq_erasure.enum_constructors >>= fun fs ->
        return (match fs with [] -> Const("$False") | _ -> join_right mk_or fs)
     | Some (_, _, _, _, lazy Coq_erasure.CEmpty) ->
        (* The guard for an empty classified type is false, matching the
@@ -3474,14 +3353,16 @@ and add_def_eq_axiom (name, value, ty, srt) =
   let axname = "$_def_" ^ name
   and siblings () = Coq_erasure.fixpoint_siblings name
   in
-  match definition_statement name value ty with
-  | Def_lambda ->
+  match value with
+  (* A let or a cast with a free variable is defined by the function of its
+     free variables ([lift_definition]), so it is lifted as a function. *)
+  | Lam _ ->
      lambda_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
      return ()
-  | Def_fixpoint ->
+  | Fix _ ->
      fix_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
      return ()
-  | Def_case ->
+  | Case _ ->
      case_lifting [] axname name [] [] value >>= fun replacement ->
      begin
        match replacement with
@@ -3503,23 +3384,25 @@ and add_def_eq_axiom (name, value, ty, srt) =
                add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
           end
      end
-  | Def_none ->
+  | Const c when c = name ->
      return ()
-  | Def_type_unfolding ->
-     add_def_eq_type_axiom axname name [] value
-  | Def_equivalence term_equation ->
-     prop_to_formula [] value >>= fun r ->
-     add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
-     (* the definition also occurs in term position; see
-        `opt_prop_def_term_eqs' *)
-     if term_equation then
-       convert [] value >>= fun r2 ->
-       add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
-     else
-       return ()
-  | Def_equation ->
-     convert [] value >>= fun r ->
-     add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
+  | _ ->
+     match ty with
+     | SortSet | SortType ->
+        add_def_eq_type_axiom axname name [] value
+     | SortProp ->
+        prop_to_formula [] value >>= fun r ->
+        add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
+        (* the definition also occurs in term position; see
+           `opt_prop_def_term_eqs' *)
+        if has_term_equation value then
+          convert [] value >>= fun r2 ->
+          add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
+        else
+          return ()
+     | _ ->
+        convert [] value >>= fun r ->
+        add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
 
 (* A declaration that erases to its carrier at every occurrence has no
    constructor symbol left for the declaration-level structural axioms to
@@ -3759,10 +3642,10 @@ let pat_of ctx ~varying ~vars t =
   convert_term ctx t >>= fun tr ->
   return (read_pat ctx ~varying vars t tr)
 
-(* The first family of [indname]'s mutual block that [ty] names outside the
+(* The first family of the mutual block [block] that [ty] names outside the
    types of its proof casts, which the translation erases; nothing is
    unfolded. *)
-let named_family indname ty =
+let named_family block ty =
   let erased =
     map_coqterm
       (fun _ t ->
@@ -3770,7 +3653,7 @@ let named_family indname ty =
       ty
   in
   List.find_opt (fun f -> term_mentions_const [f] erased)
-    (Coq_erasure.mutual_block indname)
+    (Lazy.force block)
 
 (* Whether [ts] and [us] of [ctx] are, position by position, equal up to the
    names of their bound variables, as they may differ in a constructor
@@ -3786,16 +3669,16 @@ let same_up_to_binders ctx ts us =
 
 (* The recursive entries ([Spec_rules.recursive_entry]) of the field
    [subject], or of a payload when it is [None], of type [ty] in [ctx] and
-   translated to [translated], in a branch of the inverse of [indname] at
+   translated to [translated], in a branch of the inverse of a family at
    [params] whose earlier informative fields are [vars]: one entry where
-   [ty] names a family [F] of [indname]'s mutual block or [translated] is
+   [ty] names a family [F] of its mutual block [block] or [translated] is
    the atom of [F], and none otherwise.  The entry is known only where
    [translated] is that atom, [ty] an application of [F] and their arguments
    attributed ([align_arguments]); its index patterns are then read with
    [vars] as variables and its parameters compared with [params].  A
    family nested in another type, under a binder or behind a definition
    gives an entry with nothing known. *)
-let recursive_entries indname ctx vars params subject ty translated =
+let recursive_entries block ctx vars params subject ty translated =
   let atom =
     match subject, translated with
     | Some x, App (App (Const "$HasType", Var x'), atom) when x = x' ->
@@ -3809,7 +3692,7 @@ let recursive_entries indname ctx vars params subject ty translated =
   in
   match Option.map flatten_app atom with
   | Some (Const family, retained)
-       when List.mem family (Coq_erasure.mutual_block indname) ->
+       when List.mem family (Lazy.force block) ->
      let entry = entry family in
      let unknown = entry false None in
      begin match flatten_app ty, Coq_erasure.get_inductive family with
@@ -3832,17 +3715,17 @@ let recursive_entries indname ctx vars params subject ty translated =
      | _ -> unknown
      end
   | _ ->
-     match named_family indname ty with
+     match named_family block ty with
      | Some family -> entry family false None
      | None -> []
 
-(* The branch of the constructor [cname] in the template of [indname] in
-   [ctx], from the instantiated [fields] and index [patterns] of its
+(* The branch of the constructor [cname] in the template of a family of the
+   mutual block [block] in [ctx], from the instantiated [fields] and index [patterns] of its
    reading.  Each field is classified, guarded and substituted away as
    [convert_quant] does for an existential; then the informative index
    patterns are translated, the last first, and the spine, in the order of
    the equations of the inverse. *)
-let template_branch indname ctx ~data ~index_mask params
+let template_branch block ctx ~data ~index_mask params
       (cname, (patterns, fields)) =
   let spine =
     if data then Some (mk_long_app (Const cname) (params @ mk_vars fields))
@@ -3854,7 +3737,7 @@ let template_branch indname ctx ~data ~index_mask params
        if Coq_typing.check_prop ctx ty then
          prop_to_formula ctx ty >>= fun prop ->
          let entries =
-           recursive_entries indname ctx vars params None ty prop
+           recursive_entries block ctx vars params None ty prop
          in
          let sub = subst_proof name ty in
          walk ctx (List.map (fun (x, t) -> (x, sub t)) fields')
@@ -3865,7 +3748,7 @@ let template_branch indname ctx ~data ~index_mask params
          let ctx = (name, ty) :: ctx in
          make_guard ctx ty (Var name) >>= fun guard ->
          let entries =
-           recursive_entries indname ctx vars params (Some name) ty guard
+           recursive_entries block ctx vars params (Some name) ty guard
          in
          walk ctx fields' patterns spine
            (Spec_rules.Field (name, guard) :: items) (name :: vars)
@@ -3931,6 +3814,7 @@ let template_stages indname instance =
        let vars = param_formals @ formals @ [(vname, vty)] in
        let outer = List.rev vars in
        let build ~branches =
+         let block = lazy (Coq_erasure.mutual_block indname) in
          let readings =
            List.map
              (fun cname ->
@@ -3996,7 +3880,7 @@ let template_stages indname instance =
              readings
          in
          mapM
-           (template_branch indname outer ~data ~index_mask
+           (template_branch block outer ~data ~index_mask
               (List.map sub params))
            readings >>= fun tm_branches ->
          let nparams = List.length param_formals in
@@ -4338,7 +4222,7 @@ let cover_child ~guards ~delivered node k (params_num, qs) cname =
          >>= fun acc -> walk acc entries'
        else
          let rewritten = var_occurs k ty in
-         let ty = if rewritten then dsubst [(k, lazy ctor)] ty else ty in
+         let ty = if rewritten then substvar k ctor ty else ty in
          let ctx' = (x, ty) :: ctx in
          begin match formal with
          | Some (Informative (_, Some _)) when rewritten ->
@@ -5132,10 +5016,8 @@ let translate name =
   wf_mark := false;
   proof_case_counter := 0;
   log 1 ("translate: " ^ name);
-  let previous_owner = !translation_owner in
-  translation_owner := name;
   let axs =
-    Fun.protect ~finally:(fun () -> translation_owner := previous_owner)
+    Hhlib.with_ref translation_owner name
       (fun () -> extract_axioms (add_def_axioms (Defhash.find name)))
   in
   let dependencies = definition_dependencies (Case_dependencies.find name) in

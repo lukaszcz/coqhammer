@@ -160,27 +160,27 @@ val alternative :
 
 (* What a rule states after its family atom: the negated atom, the atom
    implying a formula, or the atom implying [$True]. *)
-type consequent =
+type 'a consequent =
   | Negation
-  | Implication of coqterm
+  | Implication of 'a
   | Nothing
 
 (* The consequent of the generic inverse over [alternatives]: their
    disjunction, or [Negation] with no alternative. *)
-val inverse_consequent : alternative list -> consequent
+val inverse_consequent : alternative list -> coqterm consequent
 
 (* The consequent of a rule at a pattern whose antecedent states
    [premises]: the conjuncts not among [premises], those common to every
    alternative conjoined before their disjunction; [Negation] with no
    alternative and [Nothing] where it states nothing. *)
 val pattern_consequent :
-  premises:coqterm list -> alternative list -> consequent
+  premises:coqterm list -> alternative list -> coqterm consequent
 
 (* [rule ~outer ~atom consequent] is the rule whose antecedent is [outer],
    applied to what follows its last premise, and the family atom [atom]:
    [outer (~ atom)], [outer (atom => c)] or [outer (atom => $True)]. *)
 val rule :
-  outer:(coqterm -> coqterm) -> atom:coqterm -> consequent -> coqterm
+  outer:(coqterm -> coqterm) -> atom:coqterm -> coqterm consequent -> coqterm
 
 (* [clause_estimate fm] estimates the clauses of the clausal normal form of
    the first-order formula [fm] of the translation, in time linear in [fm];

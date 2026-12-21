@@ -234,6 +234,18 @@ val occurrence_indices : string -> coqterm -> coqterm list option
     recover either way.  For the exact inductive registered as [core.eq.type],
     the lowered representation [Equal (a, b)] returns [Some [b]]. *)
 
+val occurrence_indexing :
+  coqcontext -> string -> coqterm -> index_formals Lazy.t ->
+  (coqterm list * bool list) option
+(** [occurrence_indexing ctx indname ty index_formals] is the
+    {!occurrence_indices} of [ty] with their {!informative_index_mask}: which
+    of the indices are forded, and which contribute an index premise.  It is
+    [None] where [ty] does not expose the family, and also where a position of
+    [index_formals] cannot be classified: a case then states no index equation
+    and prunes no branch, which only weakens its axioms, while an exception
+    would abort the translation in every prover process and lose the goal.
+    The formals are forced only where there are indices. *)
+
 val clear : unit -> unit
 (** Clear the memo tables of the classification and of the constructor
     readings.  The memo does not record [Defhash],

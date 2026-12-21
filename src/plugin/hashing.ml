@@ -631,8 +631,8 @@ let counters kind =
   try (Hashtbl.find registries kind).lr_counters with Not_found -> zero_counters
 
 let all_counters () =
-  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
-    (Hashtbl.fold (fun kind reg acc -> (kind, reg.lr_counters) :: acc) registries [])
+  List.map (fun (kind, reg) -> (kind, reg.lr_counters))
+    (Hhlib.sorted_bindings registries)
 
 (***************************************************************************************)
 

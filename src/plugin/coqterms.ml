@@ -589,6 +589,11 @@ let simple_subst vname value =
    meaningful in the context the cast is placed in. *)
 let mk_proof_cast ty = Cast(Const("$Proof"), refresh_bvars ty)
 
+(* [simple_subst] for each binding of [env] in turn: a later one also applies
+   in the values of the earlier ones. *)
+let simple_substs env tm =
+  List.fold_left (fun tm (name, value) -> simple_subst name value tm) tm env
+
 let subst_proof name ty = simple_subst name (mk_proof_cast ty)
 
 let simpl =

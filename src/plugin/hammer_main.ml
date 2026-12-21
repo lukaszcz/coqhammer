@@ -406,7 +406,7 @@ let get_tac_args env info =
   in
   let locate s =
     try
-      Nametab.locate (Libnames.qualid_of_string s)
+      Utils.get_global s
     with Not_found ->
       Names.GlobRef.VarRef(Id.of_string s)
   in
@@ -848,13 +848,12 @@ type gs_batch = {
 let atp_failure () =
   raise (HammerFailure "ATPs failed to find a proof.\nYou may try increasing the ATP time limit with 'Set Hammer ATPLimit N' (default: 20s).")
 
-(* Starts the jobs of the first [!Opt.gs_mode] enabled elements of [seq], each
+(* Starts the jobs of the first [!Opt.gs_mode] elements of [seq], each
    invoking one ATP on the premises returned by its selection function.  Each
-   element of [seq] is: (index, (prover description, enabled, prover,
-   selection function)). *)
+   element of [seq] is: (index, (prover description, prover, selection
+   function)). *)
 let run_gs_provers hyps deps goal clean seq =
-  let candidates = List.filter (fun (_, (_, enabled, _, _)) -> enabled) seq in
-  match Hhlib.take !Opt.gs_mode candidates with
+  match Hhlib.take !Opt.gs_mode seq with
   | [] -> clean (); atp_failure ()
   | enabled_seq ->
      let failed = ref [] in
@@ -864,7 +863,7 @@ let run_gs_provers hyps deps goal clean seq =
      in
      let jobs =
        List.map
-         begin fun (idx, (pname, _, prover, select)) progress ->
+         begin fun (idx, (pname, prover, select)) progress ->
            try
              let deps1 = select () in
              (* All hypotheses are always passed to the ATPs (only deps
@@ -923,12 +922,9 @@ let z3 = ("Z3", Provers.z3)
 (* All (prover, premise) combinations in the greedy order of the cvc5
    evaluation, so that the available provers take the slots of missing ones;
    GSMode and ReconstrRetries bound how many of them run. *)
-let greedy_predictor_sequence () =
+let greedy_predictor_sequence =
   List.map
-    begin fun ((pname, prover), pred_method, preds_num) ->
-      (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
-       Provers.prover_enabled prover, prover, pred_method, preds_num)
-    end
+    (fun (prover, pred_method, preds_num) -> (prover, (pred_method, preds_num)))
     [(cvc5max, "knn", 128);
      (cvc5, "knn", 256);
      (cvc5, "knn", 64);
@@ -980,14 +976,16 @@ let greedy_predictor_sequence () =
      (z3, "nbayes", 1024);
      (z3, "knn", 1024)]
 
-(* The order fixes the indices [do_choice] launches its jobs under, so
-   [retry_available] must compute retry availability from this very sequence:
-   a membership or order mismatch would test indices that no longer correspond
-   to the launched jobs. *)
-let choice_prover_sequence () =
-  List.map
-    (fun (pname, prover) -> (pname, Provers.prover_enabled prover, prover))
-    [cvc5; vampire; eprover; z3]
+let choice_prover_sequence =
+  List.map (fun prover -> (prover, ())) [cvc5; vampire; eprover; z3]
+
+(* The slots of a schedule with an enabled prover, except those in [tried],
+   each with its index in the schedule. *)
+let remaining_slots schedule tried =
+  List.filter
+    (fun (idx, ((_, prover), _)) ->
+       Provers.prover_enabled prover && not (List.mem idx tried))
+    (List.mapi (fun idx slot -> (idx, slot)) schedule)
 
 let greedy_selected_deps ctx pred_method preds_num fname =
   let predicted = Features.run_predict ctx fname preds_num pred_method in
@@ -1010,17 +1008,18 @@ let no_slot pname info =
     slots = (fun () -> ([], []));
     stop = (fun () -> ()) }
 
-let do_predict ctx tried hyps deps goal =
+let do_predict ctx slots hyps deps goal =
   if !Opt.gs_mode > 0 then
     let fname = Features.extract ctx hyps goal in
     let seq =
-      List.mapi
-        begin fun idx (pname, enabled, prover, pred_method, preds_num) ->
+      List.map
+        begin fun (idx, ((pname, prover), (pred_method, preds_num))) ->
           (idx,
-           (pname, enabled && not (List.mem idx tried), prover,
+           (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
+            prover,
             fun () -> greedy_selected_deps ctx pred_method preds_num fname))
         end
-        (greedy_predictor_sequence ())
+        slots
     in
     let clean () = Features.clean fname in
     run_gs_provers hyps deps goal clean seq
@@ -1029,7 +1028,7 @@ let do_predict ctx tried hyps deps goal =
     let (pname, info) = Provers.predict deps1 hyps deps goal in
     no_slot pname info
 
-let do_choice tried hyps deps goal lems =
+let do_choice slots hyps deps goal lems =
   (* ATP premises are selected from [deps], so append any requested lemmas
      missing from the search results (e.g. because of the search blacklist or a
      module filter). *)
@@ -1043,10 +1042,9 @@ let do_choice tried hyps deps goal lems =
   let deps1 = Features.choose_given_lemmas hyps deps lems goal in
   if !Opt.gs_mode > 0 then
     let seq =
-      List.mapi
-        (fun idx (pname, enabled, prover) ->
-           (idx, (pname, enabled && not (List.mem idx tried), prover, fun () -> deps1)))
-        (choice_prover_sequence ())
+      List.map
+        (fun (idx, ((pname, prover), ())) -> (idx, (pname, prover, fun () -> deps1)))
+        slots
     in
     run_gs_provers hyps deps goal (fun () -> ()) seq
   else (* Opts.gs_mode = 0 *)
@@ -1085,42 +1083,32 @@ let stopping_on_error f =
    [tried] and [once] as they were when it started. *)
 type round = {
   batch : gs_batch;
-  stop : unit -> unit;
   tried : int list;
   once : int list;
 }
 
 let hammer_main_tac env sigma gl mode =
   let (goal, hyps, defs) = get_goal_context env sigma gl in
-  let run_provers =
+  (* Both take the slots already tried. *)
+  let (run_provers, slots_remain) =
     match mode with
     | Prediction ->
        let ctx = make_extraction_ctx hyps defs goal in
-       fun tried -> do_predict ctx tried hyps defs goal
+       let slots = remaining_slots greedy_predictor_sequence in
+       ((fun tried -> do_predict ctx (slots tried) hyps defs goal),
+        (fun tried -> not (List.is_empty (slots tried))))
     | Choice glems ->
-       fun tried ->
-         (* An empty lemma list is allowed: then the premises are the
-            definitions directly referenced by the goal or the hypotheses. *)
-         do_choice tried hyps defs goal (get_given_lemmas env sigma glems)
+       let slots = remaining_slots choice_prover_sequence in
+       ((fun tried ->
+          (* An empty lemma list is allowed: then the premises are the
+             definitions directly referenced by the goal or the hypotheses. *)
+          do_choice (slots tried) hyps defs goal (get_given_lemmas env sigma glems)),
+        (fun tried -> not (List.is_empty (slots tried))))
   in
   let reconstruction_failure_msg =
     "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
   in
-  let retry_available tried =
-    !Opt.gs_mode > 0 &&
-    let candidates =
-      match mode with
-      | Prediction ->
-         List.mapi
-           (fun idx (_, enabled, _, _, _) -> (idx, enabled))
-           (greedy_predictor_sequence ())
-      | Choice _ ->
-         List.mapi
-           (fun idx (_, enabled, _) -> (idx, enabled))
-           (choice_prover_sequence ())
-    in
-    List.exists (fun (idx, enabled) -> enabled && not (List.mem idx tried)) candidates
-  in
+  let retry_available tried = !Opt.gs_mode > 0 && slots_remain tried in
   if !Opt.debug_mode then
     Msg.info ("Found " ^ string_of_int (List.length defs) ^
                 " accessible Coq objects.");
@@ -1168,12 +1156,14 @@ let hammer_main_tac env sigma gl mode =
       if not !stopped then
         begin
           stopped := true;
+          (* a stopped batch need not be kept alive until the next call *)
+          stop_open_batch := (fun () -> ());
           batch.stop ();
           remove_temp_dir ()
         end
     in
     stop_open_batch := stop;
-    let rd = { batch; stop; tried; once } in
+    let rd = { batch = { batch with stop }; tried; once } in
     match batch.next () with
     | None -> atp_failure ()
     | Some proof -> next_proof rd round seen [candidate proof]
@@ -1184,7 +1174,7 @@ let hammer_main_tac env sigma gl mode =
          match rd.batch.next () with
          | Some proof -> next_proof rd round seen [candidate proof]
          | None ->
-            rd.stop ();
+            rd.batch.stop ();
             let (finished, preempted) = rd.batch.slots () in
             let promoted =
               List.filter (fun idx -> List.mem idx rd.once) preempted
@@ -1227,7 +1217,7 @@ let hammer_main_tac env sigma gl mode =
     Msg.info ("Reconstructing the proof...");
     run_tactics clear_ids deps defs inverts
       begin fun tac ->
-        rd.stop ();
+        rd.batch.stop ();
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
                     tac ^ mk_lst_str " use:" sdeps ^
@@ -1249,7 +1239,7 @@ let hammer_main_tac env sigma gl mode =
             end
           else
             let msg =
-              if retry_exists && round >= !Opt.reconstr_retries then
+              if retry_exists then
                 reconstruction_failure_msg ^
                 "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
               else

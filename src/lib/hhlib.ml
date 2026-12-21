@@ -104,6 +104,19 @@ let drop_prefix s pref =
   else
     s
 
+(* [f ()] with [r] set to [v], and set back when [f] returns or raises. *)
+let with_ref r v f =
+  let previous = !r in
+  r := v;
+  Fun.protect ~finally:(fun () -> r := previous) f
+
+(* The bindings of the string-keyed [tbl], in the byte order of their keys:
+   unlike the order of [Hashtbl.iter], it does not depend on the size the
+   bucket array has reached. *)
+let sorted_bindings tbl =
+  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
+    (Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl [])
+
 let rec oiter out f sep = function
     [] -> ()
   | [e] -> f e

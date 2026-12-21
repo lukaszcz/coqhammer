@@ -24,22 +24,13 @@ let logic_all = lazy (Hhutils.lib_ref_name "core.all")
    parameters of matches on [ex], [or], and similar propositions. *)
 let preserving_case_predicate = ref false
 
-let with_case_predicate f =
-  let previous = !preserving_case_predicate in
-  preserving_case_predicate := true;
-  try
-    let result = f () in
-    preserving_case_predicate := previous;
-    result
-  with e ->
-    preserving_case_predicate := previous;
-    raise e
+let with_case_predicate f = Hhlib.with_ref preserving_case_predicate true f
 
 (***************************************************************************************)
 (* Check input *)
 
 let is_valid_name name =
-  not (is_logop name) && (String.length name < 2 || String.sub name 0 2 <> "$_")
+  not (is_logop name) && not (Hhlib.string_begins_with name "$_")
 let check_name name = if not (is_valid_name name) then failwith ("check_name: " ^ name) else ()
 
 (***************************************************************************************)

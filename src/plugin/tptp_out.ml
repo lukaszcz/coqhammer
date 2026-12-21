@@ -22,13 +22,6 @@ let tconst_hash = Hashtbl.create 100
    the preamble declares; the translation writes each name with one signature *)
 let smt_hash = Hashtbl.create 100
 
-(* The bindings of [tbl], in the byte order of their keys, so that the text
-   of a problem depends on the problem alone: [Hashtbl.iter] follows the
-   bucket array, which [Hashtbl.clear] keeps at its largest size so far. *)
-let sorted_bindings tbl =
-  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
-    (Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl [])
-
 (* These reserved symbols are fresh FOL predicates, independent of [happ]. *)
 let is_constructor_bit_predicate c = String.starts_with ~prefix:"$_ctor_bit_" c
 
@@ -515,7 +508,7 @@ let write_mult_arity_axioms out =
         if n <> m then
           do_write k v n m
     end
-    (sorted_bindings mconst_hash)
+    (Hhlib.sorted_bindings mconst_hash)
 
 let write_type_axioms out =
   let rec hlp c lst n =
@@ -546,7 +539,7 @@ let write_type_axioms out =
     begin fun (c, n) ->
       write_named out Axiom ("$tdef_" ^ c) (fun () -> hlp c [] n)
     end
-    (sorted_bindings tconst_hash)
+    (Hhlib.sorted_bindings tconst_hash)
 
 let clear_hashes () =
   Hashtbl.clear tconst_hash;
@@ -607,7 +600,7 @@ let write_fol_problem fmt out axioms thm =
            out ("(declare-fun " ^ f ^ " (" ^ String.concat " " (List.init n (fun _ -> "U")) ^
                   ") " ^ (if pred then "Bool" else "U") ^ ")\n")
          end
-         (sorted_bindings smt_hash);
+         (Hhlib.sorted_bindings smt_hash);
        out (Buffer.contents buf);
        out "(check-sat)\n"
   end;

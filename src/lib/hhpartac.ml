@@ -24,10 +24,10 @@ let partac time lst0 cont =
            running
        in
        let deadline = Unix.gettimeofday () +. float_of_int time in
-       let exited (_, pid, _) =
+       let exited ((_, pid, _) as worker) =
          match Unix.waitpid [Unix.WNOHANG] pid with
          | (0, _) -> None
-         | (_, status) -> Some (pid, status)
+         | (_, status) -> Some (worker, status)
        in
        let rec wait running =
          let remaining = deadline -. Unix.gettimeofday () in
@@ -43,25 +43,25 @@ let partac time lst0 cont =
                  (if time > 0 then Float.min remaining 1. else 1.)
              with
              | (fd :: _, _, _) ->
-                let (_, pid, _) =
+                let (_, pid, _) as worker =
                   List.find (fun (_, _, fd') -> fd' = fd) running
                 in
-                Some (Unix.waitpid [] pid)
+                Some (worker, snd (Unix.waitpid [] pid))
              | ([], _, _) -> List.find_map exited running
              | exception Unix.Unix_error (Unix.EINTR, _, _) -> None
            in
            match finished with
            | None -> wait running
-           | Some (pid, status) ->
-              let (ended, rest) =
-                List.partition (fun (_, pid', _) -> pid' = pid) running
-              in
-              List.iter (fun (_, _, fd) -> Unix.close fd) ended;
-              match ended, status with
-              | [(i, _, _)], Unix.WEXITED 0 ->
-                 clean rest;
-                 cont i (List.nth lst0 i)
-              | _ -> wait rest
+           | Some ((i, _, fd) as worker, status) ->
+              Unix.close fd;
+              let rest = List.filter (fun w -> w != worker) running in
+              if status = Unix.WEXITED 0 then
+                begin
+                  clean rest;
+                  cont i (List.nth lst0 i)
+                end
+              else
+                wait rest
        in
        wait workers
     | tac :: t ->

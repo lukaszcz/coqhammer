@@ -688,6 +688,13 @@ let occurrence_indices indname ty =
         end
     | None -> None
 
+let occurrence_indexing ctx indname ty index_formals =
+  Option.bind (occurrence_indices indname ty)
+    (fun indices ->
+       let index_formals = Lazy.force index_formals in
+       try Some (indices, informative_index_mask ctx index_formals)
+       with _ -> None)
+
 let arg_at infos idx =
   try Some (List.find (fun info -> info.arg_index = idx) infos) with Not_found -> None
 
@@ -976,10 +983,9 @@ let constructor_info ctx params params_num index_formals cname =
     raise Not_classifiable;
   let fording = ford_indices mask (mk_vars index_formals) args patterns in
   let eqs = fording.ford_eqs in
-  let apply_solved tm =
-    List.fold_left
-      (fun tm solved -> simple_subst solved.ford_arg solved.ford_value tm)
-      tm fording.ford_solved
+  let apply_solved =
+    simple_substs
+      (List.map (fun s -> (s.ford_arg, s.ford_value)) fording.ford_solved)
   in
   let args = List.map (fun (name, ty) -> (name, apply_solved ty)) args in
   let rec collect arg_ctx idx acc = function
@@ -994,9 +1000,7 @@ let constructor_info ctx params params_num index_formals cname =
   let rec erase_proofs substitutions eqs = function
     | [] -> eqs
     | info :: infos ->
-        let ty = List.fold_left (fun ty (name, value) -> simple_subst name value ty)
-                   info.arg_ty substitutions
-        in
+        let ty = simple_substs substitutions info.arg_ty in
         if info.arg_is_prop then
           (* [destruct_type_app] globally refreshes the binders in the patterns
              and constructor telescope returned by [constructor_index_data], and
@@ -1119,11 +1123,8 @@ let declaration_formals indname =
         | [] -> List.rev acc
         | (name, ty) :: formals2 ->
             let name2 = "$decl_param_" ^ string_of_int i in
-            let ty2 =
-              List.fold_left
-                (fun ty (n, n2) -> simple_subst n (Var n2) ty) ty renaming
-            in
-            canonical (i + 1) ((name, name2) :: renaming)
+            let ty2 = simple_substs renaming ty in
+            canonical (i + 1) ((name, Var name2) :: renaming)
               ((name2, ty2) :: acc) formals2
       in
       try
@@ -1346,13 +1347,7 @@ let unford_telescope index_formals solved args =
          (fst (List.nth index_formals index_pos), Var arg_name))
       solved
   in
-  List.map
-    (fun (name, ty) ->
-       (name,
-        List.fold_left
-          (fun ty (formal, value) -> simple_subst formal value ty)
-          ty substitutions))
-    args
+  List.map (fun (name, ty) -> (name, simple_substs substitutions ty)) args
 
 let rec has_erasable_content ctx tm =
   let classifies_here =

@@ -362,6 +362,9 @@ let prepare_local_equalities eqs =
 let unfolded_size eqs p =
   read_unfolded eqs.eqs_replacements eqs.eqs_unfolded pat_sizes p
 
+let unfolded_sizes eqs ps =
+  List.fold_left (fun n p -> saturating_add n (unfolded_size eqs p)) 0 ps
+
 (* The pattern that [unfolded_size] counts.  Its unfoldings are shared, but
    a walk of it visits them whole, so a caller unfolds only a pattern whose
    unfolded size it has charged. *)
@@ -601,9 +604,9 @@ let shared_conjuncts alternatives =
   | _ :: _ :: _ -> common_conjuncts alternatives
   | _ -> []
 
-type consequent =
+type 'a consequent =
   | Negation
-  | Implication of coqterm
+  | Implication of 'a
   | Nothing
 
 let inverse_consequent alternatives =
@@ -613,16 +616,12 @@ let inverse_consequent alternatives =
      Implication
        (join_right mk_or (List.map formula_of_alternative alternatives))
 
-(* An assembly of alternatives: there is none, it is the formula, or it
-   states nothing. *)
-type 'a assembled = No_alternative | Assembled of 'a | Says_nothing
-
 (* The consequent of [pattern_consequent], read with [alg].  The parts
    [below] close each alternative; a caller gives them only to a single
    alternative, whose witnesses they may mention. *)
 let assemble alg ~premises ~below alternatives =
   match alternatives with
-  | [] -> No_alternative
+  | [] -> Negation
   | _ ->
      let unstated c = not (List.mem c premises) in
      let hoisted = List.filter unstated (shared_conjuncts alternatives) in
@@ -630,20 +629,17 @@ let assemble alg ~premises ~below alternatives =
      let parts = List.map (kept alg ~keep ~below) alternatives in
      let hoisted = List.map alg.as_conjunct hoisted in
      match hoisted, List.mem None parts with
-     | [], true -> Says_nothing
-     | _, true -> Assembled (join_right alg.as_and hoisted)
+     | [], true -> Nothing
+     | _, true -> Implication (join_right alg.as_and hoisted)
      | _, false ->
-        Assembled
+        Implication
           (List.fold_right alg.as_and hoisted
              (join_right alg.as_or (List.filter_map Fun.id parts)))
 
 (* Where one alternative states nothing, the disjunction holds and is left
    out, leaving the shared conjuncts alone, or [Nothing]. *)
 let pattern_consequent ~premises alternatives =
-  match assemble formulas ~premises ~below:[] alternatives with
-  | No_alternative -> Negation
-  | Assembled c -> Implication c
-  | Says_nothing -> Nothing
+  assemble formulas ~premises ~below:[] alternatives
 
 let rule ~outer ~atom consequent =
   outer
@@ -791,16 +787,11 @@ let rec read_attached alg at =
          ~below:(List.filter_map (read_attached alg) at.at_below)
          alternatives
      with
-     | No_alternative -> Some (alg.as_conjunct (Const "$False"))
-     | Assembled a -> Some a
-     | Says_nothing -> None
+     | Negation -> Some (alg.as_conjunct (Const "$False"))
+     | Implication a -> Some a
+     | Nothing -> None
 
 let record_of at = { read_with = (fun alg -> read_attached alg at) }
-
-type decision =
-  | Full_record of alternative list
-  | Common_record of coqterm list
-  | No_record
 
 let common_record layer =
   match
@@ -808,7 +799,7 @@ let common_record layer =
       (common_conjuncts (List.map fst layer.ly_survivors))
   with
   | [] -> None
-  | cs -> Some cs
+  | cs -> Some (Conjuncts cs)
 
 (* The record of a layer before the size and clause allowances: the full
    record where at most [opt_spec_hyp_survivors] constructors survive and
@@ -823,20 +814,14 @@ let decide layer =
       at_parent = None; at_below = [] }
   in
   let constructors = layer.ly_constructors in
-  let without_full () =
-    match common_record layer with
-    | Some cs -> Common_record cs
-    | None -> No_record
-  in
-  if (record_of full).read_with sizes = None then No_record
-  else if survived > Coq_transl_opts.opt_spec_hyp_survivors then
-    without_full ()
-  else if not (constructors > survived || constructors = 1 ||
-                 List.exists snd layer.ly_survivors)
+  if (record_of full).read_with sizes = None then None
+  else if survived <= Coq_transl_opts.opt_spec_hyp_survivors &&
+            (constructors > survived || constructors = 1 ||
+               List.exists snd layer.ly_survivors)
   then
-    without_full ()
+    Some full.at_record
   else
-    Full_record alternatives
+    common_record layer
 
 (* The cover of a family: the patterns at which the generic inverse is
    specialized, the leaves of a tree of index tuples grown from the
@@ -876,10 +861,7 @@ type 'c leaf = {
    branch.  Preparing the equalities and building a node are charged
    elsewhere, the latter as the work of its [child]. *)
 let visit_work tm ~local_eqs ~targets =
-  let targets_size =
-    List.fold_left
-      (fun n p -> saturating_add n (unfolded_size local_eqs p)) 0 targets
-  in
+  let targets_size = unfolded_sizes local_eqs targets in
   let item_size = function
     | Field (_, g) -> term_size g
     | Payload p -> term_size p
@@ -903,14 +885,19 @@ let pat_variables targets =
   in
   List.rev (List.fold_left walk [] targets)
 
-(* A node of the walk; [en_charge] is its size and clause estimate. *)
+(* A node of the walk; only the root has no visit. *)
 type ('n, 'c) entry = {
   en_node : 'n;
   en_demands : string list;
   en_visit : 'c visit option;
   en_layers : (string * int) list;
-  en_charge : int * int;
 }
+
+(* The size and clause estimate of a node. *)
+let charge entry =
+  match entry.en_visit with
+  | Some v -> (v.vs_size, v.vs_clauses)
+  | None -> (0, 0)
 
 (* The children of a split, or why the first failing one failed. *)
 type ('n, 'c) split =
@@ -980,8 +967,7 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
             in
             next
               ({ en_node = node; en_demands = v.vs_demands;
-                 en_visit = Some v; en_layers = layers;
-                 en_charge = (v.vs_size, v.vs_clauses) } :: acc)
+                 en_visit = Some v; en_layers = layers } :: acc)
               rest
     in
     next [] children
@@ -1013,11 +999,11 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
                | Unrepresented -> attempt ks'
                | Out_of_work -> out_of_work ()
                | Children children ->
-                  let (own_size, own_clauses) = entry.en_charge in
+                  let (own_size, own_clauses) = charge entry in
                   let (size', clauses') =
                     List.fold_left
                       (fun (s, c) child ->
-                         let (s', c') = child.en_charge in
+                         let (s', c') = charge child in
                          (saturating_add s s', saturating_add c c'))
                       (size - own_size, clauses - own_clauses) children
                   in
@@ -1031,8 +1017,7 @@ let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
   let root_entry demands =
     { en_node = root; en_demands = demands; en_visit = None;
       en_layers =
-        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root));
-      en_charge = (0, 0) }
+        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root)) }
   in
   if afford (oracle.co_work root) then
     walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
@@ -1061,19 +1046,20 @@ let finite_ctor d =
    With [rigid], a stuck constant that is a pattern itself counts as a
    variable, its occurrence the term [Const c]. *)
 let tuple_measure side ~rigid ps =
+  let node = Some (1, []) in
   let opaque () =
-    match side with Antecedent -> Some (1, []) | Consequent -> None
+    match side with Antecedent -> node | Consequent -> None
   in
-  let both f a b =
-    Option.bind (f a) (fun (n, xs) ->
-      Option.map (fun (n', xs') -> (n + n', xs @ xs')) (f b))
+  let add a b =
+    match a, b with
+    | Some (n, xs), Some (n', xs') -> Some (n + n', xs' @ xs)
+    | _ -> None
   in
   let rec term t =
     match t with
     | Var _ -> Some (1, [t])
-    | Const _ -> Some (1, [])
-    | App (a, b) ->
-       Option.map (fun (n, xs) -> (n + 1, xs)) (both term a b)
+    | Const _ -> node
+    | App (a, b) -> add node (add (term a) (term b))
     | _ -> opaque ()
   in
   let rec pattern p =
@@ -1082,18 +1068,11 @@ let tuple_measure side ~rigid ps =
     | PStuck (Const _ as t) when rigid -> Some (1, [t])
     | PCtor (d, qs, fs) when finite_ctor d ->
        List.fold_left
-         (fun acc arg ->
-            Option.bind acc (fun (n, xs) ->
-              Option.map (fun (n', xs') -> (n + 1 + n', xs' @ xs)) arg))
-         (Some (1, []))
+         (fun acc arg -> add acc (add node arg)) node
          (List.map term qs @ List.map pattern fs)
     | PCtor _ | PStuck _ -> opaque ()
   in
-  List.fold_left
-    (fun acc p ->
-       Option.bind acc (fun (n, xs) ->
-         Option.map (fun (n', xs') -> (n + n', xs' @ xs)) (pattern p)))
-    (Some (0, [])) ps
+  List.fold_left (fun acc p -> add acc (pattern p)) (Some (0, [])) ps
 
 (* Whether [consequent] has fewer nodes than [antecedent] at every
    substitution for their variables and for the opaque parts of
@@ -1159,14 +1138,10 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
   let at_root record =
     { at_layer = root; at_record = record; at_parent = None; at_below = [] }
   in
-  let common_fact cs =
-    let record = record_of (at_root (Conjuncts cs)) in
+  let common_fact common =
+    let record = record_of (at_root common) in
     if measured record then chain (Some (built record)) [root]
     else no_fact
-  in
-  let unfolded_sizes ps =
-    List.fold_left (fun n p -> saturating_add n (unfolded_size local_eqs p))
-      0 ps
   in
   (* The measure of a consequent is at least its unfolded size, and that of
      an antecedent less than twice its unfolded size, so indices of at
@@ -1176,9 +1151,9 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
     match at.at_record with
     | Alternatives [alt] ->
        let targets = at.at_layer.ly_targets in
-       let bound = saturating_mul 2 (unfolded_sizes targets) in
+       let bound = saturating_mul 2 (unfolded_sizes local_eqs targets) in
        let read indices =
-         if unfolded_sizes indices < bound then
+         if unfolded_sizes local_eqs indices < bound then
            Some (List.map (unfolded_pattern local_eqs) indices)
          else None
        in
@@ -1202,10 +1177,10 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
     | None -> [at.at_layer]
   in
   match decide root with
-  | No_record -> no_fact
-  | Common_record cs -> common_fact cs
-  | Full_record alternatives ->
-     let top = at_root (Alternatives alternatives) in
+  | None -> no_fact
+  | Some (Conjuncts _ as common) -> common_fact common
+  | Some (Alternatives _ as full) ->
+     let top = at_root full in
      let whole = record_of top in
      (* [attached] is the latest first *)
      let rec walk attached queue =
@@ -1240,23 +1215,22 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
                end
              in
              match decide layer with
-             | No_record -> walk attached rest
-             | Full_record [] ->
+             | None -> walk attached rest
+             | Some (Alternatives [] as record) ->
                 let falsity =
                   { read_with =
                       (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
                 in
                 if measured falsity then
                   chain (Some (built falsity))
-                    (path (below (Alternatives [])))
+                    (path (below record))
                 else finish ()
-             | Full_record alternatives -> attach (Alternatives alternatives)
-             | Common_record cs -> attach (Conjuncts cs)
+             | Some record -> attach record
      in
      if measured whole then walk [root] (descent top)
      else
        match common_record root with
-       | Some cs -> common_fact cs
+       | Some common -> common_fact common
        | None -> no_fact
 
 (* every variable name, bound or free, replaced by [rename] of it *)

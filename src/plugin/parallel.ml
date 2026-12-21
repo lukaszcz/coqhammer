@@ -91,8 +91,7 @@ let unfinished p = List.map snd p.subprocesses
 let stop p =
   List.iter (fun (pid, _) -> try Unix.kill pid Sys.sigterm with _ -> ()) p.subprocesses;
   Unix.close p.piper;
-  List.iter (fun (pid, _) -> try ignore (Unix.waitpid [] pid) with _ -> ()) p.subprocesses;
-  List.iter (fun (pid, _) -> try Unix.kill pid Sys.sigkill with _ -> ()) p.subprocesses
+  List.iter (fun (pid, _) -> try ignore (Unix.waitpid [] pid) with _ -> ()) p.subprocesses
 
 (* Runs the jobs and returns the first result. *)
 let run_parallel time lst =
