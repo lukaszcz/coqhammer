@@ -80,18 +80,15 @@ let read_quoted_atom ln i =
   in
   decode_thm_name (scan (i + 1))
 
-(* CVC4 is asked for an unsat core rather than a proof, and prints one premise
-   name per line with no enclosing term.  Like Vampire it quotes the name only
-   when TPTP requires it, so a line carrying a bare lower word such as
-   beq_refl is a name in full and not a line to pass over. *)
+(* CVC5 is asked for an unsat core rather than a proof, and prints one
+   assertion name per line.  tptp_out names every assertion |'NAME'|: the TPTP
+   atom inside SMT-LIB quotes, which CVC5 keeps since the prime makes the name
+   no simple symbol. *)
 let core_atom_of_line ln =
-  let s = String.trim ln in
-  if s = "" then
-    raise (Parse_error ln)
-  else if s.[0] = '\'' then
-    read_quoted_atom s 0
+  if Hhlib.string_begins_with ln "|'" then
+    read_quoted_atom ln 1
   else
-    s
+    raise (Parse_error ln)
 
 (* EProver and Vampire print a proof, where the premise name is the second
    argument of the trailing file(SOURCE, NAME).  Both forms of NAME occur:
@@ -193,7 +190,8 @@ let get_atp_deps deps =
 
 (******************************************************************************)
 
-let invoke_prover prover_name cmd outfile =
+(* [proved] is the grep pattern by which the prover's output announces a proof *)
+let invoke_prover ?(proved = "SZS status Theorem") prover_name cmd outfile =
   if !Opt.debug_mode then
     Msg.info cmd;
   let tm = Unix.gettimeofday ()
@@ -201,7 +199,7 @@ let invoke_prover prover_name cmd outfile =
   let ret = Sys.command cmd
   in
   if ret = 0 then
-    Sys.command ("grep -q -s \"SZS status Theorem\" " ^ outfile) = 0
+    Sys.command ("grep -q -s " ^ Filename.quote proved ^ " " ^ outfile) = 0
   else if ret <> 137 && Unix.gettimeofday () -. tm <= 1. then (* the second branch is a hack *)
     begin
       Msg.error ("Error running " ^ prover_name ^ ".");
@@ -347,36 +345,29 @@ let extract_vampire_data outfile =
   | _ ->
     raise (HammerError "Failed to extract Vampire data")
 
-let call_cvc4 infile outfile =
-  let tmt = string_of_int !Opt.atp_timelimit in
+(* cvc5's --tlimit aborts it with a core dump; --tlimit-per answers unknown
+   instead, but can be overrun, so htimeout is the real bound.  [opts] are
+   the options of the strategy beyond these. *)
+let call_cvc5 opts infile outfile =
   let tmt2 = string_of_int (!Opt.atp_timelimit + 1) in
   let cmd =
-    "htimeout " ^ tmt2 ^ " cvc4 --tlimit " ^ tmt ^ " --dump-unsat-cores-full " ^ infile ^ " > " ^ outfile
+    "htimeout " ^ tmt2 ^ " cvc5 --tlimit-per=" ^ string_of_int (!Opt.atp_timelimit * 1000) ^
+      " " ^ String.concat " " ("--dump-unsat-cores" :: opts) ^ " " ^
+      Filename.quote infile ^ " " ^ Opt.stderr_redirect () ^ " > " ^ Filename.quote outfile
   in
-  invoke_prover "cvc4" cmd outfile
+  invoke_prover ~proved:"^unsat$" "cvc5" cmd outfile
 
-let extract_cvc4_data outfile =
+(* The unsat core is the block of names from the first line ( to the line ) *)
+let extract_cvc5_data outfile =
   try
     let ic = open_in outfile in
     let names =
       Fun.protect ~finally:(fun () -> close_in_noerr ic)
         begin fun () ->
+          while String.trim (input_line ic) <> "(" do () done;
           let rec pom acc =
-            try
-              let ln = input_line ic in
-              if (String.get ln 0 = '%') then
-                pom acc
-              else
-                let name = core_atom_of_line ln in
-                if name <> "HAMMER_GOAL" then
-                  pom (name :: acc)
-                else
-                  pom acc
-            with
-            | End_of_file ->
-               acc
-            | Not_found | Invalid_argument(_) ->
-               pom acc
+            let ln = String.trim (input_line ic) in
+            if ln = ")" then acc else pom (core_atom_of_line ln :: acc)
           in
           pom []
         end
@@ -385,28 +376,43 @@ let extract_cvc4_data outfile =
   with
   | Parse_error ln ->
      raise (HammerError
-              ("Failed to parse a premise name in CVC4 output: " ^ ln))
+              ("Failed to parse a premise name in CVC5 output: " ^ ln))
   | _ ->
-    raise (HammerError "Failed to extract CVC4 data")
+    raise (HammerError "Failed to extract CVC5 data")
 
 (******************************************************************************)
 
-let provers = [(Opt.vampire_enabled, "Vampire", call_vampire, extract_vampire_data);
-               (Opt.z3_enabled, "Z3", call_z3, extract_z3_data);
-               (Opt.eprover_enabled, "EProver", call_eprover, extract_eprover_data);
-               (Opt.cvc4_enabled, "CVC4", call_cvc4, extract_cvc4_data)]
+(* each prover with the user option enabling it and the format of the problem
+   it reads *)
+type prover =
+  bool ref * string * Tptp_out.format * (string -> string -> bool) * (string -> atp_info)
 
-let call_prover (enabled, pname, call, extract) fname ofname cont =
-  let clean () =
-    if not !Opt.debug_mode && Sys.file_exists ofname then
-      Sys.remove ofname
-  in
+let vampire = (Opt.vampire_enabled, "Vampire", Tptp_out.Tptp, call_vampire, extract_vampire_data)
+let z3 = (Opt.z3_enabled, "Z3", Tptp_out.Tptp, call_z3, extract_z3_data)
+let eprover = (Opt.eprover_enabled, "EProver", Tptp_out.Tptp, call_eprover, extract_eprover_data)
+let cvc5 = (Opt.cvc5_enabled, "CVC5", Tptp_out.Smtlib, call_cvc5 [], extract_cvc5_data)
+let cvc5max =
+  (Opt.cvc5_enabled, "CVC5-max-triggers", Tptp_out.Smtlib,
+   call_cvc5 ["--enum-inst"; "--trigger-sel=max"], extract_cvc5_data)
+
+let prover_enabled ((enabled, _, _, _, _) : prover) = !enabled
+
+(* the provers run when no single one is asked for: cvc5max is a strategy of
+   the greedy schedule only *)
+let provers = [vampire; z3; eprover; cvc5]
+
+let remove_files files =
+  if not !Opt.debug_mode then
+    List.iter (fun f -> if Sys.file_exists f then Sys.remove f) files
+
+let call_prover (enabled, pname, fmt, call, extract) base ofname cont =
+  let clean () = remove_files [ofname] in
   if !enabled then
     try
       begin
         if !Opt.debug_mode || !Opt.gs_mode = 0 then
           Msg.info ("Running " ^ pname ^ "...");
-        if call fname ofname then
+        if call (base ^ Tptp_out.extension fmt) ofname then
           begin
             let info = extract ofname in
             clean ();
@@ -426,23 +432,23 @@ let call_prover (enabled, pname, call, extract) fname ofname cont =
   else
     cont ()
 
-let call_provers fname ofname =
+let call_provers provers base ofname =
   let rec pom lst =
     match lst with
     | [] -> raise (HammerFailure "ATPs failed to find a proof")
-    | h :: t -> call_prover h fname ofname (fun () -> pom t)
+    | h :: t -> call_prover h base ofname (fun () -> pom t)
   in
   pom provers
 
-let call_provers_par fname ofname =
+let call_provers_par provers base ofname =
   (* Allocate the debug log in the parent so that the forked workers
      below all append to the same file. *)
   if !Opt.debug_mode then
     ignore (Opt.error_log_file ());
   let jobs =
     List.map
-      begin fun ((_, pname, _, _) as h) _ ->
-        call_prover h fname (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
+      begin fun ((_, pname, _, _, _) as h) _ ->
+        call_prover h base (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
       end
       provers
   in
@@ -480,15 +486,48 @@ let prepare_atp deps1 hyps deps goal =
   Coq_transl.retranslate (name :: depnames);
   name, depnames
 
-let write_atp oc deps1 hyps deps goal =
-  let name, depnames = prepare_atp deps1 hyps deps goal in
-  Coq_transl.output_problem oc name depnames
+let write_atp deps1 hyps deps goal =
+  let problem = lazy (prepare_atp deps1 hyps deps goal) in
+  fun fmt oc ->
+    let name, depnames = Lazy.force problem in
+    Coq_transl.output_problem fmt oc name depnames
 
-let write_atp_file fname deps1 hyps deps goal =
+let write_atp_files files deps1 hyps deps goal =
   let name, depnames = prepare_atp deps1 hyps deps goal in
   if !Opt.debug_mode then
-    Msg.info ("Writing translated problem to file '" ^ fname ^ "'...");
-  Coq_transl.write_problem fname name depnames
+    List.iter
+      (fun (_, fname) ->
+         Msg.info ("Writing translated problem to file '" ^ fname ^ "'..."))
+      files;
+  Coq_transl.write_problem files name depnames
+
+(* Writes the problem, in the format of each enabled prover of [provers], to
+   temporary files named [base] plus extension, and applies [f] to [base] and
+   the name of the prover output file; the files are removed afterwards. *)
+let with_problem_files provers deps1 hyps deps goal f =
+  let base = Opt.temp_file "coqhammer" "" in
+  let files =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun (enabled, _, fmt, _, _) ->
+            if !enabled then Some (fmt, base ^ Tptp_out.extension fmt) else None)
+         provers)
+  in
+  let ofname = base ^ ".out" in
+  Fun.protect
+    ~finally:(fun () -> remove_files (base :: ofname :: List.map snd files))
+    (fun () ->
+       (* [Opt.temp_file] reserves only [base]: create each problem file
+          exclusively too, since outside an invocation directory (in debug
+          mode) its name is predictable in the shared temp directory, and
+          writing it must not follow a file planted there. *)
+       List.iter
+         (fun (_, fname) ->
+            close_out
+              (open_out_gen [Open_wronly; Open_creat; Open_excl] 0o600 fname))
+         files;
+       write_atp_files files deps1 hyps deps goal;
+       f base ofname)
 
 let minimize info hyps deps goal =
   if !Opt.debug_mode then
@@ -497,79 +536,55 @@ let minimize info hyps deps goal =
   let get_atp_deps = get_atp_deps deps
   in
   let rec pom pname1 info =
-    let fname = Opt.temp_file "coqhammer" ".p" in
-    write_atp_file fname (get_atp_deps info) hyps deps goal;
-    let ofname = fname ^ ".out" in
-    let clean () =
-      if not !Opt.debug_mode then
-        begin
-          if Sys.file_exists fname then
-            Sys.remove fname;
-          if Sys.file_exists ofname then
-            Sys.remove ofname
+    let result =
+      with_problem_files provers (get_atp_deps info) hyps deps goal
+        begin fun base ofname ->
+          let jobs =
+            List.map
+              begin fun ((_, pname, _, _, _) as h) _ ->
+                if pname <> pname1 then
+                  begin
+                    let (pname2, info2) =
+                      call_prover h base (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
+                    in
+                    if List.length info2.deps < List.length info.deps ||
+                      List.length info2.defs < List.length info.defs
+                    then
+                      (pname2, info2)
+                    else
+                      Unix._exit 1
+                  end
+                else
+                  Unix._exit 1
+              end
+              provers
+          in
+          let time = (float_of_int !Opt.atp_timelimit)
+          in
+          fst (Parallel.run_parallel (fun _ -> ()) (fun _ -> ()) time jobs)
         end
     in
-    let jobs =
-      List.map
-        begin fun ((_, pname, _, _) as h) _ ->
-          if pname <> pname1 then
-            begin
-              let (pname2, info2) =
-                call_prover h fname (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
-              in
-              if List.length info2.deps < List.length info.deps ||
-                List.length info2.defs < List.length info.defs
-              then
-                (pname2, info2)
-              else
-                Unix._exit 1
-            end
-          else
-            Unix._exit 1
-        end
-        provers
-    in
-    let time = (float_of_int !Opt.atp_timelimit)
-    in
-    match Parallel.run_parallel (fun _ -> ()) (fun _ -> ()) time jobs with
-    | None, _ ->
-       begin
-         if !Opt.debug_mode then
-           begin
-             if pname1 = "" then
-               Msg.info "Minimization failed"
-             else
-               Msg.info "Minimization succeeded"
-           end;
-         clean ();
-         info
-       end
-    | Some (pname2, info2), _ -> clean (); pom pname2 info2
+    match result with
+    | None ->
+       if !Opt.debug_mode then
+         begin
+           if pname1 = "" then
+             Msg.info "Minimization failed"
+           else
+             Msg.info "Minimization succeeded"
+         end;
+       info
+    | Some (pname2, info2) -> pom pname2 info2
   in
   pom "" info
 
-let predict deps1 hyps deps goal =
-  let fname = Opt.temp_file "coqhammer" ".p" in
-  write_atp_file fname deps1 hyps deps goal;
-  let ofname = fname ^ ".out" in
-  let clean () =
-    if not !Opt.debug_mode then
-      begin
-        if Sys.file_exists fname then
-          Sys.remove fname;
-        if Sys.file_exists ofname then
-          Sys.remove ofname
-      end
+let predict ?only deps1 hyps deps goal =
+  let call, provers =
+    match only with
+    | Some prover -> call_provers, [prover]
+    | None -> (if !Opt.parallel_mode then call_provers_par else call_provers), provers
   in
-  let call = if !Opt.parallel_mode then call_provers_par else call_provers
-  in
-  try
-    let (pname, info) = call fname ofname in
-    clean ();
-    (pname, info)
-  with e ->
-    clean ();
-    raise e
+  with_problem_files provers deps1 hyps deps goal (call provers)
 
 (******************************************************************************)
 
@@ -640,16 +655,16 @@ let detect_z3 () =
       false
     end
 
-let detect_cvc4 () =
-  if Sys.command "cvc4 --version 2>&1 >/dev/null" = 0 then
+let detect_cvc5 () =
+  if Sys.command "cvc5 --version 2>&1 >/dev/null" = 0 then
     begin
-      Msg.info "CVC4 found";
+      Msg.info "CVC5 found";
       true
     end
   else
     begin
-      Msg.info "CVC4 not found";
-      Opt.cvc4_enabled := false;
+      Msg.info "CVC5 not found";
+      Opt.cvc5_enabled := false;
       false
     end
 
@@ -657,6 +672,6 @@ let detect () =
   let b1 = detect_eprover ()
   and b2 = detect_vampire ()
   and b3 = detect_z3 ()
-  and b4 = detect_cvc4 ()
+  and b4 = detect_cvc5 ()
   in
   b1 || b2 || b3 || b4

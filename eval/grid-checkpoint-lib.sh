@@ -414,10 +414,10 @@ atp_output_is_complete() {
   [ -f "$output" ] || return 1
   if [ ! -s "$output" ]; then
     # The htimeout backstop is the enforced limit: a prover's own deadline is
-    # advisory and not all of them honour it (CVC4 can overrun --tlimit several
-    # times over on a hard problem).  A prover killed before it printed a status
-    # found no proof within the budget, which is a result, not a broken run.
-    # The empty output records that; it never counts as a success downstream.
+    # advisory and a wedged prover can overrun it.  A prover killed before it
+    # printed a status found no proof within the budget, which is a result, not
+    # a broken run.  The empty output records that; it never counts as a success
+    # downstream.
     # E prover is not run under htimeout (see eval/atp/Makefile): nothing
     # external kills it before it reports its own SZS status, so an empty
     # output from it is not that backstop outcome but a broken run.

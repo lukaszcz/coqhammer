@@ -70,8 +70,8 @@ if ! [[ "$corpus" =~ $name_re ]]; then
   exit 2
 fi
 case "$prover" in
-  eprover|vampire|z3|cvc4) ;;
-  *) echo "Invalid --prover: $prover (expected one of: eprover, vampire, z3, cvc4)" >&2; exit 2 ;;
+  eprover|vampire|z3|cvc5|cvc5max) ;;
+  *) echo "Invalid --prover: $prover (expected one of: eprover, vampire, z3, cvc5, cvc5max)" >&2; exit 2 ;;
 esac
 if ! [[ "$premise" =~ ^(knn|nbayes)-[0-9]+$ ]]; then
   echo "Invalid --premise: $premise (expected knn-N or nbayes-N)" >&2

@@ -52,7 +52,7 @@ Proof.
           { hauto use: @Rmult_gt_compat_r. }
           hfcrush use: @Rmult_1_r, @Rmult_assoc, @Rmult_comm, @Rinv_r_sym unfold: Rdiv. }
         assert (HH: Rabs y = y).
-        { (* Unset Hammer CVC4. hammer. *)
+        { (* Unset Hammer CVC5. hammer. *)
           (* If you get an unreconstructible proof, it might help to
              disable the prover which found it. *)
           hauto ered: off use: @Rlt_asym unfold: Rabs, Rgt. }
@@ -92,7 +92,7 @@ Proof.
             { assert (HH1: - y > 0) by lra.
               assert (HH2: forall u, u <> 0 -> (x / u) * u = x).
               { hfcrush use: @Rinv_l_sym, @Rmult_1_r, @Rmult_assoc unfold: Rdiv. }
-              (* Unset Hammer CVC4. hammer. *)
+              (* Unset Hammer CVC5. hammer. *)
               qauto use: @Rgt_not_eq. }
             scongruence use: Ropp_mult_distr_r, Ropp_involutive unfold: Rminus. }
           rewrite HH in *; clear HH.

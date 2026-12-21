@@ -9,7 +9,7 @@ Usage: ./run-confirmation-grid.sh [options]
 
 Run the extraction confirmation grid for the current checkout:
   all standard hammer_hook premise-selector/count directories
-  ({knn,nbayes} x {32,64,128,256,1024}) x all four provers.
+  ({knn,nbayes} x {32,64,128,256,1024}) x all five provers.
 
 Results are checkpointed under eval/results/confirmation/ and summarized under
   eval/artifacts/extraction-confirmation/{summary.tsv,analysis.md}. Checkpoints
@@ -138,7 +138,7 @@ artifacts_dir="$eval_dir/artifacts/extraction-confirmation"
 mkdir -p "$results_root" "$artifacts_dir"
 
 premises=(knn-32 knn-64 knn-128 knn-256 knn-1024 nbayes-32 nbayes-64 nbayes-128 nbayes-256 nbayes-1024)
-provers=(eprover vampire z3 cvc4)
+provers=(eprover vampire z3 cvc5 cvc5max)
 consistency_provers=(eprover vampire)
 corpora=(stdlib-regression dependent-stdlib stdpp color-vector
          dependent-slice equations-examples external-equations)
@@ -287,7 +287,7 @@ require_prover() {
     eprover) require_cmd eprover ;;
     vampire) require_cmd htimeout; require_cmd vampire ;;
     z3) require_cmd htimeout; require_cmd z3_tptp ;;
-    cvc4) require_cmd htimeout; require_cmd cvc4 ;;
+    cvc5|cvc5max) require_cmd htimeout; require_cmd cvc5 ;;
     *) echo "Unknown prover: $1" >&2; exit 1 ;;
   esac
 }
