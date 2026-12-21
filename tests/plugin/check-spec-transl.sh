@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Asserts on the outputs spec_transl.v writes to spec_transl.d/: on the form
 # the translation options give the axioms, with has/lacks, and on what the
-# axioms state, with entails (transl-meaning-lib.sh).  has and lacks name an
-# output, which must not be empty, and an extended regular expression that
+# axioms state, with holds and fails: entails and not_entails of
+# transl-meaning-lib.sh, which run the provers and which SHAPES_ONLY=1 skips.
+# has and lacks name an output, which must not be empty, and an extended
+# regular expression that
 # some line, renamed by canon_lines, must or must not match; in it %D, %M and
 # %N stand for the module prefixes spec_defs., spec_transl. and
 # Corelib.Init.Datatypes.  In a formula, {D.x}, {M.x} and {N.x} stand for
@@ -29,16 +31,20 @@ lacks() {
   [ "$found" -ne 0 ] || meaning_fail "$2 ($1 has a line matching $3)" || status=1
   [ "$found" -ne 2 ] || status=1
 }
-holds() {
+# ask CHECK PROBLEM AXIOMS LABEL FORMULA...: CHECK with the prefixes expanded.
+ask() {
   local i
   local -a args=("$@")
-  for ((i = 3; i < ${#args[@]}; i += 2)); do
+  [ -z "${SHAPES_ONLY:-}" ] || return 0
+  for ((i = 4; i < ${#args[@]}; i += 2)); do
     args[i]=${args[i]//\{D./\{spec_defs.}
     args[i]=${args[i]//\{M./\{spec_transl.}
     args[i]=${args[i]//\{N./\{Corelib.Init.Datatypes.}
   done
-  entails "$dir/$1" "$2" "${args[@]:2}" || status=1
+  "$1" "$dir/$2" "$3" "${args[@]:3}" || status=1
 }
+holds() { ask entails "$@"; }
+fails() { ask not_entails "$@"; }
 # The lines of $2 that contain $1, renamed together.
 lines() { grep -F -- "$1" "$dir/$2" | canon_names; }
 same() {
@@ -70,7 +76,11 @@ has unapplied_S.out "unset, a constructor has its typing" '^\$_typeof_%NS:'
 lacks unapplied_S.out "unset, a constructor has no applied typing" '^\$_typeof_%NS\$applied:'
 has facts.p "a hypothesis has its applied typing" "^fof\\('\\\$_typeof_g\\\$applied', axiom,"
 lacks noapplied.p "unset, a hypothesis has no applied typing" "^fof\\('\\\$_typeof_g\\\$applied',"
+# Unset, a type with erasable content has its membership and its applied
+# typing conjoined under the one typing axiom.
 holds unapplied_fb.p '^\$_typeof_spec_transl\.fb$' \
+  "unset, the typing of a function on a subset states its membership" \
+  '{$_arrow_$t}({Corelib.Init.Specif.sig_$a2}({N.nat}, {$_lam_1}), {N.bool}, {M.fb})' \
   "unset, the typing of a function on a subset states its applied typing" \
   '![X]: ({Corelib.Init.Specif.sig_$t}({N.nat}, {$_lam_1}, X) => {N.bool_$t}({M.fb_$a1}(X)))'
 # MutualFixpoints: the equations of even call the global odd, whose
@@ -114,6 +124,8 @@ lacks d_ev.out "unset, ev has no rules" '^\$_inversion_%Dev\$'
 holds rules16.p '^\$_inversion_spec_defs\.ev\$' \
   "the rule of ev at 1" '~ {D.ev_$a1}({N.S_$a1}({N.O}))' \
   "the rule of ev at S (S n)" '![X]: ({D.ev_$a1}({N.S_$a1}({N.S_$a1}(X))) => {D.ev_$a1}(X))'
+fails rules16.p '^\$_inversion_spec_defs\.ev\$' "the rules of ev hold only at their patterns" \
+  '![X]: ~ {D.ev_$a1}(X)'
 same "the rules of ev do not depend on the premises" \
   "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p
 # A split whose constructor term keeps a proof parameter, jc refl0 against
@@ -129,14 +141,21 @@ lacks rules_huge.out "huge has no rule below S x" '^\$_inversion_%Mhuge\$[0-9]+:
 lacks d_vec.out "unset, vec has no rules" '^\$_inversion_%Dvec\$'
 holds drules_vec.p '^\$_inversion_spec_defs\.vec\$' \
   "the rule of vec at 0" '![A, X]: ({D.vec_$t}(A, {N.O}, X) => X = {D.vnil_$a1}(A))'
+fails drules_vec.p '^\$_inversion_spec_defs\.vec\$' "the rule of vec holds only at 0" \
+  '![A, N, X]: ({D.vec_$t}(A, N, X) => X = {D.vnil_$a1}(A))'
 holds drules_fin.p '^\$_inversion_spec_defs\.fin\$' \
   "the rule of fin at 0" '![X]: ~ {D.fin_$t}({N.O}, X)'
+fails drules_fin.p '^\$_inversion_spec_defs\.fin\$' "the rule of fin holds only at 0" \
+  '![N, X]: ~ {D.fin_$t}(N, X)'
 # LocalFacts: the inversion of a hypothesis, ev n from ev (S (S n)), False
 # from fin 0, and the cases of fin k from k = S m.
 holds facts.p '^\$_hinv_h\$' "the local fact of ev (S (S n))" '{D.ev_$a1}({n})'
 holds facts.p '^\$_hinv_x\$' "the local fact of fin 0" 'p({$False})'
 holds facts.p '^\$_hinv_y\$' "the local fact of fin k at k = S m" \
   '{y} = {D.F1_$a1}({m}) | ?[Z]: {y} = {D.FS_$a2}({m}, Z)'
+fails facts.p '^\$_hinv_y\$' "the local fact of fin k at k = S m keeps the case F1" \
+  '?[Z]: {y} = {D.FS_$a2}({m}, Z)' \
+  "the local fact of fin k at k = S m keeps the case FS" '{y} = {D.F1_$a1}({m})'
 lacks nofacts.p "unset, no local facts" "^fof\\('\\\$_hinv_"
 # The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
 # layer: t states its fact.
@@ -162,10 +181,14 @@ has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conj
 # conjecture is its membership atom, whose definition is recursive.
 has lt.p "the guard at a let-recursive type is its membership atom" \
   "^fof\\('_HAMMER_GOAL', conjecture, !\\[[^]]*\\]:\\(cspec__transl_2eLt___24t\\("
+has lt.p "the membership definition of a let-recursive type is recursive" \
+  "^fof\\('\\\$_member_[^']*', axiom, !\\[[^]]*\\]:\\(cspec__transl_2eLt___24t\\([^)]*\\) <=> .*cspec__transl_2eLt___24t\\("
 holds lt.p '^\$_member_' "the membership definition of a let-recursive type" \
   '![X]: ({M.Lt_$t}(X) <=> (X = {M.lt0} | (X = {M.lt1} & ?[Y]: {M.Lt_$t}(Y))))'
 # A family that meets itself at a growing parameter: the typing of gr is the
 # membership atom of Grow 0, whose definition speaks of Grow 1.
+has gr.p "the membership definition of Grow 0 speaks of Grow 1" \
+  "^fof\\('\\\$_member_[^']*', axiom, !\\[[^]]*\\]:\\(cspec__transl_2eGrow___24t\\(cCorelib_2eInit_2eDatatypes_2eO,[^)]*\\) <=> .*cspec__transl_2eGrow___24t\\(cCorelib_2eInit_2eDatatypes_2eS___24a1\\(cCorelib_2eInit_2eDatatypes_2eO\\),"
 holds gr.p '^\$_(typeof_spec_transl\.gr$|member_)' \
   "the typing at an instance of a growing family" '{M.Grow_$t}({N.O}, {M.gr})' \
   "the membership definition of an instance of a growing family" \
