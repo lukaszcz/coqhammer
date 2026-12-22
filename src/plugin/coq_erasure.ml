@@ -125,8 +125,12 @@ let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
 let constructor_readings : (string, int * coqterm) Hashtbl.t =
   Hashtbl.create 64
 
+(* The answers of [is_subset_decl], by the name of the inductive. *)
+let subset_decls : (string, bool) Hashtbl.t = Hashtbl.create 64
+
 let clear () =
   Hashtbl.clear memo;
+  Hashtbl.clear subset_decls;
   Hashtbl.clear fixpoint_siblings_memo;
   Hashtbl.clear constructor_readings
 
@@ -1069,7 +1073,7 @@ let occurrence_class indname (constrs, params_num, _, _, _)
   (* Occurrence-level subset collapse must agree with the declaration
      axioms.  Parameter-dependent declarations cannot be classified
      uniformly (a parameter may later be instantiated by [Prop]), so
-     [classify_decl] retains constructor injectivity.  For an indexed
+     [is_subset_decl] retains constructor injectivity.  For an indexed
      subset that axiom also recovers solved indices from constructor
      equality; collapsing two constructor occurrences to the same
      carrier would therefore make distinct indices equal.  Keep these
@@ -1081,42 +1085,6 @@ let occurrence_class indname (constrs, params_num, _, _, _)
                      constrs ->
       CRegular
   | _ -> cls
-
-(* The formal parameters of the declaration [indname] as [classify_decl]
-   classifies it, or [None] for a declaration it leaves unclassified: one with
-   a constructor field that mentions a parameter.  A formal parameter can later
-   be instantiated by a proposition or a proposition-valued family, so the
-   proof/content masks of such fields (and therefore subset classification)
-   are not declaration invariants.  [get_type_args] refreshes every binder, so
-   the same declaration yields different formal names at every call.  Those
-   names are part of the memo key, through both the parameters and the context
-   slice they are typed in, so keying on them would file one entry no later
-   call can ever look up and re-run the classification every time.  They are
-   renamed positionally instead: the key then depends on the declaration
-   alone.  The names cannot collide -- a refreshed binder is
-   [var_<name>_<id>] and a Rocq identifier holds no [$] -- and they stay
-   inside the classification, which reads their types and returns no term
-   built over them.  A declaration whose formals cannot be read is left
-   unclassified too. *)
-let declaration_formals indname =
-  match get_inductive indname with
-  | None -> None
-  | Some (constrs, params_num, _, _)
-       when List.exists (constructor_fields_depend_on_params params_num) constrs ->
-      None
-  | Some (_, params_num, ind_ty, _) ->
-      let rec canonical i renaming acc = function
-        | [] -> List.rev acc
-        | (name, ty) :: formals2 ->
-            let name2 = "$decl_param_" ^ string_of_int i in
-            let ty2 = simple_substs renaming ty in
-            canonical (i + 1) ((name, Var name2) :: renaming)
-              ((name2, ty2) :: acc) formals2
-      in
-      try
-        Some (canonical 0 [] []
-                (Hhlib.take params_num (Coq_typing.get_type_args ind_ty)))
-      with Failure _ -> None
 
 type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
 
@@ -1186,13 +1154,34 @@ let classify ctx indname params =
 let is_erasable_instance ctx indname params =
   fst (classify_tagged ctx indname params) <> TRegular
 
-let classify_decl indname =
-  (* Declaration-level skips are optional, so use the conservative
-     occurrence-independent subset only ([declaration_formals]). *)
-  match declaration_formals indname with
-  | Some formals ->
-      Some (classify (List.rev formals) indname (mk_vars formals))
-  | None -> None
+(* Not a declaration invariant, and answered [false], where a constructor
+   field mentions a parameter: a formal parameter can later be instantiated by
+   a proposition or a proposition-valued family, which changes the
+   proof/content masks of such fields.  Memoized by name, since
+   [get_type_args] refreshes the formals, so that no two calls would share a
+   key of [memo]. *)
+let is_subset_decl indname =
+  match Hashtbl.find_opt subset_decls indname with
+  | Some answer -> answer
+  | None ->
+      let answer =
+        match get_inductive indname with
+        | Some (constrs, params_num, ind_ty, _)
+             when not (List.exists
+                         (constructor_fields_depend_on_params params_num)
+                         constrs) ->
+            begin try
+              let formals =
+                Hhlib.take params_num (Coq_typing.get_type_args ind_ty)
+              in
+              fst (classify_tagged (List.rev formals) indname
+                     (mk_vars formals)) = TSubset
+            with Failure _ -> false
+            end
+        | _ -> false
+      in
+      Hashtbl.add subset_decls indname answer;
+      answer
 
 (* The inductive is read from the name term of the constructor's source in
    [Defhash], which is never delayed, so that asking it does not force the
@@ -1262,10 +1251,10 @@ let constructor_argument_mask ~varying ctx cname args =
                 not (is_prop_inductive ind_sort ind_ty) &&
                 complete_inductive constrs ->
           begin match
-            classify ctx indname (Hhlib.take params_num args)
+            fst (classify_tagged ctx indname (Hhlib.take params_num args))
           with
-          | CSubset _ | CPropSingleton | CEmpty -> None
-          | CEnum _ | CRegular ->
+          | TSubset | TPropSingleton | TEmpty -> None
+          | TEnum | TRegular ->
               let types = argument_types telescope args in
               let mask = mask_of_types ctx types in
               if

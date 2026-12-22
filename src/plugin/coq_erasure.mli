@@ -285,12 +285,11 @@ val classify_tagged :
     memo of [classify], and only forcing the class rebuilds a [CSubset] or
     [CEnum] record. *)
 
-val classify_decl : string -> ind_class option
-(** Declaration-level classification when the result is independent of a
-    particular parameter instance.  This is useful for optional declaration-level
-    skips.  Parameterized declarations whose constructor fields mention their
-    parameters return [None], because later parameter instantiations may change
-    the proof/content classification. *)
+val is_subset_decl : string -> bool
+(** Whether the inductive is a [CSubset] at every instance of its parameters.
+    [false] for a declaration whose constructor fields mention its parameters,
+    because later parameter instantiations may change the proof/content
+    classification. *)
 
 val ctor_inductive : string -> string
 (** The inductive of the constructor [cname], which must be in [Defhash],

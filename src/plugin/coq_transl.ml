@@ -3428,13 +3428,10 @@ and add_def_eq_axiom (name, value, ty, srt) =
    describe: injectivity of the erased constructor degenerates to a tautology,
    and inversion asserts a constructor shape the occurrence-level expansion
    never produces.  Only declaration-independent classifications qualify --
-   [classify_decl] returns [None] for parameter-dependent declarations, whose
-   structural axioms are therefore kept. *)
+   [is_subset_decl] rejects parameter-dependent declarations, whose structural
+   axioms are therefore kept. *)
 and skip_refinement_decl_axioms indname =
-  opt_dependent_types &&
-  match Coq_erasure.classify_decl indname with
-  | Some (Coq_erasure.CSubset _) -> true
-  | _ -> false
+  opt_dependent_types && Coq_erasure.is_subset_decl indname
 
 and add_injection_axioms params_num constr =
   debug 2 (fun () -> print_endline ("add_injection_axioms: " ^ constr));
@@ -3993,8 +3990,8 @@ let optional_scope ctx indname params =
      else
        inversion_switched_on indname ~prop:false &&
        not (skip_refinement_decl_axioms indname) &&
-       Coq_erasure.classify ctx indname params =
-         Coq_erasure.CRegular
+       fst (Coq_erasure.classify_tagged ctx indname params) =
+         Coq_erasure.TRegular
   | _ -> false
 
 (******************************************************************************)
