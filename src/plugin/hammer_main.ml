@@ -245,17 +245,28 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
      (fun () -> hhterm_of (without_projections env sigma ty)),
    body)
 
+(* The hypotheses, without those whose type or value cannot be read, such as
+   one with an existential variable or a primitive string. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
+  let to_constr = EConstr.to_constr ~abort_on_undefined_evars:false sigma in
   let make_good =
     function
     | Context.Named.Declaration.LocalAssum(x, y) ->
-       (x.binder_name, None, EConstr.to_constr sigma y)
+       (x.binder_name, None, to_constr y)
     | Context.Named.Declaration.LocalDef(x, y, z) ->
-       (x.binder_name, Some (EConstr.to_constr sigma y), EConstr.to_constr sigma z)
+       (x.binder_name, Some (to_constr y), to_constr z)
   in
-  List.map (Hhlib.comp (hhdef_of_hyp env sigma) make_good) (Proofview.Goal.hyps gl)
+  let read decl =
+    try
+      let (_, _, _, ty, body) as def = hhdef_of_hyp env sigma (make_good decl) in
+      ignore (Hh_term.force_hhterm ty);
+      ignore (Hh_term.force_hhterm body);
+      Some def
+    with e when recoverable e -> None
+  in
+  List.filter_map read (Proofview.Goal.hyps gl)
 
 let get_goal gl =
   let env = Proofview.Goal.env gl and sigma = Proofview.Goal.sigma gl in
@@ -264,7 +275,8 @@ let get_goal gl =
    mk_comb(mk_id "$Sort", mk_id "$Prop"),
    Hh_term.delay_hhterm (fun () ->
      hhterm_of (without_projections env sigma
-                  (EConstr.to_constr sigma (Proofview.Goal.concl gl)))),
+                  (EConstr.to_constr ~abort_on_undefined_evars:false sigma
+                     (Proofview.Goal.concl gl)))),
    Hh_term.delay_hhterm (fun () -> mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL")))
 
 let my_search env =
