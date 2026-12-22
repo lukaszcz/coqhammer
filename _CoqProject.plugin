@@ -4,7 +4,6 @@ src/plugin/META.coq-hammer
 -I src/plugin
 src/plugin/hh_term.ml
 src/plugin/msg.ml
-src/plugin/timeout.ml
 src/plugin/coq_transl_opts.ml
 src/plugin/coq_stdnames.mli
 src/plugin/coq_stdnames.ml

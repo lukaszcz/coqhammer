@@ -97,5 +97,5 @@ END
 
 TACTIC EXTEND Hammer_ptimeout_tac
 | [ "ptimeout" integer(n) tactic3(tac) ] ->
-  { Timeout.ptimeout n (Tacinterp.tactic_of_value (Tacinterp.default_ist ()) tac) }
+  { Hammer_lib.Hhpartac.ptimeout n (Tacinterp.tactic_of_value (Tacinterp.default_ist ()) tac) }
 END
