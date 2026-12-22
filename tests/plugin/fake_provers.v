@@ -114,9 +114,36 @@ Proof. intros n h. idtac "begin retry". hammer. Qed.
 Lemma retry_skips_repeated : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
 
+(* So is one that minimization turns into a proof already tried. *)
+Unset Hammer CVC5.
+Set Hammer Vampire.
+Set Hammer MinimizationThreshold 1.
+(* fake-output: cores/g05-vampire.contradictory-small.out *)
+(* fake-output: cores/g05-vampire.padded.out *)
+(* fake-output: cores/g05-vampire.contradictory-small.out *)
+(* fake-output: cores/g01-vampire.out *)
+Lemma retry_skips_minimized : forall n, packet n -> P n.
+Proof. intros n h. hammer. Qed.
+Set Hammer MinimizationThreshold 1000.
+Unset Hammer Vampire.
+Set Hammer CVC5.
+
 (* When the retry finds no ATP proof, the failure reported is that of the
    reconstruction. *)
 (* fake-output: cores/vec-inverse.out *)
 (* fake-output: cores/g05-eprover.timeout.out *)
 Lemma retry_unproved : forall n, packet n -> P n.
 Proof. intros n h. idtac "begin unproved". Fail hammer. Abort.
+
+(* An interrupt of the reconstruction stops the prover still running: the
+   first proof keeps the reconstruction tactics busy.  This is the last call,
+   since the next would stop the prover too. *)
+Parameter step : nat -> nat -> nat -> Prop.
+Axiom step1 : forall x y z, step x y z -> step y (S x) z.
+Axiom step2 : forall x y z, step (S x) y z -> step x z (S y).
+Axiom step3 : forall x y z, step x (S y) z -> step z y x.
+Set Hammer GSMode 2.
+(* fake-output: cores/step.out *)
+(* fake-output: hang *)
+Lemma interrupted : step 0 1 2 -> step 100 200 301.
+Proof. intros h. Fail Timeout 5 hammer. Abort.

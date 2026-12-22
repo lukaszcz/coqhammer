@@ -290,11 +290,10 @@ let my_search env =
   let () = Search.generic_search env sigma iter in
   List.filter
     begin fun glob_ref ->
-      try
-        ignore (Typeops.type_of_global_in_context env glob_ref);
-        true
-      with _ ->
-        false
+      catch_errors
+        (fun () ->
+           ignore (Typeops.type_of_global_in_context env glob_ref); true)
+        (fun _ -> false)
     end
     (List.rev !ans)
 
@@ -474,6 +473,18 @@ let check_goal_prop gl =
   | _ -> false
 
 (***************************************************************************************)
+
+(* Stops the batch of provers whose proofs a hammer call reconstructs.  An
+   exception raised by hammer's own code or while it waits for the
+   reconstruction tactics, such as an interrupt, stops it at once; one that
+   escapes the replay of a tactic leaves it to the next hammer call. *)
+let stop_open_batch = ref (fun () -> ())
+
+let stopping_on_error f =
+  try f () with e ->
+    let e = Exninfo.capture e in
+    !stop_open_batch ();
+    Exninfo.iraise e
 
 let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
@@ -766,8 +777,11 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
       end
       (fun _ -> tactics)
   in
+  let partac limit tacs cont =
+    stopping_on_error (fun () -> Hhpartac.partac limit tacs cont)
+  in
   let run limit tacs f_success f_failure =
-    Hhpartac.partac limit (List.map fst tacs)
+    partac limit (List.map fst tacs)
       begin fun k tac ->
         if k >= 0 then
           let name = snd (List.nth tacs k) in
@@ -1061,17 +1075,6 @@ let try_sauto () =
 
 let provers_detected = ref false
 
-(* Stops the batch of provers whose proofs a hammer call reconstructs.  An
-   exception raised by hammer's own code stops it at once; one escaping the
-   reconstruction tactics leaves it to the next hammer call. *)
-let stop_open_batch = ref (fun () -> ())
-
-let stopping_on_error f =
-  try f () with e ->
-    let e = Exninfo.capture e in
-    !stop_open_batch ();
-    Exninfo.iraise e
-
 (* A round's batch with what [hammer_main_tac] needs to go on from it:
    [tried] and [once] as they were when it started. *)
 type round = {
@@ -1198,8 +1201,13 @@ let hammer_main_tac env sigma gl mode =
     let info =
       Opt.with_temp_dir (fun () -> report_success pname info hyps defs goal)
     in
-    let (clear_ids, deps, defs, inverts) as args = reconstruction_args info in
-    let seen = key :: args_key args :: seen in
+    let args = reconstruction_args info in
+    (* minimization may lead to a proof already tried *)
+    if List.mem (args_key args) seen then
+      next_proof rd round (key :: seen) pending
+    else
+      reconstruct rd round (key :: args_key args :: seen) args pending
+  and reconstruct rd round seen (clear_ids, deps, defs, inverts) pending =
     let sdeps = List.map (Utils.constr_to_string sigma) deps
     and sdefs = List.map Utils.constant_to_string defs
     and sinverts = List.map Utils.inductive_to_string inverts
