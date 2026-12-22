@@ -611,7 +611,7 @@ hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.ou
 	COQC="$(COQC)" ./run-hook-modes.sh || { rm -f hook_modes.vo; exit 1; }
 
 interrupt.vo: interrupt.v
-	htimeout 40 sh -c 'out=$$($(COQC) interrupt.v 2>&1) || { echo "$$out"; exit 1; }'
+	htimeout 40 sh -c 'out=$$($(COQC) interrupt.v 2>&1 9>&1) || { echo "$$out"; exit 1; }'
 
 clean:
 	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d

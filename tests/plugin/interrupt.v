@@ -1,6 +1,7 @@
 (* An enclosing Timeout that interrupts a tactic running in worker processes
-   stops the workers.  The Makefile compiles this file with a pipe as its
-   output, which a worker left running keeps open. *)
+   stops the workers.  The Makefile compiles this file with its output pipe
+   also on descriptor 9, which a worker left running keeps open: a worker
+   detaches itself from the standard descriptors only. *)
 
 From Hammer Require Import Hammer.
 
