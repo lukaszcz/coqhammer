@@ -8,7 +8,7 @@ let opt_closure_guards = ref false
 (* should guards be generated from types of lambda-bound variables? *)
 let opt_lambda_guards = false
 (* should the generic inversion axiom of an inductive family omit the typing
-   guards of its parameters and indices (Coq_transl.inversion_keeps_guard)?
+   guards of its parameters and indices (Transl_inverse.inversion_keeps_guard)?
    The axiom without guards does not follow from the one with them, so an
    ATP proof may use it and fail to reconstruct.  Closure guards take
    precedence. *)
@@ -16,7 +16,7 @@ let opt_inversion_guard_omission = ref true
 (* should a constant whose type is a product with a target that is not a
    proposition also have its type stated applied, as $_typeof_<c>$applied
    [forall args. guards -> $HasType(c args, R)]
-   (Coq_transl.add_typing_axiom)?  Unset, a product type with erasable
+   (Transl_structural.add_typing_axiom)?  Unset, a product type with erasable
    content has the two parts conjoined under $_typeof_<c>. *)
 let opt_applied_typing = ref true
 (* should the other components of a fixpoint block be named by their own
@@ -67,7 +67,7 @@ let opt_data_pattern_rules = ref false
    that survive at [u], each with its unsolved fields as witnesses and, for
    a data family, the equation of [h] with its spine: [h = F1(n) | ?[y]:
    ($HasType(y, fin(n)) & h = FS(n, y))] for [h : fin (S n)]
-   (Coq_transl.add_local_fact). *)
+   (Transl_local_facts.add_local_fact). *)
 let opt_local_facts = ref true
 (* should guards be generated for injectivity axioms? *)
 let opt_injectivity_guards = false

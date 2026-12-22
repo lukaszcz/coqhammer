@@ -55,7 +55,7 @@ type item =
   | Field of string * coqterm
   | Payload of coqterm
 
-(* [Coq_transl.recursive_entries] decides which occurrences are known.  A
+(* [Transl_inverse.recursive_entries] decides which occurrences are known.  A
    sibling of the block at the parameters of the instance is at the same
    parameters, since the sibling's template at that instance applies to it;
    a non-uniform parameter ([nest (A * A)] in [nest A]) is not.  A missed

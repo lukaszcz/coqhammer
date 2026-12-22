@@ -33,7 +33,7 @@ type item =
   (* a proof field, as its translated proposition *)
 
 (* An occurrence of the inductive's mutual block in a field or a payload of
-   a branch ([Coq_transl.recursive_entries] says which occurrences are
+   a branch ([Transl_inverse.recursive_entries] says which occurrences are
    known). *)
 type recursive_entry = {
   re_family : string;

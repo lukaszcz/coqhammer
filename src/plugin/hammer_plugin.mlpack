@@ -12,6 +12,12 @@ Coq_erasure
 Spec_rules
 Lift_stats
 Tptp_out
+Transl_state
+Transl_case
+Transl_terms
+Transl_structural
+Transl_inverse
+Transl_local_facts
 Coq_transl
 Opt
 Parallel

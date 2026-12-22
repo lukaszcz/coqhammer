@@ -190,7 +190,7 @@ let resolve_from_ctx_types pvars subst svars cctx_i =
    in [cctx_i] are, and nothing establishes that here.  [canonical] renames the
    context it is handed rather than deriving it from the term, so a caller
    which hash-conses a term against a context too short for it -- what
-   `case_aux_value' in coq_transl.ml guards against before lifting -- would
+   `case_aux_value' in transl_terms.ml guards against before lifting -- would
    otherwise be handed a substitution mentioning a variable neither side of the
    link equation binds. *)
 let match_instance cctx_s ctm_s cctx_i ctm_i =
@@ -652,7 +652,7 @@ let create ?(compact = fun x -> x) lift =
 (* The lift registry mirrors the entries of the lift table, so it is emptied
    with the table: an entry surviving into the next translation would link a
    fresh lift to a symbol that no longer exists.  There is exactly one
-   [coqterms_hash] in the plugin (Coq_transl.coqterm_hash, cleared by
+   [coqterms_hash] in the plugin (Transl_state.coqterm_hash, cleared by
    Coq_transl.cleanup), so this is also the lifecycle point the registry
    needs. *)
 let clear tbl =

@@ -459,7 +459,7 @@ let is_term_position ctx ty =
 (* Whether the translation lifts [tm] itself, at a term position, to a symbol
    of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
    or [$_prop_]); a cast of [$Proof] is the proof itself.  It must hold of
-   every form that [Coq_transl.convert] and [convert_term] lift. *)
+   every form that [Transl_terms.convert] and [convert_term] lift. *)
 let is_lifted_form = function
   | Cast (Const "$Proof", _) -> false
   | Lam _ | Case _ | Fix _ | Cast _ | Let _ | Prod _ | Quant _ | Equal _ ->
@@ -1101,7 +1101,7 @@ let class_tag = function
    substitutes through [subset_args] and instantiates [enum_args] into
    constructor tags -- and its binders are globally fresh per
    classification, which nested guards over one formula rely on.  (The
-   [constructor_formals_hash] of [Coq_transl] caches such a telescope, but
+   [constructor_formals_hash] of [Transl_case] caches such a telescope, but
    only [Coq_typing.check_prop] ever reads it and nothing from it reaches an
    axiom.)  Returning one record twice would put the same binder names in
    two places of one formula. *)
