@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The goals run-configs.py draws from a corpus, the CPU time of a prover run
-that is killed, and the summary it computes from a runs.tsv; none needs a
-prover or Rocq."""
+"""The goals run-configs.py draws from a corpus, the output directories it
+refuses, the CPU time of a prover run that is killed, and the summary it
+computes from a runs.tsv; none needs a prover or Rocq."""
 
 import importlib.util
 import os
@@ -12,6 +12,9 @@ import unittest
 from unittest import mock
 
 DRIVER = Path(__file__).resolve().parents[1] / "run-configs.py"
+spec = importlib.util.spec_from_file_location("run_configs", DRIVER)
+run_configs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(run_configs)
 
 
 def driver(*args):
@@ -40,10 +43,24 @@ class RunConfigsTest(unittest.TestCase):
             self.assertNotEqual(short.returncode, 0)
             self.assertIn("only 4 can be drawn", short.stderr)
 
+    def test_new_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp).resolve() / "corpus"
+            (corpus / "problems").mkdir(parents=True)
+            # The corpus, its parent, which looks like the output of a run,
+            # and a directory of something else.
+            for out, inputs in (corpus, [corpus]), (corpus.parent, [corpus]), (corpus, []):
+                with self.assertRaises(SystemExit):
+                    run_configs.new_output(out, inputs)
+            self.assertTrue((corpus / "problems").is_dir())
+            out = corpus.parent / "out"
+            for _ in range(2):
+                run_configs.new_output(out, [corpus])
+                self.assertEqual(os.listdir(out / "corpus"), [])
+                (out / "corpus" / "a.v").touch()
+                (out / "runs.tsv").touch()
+
     def test_killed_prover(self):
-        spec = importlib.util.spec_from_file_location("run_configs", DRIVER)
-        run_configs = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(run_configs)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             (work / "i" / "f").mkdir(parents=True)

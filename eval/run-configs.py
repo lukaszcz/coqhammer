@@ -43,7 +43,8 @@ outputs that both prove (status Theorem or ContradictoryAxioms).
 --summarize prints the summary of a runs.tsv.
 
 A failed step stops the run with the output of the failing command; a rerun
-into the same OUT starts again.
+into the same OUT starts again.  An OUT with anything else in it than a run
+writes is refused.
 
 Example, the defaults against seven switches of the plugin unset:
 
@@ -82,6 +83,8 @@ BINARIES = {"eprover": ["eprover"], "vampire": ["vampire", "htimeout"],
             "cvc5max": ["cvc5", "htimeout"]}
 COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
            "cpu_seconds", "reconstructed"]
+# The entries of the output directory of a run.
+OUTPUTS = {"corpus", "configs", "rounds", "runs.tsv", "summary.txt"}
 # The limit of the compilation of one file, and what a compilation in the mode
 # reconstr gets in addition for each output it replays: twice the longest one
 # replay takes, 2 * (1 + 11 * 5 + 5) = 122 seconds.  The replay runs the batch
@@ -416,6 +419,20 @@ def read_rows(path):
 
 # --------------------------------------------------------------------------
 
+def new_output(out, inputs):
+    """Create the output directory OUT of a run, dropping that of an earlier
+    run.  Anything else there is kept: OUT may not hold one of the INPUTS or
+    entries that no run writes."""
+    if any(out in (path, *path.parents) for path in map(Path.resolve, inputs)):
+        fail(f"--out {out} contains the corpus or the configurations file")
+    if out.is_dir():
+        others = {entry.name for entry in out.iterdir()} - OUTPUTS
+        if others:
+            fail(f"--out {out} is not the output of a run: it contains {min(others)}")
+        shutil.rmtree(out)
+    (out / "corpus").mkdir(parents=True)
+
+
 def main():
     parser = argparse.ArgumentParser(
         usage="%(prog)s --corpus DIR --configs FILE --out OUT [options]\n"
@@ -465,8 +482,7 @@ def main():
         fail(f"not on PATH: {' '.join(sorted(set(missing)))}")
     start = time.monotonic()
     out = args.out.resolve()
-    shutil.rmtree(out, ignore_errors=True)
-    (out / "corpus").mkdir(parents=True)
+    new_output(out, [args.corpus, args.configs])
     goal_file = copy_goals(args.corpus, found, names, args.intros, out / "corpus")
     print(f"{len(names)} goals in {len(set(goal_file.values()))} files", flush=True)
     digests = {config.name: generate(config, out, args.cells, args.provers, args.jobs) for config in configs}
