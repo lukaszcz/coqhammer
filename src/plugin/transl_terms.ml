@@ -1843,7 +1843,7 @@ and remove_lambda ctx tm =
          in
          begin match Hashing.find_key "" coqterm_hash schema_key with
          | None -> None
-         | Some cached ->
+         | Some schema ->
             let (candidate, speculation) =
               speculate_translation (fun () ->
                 translate_schema_application cctx link.Hashing.ll_name
@@ -1856,7 +1856,7 @@ and remove_lambda ctx tm =
             | Some candidate ->
                commit_speculation speculation;
                reuses_lift := true;
-               let value = cached >> candidate in
+               let value = replay schema >> candidate in
                (* Cache the instance under its own key, so a further occurrence
                   of the same lambda is an exact hit instead of re-running the
                   registry scan and the speculative translation -- which would
@@ -1868,39 +1868,27 @@ and remove_lambda ctx tm =
                   occurrence must not extend that symbol's entry, caching an
                   instance whose arguments did contribute structural
                   dependencies would silently under-deliver them on replay.
-                  Such instances keep re-speculating per occurrence.
-
-                  [value] is built over [Hashing.key_context key] and is stored
-                  before any [lift_key] renaming, as [insert_key] requires. *)
-               if speculation.spec_dependencies = [] then
-                 Hashing.insert_key "" coqterm_hash key value;
-               record_bundle_owners value;
-               Some (Hashing.lift_key coqterm_hash key value)
+                  Such instances keep re-speculating per occurrence. *)
+               Some
+                 (rename_lift key
+                    (if speculation.spec_dependencies = [] then
+                       insert_lift "" key value
+                     else value))
             end
          end
       | _ -> None
     in
     let reuse =
       match Hashing.find_key "" coqterm_hash key with
-      | Some cached ->
-         (* Replaying the complete cached bundle makes its symbols available
-            to this owner.  Record the pairs after constructing that replay, so
-            a later schema instance in the same declaration is order-independent
-            across earlier owners of the same cache entry. *)
+      | Some entry ->
          reuses_lift := true;
-         let result = Hashing.lift_key coqterm_hash key cached in
-         begin match fst (flatten_app (fst result)) with
-         | Const name -> Translation_effects.lift_owner name !translation_owner
-         | _ -> ()
-         end;
-         record_bundle_owners cached;
-         Some result
+         Some (rename_lift key (replay entry))
       | None -> reuse_instance ()
     in
     match reuse with
     | Some result -> result
     | None ->
-    Hashing.find_or_insert_key "" coqterm_hash key
+    find_or_insert_lift "" key
       begin fun cctx ctm ->
         let name = Atp_names.lam_name (unique_id ())
         in
@@ -1934,7 +1922,7 @@ and remove_lambda ctx tm =
         | Const cname when cname = name ->
            count_lift "lam" (link_outcome (Lazy.force link));
            Hashing.register_lift "lam" name cctx ctm;
-           Translation_effects.lift_owner name !translation_owner;
+           Translation_effects.own_lambdas [name];
            add_link_axiom name cctx ctm (Lazy.force link) >>
            return result
         | _ ->
@@ -1974,7 +1962,7 @@ and remove_cast ctx tm =
 and remove_fix ctx tm =
   debug 3 (fun () -> print_header "remove_fix" tm ctx);
   with_lift_dependencies (fun () ->
-    Hashing.find_or_insert coqterm_hash ctx tm
+    find_or_insert_lift "" (Hashing.canonical_key ctx tm)
       begin fun cctx ctm ->
         record_lift_stats "fix" (unique_id ()) cctx ctm;
         fix_lifting [] "" "" (ctx_to_vars cctx) [] ctm
@@ -2015,7 +2003,7 @@ and remove_type ctx ty =
   let eligible = is_arrow ctx ty
   in
   with_lift_dependencies (fun () ->
-    Hashing.find_or_insert coqterm_hash ctx ty
+    find_or_insert_lift "" (Hashing.canonical_key ctx ty)
       begin fun cctx cty ->
         record_type_lift_shape eligible cctx cty;
         match cty with
@@ -2197,7 +2185,7 @@ and membership_definition instance =
      if not (cached || shrinks_chain instance) then return () else
      let definition =
        with_lift_dependencies (fun () ->
-         Hashing.find_or_insert_key "member" coqterm_hash key
+         find_or_insert_lift "member" key
            (fun cctx cty ->
               let name = Atp_names.member_name (unique_id ()) in
               defining_guard instance (Some name)

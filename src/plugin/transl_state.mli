@@ -29,8 +29,11 @@ val extract_axioms : 'a axioms_monad -> fol_axioms
 (* [substvar] for each binding in turn whose variable occurs in the term *)
 val subst_occurring : (string * coqterm) list -> coqterm -> coqterm
 
+(* A translation as the caches keep it, with the lambda lifts it defines. *)
+type 'a cached_translation
+
 (* The cached translations of terms, up to the names of variables. *)
-val coqterm_hash : coqterm axioms_monad Hashing.coqterms_hash
+val coqterm_hash : coqterm cached_translation Hashing.coqterms_hash
 
 (* The declaration being translated, [""] outside one. *)
 val translation_owner : string ref
@@ -61,7 +64,7 @@ module Case_dependencies : sig
   val remove : string (* owner *) -> unit
 end
 
-(* By declaration, the lift symbols that its axioms define. *)
+(* By declaration, the lambda lifts it has available. *)
 module Lift_owners : sig
   val mem : string (* symbol *) -> string (* owner *) -> bool
   val remove : string (* owner *) -> unit
@@ -79,7 +82,8 @@ end
 module Translation_effects : sig
   type delivery
   val case_dependency : string (* owner *) -> string -> unit
-  val lift_owner : string (* symbol *) -> string (* owner *) -> unit
+  (* makes lambda lifts available to the declaration being translated *)
+  val own_lambdas : string list -> unit
 end
 
 (* [with_lift_dependencies ~reuses_lift make] is [make ()], a lift, with its
@@ -110,9 +114,24 @@ val commit_speculation : speculation -> unit
    the lifts and cache entries [make] added. *)
 val trial : (unit -> 'a) -> 'a * (bool -> unit)
 
-(* Gives the declaration being translated the lifts that the axioms of a
-   replayed translation define. *)
-val record_bundle_owners : 'a axioms_monad -> unit
+(* The translation of an entry of a cache, whose lambda lifts it makes
+   available to the declaration being translated. *)
+val replay : 'a cached_translation -> 'a axioms_monad
+
+(* [insert_lift name key lift] caches [lift], built over
+   [Hashing.key_context key], and returns it with its axioms composed. *)
+val insert_lift : string -> Hashing.canonical_key -> coqterm axioms_monad ->
+  coqterm axioms_monad
+
+(* A lift built over [Hashing.key_context key], in the context that the key
+   was made in. *)
+val rename_lift : Hashing.canonical_key -> coqterm axioms_monad ->
+  coqterm axioms_monad
+
+(* The lift cached under a name and a key, built from the canonical context
+   and term where there is none, in the context that the key was made in. *)
+val find_or_insert_lift : string -> Hashing.canonical_key ->
+  (coqcontext -> coqterm -> coqterm axioms_monad) -> coqterm axioms_monad
 
 (* [find_or_insert_case key ctx tm make]: the lift of the case [tm] in [ctx]
    under the key of its occurrence, built by [make] where it is not cached. *)
@@ -123,7 +142,7 @@ val find_or_insert_case : string -> coqcontext -> coqterm ->
    axioms and dependencies, built by [make ()] on a miss and refreshed by
    [refresh] on a hit. *)
 val cached :
-  (string, 'a * (fol_axioms -> fol_axioms) * string list) Hashtbl.t ->
+  (string, 'a cached_translation * string list) Hashtbl.t ->
   ('a -> 'a) -> string -> (unit -> 'a axioms_monad) -> 'a axioms_monad
 
 (* Clears the tables, the cache of the lifts and the statistics. *)

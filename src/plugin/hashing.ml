@@ -636,9 +636,7 @@ let all_counters () =
 
 (***************************************************************************************)
 
-type 'a lift_fun = (coqterm -> coqterm) -> 'a -> 'a
-type 'a coqterms_hash =
-  (string * coqcontext * coqterm, 'a) Hashtbl.t * ('a lift_fun * ('a -> 'a))
+type 'a coqterms_hash = (string * coqcontext * coqterm, 'a) Hashtbl.t
 
 type canonical_key = {
   ck_ctx : coqcontext;
@@ -646,8 +644,7 @@ type canonical_key = {
   ck_revsigma : namesubst;
 }
 
-let create ?(compact = fun x -> x) lift =
-  (Hashtbl.create 128, (lift, compact))
+let create () = Hashtbl.create 128
 
 (* The lift registry mirrors the entries of the lift table, so it is emptied
    with the table: an entry surviving into the next translation would link a
@@ -656,7 +653,7 @@ let create ?(compact = fun x -> x) lift =
    Coq_transl.cleanup), so this is also the lifecycle point the registry
    needs. *)
 let clear tbl =
-  Hashtbl.clear (fst tbl);
+  Hashtbl.clear tbl;
   clear_lifts ()
 
 (* Hash-table keys must only be made here.  [get_fvars] silently keeps only the
@@ -693,11 +690,9 @@ let key_context key = key.ck_ctx
 let key_term key = key.ck_tm
 
 let find_key name tbl key =
-  Hashtbl.find_opt (fst tbl) (name, key.ck_ctx, key.ck_tm)
+  Hashtbl.find_opt tbl (name, key.ck_ctx, key.ck_tm)
 
-let lift_key tbl key value =
-  let (_, (lift, _)) = tbl in
-  lift (subs key.ck_revsigma) value
+let rename_key key tm = subs key.ck_revsigma tm
 
 let bind_tentatively table key value =
   if Stdlib.Option.is_some !added_within then
@@ -707,25 +702,5 @@ let bind_tentatively table key value =
        | None -> fun () -> Hashtbl.remove table key);
   Hashtbl.replace table key value
 
-let find_or_insert_key name tbl key mk =
-  let (table, (_, compact)) = tbl in
-  let value =
-    match Hashtbl.find_opt table (name, key.ck_ctx, key.ck_tm) with
-    | Some value -> value
-    | None ->
-       let value = compact (mk key.ck_ctx key.ck_tm) in
-       bind_tentatively table (name, key.ck_ctx, key.ck_tm) value;
-       value
-  in
-  lift_key tbl key value
-
 let insert_key name tbl key value =
-  let (table, (_, compact)) = tbl in
-  bind_tentatively table (name, key.ck_ctx, key.ck_tm) (compact value)
-
-let find_or_insert_keyed name tbl ctx tm mk =
-  debug 4 (fun () -> print_header "find_or_insert" tm ctx);
-  find_or_insert_key name tbl (canonical_key ctx tm) mk
-
-let find_or_insert tbl ctx tm mk =
-  find_or_insert_keyed "" tbl ctx tm mk
+  bind_tentatively tbl (name, key.ck_ctx, key.ck_tm) value

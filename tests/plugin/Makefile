@@ -541,6 +541,14 @@ lambda_reuse_transl.vo: lambda_reuse_transl.v
 	grep -F "_def_lambda_reuse_transl.nested_replay:" lambda_reuse_transl.out | \
 	  grep -Fq "lambda_reuse_transl.gv" || \
 	  fail "a replayed bundle did not make the lambdas nested inside it available"; \
+	for kind in case type; do \
+	  grep -F "_def_lambda_reuse_transl.$${kind}_replay:" lambda_reuse_transl.out | \
+	    grep -Fq "lambda_reuse_transl.gd" || \
+	    fail "a cached $$kind did not make the lambda inside it available"; \
+	done; \
+	empty_lams=$$(definition_lams empty_replay); \
+	[ $$(printf '%s\n' "$$empty_lams" | sort -u | grep -c .) -eq 1 ] || \
+	  fail "an exact hit did not make a lambda with no definition axiom available"; \
 	grep -Fq "_inversion_lambda_reuse_transl.attr_marker'" \
 	  "$$tmp/lambda-reuse-attribution-instance.p" || \
 	  fail "a reusing occurrence lost the structural theory its own substitution needs"; \

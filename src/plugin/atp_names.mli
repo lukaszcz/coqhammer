@@ -41,14 +41,9 @@ val is_ctor_bit_name : string -> bool
 (* The constant of a [def_name]; any other name is returned as it is. *)
 val drop_def_prefix : string -> string
 
-(* The lift symbol, a [lam_name] or a [type_name], that the axiom named
-   [axname] helps to define.  Axioms derived from a lift's definition append a
-   suffix ([suffixed]), so the symbol is the axiom name truncated at the first
-   [$] after the prefix.  Only the kinds that emit link equations are
-   recognized: they are the ones whose symbols a later occurrence can be offered
-   for reuse, which is what ownership decides.  Of those, the translation today
-   queries the owners of lambda lifts only. *)
-val defined_lift_symbol : string -> string option
+(* The symbol of the lambda lift, a [lam_name], that [s] is or, as the name of
+   an axiom derived from the definition of the lift ([suffixed]), extends. *)
+val lambda_symbol : string -> string option
 
 (* The premise names an ATP reports back.  The get_ functions but [get_hinvs]
    leave out the reserved names, which the translation invents: empty,

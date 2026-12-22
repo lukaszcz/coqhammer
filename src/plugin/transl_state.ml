@@ -26,7 +26,6 @@ let bind (x, mk1) f =
 
 let (>>=) = bind
 let (>>) m1 m2 = bind m1 (fun _ -> m2)
-let lift f m = m >>= fun x -> return (f x)
 
 (* [f] over [lst], left to right *)
 let rec mapM f lst =
@@ -77,19 +76,16 @@ let extract_axioms m = (snd m) []
 (***************************************************************************************)
 (* Coqterms hash *)
 
-(* Cached translations use a difference list for their side axioms.  Leaving
-   that composition unevaluated retains a shared expression DAG; repeated
-   instance reuse can expand it many times when the enclosing declaration is
-   finally extracted.  Freeze and validate each cache miss once. *)
-let compact_axioms (tm, mk) =
-  let axioms = compose_axioms [mk []] in
-  (* [axioms @ []] is [axioms], so serving the empty tail without copying lets
-     [extract_axioms] read a compacted bundle in constant time.  Cached bundles
-     are extracted whole on every replay, which would otherwise allocate a
-     throwaway copy of the entire axiom list per cache hit. *)
-  (tm, fun tail -> if tail == [] then axioms else axioms @ tail)
+(* A translation as the caches keep it ([freeze]), with the lambda lifts its
+   axioms define, which every use makes available to the declaration it is in
+   ([replay]). *)
+type 'a cached_translation = {
+  ct_translation : 'a * (fol_axioms -> fol_axioms);
+  ct_lambdas : string list;
+}
 
-let coqterm_hash = Hashing.create ~compact:compact_axioms lift
+let coqterm_hash : coqterm cached_translation Hashing.coqterms_hash =
+  Hashing.create ()
 
 (* Nested anonymous lifts have no definition-style axiom name of their own.
    Keep the enclosing declaration while translating so their structural case
@@ -157,9 +153,9 @@ module Case_dependencies = struct
   let remove owner = Hashtbl.remove table owner
 end
 
-(* Hash-consed lifts replay their exact case dependencies on cache hits.  A
-   scoped collector records dependencies while constructing a cache miss;
-   nested lifts propagate their dependencies to the enclosing cached lift. *)
+(* The lambda lifts each declaration has available: those whose definition
+   axioms its bundle holds, so that an instance of one may be stated with its
+   symbol ([Transl_terms.remove_lambda]). *)
 module Lift_owners = struct
   (* Availability belongs to a (symbol, declaration) pair.  One cached lift may
      be replayed into several declarations; recording only its last owner makes
@@ -172,7 +168,7 @@ module Lift_owners = struct
      would authorize schema reuse that a fresh process would not perform. *)
   let table : (string, (string, unit) Hashtbl.t) Hashtbl.t = Hashtbl.create 128
   let clear () = Hashtbl.clear table
-  let add name owner =
+  let add names owner =
     let symbols =
       match Hashtbl.find_opt table owner with
       | Some symbols -> symbols
@@ -181,7 +177,7 @@ module Lift_owners = struct
          Hashtbl.add table owner symbols;
          symbols
     in
-    Hashtbl.replace symbols name ()
+    List.iter (fun name -> Hashtbl.replace symbols name ()) names
   let mem name owner =
     match Hashtbl.find_opt table owner with
     | Some symbols -> Hashtbl.mem symbols name
@@ -189,6 +185,9 @@ module Lift_owners = struct
   let remove owner = Hashtbl.remove table owner
 end
 
+(* Hash-consed lifts replay their exact case dependencies on cache hits.  A
+   scoped collector records dependencies while constructing a cache miss;
+   nested lifts propagate their dependencies to the enclosing cached lift. *)
 module Lift_dependencies = struct
   let table = Hashtbl.create 128
   let collectors = ref []
@@ -215,13 +214,13 @@ end
 module Translation_effects = struct
   type delivery =
     | Case_dependency of string * string
-    | Lift_owner of string * string
+    | Lambda_owner of string list * string
 
   let collectors = ref []
 
   let apply = function
     | Case_dependency(owner, indname) -> Case_dependencies.add owner indname
-    | Lift_owner(name, owner) -> Lift_owners.add name owner
+    | Lambda_owner(names, owner) -> Lift_owners.add names owner
 
   (* During capture, even a nested commit goes through [record] and only
      appends to the active collector. The tables are updated outside capture. *)
@@ -233,8 +232,10 @@ module Translation_effects = struct
   let case_dependency owner indname =
     if owner <> "" then record (Case_dependency(owner, indname))
 
-  let lift_owner name owner =
-    if owner <> "" then record (Lift_owner(name, owner))
+  (* The declaration being translated owns the lambda lifts [names]. *)
+  let own_lambdas names =
+    if names <> [] && !translation_owner <> "" then
+      record (Lambda_owner(names, !translation_owner))
 
   let capture make =
     let effects = ref [] in
@@ -369,30 +370,64 @@ let trial make =
 (******************************************************************************)
 (* Replaying cached translations *)
 
+(* A translation just built, as a cache keeps it.  Its side axioms are a
+   difference list; leaving that composition unevaluated retains a shared
+   expression DAG, which repeated instance reuse can expand many times when
+   the enclosing declaration is finally extracted.  So the axioms are composed
+   and validated here, once, and with them the lambda lifts are listed that
+   they define, also those of the bundles nested in this one.  [constants] are
+   the constants of the value: a lambda among them may have no axiom, as one
+   whose body is a match with no branch. *)
+let freeze constants (value, mk) =
+  let axioms = compose_axioms [mk []] in
+  { (* [axioms @ []] is [axioms], so serving the empty tail without copying
+       lets [extract_axioms] read a cached bundle in constant time. *)
+    ct_translation =
+      (value, fun tail -> if tail == [] then axioms else axioms @ tail);
+    ct_lambdas =
+      Hhlib.sort_uniq String.compare
+        (List.filter_map Atp_names.lambda_symbol
+           (constants @ List.map fst axioms)) }
+
+(* The translation [entry] of a cache.  Its axioms join those of the
+   declaration being translated, which therefore owns the lambda lifts they
+   define; otherwise a later instance of one of them would mint a duplicate
+   symbol and a link equation. *)
+let replay entry =
+  Translation_effects.own_lambdas entry.ct_lambdas;
+  entry.ct_translation
+
+(* Caches [lift], built over [Hashing.key_context key], under [key] and
+   returns it with its axioms composed. *)
+let insert_lift name key lift =
+  let entry = freeze (get_const_names (fst lift)) lift in
+  Hashing.insert_key name coqterm_hash key entry;
+  entry.ct_translation
+
+(* [lift], built over [Hashing.key_context key], in the context that [key] was
+   made in. *)
+let rename_lift key (tm, axioms) = (Hashing.rename_key key tm, axioms)
+
+(* The lift cached under [name] and [key], built by [make] from the canonical
+   context and term where there is none. *)
+let find_or_insert_lift name key make =
+  rename_lift key
+    (match Hashing.find_key name coqterm_hash key with
+     | Some entry -> replay entry
+     | None ->
+        insert_lift name key
+          (make (Hashing.key_context key) (Hashing.key_term key)))
+
 (* The lift of the case [tm] in [ctx] under its
    [Transl_terms.case_occurrence_key] [key], built by [make] where it is not
    cached; under a key of its occurrence, its symbol is recorded unshared. *)
 let find_or_insert_case key ctx tm make =
-  let lift = Hashing.find_or_insert_keyed key coqterm_hash ctx tm make in
+  let lift = find_or_insert_lift key (Hashing.canonical_key ctx tm) make in
   begin match flatten_app (fst lift) with
   | Const name, _ when key <> "" -> record_unshared name
   | _ -> ()
   end;
   lift
-
-(* Replaying a cached bundle into a declaration makes available not only its
-   head symbol but the definition axioms of every lift nested inside it, so
-   every symbol the bundle defines is owned by the current declaration.
-   Without this a later instance of a nested lift is refused reuse and mints a
-   duplicate symbol plus a link equation -- sound, but it defeats the sharing.
-   Costs one O(bundle) pass over the axiom list per cache hit. *)
-let record_bundle_owners value =
-  List.iter
-    (fun (axname, _) ->
-       match Atp_names.defined_lift_symbol axname with
-       | Some name -> Translation_effects.lift_owner name !translation_owner
-       | None -> ())
-    (extract_axioms value)
 
 (* The value of [name] in [table], built by [make ()] on a miss and
    refreshed by [refresh] on a hit.  Every use adds the axioms and delivers
@@ -400,18 +435,18 @@ let record_bundle_owners value =
    lift does. *)
 let cached table refresh name make =
   match Hashtbl.find_opt table name with
-  | Some (value, axioms, dependencies) ->
+  | Some (entry, dependencies) ->
      deliver_dependencies dependencies;
-     record_bundle_owners (value, axioms);
+     let (value, axioms) = replay entry in
      (refresh value, axioms)
   | None ->
-     let (built, dependencies) =
-       collecting_dependencies (fun () -> compact_axioms (make ()))
+     let (entry, dependencies) =
+       collecting_dependencies (fun () -> freeze [] (make ()))
      in
      let dependencies = Hhlib.sort_uniq String.compare dependencies in
-     Hashtbl.replace table name (fst built, snd built, dependencies);
+     Hashing.bind_tentatively table name (entry, dependencies);
      deliver_dependencies dependencies;
-     built
+     entry.ct_translation
 
 let clear_problem () =
   discarded_speculations := 0;

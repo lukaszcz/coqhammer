@@ -377,18 +377,15 @@ let () =
    names raw makes exact hits (and therefore owner-bundle replay) depend on
    declaration order. *)
 let () =
-  let made = ref 0 in
-  let table = Hashing.create (fun _ x -> x) in
+  let table = Hashing.create () in
   let context binder =
     [ ("f", Prod(binder, Var "Z", Var "Z")); ("Z", SortType) ]
   in
   let term = Lam("x", Var "Z", App(Var "f", Var "x")) in
-  let make _ _ = incr made; !made in
-  check_int "context-type alpha cache first value" 1
-    (Hashing.find_or_insert table (context "anon1") term make);
+  let key binder = Hashing.canonical_key (context binder) term in
+  Hashing.insert_key "" table (key "anon1") 1;
   check_int "context-type alpha cache exact hit" 1
-    (Hashing.find_or_insert table (context "anon2") term make);
-  check_int "context-type alpha cache made once" 1 !made
+    (Option.value (Hashing.find_key "" table (key "anon2")) ~default:0)
 
 (* Entries with no constant at all are capped in number. *)
 let () =

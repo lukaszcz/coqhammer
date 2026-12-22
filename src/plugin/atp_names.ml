@@ -10,7 +10,6 @@ let ctor_bit_prefix = "$_ctor_bit_"
 let ctor_code_prefix = "$_ctor_code_"
 let case_prefix = "$_case_"
 let lam_prefix = "$_lam_"
-let type_prefix = "$_type_"
 let hinv_prefix = "$_hinv_"
 
 let suffixed name suffix = name ^ "$" ^ suffix
@@ -29,7 +28,7 @@ let ctor_bit_name ind bit = suffixed (ctor_bit_prefix ^ ind) bit
 let case_name ind id = suffixed (case_prefix ^ ind) id
 let lam_name id = lam_prefix ^ id
 let fix_name id f = "$_fix_" ^ id ^ "_" ^ f
-let type_name id = type_prefix ^ id
+let type_name id = "$_type_" ^ id
 let member_name id = "$_member_" ^ id
 let prop_name id = "$_prop_" ^ id
 let cast_name id = "$_cast_" ^ id
@@ -41,17 +40,13 @@ let is_ctor_bit_name s = String.starts_with ~prefix:ctor_bit_prefix s
 
 let drop_def_prefix s = Hhlib.drop_prefix s def_prefix
 
-let defined_lift_symbol axname =
-  match
-    List.find_opt (Hhlib.string_begins_with axname) [lam_prefix; type_prefix]
-  with
-  | None -> None
-  | Some prefix ->
-     let start = String.length prefix in
-     let stop =
-       try String.index_from axname start '$' with Not_found -> String.length axname
-     in
-     if stop = start then None else Some (String.sub axname 0 stop)
+let lambda_symbol s =
+  if Hhlib.string_begins_with s lam_prefix then
+    match String.index_from_opt s (String.length lam_prefix) '$' with
+    | Some stop -> Some (String.sub s 0 stop)
+    | None -> Some s
+  else
+    None
 
 (* No initial-letter test applies: qualified Rocq names and locals can start
    with a Unicode letter. *)

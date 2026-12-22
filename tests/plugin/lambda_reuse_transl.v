@@ -104,6 +104,37 @@ Definition attr_instance : nat :=
 Definition attr_probe : nat :=
   use_nat_fun (V -> V) (fun g : V -> V => S (use_endo V (fun a : V => g a))).
 
+(* The lambda sits in a case, and in a type, that an earlier declaration has
+   lifted: the second occurrence of either is an exact hit, whose bundle
+   defines the lambda, so that the ground instance after it must be stated
+   with that lambda's symbol. *)
+Parameter D : Type.
+Parameter gd : D -> D.
+Parameter Fin : nat -> Type.
+Parameter type_arg : Type -> nat.
+
+Definition case_seed (Z : Type) (f : Z -> Z) (n : nat) : nat :=
+  S (match n with O => use_endo Z (fun z : Z => f z) | S m => m end).
+Definition case_replay (Z : Type) (f : Z -> Z) (n : nat) : nat :=
+  Nat.add (S (match n with O => use_endo Z (fun z : Z => f z) | S m => m end))
+          (use_endo D (fun d : D => gd d)).
+
+Definition type_seed (Z : Type) (f : Z -> Z) : nat :=
+  S (type_arg (forall n : nat, Fin (Nat.add n (use_endo Z (fun z : Z => f z))))).
+Definition type_replay (Z : Type) (f : Z -> Z) : nat :=
+  Nat.add
+    (type_arg (forall n : nat, Fin (Nat.add n (use_endo Z (fun z : Z => f z)))))
+    (use_endo D (fun d : D => gd d)).
+
+(* A lambda with no definition axiom: its body is a match with no branch.  An
+   exact hit makes it available all the same. *)
+Parameter use_empty : forall Z : Type, (Empty_set -> Z) -> nat.
+Definition empty_seed (Z : Type) : nat :=
+  use_empty Z (fun e : Empty_set => match e with end).
+Definition empty_replay (Z : Type) : nat :=
+  Nat.add (use_empty Z (fun e : Empty_set => match e with end))
+          (use_empty D (fun e : Empty_set => match e with end)).
+
 (* Goal-level translation names every goal [_HAMMER_GOAL] and keeps the
    translation caches across goals, so ownership recorded while translating one
    goal must not survive into the next. *)
@@ -143,6 +174,14 @@ Hammer_transl "nested_replay".
 Hammer_transl "attr_instance".
 Hammer_dump_transl "attr_instance" "lambda-reuse-attribution-instance.p".
 Hammer_dump_transl "attr_probe" "lambda-reuse-attribution-probe.p".
+
+Hammer_transl "case_seed".
+Hammer_transl "case_replay".
+Hammer_cleanup.
+Hammer_transl "type_seed".
+Hammer_transl "type_replay".
+Hammer_transl "empty_seed".
+Hammer_transl "empty_replay".
 
 Goal use_nat_fun (W -> W) (fun g : W -> W => use_endo W (fun a : W => g a)) = O.
   hammer_transl.

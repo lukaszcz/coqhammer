@@ -124,10 +124,10 @@ let () =
     (List.map hinv_name (get_hinvs [ hinv_name hinv; def_name "H" ]));
   check_strings "definition subjects" [ "Foo.f"; case ]
     (List.map drop_def_prefix [ def_name "Foo.f"; case ]);
-  check_strings "defined lifts" [ lam_name "1"; lam_name "2"; type_name "3" ]
-    (List.filter_map defined_lift_symbol
-       [ lam_name "1"; suffixed (lam_name "2") "term"; type_name "3";
-         lam_name ""; suffixed (lam_name "") "O"; case; def_name (lam_name "4") ]);
+  check_strings "lambda lifts" [ lam_name "1"; lam_name "2" ]
+    (List.filter_map lambda_symbol
+       [ lam_name "1"; suffixed (lam_name "2") "term"; type_name "3"; case;
+         def_name (lam_name "4") ]);
   let bit = ctor_bit_name nat "0" in
   check_strings "constructor bits" [ bit ]
     (List.filter is_ctor_bit_name [ bit; ctor_code_name nat "O"; nat ]);

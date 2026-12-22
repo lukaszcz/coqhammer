@@ -57,8 +57,8 @@ val without_registrations : (unit -> 'a) -> 'a
 
 (* [tentative_lifts make] is [make ()] and a function that retracts what it
    did: unregisters the lifts it registered and restores the earlier
-   binding of every table entry it bound ([find_or_insert_key],
-   [insert_key], [bind_tentatively]), the latest first.  The caller calls it
+   binding of every table entry it bound ([insert_key],
+   [bind_tentatively]), the latest first.  The caller calls it
    where it drops the translation's axioms, so that a later translation
    mints the lifts again.  Where [make] raises, the retraction is made
    before the exception is passed on.  Within an enclosing scope, what is
@@ -91,11 +91,7 @@ type lift_counters = {
 val counters : string -> lift_counters
 val all_counters : unit -> (string * lift_counters) list
 
-type 'a lift_fun = (coqterm -> coqterm) -> ('a -> 'a)
-
-(* a hash table for coqterms which hashes up to alpha-equivalence; 'a
-   = f coqterm for some functor f; the second element of the pair is
-   the functor lifting function (fmap) *)
+(* a hash table for coqterms which hashes up to alpha-equivalence *)
 type 'a coqterms_hash
 
 (* A checked, alpha-canonical hash key.  [canonical_key ctx tm] rejects every
@@ -110,35 +106,16 @@ val canonical_pair_key : coqcontext -> coqterm -> canonical_key
 val key_context : canonical_key -> coqcontext
 val key_term : canonical_key -> coqterm
 
-(* [compact] is applied once before a newly created value enters the table.
-   It may replace an extensionally equal but expensive representation (such as
-   a composed difference list) by a bounded reusable one. *)
-val create : ?compact:('a -> 'a) -> 'a lift_fun -> 'a coqterms_hash
+val create : unit -> 'a coqterms_hash
 (* clears the table and, with it, the lift registry *)
 val clear : 'a coqterms_hash -> unit
-(* find_or_insert h ctx tm mk *)
-val find_or_insert : 'a coqterms_hash -> coqcontext -> coqterm ->
-  (coqcontext -> coqterm -> 'a) (* function creating new value, called if tm not found *) ->
-  'a
-(* [find_or_insert_keyed key ...] additionally separates otherwise
-   alpha-equivalent entries by an occurrence-identity key. *)
-val find_or_insert_keyed : string -> 'a coqterms_hash -> coqcontext -> coqterm ->
-  (coqcontext -> coqterm -> 'a) ->
-  'a
 
-(* Operations for callers which need to inspect a key before deciding whether
-   to insert.  [find_key] returns the canonical cached value; [lift_key] renames
-   such a value back to the key's original context; and [find_or_insert_key]
-   avoids canonicalizing the same checked key again on fallback. *)
+(* The entry of [key] under a name that separates otherwise alpha-equivalent
+   entries: an occurrence-identity key or a kind of entry, usually [""].  An
+   entry belongs to [key]'s canonical frame: the terms in it are built over
+   [key_context key], and an occurrence reads them through [rename_key]. *)
 val find_key : string -> 'a coqterms_hash -> canonical_key -> 'a option
-val lift_key : 'a coqterms_hash -> canonical_key -> 'a -> 'a
-val find_or_insert_key : string -> 'a coqterms_hash -> canonical_key ->
-  (coqcontext -> coqterm -> 'a) -> 'a
-(* [insert_key name tbl key value] stores [value] under [key]'s canonical
-   triple, applying the table's [compact] exactly as [find_or_insert_key]
-   does.  For callers which obtained a value outside the table (by replaying
-   and extending another entry) and want later occurrences of the same term to
-   be exact hits.  [value] must already be expressed in the key's canonical
-   frame -- that is, built over [key_context key] -- and must NOT have been
-   [lift_key]-renamed back to any occurrence's context. *)
 val insert_key : string -> 'a coqterms_hash -> canonical_key -> 'a -> unit
+(* [rename_key key tm] is [tm], a term over [key_context key], in the context
+   [key] was made in. *)
+val rename_key : canonical_key -> coqterm -> coqterm

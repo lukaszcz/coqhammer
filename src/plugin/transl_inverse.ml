@@ -58,12 +58,11 @@ let inversion_keeps_guard ctx vars =
 (******************************************************************************)
 (* The template of a family's inverse *)
 
-(* [declaration_template] by inductive name: the template, the axioms of its
-   translation, and the inductives whose structural theory that translation
-   collected, which every use delivers again. *)
+(* [declaration_template] by inductive name: the template and the inductives
+   whose structural theory its translation collected, which every use delivers
+   again. *)
 let declaration_templates :
-      (string,
-       Spec_rules.template option * (fol_axioms -> fol_axioms) * string list)
+      (string, Spec_rules.template option cached_translation * string list)
         Hashtbl.t =
   Hashtbl.create 64
 
@@ -564,7 +563,7 @@ type index_position = Data_position | Type_index | Not_stable
 (* [declaration_cover] by inductive name, kept as the templates are. *)
 let declaration_covers :
       (string,
-       Spec_rules.candidate Spec_rules.leaf list * (fol_axioms -> fol_axioms)
+       Spec_rules.candidate Spec_rules.leaf list cached_translation
        * string list)
         Hashtbl.t =
   Hashtbl.create 64
