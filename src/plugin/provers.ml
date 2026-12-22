@@ -10,8 +10,6 @@ type atp_info = {
   typings : string list;
   cases : string list;
   inversions : string list; (* inversion hints *)
-  injections : string list;
-  discrims : (string * string) list;
   types : string list; (* (co)inductive types *)
   owners : string list; (* candidate owners: premises, hypotheses, locals *)
   inversion_premises : string list; (* families of the $_inversion_ axioms *)
@@ -131,7 +129,6 @@ let type_head s =
 let get_atp_info names =
   { deps = get_deps names; defs = get_defs names; typings = get_typings names;
     cases = get_cases names; inversions = get_inversions names;
-    injections = get_injections names; discrims = get_discrims names;
     types = get_types ~head:type_head names; owners = get_owners names;
     inversion_premises = get_inversion_premises names;
     hinvs = get_hinvs names }
@@ -181,8 +178,11 @@ let get_atp_deps deps =
 
 (******************************************************************************)
 
-(* [proved] is the grep pattern by which the prover's output announces a proof *)
-let invoke_prover ?(proved = "SZS status (Theorem|ContradictoryAxioms)") prover_name cmd outfile =
+let proof_found ?(proved = "SZS status (Theorem|ContradictoryAxioms)") outfile =
+  Sys.command ("grep -q -s -E " ^ Filename.quote proved ^ " " ^ Filename.quote outfile) = 0
+
+(* [proved] as for [proof_found] *)
+let invoke_prover ?proved prover_name cmd outfile =
   if !Opt.debug_mode then
     Msg.info cmd;
   let tm = Unix.gettimeofday ()
@@ -190,7 +190,7 @@ let invoke_prover ?(proved = "SZS status (Theorem|ContradictoryAxioms)") prover_
   let ret = Sys.command cmd
   in
   if ret = 0 then
-    Sys.command ("grep -q -s -E " ^ Filename.quote proved ^ " " ^ Filename.quote outfile) = 0
+    proof_found ?proved outfile
   else if ret <> 137 && Unix.gettimeofday () -. tm <= 1. then (* the second branch is a hack *)
     begin
       Msg.error ("Error running " ^ prover_name ^ ".");

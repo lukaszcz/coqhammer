@@ -83,22 +83,12 @@ let context_slice ctx params =
   in
   hlp params [] ctx
 
-type memo_entry = {
-  memo_shape : memo_class;
-  (** The declaration-level shape, which the recognized occurrence data is
-      rebuilt against. *)
-  memo_erasable : bool;
-  (** [is_erasable_class] of the validated verdict this key produced.  A false
-      bit is the whole answer -- the verdict was [CRegular] -- and it is not
-      implied by the shape: [occurrence_class] demotes an [MSubset] to
-      [CRegular] for a parameter-dependent indexed family. *)
-}
-
 (* Keyed on the occurrence itself -- the inductive, its actual parameters and
    the context slice those parameters are typed in -- so that the shape can be
    looked up before any constructor telescope is destructed.  The shapes
-   carrying no occurrence-specific data, and every key whose verdict was
-   [CRegular], are then answered from the key alone.
+   carrying no occurrence-specific data are then answered from the key alone;
+   so is every key whose validated verdict was [CRegular], since it is stored
+   as [MRegular] whatever its declaration-level shape.
 
    The slice is part of the key, and not merely the propositional verdicts of
    the parameters themselves: binder names come verbatim from Rocq, so two
@@ -122,7 +112,7 @@ type memo_entry = {
    changes: [Coq_transl.reinit], [Coq_transl.remove_def] and
    [Coq_transl.cleanup]. *)
 let memo :
-      ((string * coqterm list * (string * coqterm) list), memo_entry) Hashtbl.t =
+      ((string * coqterm list * (string * coqterm) list), memo_class) Hashtbl.t =
   Hashtbl.create 257
 
 (* The answers of [fixpoint_siblings], by the name of the definition. *)
@@ -1037,10 +1027,6 @@ let constructor_info ctx params params_num index_formals cname =
     ctor_index_formals = index_formals;
   }
 
-let is_erasable_class = function
-  | CRegular -> false
-  | CEmpty | CPropSingleton | CSubset _ | CEnum _ -> true
-
 (* The memo key of an occurrence, from its already truncated parameters. *)
 let occurrence_key ctx indname params =
   (indname, params, context_slice ctx params)
@@ -1170,18 +1156,11 @@ let classify_tagged ctx indname params =
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
         begin match Hashtbl.find_opt memo key with
-        | Some { memo_erasable = false; _ } ->
-            (* The validated verdict was [CRegular], whatever the shape:
-               [MRegular], or a shape [validate_subset]/[validate_enum] or the
-               parameter-dependence demotion of [occurrence_class] rejected.
-               There is nothing to rebuild the telescopes for. *)
-            regular
-        | Some { memo_shape = MEmpty; _ } -> (TEmpty, Lazy.from_val CEmpty)
-        | Some { memo_shape = MPropSingleton; _ } ->
-            (TPropSingleton, Lazy.from_val CPropSingleton)
-        | Some { memo_shape = MSubset _ as shape; _ } -> (TSubset, rebuilt shape)
-        | Some { memo_shape = MEnum _ as shape; _ } -> (TEnum, rebuilt shape)
-        | Some { memo_shape = MRegular; _ } -> regular
+        | Some MRegular -> regular
+        | Some MEmpty -> (TEmpty, Lazy.from_val CEmpty)
+        | Some MPropSingleton -> (TPropSingleton, Lazy.from_val CPropSingleton)
+        | Some (MSubset _ as shape) -> (TSubset, rebuilt shape)
+        | Some (MEnum _ as shape) -> (TEnum, rebuilt shape)
         | None ->
             let (has_indices, ctor_infos) as infos =
               constructor_infos ctx instance
@@ -1191,8 +1170,7 @@ let classify_tagged ctx indname params =
                 ctor_infos
             in
             let cls = occurrence_class indname instance infos shape in
-            Hashtbl.add memo key
-              { memo_shape = shape; memo_erasable = is_erasable_class cls };
+            Hashtbl.add memo key (if cls = CRegular then MRegular else shape);
             (class_tag cls, Lazy.from_val cls)
         end
   with Not_classifiable | Failure _ -> regular

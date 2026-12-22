@@ -4,16 +4,14 @@ open Hh_term
    of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
    subject of a prefixed name is what follows the prefix, without the
    suffix ($...) of a split axiom.  No field but [hinvs] holds a name
-   Atp_names reserves.  Every list but [deps], [injections] and [discrims] is
-   sorted, without duplicates. *)
+   Atp_names reserves.  Every list but [deps] is sorted, without
+   duplicates. *)
 type atp_info = {
   deps : string list; (* bare names, hypotheses included *)
   defs : string list; (* subjects of $_def_ *)
   typings : string list; (* subjects of $_typeof_ *)
   cases : string list; (* suffixed subjects of $_case_, every such prefix peeled *)
   inversions : string list; (* [inversion_premises] and the families of [hinvs] *)
-  injections : string list; (* subjects of $_inj_, suffix kept *)
-  discrims : (string * string) list; (* the two types of $_discrim_<a>$<b> *)
   (* (co)inductive types: of the $_ctor_code_ axioms, and the heads of the
      target types (in Defhash) of the subjects of $_inversion_, $_inj_,
      $_discrim_ and $_case_ *)
@@ -26,6 +24,10 @@ type atp_info = {
 }
 
 val prn_atp_info : atp_info -> string
+
+(* Whether the prover's output file announces a proof; [proved] is the grep
+   pattern of the announcement, by default a proof's SZS status. *)
+val proof_found : ?proved:string -> string (* file name *) -> bool
 
 (* What the proof in the output file used. *)
 val extract_eprover_data : string (* file name *) -> atp_info

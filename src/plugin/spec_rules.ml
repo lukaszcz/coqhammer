@@ -1217,14 +1217,8 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
              match decide layer with
              | None -> walk attached rest
              | Some (Alternatives [] as record) ->
-                let falsity =
-                  { read_with =
-                      (fun alg -> Some (alg.as_conjunct (Const "$False"))) }
-                in
-                if measured falsity then
-                  chain (Some (built falsity))
-                    (path (below record))
-                else finish ()
+                (* one atom, within every allowance *)
+                chain (Some (Const "$False")) (path (below record))
              | Some record -> attach record
      in
      if measured whole then walk [root] (descent top)

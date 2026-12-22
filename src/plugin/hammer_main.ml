@@ -376,10 +376,7 @@ let mk_lst_str pref lst =
 (* Whether [s] names a hypothesis of the goal; looked up in the named
    context, since in Nametab a global of the same name shadows it. *)
 let is_hyp_name env s =
-  Id.is_valid s &&
-  match Environ.lookup_named (Id.of_string s) env with
-  | _ -> true
-  | exception Not_found -> false
+  Id.is_valid s && Environ.mem_named (Id.of_string s) env
 
 (* [hints] extended by Atp_names.inversion_hints with the mutual blocks of
    the families of the local facts of [info], read from the kernel. *)
@@ -1292,21 +1289,13 @@ let predict_tac n pred_method =
         Msg.error "The number of predictions must be positive"
       else
         begin
-          let old_pred_method = !Opt.predict_method
-          and old_n = !Opt.predictions_num in
-          Opt.predict_method := pred_method;
-          Opt.predictions_num := n;
-          let restore () =
-            Opt.predict_method := old_pred_method;
-            Opt.predictions_num := old_n
+          let defs1 =
+            Hhlib.with_ref Opt.predict_method pred_method (fun () ->
+              Hhlib.with_ref Opt.predictions_num n (fun () ->
+                let ctx = make_extraction_ctx hyps defs goal in
+                Opt.with_temp_dir (fun () -> Features.predict ctx hyps goal)))
           in
-          try
-            let ctx = make_extraction_ctx hyps defs goal in
-            let defs1 = Opt.with_temp_dir (fun () -> Features.predict ctx hyps goal) in
-            restore ();
-            Msg.notice (Hhlib.sfold Hh_term.get_hhdef_name ", " defs1)
-          with e ->
-            restore (); raise e
+          Msg.notice (Hhlib.sfold Hh_term.get_hhdef_name ", " defs1)
         end;
       Tacticals.tclIDTAC
     end
@@ -1538,7 +1527,7 @@ let hammer_hook_tac prefix name =
                      and ofname =  odir ^ "/" ^ name ^ ".out"
                      in
                      ignore (Sys.command ("mkdir -p " ^ odir));
-                     if Sys.command ("grep -q -s -E \"SZS status (Theorem|ContradictoryAxioms)\" \"" ^ fname ^ "\"") = 0 &&
+                     if Provers.proof_found fname &&
                        not (Sys.file_exists ofname)
                      then
                        let pid = Unix.fork () in

@@ -109,8 +109,6 @@ let get_owners lst =
         @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
             (get_hinvs lst)))
 
-let get_injections lst = get_prefixed "$_inj_" (fun s -> s) lst
-
 let get_constructor_code_types lst =
   prefixed_subjects "$_ctor_code_"
     (fun s ->
@@ -134,13 +132,3 @@ let get_types ~head lst =
     (drop_reserved
        (get_constructor_code_types lst
         @ List.filter_map head subjects))
-
-let get_discrims lst =
-  List.filter
-    (fun (x, y) -> not (is_reserved_name x || is_reserved_name y))
-    (prefixed_subjects "$_discrim_"
-       (fun s ->
-          let i = String.index s '$' in
-          Some (String.sub s 0 i,
-                String.sub s (i + 1) (String.length s - i - 1)))
-       lst)

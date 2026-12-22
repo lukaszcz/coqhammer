@@ -109,10 +109,16 @@ let declaration_covers :
 let local_hypotheses : (string, int) Hashtbl.t = Hashtbl.create 16
 
 (* The unconditional equalities among the registered hypotheses
-   ([context_equalities]), collected on demand; reset to [None] wherever the
-   hypotheses change. *)
+   ([context_equalities]), collected on demand. *)
 let local_equalities : (string * coqterm * coqterm) list option ref =
   ref None
+
+(* Makes [names], outermost first, the hypotheses of the goal's context whose
+   translations may state local facts. *)
+let set_local_hypotheses names =
+  Hashtbl.clear local_hypotheses;
+  List.iteri (fun i name -> Hashtbl.add local_hypotheses name i) names;
+  local_equalities := None
 
 (* The caches of facts about declarations.  None records which [Defhash]
    entries it was read from, so all are dropped whole wherever the [Defhash]
@@ -152,8 +158,7 @@ let reinit (lst : hhdef list) =
         ()
   in
   log 1 "Reinitializing...";
-  Hashtbl.clear local_hypotheses;
-  local_equalities := None;
+  set_local_hypotheses [];
   (* Two goals may bind a hypothesis of the same name at different types,
      and a constant absent from one goal's premises is classified as
      informative and not a constructor, so the declaration caches do not
@@ -199,6 +204,10 @@ let rec mapM f lst =
      f h >>= fun r ->
      mapM f t >>= fun rs ->
      return (r :: rs)
+
+(* [f] on each element of [lst], left to right, for its axioms *)
+let iterM f lst =
+  List.fold_left (fun acc x -> acc >> f x) (return ()) lst
 
 (* [substvar] for each binding of [env] in turn.  A variable that does not
    occur is skipped, since [substvar] draws fresh names for the binders. *)
@@ -351,6 +360,15 @@ let lifts_proposition ctx tm =
   | App _ -> false
   | _ -> Coq_typing.check_prop ctx tm
 
+(* The declaration of the inductive that [ty] is an application of
+   ([Coq_erasure.get_inductive]) and the arguments of [ty]; [None] where [ty]
+   is no application of an inductive of the declarations. *)
+let inductive_application ty =
+  match flatten_app ty with
+  | (Const c, args) ->
+     Option.map (fun decl -> (decl, args)) (Coq_erasure.get_inductive c)
+  | _ -> None
+
 (* A type whose occurrence as a term asks for its membership definition.  A
    proposition does not: its inhabitants
    are erased proofs.  Nor does the statement of a proof whose head is such
@@ -361,15 +379,11 @@ let lifts_proposition ctx tm =
    so that only inductive types are classified for it.  A partial
    application, such as each prefix that [convert] visits, is no type. *)
 let is_membership_candidate ty =
-  match flatten_app ty with
-  | Const c, args ->
-     begin match Coq_erasure.get_inductive c with
-     | Some (_, _, ind_ty, _) ->
-        List.length args = Coq_erasure.telescope_length ind_ty &&
-          Coq_typing.check_type_target_is_type ind_ty
-     | None -> false
-     end
-  | _ -> false
+  match inductive_application ty with
+  | Some ((_, _, ind_ty, _), args) ->
+     List.length args = Coq_erasure.telescope_length ind_ty &&
+       Coq_typing.check_type_target_is_type ind_ty
+  | None -> false
 
 (* Whether a variable of the context slice of [ty] in [ctx] has a type whose
    target is a sort. *)
@@ -2166,10 +2180,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                             not clashes)
                          prepared
                      in
-                     List.fold_left
-                       (fun acc (_, lhs2, vars2, axname2, body2) ->
-                          acc >> compile_case ?premise lhs2 vars2 axname2 body2)
-                       (return ()) prepared
+                     iterM
+                       (fun (_, lhs2, vars2, axname2, body2) ->
+                          compile_case ?premise lhs2 vars2 axname2 body2)
+                       prepared
                   | _ ->
                      emit_case_link ?premise axname vars lhs indname matched_term
                        return_type raw_return_type params_num branches indty
@@ -3538,20 +3552,19 @@ and add_constructor_discrimination indname num_constructors available =
     let rec bit_width n = if n = 0 then 0 else 1 + bit_width (n lsr 1) in
     let width = bit_width (num_constructors - 1) in
     if count <= 2 * width + 1 then
-      List.fold_left
-        (fun acc ((_, c1, vars1, term1), (_, c2, vars2, term2)) ->
-           acc >>
-           (quantify prop_to_formula (vars1 @ vars2) (mk_not (mk_eq term1 term2))
-            >>= fun ax ->
-            add_axiom (mk_axiom ("$_discrim_" ^ c1 ^ "$" ^ c2) ax)))
-        (return ()) (Hhlib.mk_pairs constructors)
+      iterM
+        (fun ((_, c1, vars1, term1), (_, c2, vars2, term2)) ->
+           quantify prop_to_formula (vars1 @ vars2) (mk_not (mk_eq term1 term2))
+           >>= fun ax ->
+           add_axiom (mk_axiom ("$_discrim_" ^ c1 ^ "$" ^ c2) ax))
+        (Hhlib.mk_pairs constructors)
     else
       let bits =
         List.init width
           (fun bit -> Const ("$_ctor_bit_" ^ indname ^ "$" ^ string_of_int bit))
       in
-      List.fold_left
-        (fun acc (ordinal, name, vars, term) ->
+      iterM
+        (fun (ordinal, name, vars, term) ->
            let code ctx term =
              convert_term ctx term >>= fun term ->
              let literals =
@@ -3563,10 +3576,9 @@ and add_constructor_discrimination indname num_constructors available =
              in
              return (join_left mk_and literals)
            in
-           acc >>
-           (quantify code vars term >>= fun ax ->
-            add_axiom (mk_axiom ("$_ctor_code_" ^ indname ^ "$" ^ name) ax)))
-        (return ()) constructors
+           quantify code vars term >>= fun ax ->
+           add_axiom (mk_axiom ("$_ctor_code_" ^ indname ^ "$" ^ name) ax))
+        constructors
 
 (******************************************************************************)
 (* The template of a family's inverse *)
@@ -3759,11 +3771,7 @@ let template_branch block ctx ~data ~index_mask params
            (Spec_rules.Field (name, guard) :: items) (name :: vars)
            (List.rev entries @ recursive)
     | [] ->
-       let selected =
-         List.filter_map
-           (fun (p, informative) -> if informative then Some p else None)
-           (List.combine patterns index_mask)
-       in
+       let selected = CList.filter_with index_mask patterns in
        mapM (pat_of ctx ~varying:vars ~vars) (List.rev selected)
        >>= fun indices ->
        begin match spine with
@@ -4081,27 +4089,8 @@ let inverse_formula stages tm =
      else
        inverse_alternatives tm)
 
-(* The formula of the generic inverse of the declaration [indname] that
-   [add_inversion_axioms] states, assembled from its template [tm], or
-   [None] where it states none. *)
-let generic_inverse indname tm =
-  match template_stages indname declaration_instance with
-  | Some ({ ts_empty = false; _ } as stages)
-       when inversion_switched_on indname ~prop:(not stages.ts_data) ->
-     Some (inverse_formula stages tm)
-  | _ -> None
-
 (******************************************************************************)
 (* The cover of a family *)
-
-(* The declaration of the inductive that [ty] is an application of
-   ([Coq_erasure.get_inductive]) and the arguments of [ty]; [None] where [ty]
-   is no application of an inductive of the declarations. *)
-let inductive_application ty =
-  match flatten_app ty with
-  | (Const c, args) ->
-     Option.map (fun decl -> (decl, args)) (Coq_erasure.get_inductive c)
-  | _ -> None
 
 (* The position of an index whose type at the declaration's formal
    parameters is [ty]: a data position where [ty] is a saturated application
@@ -4381,21 +4370,18 @@ let cover_visit tm root_solved node =
    [Coq_transl_opts], relative to the size and clause estimate of the
    generic inverse.  Every candidate is charged, so the cover is the same
    whichever pattern-rule switch is set.  A child is side against the
-   axioms of the template's entry in [declaration_templates]. *)
+   axioms of the template.  It is called where [optional_scope] holds and
+   the family has an index, so the generic inverse states the
+   alternatives of the branches. *)
 let make_cover indname args =
   let open Spec_rules in
-  declaration_template indname >>= function
+  let (template, axioms) = declaration_template indname in
+  match template with
   | None -> internal_error ("no template of " ^ indname)
   | Some tm ->
      let inverse =
-       match
-         Option.map
-           (fun inverse ->
-              (term_size inverse, clause_estimate inverse))
-           (generic_inverse indname tm)
-       with
-       | Some measures -> measures
-       | None -> internal_error ("no generic inverse of " ^ indname)
+       let fm = inverse_rule tm (inverse_alternatives tm) in
+       (term_size fm, clause_estimate fm)
      in
      let names = List.map formal_name (tm.tm_params @ tm.tm_formals) in
      let renaming =
@@ -4420,36 +4406,31 @@ let make_cover indname args =
      in
      let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
      let delivered =
-       match Hashtbl.find_opt declaration_templates indname with
-       | Some (_, axioms, _) ->
-          let names = Hashtbl.create 64 in
-          List.iter (fun (name, _) -> Hashtbl.replace names name ())
-            (axioms []);
-          Hashtbl.mem names
-       | None -> internal_error ("no cached template of " ^ indname)
+       let names = Hashtbl.create 64 in
+       List.iter (fun (name, _) -> Hashtbl.replace names name ()) (axioms []);
+       Hashtbl.mem names
      in
-     return
-       (walk_cover ~inverse
-          { co_targets = (fun node -> node.nd_targets);
-            co_work =
-              (fun node ->
-                 visit_work tm ~local_eqs:no_local_equalities
-                   ~targets:node.nd_targets);
-            co_visit = cover_visit tm root_solved;
-            co_split = cover_split ~guards ~delivered }
-          root)
+     (walk_cover ~inverse
+        { co_targets = (fun node -> node.nd_targets);
+          co_work =
+            (fun node ->
+               visit_work tm ~local_eqs:no_local_equalities
+                 ~targets:node.nd_targets);
+          co_visit = cover_visit tm root_solved;
+          co_split = cover_split ~guards ~delivered }
+        root,
+      axioms)
 
 (* The positions of the informative indices of a family whose arity
    telescope is [args], its [params_num] parameters first, at the
    declaration's formal parameters ([index_position]), in order. *)
 let informative_positions args params_num =
   let index_formals = Hhlib.drop params_num args in
-  List.filter_map
-    (fun ((_, ty), informative) ->
-       if informative then Some (index_position ty) else None)
-    (List.combine index_formals
+  List.map (fun (_, ty) -> index_position ty)
+    (CList.filter_with
        (Coq_erasure.informative_index_mask
-          (List.rev (Hhlib.take params_num args)) index_formals))
+          (List.rev (Hhlib.take params_num args)) index_formals)
+       index_formals)
 
 (* The cover of the family [indname] ([make_cover]), or [None] where
    [optional_scope] does not hold at its formal parameters, it has no index,
@@ -4464,10 +4445,10 @@ let declaration_cover indname =
   | None -> return None
   | Some (_, params_num, arity, _) ->
      let args = Coq_typing.get_type_args arity in
-     let param_formals = Hhlib.take params_num args in
-     let index_formals = Hhlib.drop params_num args in
-     let ctx = List.rev param_formals in
-     if not (optional_scope ctx indname (mk_vars param_formals)) then
+     let (param_formals, params, index_formals) =
+       declaration_instance params_num args
+     in
+     if not (optional_scope (List.rev param_formals) indname params) then
        return None
      else
        let positions = informative_positions args params_num in
@@ -4514,20 +4495,19 @@ let add_pattern_rules indname =
   declaration_cover indname >>= function
   | None -> return ()
   | Some cover ->
-     List.fold_left
-       (fun added lf ->
+     iterM
+       (fun lf ->
           match lf.Spec_rules.lf_visit with
           | Some v
                when Spec_rules.emission ~targets:lf.Spec_rules.lf_targets
                       v.Spec_rules.vs_candidate ->
-             added >>
-               add_axiom
-                 (mk_axiom
-                    (Printf.sprintf "$_inversion_%s$%d" indname
-                       lf.Spec_rules.lf_ordinal)
-                    v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
-          | _ -> added)
-       (return ()) cover
+             add_axiom
+               (mk_axiom
+                  (Printf.sprintf "$_inversion_%s$%d" indname
+                     lf.Spec_rules.lf_ordinal)
+                  v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
+          | _ -> return ())
+       cover
 
 (* Whether the translation states the rules at the patterns of a family,
    [Prop]-sorted with [prop]: Hammer PredicatePatternRules selects the
@@ -4535,22 +4515,19 @@ let add_pattern_rules indname =
 let pattern_rules_switched_on ~prop =
   if prop then !opt_predicate_pattern_rules else !opt_data_pattern_rules
 
-(* The generic inverse of [indname], followed, where its switch is set, by
-   its pattern rules.  The inverse comes first, so that it is assembled from
+(* The generic inverse of [indname], where it is switched on
+   ([inversion_switched_on]), followed, where their switch is set, by its
+   pattern rules.  The inverse comes first, so that it is assembled from
    the template as built rather than from the refreshed cache. *)
 let add_inverse_and_pattern_rules indname ~prop =
-  add_inversion_axioms indname >>= fun () ->
-  if pattern_rules_switched_on ~prop then add_pattern_rules indname
-  else return ()
+  if not (inversion_switched_on indname ~prop) then return ()
+  else
+    add_inversion_axioms indname >>= fun () ->
+    if pattern_rules_switched_on ~prop then add_pattern_rules indname
+    else return ()
 
 (******************************************************************************)
 (* The local facts of the hypotheses *)
-
-(* Registers the hypotheses [names] of the goal's context, outermost first,
-   as those whose translations may state local facts, after [reinit] has
-   cleared the registration. *)
-let register_hypotheses names =
-  List.iteri (fun i name -> Hashtbl.add local_hypotheses name i) names
 
 (* The registered hypotheses in the order of their registration. *)
 let registered_hypotheses () =
@@ -4928,16 +4905,11 @@ let add_def_axioms ((name, value, ty, srt) as def) =
        begin
          if Coq_typing.check_type_target_is_prop ty then
            begin
-             begin
-               if inversion_switched_on name ~prop:true then
-                 (* Status quo structural axiom: propositional inversion remains
-                    the exhaustiveness principle used after losing the old
-                    packaged case split; this is covered by the split/disjunctive
-                    case interderivability theorem. *)
-                 add_inverse_and_pattern_rules name ~prop:true
-               else
-                 return ()
-             end >>
+             (* Status quo structural axiom: propositional inversion remains
+                the exhaustiveness principle used after losing the old
+                packaged case split; this is covered by the split/disjunctive
+                case interderivability theorem. *)
+             add_inverse_and_pattern_rules name ~prop:true >>
              if not opt_omit_toplevel_prop_typing_axioms then
                add_typing_axiom name ty
              else
@@ -4960,16 +4932,14 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                  (return ()) available) >>
             add_constructor_discrimination name (List.length constrs) available >>
             add_typing_axiom name ty >>
-            if inversion_switched_on name ~prop:false &&
-                 not skip_refinement_decl
-            then
+            if skip_refinement_decl then
+              return ()
+            else
               (* Status quo structural axiom: inversion remains the emitted
                  exhaustiveness principle; the split/disjunctive-case
                  interderivability theorem justifies relying on it after the old
                  packaged case disjunction is no longer emitted. *)
               add_inverse_and_pattern_rules name ~prop:false
-            else
-              return ()
           end
       end
   | _ ->
@@ -5132,8 +5102,7 @@ let cleanup () =
   discarded_speculations := 0;
   discarded_speculation_effects := 0;
   Defhash.clear ();
-  Hashtbl.clear local_hypotheses;
-  local_equalities := None;
+  set_local_hypotheses [];
   clear_declaration_caches ();
   Axhash.clear ();
   Case_dependencies.clear ();
@@ -5147,7 +5116,7 @@ let cleanup () =
 
 let reinit_problem defs hyps =
   reinit defs;
-  register_hypotheses (List.rev hyps)
+  set_local_hypotheses (List.rev hyps)
 
 let begin_problem defs hyps =
   cleanup ();

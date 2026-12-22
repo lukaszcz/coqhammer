@@ -37,7 +37,7 @@ CORPORA = (
 CURRENT = "current"
 ATP_SUCCESS_RE = re.compile(r"\bSZS status (?:Theorem|ContradictoryAxioms|Unsatisfiable)\b")
 # The grid attempts reconstruction only when the prover reported "Theorem" or
-# "ContradictoryAxioms" (validate_reconstruction_run in grid-checkpoint-lib.sh
+# "ContradictoryAxioms" (validate_reconstruction_run in run-confirmation-grid.sh
 # mirrors provers.ml's own success predicate); "Unsatisfiable" is a legitimate
 # ATP success but is never handed to reconstruction, so it must not drive
 # reconstruction file selection or the reconstruction denominator.
@@ -135,7 +135,7 @@ def reconstr_files(corpus_dir: Path, prover: str, premise: str, prover_outputs: 
     # success: a goal the prover gave up on leaves no premise list to replay,
     # so it has no output here and its absence is not a gap.  Nor does an
     # "Unsatisfiable" success -- validate_reconstruction_run in
-    # grid-checkpoint-lib.sh (mirroring provers.ml's own success predicate)
+    # run-confirmation-grid.sh (mirroring provers.ml's own success predicate)
     # only ever reconstructs "Theorem" and "ContradictoryAxioms" outputs, so
     # selecting on the broader ATP_SUCCESS_RE here would expect reconstruction
     # outputs the grid never produces.  This matches the metric the rows

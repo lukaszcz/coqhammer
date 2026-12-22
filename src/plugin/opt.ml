@@ -476,16 +476,6 @@ let stderr_redirect () =
   else
     "2>/dev/null"
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ClosureGuards"];
-      optread=(fun () -> !Coq_transl_opts.opt_closure_guards);
-      optwrite=(fun b -> Coq_transl_opts.opt_closure_guards := b)}
-  in
-  declare_bool_option gdopt
-
 (* Declares the boolean option [Hammer <key>] reading and writing [r]. *)
 let declare_hammer_flag key r =
   declare_bool_option
@@ -497,6 +487,7 @@ let declare_hammer_flag key r =
 
 let () =
   let open Coq_transl_opts in
+  declare_hammer_flag "ClosureGuards" opt_closure_guards;
   declare_hammer_flag "InversionGuardOmission" opt_inversion_guard_omission;
   declare_hammer_flag "AppliedTyping" opt_applied_typing;
   declare_hammer_flag "MutualFixpoints" opt_mutual_fixpoints;

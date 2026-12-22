@@ -44,8 +44,6 @@ val get_inversion_premises : string list -> string list
    of local facts.  Which of them are local hypotheses is for the caller to
    decide. *)
 val get_owners : string list -> string list
-val get_injections : string list -> string list
-val get_discrims : string list -> (string * string) list
 
 (* The (co)inductive types: those of the $_ctor_code_ axioms, and the heads
    [head s] of the types of the subjects [s] of the $_inversion_, $_inj_,

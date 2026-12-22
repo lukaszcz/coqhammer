@@ -25,12 +25,11 @@
 #     proves one; use it only where a prover decides that quickly
 # The first prover that decides (proves, or finds the conjecture
 # CounterSatisfiable) settles a question; the other is stopped.  Before its
-# first question to a selection, entails asks whether the selection forces a
-# one-element domain, in which every equation follows: unless a prover finds
-# ![X, Y]: X = Y CounterSatisfiable, as for not_entails, the check fails.  A
-# regressed axiom such as ![N, M]: f(N) = M collapses the domain, as the
-# selections carry no distinctness axioms.  The answer is cached per problem
-# and AXIOMS.  not_entails needs no such check: a countermodel is one.
+# question, entails asks whether the selection forces a one-element domain, in
+# which every equation follows: unless a prover finds ![X, Y]: X = Y
+# CounterSatisfiable, as for not_entails, the check fails.  A regressed axiom
+# such as ![N, M]: f(N) = M collapses the domain, as the selections carry no
+# distinctness axioms.  not_entails needs no such check: a countermodel is one.
 # PROBLEM is a TPTP problem the plugin dumped; its conjecture is dropped.
 # AXIOMS is an extended regular expression on the axiom names, unquoted (e.g.
 # '^\$_hinv_h\$'), saying which axioms a formula must follow from; empty means
@@ -64,9 +63,6 @@
 meaning_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tests/plugin/atp-lib.sh
 . "$meaning_dir/atp-lib.sh"
-
-# The selections entails found to have a model of two or more elements.
-declare -gA meaning_spread=()
 
 canon_awk() {
   LC_ALL=C awk -f "$meaning_dir/transl-canon.awk" "$@"
@@ -165,7 +161,7 @@ meaning_check() {
   fi
   dir=$(mktemp -d)
   canon_order < <(select_axioms "$problem" "$axioms") >"$dir/axioms.p"
-  if [ "$want" = proved ] && [ -z "${meaning_spread[$problem$'\t'$axioms]:-}" ]; then
+  if [ "$want" = proved ]; then
     { cat "$dir/axioms.p"; echo "fof(meaning_goal, conjecture, ![X, Y]: X = Y)."; } >"$dir/goal.p"
     if [ "$(meaning_verdict "$dir/goal.p" "$dir")" != countersat ]; then
       rm -rf "$dir"
@@ -173,7 +169,6 @@ meaning_check() {
         "no prover found ![X, Y]: X = Y CounterSatisfiable)"
       return
     fi
-    meaning_spread[$problem$'\t'$axioms]=1
   fi
   local -a labels=() formulas=()
   while [ $# -gt 0 ]; do

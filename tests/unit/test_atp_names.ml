@@ -15,10 +15,6 @@ let check_strings label expected actual =
   if expected <> actual then
     report label (String.concat "; " expected) (String.concat "; " actual)
 
-let check_pairs label expected actual =
-  let show l = String.concat "; " (List.map (fun (x, y) -> x ^ "/" ^ y) l) in
-  if expected <> actual then report label (show expected) (show actual)
-
 (* The names a split axiom set produces: a definition split over its conjuncts,
    a case axiom split over its constructors and its linking axiom, and a lifted
    lambda.  Only the constant each one belongs to may survive the decoding. *)
@@ -66,11 +62,7 @@ let () =
 (* The constructor-derived axioms carry their own prefixes. *)
 let () =
   check_strings "inversions" [ "Foo.tree" ]
-    (Atp_names.get_inversions [ "$_inversion_Foo.tree"; "$_def_Foo.bar" ]);
-  check_strings "injections" [ "Foo.N" ]
-    (Atp_names.get_injections [ "$_inj_Foo.N"; "$_case_Foo.tree$2$L" ]);
-  check_pairs "discrims" [ ("Foo.L", "Foo.N") ]
-    (Atp_names.get_discrims [ "$_discrim_Foo.L$Foo.N"; "$_def_Foo.bar" ])
+    (Atp_names.get_inversions [ "$_inversion_Foo.tree"; "$_def_Foo.bar" ])
 
 (* Internal names the translation invents are not premises to report. *)
 let () =
