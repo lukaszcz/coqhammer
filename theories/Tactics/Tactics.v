@@ -598,6 +598,15 @@ Ltac bnat_reflect :=
 
 Ltac bool_reflect := bsimpl in *; breflect in *.
 
+(* Clears the hypothesis [H] of type [ty] after its inversion.  [depelim]
+   removes [H] itself and may give its name to a premise of the constructor,
+   which must stay. *)
+Ltac clear_inverted dep H ty :=
+  lazymatch dep with
+  | true => lazymatch type of H with ty => clear H end
+  | false => clear H
+  end.
+
 Ltac invert_one_subgoal_nored_gen tac H :=
   let ty := type of H in
   tac H; [idtac]; clear H; notHyp ty; ssubst.
@@ -610,10 +619,11 @@ Ltac simple_invert H :=
   solve [ inversion H ] || invert_one_subgoal_gen invert H.
 Ltac simple_invert_nored H :=
   solve [ inversion H ] || invert_one_subgoal_nored_gen invert H.
-Ltac simple_invert_dep H :=
-  solve [ depelim H ] || invert_one_subgoal_gen depelim H.
 Ltac simple_invert_dep_nored H :=
-  solve [ depelim H ] || invert_one_subgoal_nored_gen depelim H.
+  solve [ depelim H ] ||
+  let ty := type of H in
+  depelim H; [idtac]; try clear_inverted true H ty; notHyp ty; ssubst.
+Ltac simple_invert_dep H := simple_invert_dep_nored H; simpl in *.
 
 Ltac simple_inverting_gen tac :=
   repeat match goal with
@@ -742,7 +752,9 @@ Ltac sdestr_gen dep H :=
 Ltac sinvert_gen dep H :=
   let intro_invert tt :=
     let H1 := fresh "H" in
-    intro H1; sinv_gen dep H1; try clear H1
+    intro H1;
+    let ty := type of H1 in
+    sinv_gen dep H1; try clear_inverted dep H1 ty
   in
   lazymatch type of H with
   | _ -> _ =>
@@ -752,7 +764,7 @@ Ltac sinvert_gen dep H :=
     | [ |- context[H] ] => sdestr_gen dep H
     | [ |- _ ] =>
       let ty := type of H in
-      sinv_gen dep H; tryif clear H then notHyp ty else idtac
+      sinv_gen dep H; tryif clear_inverted dep H ty then notHyp ty else idtac
     end
   end.
 
@@ -781,7 +793,9 @@ Ltac full_einst e tac :=
 Ltac seinvert_gen dep H :=
   let intro_invert tt :=
     let H1 := fresh "H" in
-    intro H1; sinv_gen dep H1; try clear H1
+    intro H1;
+    let ty := type of H1 in
+    sinv_gen dep H1; try clear_inverted dep H1 ty
   in
   lazymatch type of H with
   | _ -> _ =>
@@ -791,7 +805,7 @@ Ltac seinvert_gen dep H :=
     | [ |- context[H] ] => sdestr_gen dep H
     | [ |- _ ] =>
       let ty := type of H in
-      sinv_gen dep H; tryif clear H then noteHyp ty else idtac
+      sinv_gen dep H; tryif clear_inverted dep H ty then noteHyp ty else idtac
     end
   end.
 

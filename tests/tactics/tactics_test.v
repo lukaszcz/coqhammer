@@ -1316,6 +1316,21 @@ Proof.
 Qed.
 End AbstractTransport.
 
+Inductive dvec (A : Type) : nat -> Type :=
+| dnil : dvec A 0
+| dcons : forall n, A -> dvec A n -> dvec A (S n).
+
+(* The premise of the constructor has the name of the inverted hypothesis. *)
+Inductive dvec_all (A : Type) (P : A -> Prop) : forall n, dvec A n -> Prop :=
+| dnil_all : dvec_all A P 0 (dnil A)
+| dcons_all : forall n x v, P x -> dvec_all A P n v -> dvec_all A P (S n) (dcons A n x v).
+
+Lemma dep_inversion_premise (A : Type) (P : A -> Prop) n x (v : dvec A n) :
+  dvec_all A P (S n) (dcons A n x v) -> dvec_all A P n v.
+Proof.
+  sauto lq: on dep: on inv: dvec_all.
+Qed.
+
 Lemma uip_unused_gate (a b : nat) (e : a = a) : b = b.
 Proof.
   Fail uip_rewrite_once.
