@@ -94,6 +94,17 @@ Lemma cvc5_limit : forall n, packet n -> P n.
 Proof. intros n h. hammer. Qed.
 Set Hammer ATPLimit 20.
 
+(* The dep: on batch is tried early on a goal that may need it, and never
+   introduces an axiom under AvoidAxioms. *)
+(* fake-output: cores/vec-inverse.out *)
+Lemma dep_goal : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
+Proof. intros A n v. idtac "begin dep_goal". hammer. Qed.
+Set Hammer AvoidAxioms.
+(* fake-output: cores/vec-inverse.out *)
+Lemma dep_goal_no_axiom : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
+Proof. intros A n v. idtac "end dep_goal". Fail hammer. Abort.
+Unset Hammer AvoidAxioms.
+
 (* A failed reconstruction is followed by another ATP proof only when
    ReconstrRetries allows it. *)
 Set Hammer GSMode 1.

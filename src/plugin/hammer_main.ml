@@ -506,6 +506,106 @@ let closing_batch tac =
      | Nil e -> zero e
      | Cons ((result, state), _) -> set state >> return result)
 
+(* Whether the reconstruction of the goal of [gl] may need dependent elimination
+   ("dep: on"), given the inductive types inverted in the ATP proof.  Plain
+   inversion does not suffice for:
+   - an element of an inverted indexed family that the rest of the goal
+     mentions, unless its indices are variables that can be generalized;
+   - an inverted hypothesis or an equation whose inversion equates dependent
+     pairs: an index has a type that depends on another index, or is built by a
+     constructor with a dependent field;
+   - a proof of [x = x] that the rest of the goal mentions. *)
+let needs_dep_elim gl inverts =
+  let open EConstr in
+  let module R = Context.Rel.Declaration in
+  let evd = Proofview.Goal.sigma gl in
+  (* the hypotheses and the premises of the goal, the innermost first *)
+  let (ctx, concl) =
+    decompose_prod_decls evd
+      (it_mkNamedProd_or_LetIn evd (Proofview.Goal.concl gl) (Proofview.Goal.hyps gl))
+  in
+  let env = push_rel_context ctx (Proofview.Goal.env gl) in
+  (* does one of the last [n] arguments of [t] have a type, not a proposition,
+     that depends on another one of them? *)
+  let dependent_args n t =
+    let (args, _) =
+      Reductionops.whd_decompose_prod_decls env evd (Retyping.get_type_of env evd t)
+    in
+    let rec dependent = function
+      | [] -> false
+      | (k, d, before) :: rest ->
+        (List.exists (fun i -> not (Vars.noccurn evd i (R.get_type d))) (List.init k succ) &&
+         not (UnivGen.QualityOrSet.is_prop
+                (Retyping.get_sort_quality_of (push_rel_context before env) evd
+                   (R.get_type d)))) ||
+        dependent rest
+    in
+    dependent (List.init n (fun j -> (n - j - 1, List.nth args j, List.skipn (j + 1) args)))
+  in
+  let rec equates_pairs t =
+    let (head, args) = decompose_app_list evd t in
+    match kind evd head with
+    | Constr.Construct ((ind, _ as c), _) ->
+      dependent_args (Inductiveops.constructor_nrealdecls env c) head ||
+      List.exists equates_pairs (List.skipn (Inductiveops.inductive_nparams env ind) args)
+    | _ -> false
+  in
+  let mentioned i =
+    not (Vars.noccurn evd i concl) ||
+    List.exists (fun j -> not (Vars.noccurn evd (i - j - 1) (R.get_type (List.nth ctx j))))
+      (List.init (i - 1) Fun.id)
+  in
+  (* the hypotheses of an indexed family: the de Bruijn index, the family, and
+     its parameters and indices *)
+  let elements =
+    List.concat
+      (List.mapi
+         (fun j d ->
+            let ty = Reductionops.whd_all env evd (Vars.lift (j + 1) (R.get_type d)) in
+            let (head, args) = decompose_app_list evd ty in
+            match kind evd head with
+            | Constr.Ind (ind, _) when Inductiveops.inductive_nrealargs env ind > 0 ->
+              [ (j + 1, head, ind, List.chop (Inductiveops.inductive_nparams env ind) args) ]
+            | _ -> [])
+         ctx)
+  in
+  let is_eq ind = Names.Ind.CanOrd.equal ind (Utils.get_inductive "Init.Logic.eq") in
+  let (equations, elements) = List.partition (fun (_, _, ind, _) -> is_eq ind) elements in
+  let elements =
+    List.filter (fun (_, _, ind, _) -> List.exists (Names.Ind.CanOrd.equal ind) inverts) elements
+  in
+  let generalizes i (params, indices) =
+    let rec distinct_vars = function
+      | [] -> true
+      | t :: ts ->
+        isRel evd t && not (List.exists (eq_constr evd t) ts) && distinct_vars ts
+    in
+    distinct_vars indices &&
+    not (List.exists
+           (fun t ->
+              let v = destRel evd t in
+              List.exists (fun p -> not (Vars.noccurn evd v p)) params ||
+              List.exists
+                (fun (j, _, _, (_, indices)) ->
+                   j <> i && mentioned j &&
+                   List.exists (fun u -> not (Vars.noccurn evd v u)) indices)
+                elements)
+           indices)
+  in
+  let needs_element (i, head, ind, (_, indices as args)) =
+    not (generalizes i args) &&
+    (mentioned i ||
+     List.exists equates_pairs indices ||
+     dependent_args (Inductiveops.inductive_nrealdecls env ind) head)
+  in
+  let needs_equation (i, _, _, (params, indices)) =
+    match List.skipn 1 params, indices with
+    | [ x ], [ y ] ->
+      (eq_constr evd x y && mentioned i) || (equates_pairs x && equates_pairs y)
+    | _ -> false
+  in
+  List.exists needs_element elements || List.exists needs_equation equations
+
 let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
     let opts =
@@ -735,6 +835,17 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
     [ (reauto, "srun (eauto)"); (rcongruence, "scongruence");
       (rtrivial, "strivial"); (rfirstorder, "sfirstorder") ]
   in
+  let nodrew_batch =
+    [ (rhauto_nodrew, "hauto drew: off");
+      (rhfcrush_nodrew, "hfcrush drew: off");
+      (rhdauto4, "hauto depth: 4");
+      (rhauto_l_nodrew, "hauto l: on drew: off") ]
+  and dep_batch =
+    [ (rhdauto_lq_dep, "hauto lq: on dep: on");
+      (rhauto_dep, "hauto dep: on");
+      (rsdauto_lq_dep, "sauto lq: on dep: on");
+      (rsauto_dep, "sauto dep: on") ]
+  in
   let tactics = [
       [ (rhauto, "hauto");
         (rqauto, "qauto");
@@ -751,11 +862,7 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
         (rqblast, "qblast");
         (rlhauto, "hauto l: on")
       ];
-      [ (rhauto_nodrew, "hauto drew: off");
-        (rhfcrush_nodrew, "hfcrush drew: off");
-        (rhdauto4, "hauto depth: 4");
-        (rhauto_l_nodrew, "hauto l: on drew: off")
-      ];
+      nodrew_batch;
       [ (rhbauto_lq, "hauto brefl: on lq: on");
         (rhbfcrush, "hfcrush brefl: on");
         (rheauto, "hauto depth: 2 lq: on exh: on");
@@ -771,11 +878,7 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
         (rhbauto_nodrew, "hauto brefl: on drew: off");
         (rhbauto_norew, "hauto brefl: on rew: off")
       ];
-      [ (rhdauto_lq_dep, "hauto lq: on dep: on");
-        (rhauto_dep, "hauto dep: on");
-        (rsdauto_lq_dep, "sauto lq: on dep: on");
-        (rsauto_dep, "sauto dep: on")
-      ];
+      dep_batch
   ]
   in
   let tactics =
@@ -831,10 +934,19 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
      fails, [msg_fail] runs on the goal as it was before clearing. *)
   Proofview.tclORELSE
     ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
-     run 1 pretactics msg_success
-       begin fun () ->
-         hlp 1 tactics
-       end)
+     Proofview.Goal.enter begin fun gl ->
+       let batches =
+         if not !avoid_axioms && needs_dep_elim gl inverts then
+           (* The dep: on tactics may introduce UIP, so the batches that most
+              often prove such goals without it come first: with a premise
+              [v = c (f v)], directed rewriting gets in the way. *)
+           let early = [ List.hd tactics; nodrew_batch; dep_batch ] in
+           early @ List.filter (fun batch -> not (List.memq batch early)) tactics
+         else
+           tactics
+       in
+       run 1 pretactics msg_success (fun () -> hlp 1 batches)
+     end)
     (fun _ -> try_tactic msg_fail)
 
 (* Reports the prover that succeeded and what it used.  Both prover paths end
