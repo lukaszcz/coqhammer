@@ -156,7 +156,10 @@ let cleanup () =
 (* Variables must not be cached under their names: the same name may
    denote a different variable in another section or proof. *)
 
-let cached table compute def =
+(* A definition that cannot be read, such as one too deep for the stack, gets
+   [default], so that premises can still be selected from the others. *)
+let cached table default compute def =
+  let compute def = try compute def with e when recoverable e -> default in
   if hhdef_is_var def then
     compute def
   else
@@ -169,10 +172,10 @@ let cached table compute def =
        value
 
 let get_def_features_cached (def : hhdef) : string list =
-  cached features_cache get_def_features def
+  cached features_cache [] get_def_features def
 
 let get_deps_cached (def : hhdef) : string list =
-  cached deps_cache get_deps def
+  cached deps_cache [] get_deps def
 
 (* The size of a global's feature term is a property of its statement, like its
    features and its dependencies, so it is cached the same way.  Without that,
@@ -181,7 +184,7 @@ let get_deps_cached (def : hhdef) : string list =
    needed them for, and the ranking is their only later reader, so it would
    re-convert the whole candidate set each time. *)
 let get_def_size_cached (def : hhdef) : int =
-  cached sizes_cache (fun def -> hhterm_size (get_def_fea_term def)) def
+  cached sizes_cache max_int (fun def -> hhterm_size (get_def_fea_term def)) def
 
 (* A name is under one of [prefixes] if it begins with any of them.  Each
    filtered module is listed under both its legacy [Stdlib.*] name and its

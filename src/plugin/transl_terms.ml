@@ -15,13 +15,13 @@ open Transl_case
    cannot be computed being none. *)
 let is_proof_var ctx name =
   try Coq_typing.check_proof_var ctx name
-  with e when CErrors.noncritical e -> false
+  with e when Hammer_errors.recoverable e -> false
 
 (* [Coq_typing.check_prop], a type that it cannot classify being no
    proposition. *)
 let is_prop ctx ty =
   try Coq_typing.check_prop ctx ty
-  with e when CErrors.noncritical e -> false
+  with e when Hammer_errors.recoverable e -> false
 
 (* Whether [convert_term] converts [tm] in [ctx] to the erased proof: a proof
    variable, or a full application, possibly to more arguments, of
@@ -399,7 +399,7 @@ let expanded_occurrence ctx ty =
           | (Coq_erasure.TPropSingleton | Coq_erasure.TRegular), _ -> None
           end
       | None -> None
-    with e when CErrors.noncritical e -> None
+    with e when Hammer_errors.recoverable e -> None
   else
     None
 
@@ -595,7 +595,7 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
                match program_fix_sub_components (coqdef_value (Defhash.find helper_name)) with
                | Some(a_ty, rel, f) -> build_program_sub helper_name a_ty rel f x
                | None -> None
-             with e when CErrors.noncritical e -> None
+             with e when Hammer_errors.recoverable e -> None
            end
         | Const cname, args when is_program_fix_sub_constant cname && List.length args >= 6 ->
            let a_ty = List.nth args 0
@@ -635,7 +635,7 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
            in
            build a_ty rel f x lvars
         | _ -> None
-      with e when CErrors.noncritical e -> None
+      with e when Hammer_errors.recoverable e -> None
   in
   match wf_recursion_equation body2 with
   | Some(lvars, body3) ->
@@ -687,14 +687,14 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
             try
               Defhash.add
                 (closed_definition name2 (Const(name2)) ty2)
-            with e when CErrors.noncritical e -> ())
+            with e when Hammer_errors.recoverable e -> ())
         (List.combine names2 types);
       let recarg_is_prop recarg ty =
         try
           let args = Coq_typing.get_type_args ty in
           let (_, recarg_ty) = List.nth args recarg in
           Coq_typing.check_prop (List.rev (fvars @ lvars @ Hhlib.take recarg args)) recarg_ty
-        with e when CErrors.noncritical e ->
+        with e when Hammer_errors.recoverable e ->
           false
       in
       let recargs_available = List.length recargs = List.length names2 in
@@ -1289,7 +1289,7 @@ and convert_bare ctx tm =
         let align_actuals cargs args =
           let is_prop_formal formals actuals ty =
             try Coq_typing.check_prop ctx (simpl (subst_params (List.rev formals) (List.rev actuals) ty))
-            with e when CErrors.noncritical e -> false
+            with e when Hammer_errors.recoverable e -> false
           in
           let required_nonprop_count formals actuals rest_formals =
             let rec count formals actuals acc = function
@@ -1380,7 +1380,7 @@ and convert_bare ctx tm =
                | _ -> None
              end
           | _ -> None
-        with e when CErrors.noncritical e -> None
+        with e when Hammer_errors.recoverable e -> None
       in
       let eta_expand_subset_constructor cname args cargs =
         let provided = List.length args in

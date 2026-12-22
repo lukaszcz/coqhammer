@@ -138,7 +138,7 @@ exception Not_classifiable
 
 let check_prop ctx ty =
   try Coq_typing.check_prop ctx ty
-  with e when CErrors.noncritical e -> raise Not_classifiable
+  with e when Hammer_errors.recoverable e -> raise Not_classifiable
 
 let get_inductive name =
   if Defhash.mem name then
@@ -455,7 +455,7 @@ let split_arity n ty =
    holds no term. *)
 let is_term_position ctx ty =
   (try not (Coq_typing.check_prop ctx ty)
-   with e when CErrors.noncritical e -> false) && not (is_sort ty)
+   with e when Hammer_errors.recoverable e -> false) && not (is_sort ty)
 
 (* Whether the translation lifts [tm] itself, at a term position, to a symbol
    of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
@@ -571,7 +571,7 @@ let expose_index ctx tm =
 let expose_indices ctx index_formals indices =
   let mask =
     try term_index_mask ctx index_formals
-    with e when CErrors.noncritical e -> List.map (fun _ -> false) indices
+    with e when Hammer_errors.recoverable e -> List.map (fun _ -> false) indices
   in
   List.map2
     (fun keep tm -> if keep then expose_index ctx tm else tm)
@@ -688,7 +688,7 @@ let occurrence_indexing ctx indname ty index_formals =
     (fun indices ->
        let index_formals = Lazy.force index_formals in
        try Some (indices, informative_index_mask ctx index_formals)
-       with e when CErrors.noncritical e -> None)
+       with e when Hammer_errors.recoverable e -> None)
 
 let arg_at infos idx =
   try Some (List.find (fun info -> info.arg_index = idx) infos) with Not_found -> None
@@ -730,7 +730,7 @@ let rec carrier_reaches_inductive target visited ty =
                         in
                         carrier_reaches_inductive target (name :: visited) field_ty)
                      (Hhlib.drop params_num cargs)
-                 with e when CErrors.noncritical e ->
+                 with e when Hammer_errors.recoverable e ->
                    (* A malformed or unavailable telescope cannot justify
                       refinement collapse. *)
                    true)
@@ -927,7 +927,7 @@ let constructor_fields_depend_on_params params_num cname =
     List.exists
       (fun (_, ty) -> List.exists (fun name -> var_occurs name ty) param_names)
       (Hhlib.drop params_num cargs)
-  with e when CErrors.noncritical e ->
+  with e when Hammer_errors.recoverable e ->
     true
 
 let classify_shape is_prop_ind has_indices ctor_infos =
@@ -969,7 +969,7 @@ let constructor_info ctx params params_num index_formals cname =
   in
   let mask =
     try informative_index_mask ctx index_formals
-    with e when CErrors.noncritical e -> raise Not_classifiable
+    with e when Hammer_errors.recoverable e -> raise Not_classifiable
   in
   (* [ford_indices] stops with the shortest of its three lists; a declaration
      whose result-index patterns do not align with its own index telescope is

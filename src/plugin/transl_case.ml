@@ -66,7 +66,7 @@ let rigid_clash ctx u t =
   let is_informative ty =
     sort_is_available ty &&
       (try not (Coq_typing.check_prop ctx ty)
-       with e when CErrors.noncritical e -> false)
+       with e when Hammer_errors.recoverable e -> false)
   in
   let rec clash u t =
     match flatten_app (Coq_erasure.budgeted_whnf u),
@@ -96,7 +96,7 @@ let rigid_clash ctx u t =
          some_pair_clashes (constructor_formals c1) args1 args2
     | _ -> false
   in
-  try clash u t with e when CErrors.noncritical e -> false
+  try clash u t with e when Hammer_errors.recoverable e -> false
 
 (***************************************************************************************)
 (* Case expressions: the scrutinee, the branches and the index conditions *)
@@ -351,7 +351,7 @@ let rec infer_term_type ctx = function
             match simpl fn_ty with
             | Prod(name, _, body) -> Some (simpl (substvar name arg body))
             | _ -> None
-          with e when CErrors.noncritical e -> None
+          with e when Hammer_errors.recoverable e -> None
         end
      | None -> None
      end

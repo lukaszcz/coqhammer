@@ -47,7 +47,7 @@ let rec reify v =
 let constructor_hash : (string, bool) Hashtbl.t = Hashtbl.create 257
 
 let find_def name =
-  try Some (Defhash.find name) with e when CErrors.noncritical e -> None
+  try Some (Defhash.find name) with e when Hammer_errors.recoverable e -> None
 
 let is_constructor name =
   match Hashtbl.find_opt constructor_hash name with
@@ -298,7 +298,7 @@ let rec check_prop args ctx tm =
       begin
         try
           is_prop_tgt args (coqdef_type (Defhash.find c))
-        with e when CErrors.noncritical e ->
+        with e when Hammer_errors.recoverable e ->
           false
       end
   | App(x, y) ->

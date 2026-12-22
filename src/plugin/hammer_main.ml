@@ -155,7 +155,7 @@ let expand_projections env sigma c =
 
 let without_projections env evmap t =
   try EConstr.to_constr evmap (expand_projections env evmap (EConstr.of_constr t))
-  with e when CErrors.noncritical e -> t
+  with e when recoverable e -> t
 
 (* A primitive projection's own compatibility constant is defined by that very
    projection ([fun params r => r.(p)]), so expanding it would rewrite the
@@ -314,7 +314,11 @@ let unique_hhdefs hhdefs =
 
 let get_defs env sigma : Hh_term.hhdef list =
   List.map snd (unique_hhdefs
-                  (List.map (hhdef_of_global env sigma) (my_search env)))
+                  (List.filter_map
+                     (fun r ->
+                        try Some (hhdef_of_global env sigma r)
+                        with e when recoverable e -> None)
+                     (my_search env)))
 
 (* The three views of a goal every entry point below starts from.  Building the
    selection context from them is left to the caller: it reads the filtering
@@ -343,7 +347,7 @@ let get_given_lemmas env sigma l : Hh_term.hhdef list =
                               " not found in the environment."))
     in
     try hhdef_of_global env sigma r
-    with e when CErrors.noncritical e ->
+    with e when recoverable e ->
       raise (HammerError ("Lemma " ^ Utils.constr_to_string sigma c ^
                             " cannot be used: " ^ Pp.string_of_ppcmds (CErrors.print e)))
   in

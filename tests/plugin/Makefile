@@ -1,7 +1,7 @@
 COQC ?= rocq c
 
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo singleton_premises.vo case_prop_transl.vo extraction_transl.vo erasure_blacklist.vo spec_transl.vo
-PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo fake_provers.vo hook_modes.vo interrupt.vo $(EXTRACTION_VOS)
+PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo premise_isolation.vo spec_defs.vo fake_provers.vo hook_modes.vo interrupt.vo deep_premise.vo $(EXTRACTION_VOS)
 
 # The tests that pass with no ATP installed, so that CI can run them without
 # depending on an external prover.  plugin_test.vo and transl.vo do prove goals,
@@ -20,13 +20,13 @@ PLUGIN_VOS := transl.vo plugin_test.vo lemma_choice.vo basic.vo bugs.vo def_prem
 # on their form (SHAPES_ONLY); test-extraction also checks what they entail;
 # fake_provers.vo runs hammer with fake provers in place of the real ones and
 # hook_modes.vo the evaluation hook on stored prover outputs; interrupt.vo
-# interrupts tactics that call no ATP.
+# interrupts tactics that call no ATP; deep_premise.vo dumps a problem.
 # Everything else either sets SAutoLimit to 0, which disables that phase and
 # hands the goal to the ATPs, or requires a file that does.  prover_selection.vo
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_transl.vo fake_provers.vo hook_modes.vo interrupt.vo
+NO_PROVER_VOS := plugin_test.vo transl.vo erasure_blacklist.vo arrow_transl.vo type_sharing_transl.vo membership_transl.vo link_erasure_transl.vo defterm_transl.vo lambda_reuse_transl.vo singleton_premises.vo spec_defs.vo spec_transl.vo fake_provers.vo hook_modes.vo interrupt.vo deep_premise.vo
 
 # The helpers of the translation checks; see transl-meaning-lib.sh.
 MEANING_LIB := transl-assert-lib.sh transl-meaning-lib.sh transl-canon.awk atp-lib.sh
@@ -620,6 +620,14 @@ hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.ou
 
 interrupt.vo: interrupt.v
 	htimeout 40 sh -c 'out=$$($(COQC) interrupt.v 2>&1 9>&1) || { echo "$$out"; exit 1; }'
+
+deep_lib.vo: deep_lib.v
+	$(COQC) deep_lib.v
+
+deep_premise.vo: deep_premise.v deep_lib.vo
+	OCAMLRUNPARAM=l=64k $(COQC) deep_premise.v
+	grep -Fq "fof('deep_lib.small', axiom" deep_premise.p
+	grep -Eq '^fof\(.*conjecture' deep_premise.p
 
 clean:
 	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d

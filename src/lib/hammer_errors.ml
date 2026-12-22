@@ -2,14 +2,15 @@ exception HammerError of string
 exception HammerFailure of string
 exception HammerTacticError of string
 
+(* Whether a handler may turn [e] into a default: whether it is no interrupt or
+   timeout.  Unlike [CErrors.noncritical], this holds of a stack overflow or an
+   anomaly, which should cost only the part of a problem that raises it. *)
+let recoverable = function
+  | Sys.Break | Control.Timeout -> false
+  | _ -> not (Memprof_coq.is_interrupted ())
+
 let catch_errors (f : unit -> 'a) (g : exn -> 'a) =
-  try
-    f ()
-  with
-  | (Sys.Break | Control.Timeout) as e ->
-     raise e
-  | e ->
-     g e
+  try f () with e when recoverable e -> g e
 
 let try_bind_fun (x : 'a) (f : 'a -> 'b) (g : Pp.t -> 'b) =
   try
@@ -23,11 +24,11 @@ let try_bind_fun (x : 'a) (f : 'a -> 'b) (g : Pp.t -> 'b) =
      g (Pp.str msg)
   | Failure s ->
      g (Pp.str @@ "CoqHammer bug: please report: " ^ s)
-  | (Sys.Break | Control.Timeout) as e ->
-     raise e
   | CErrors.UserError p ->
      g p
-  | e ->
+  | Stack_overflow ->
+     g (Pp.str "Hammer failed: stack overflow")
+  | e when recoverable e ->
      g (Pp.str @@ "CoqHammer bug: please report: " ^ Printexc.to_string e)
 
 let try_fun f g = try_bind_fun () f g

@@ -116,7 +116,7 @@ let reinit (lst : hhdef list) =
       List.iter Defhash.add logop_defs;
       if opt_hastype then
         Defhash.add ("$HasType", Const("$HasType"), hastype_type, SortType)
-    with e when CErrors.noncritical e -> ()
+    with e when Hammer_errors.recoverable e -> ()
   end;
   add_defs lst
 
@@ -140,6 +140,16 @@ let coq_axioms = [
             (mk_hastype (Var("X")) (Const("Set")))
             (mk_hastype (Var("X")) (Const("Type")))))
     ]
+
+(* [make ()], or [default] where it fails, so that a part of a declaration or
+   a premise that cannot be translated, such as one too deep for the stack,
+   does not cost the rest of the problem.  The lifts and cache entries of the
+   failed translation are retracted, their axioms being lost. *)
+let contained name default make =
+  try fst (Hashing.tentative_lifts make)
+  with e when Hammer_errors.recoverable e ->
+    log 1 ("cannot translate " ^ name ^ ": " ^ Printexc.to_string e);
+    default
 
 let add_def_axioms ((name, value, ty, srt) as def) =
   debug 2 (fun () -> print_endline ("add_def_axioms: " ^ name));
@@ -195,9 +205,10 @@ let add_def_axioms ((name, value, ty, srt) as def) =
          prop_to_formula [] ty >>= fun r ->
          add_axiom (mk_axiom name r)
        else
-         add_typing_axiom name ty >> add_def_eq_axiom def
+         add_typing_axiom name ty >>
+         contained name (return ()) (fun () -> add_def_eq_axiom def)
      end >>= fun () ->
-     add_local_fact name ty
+     contained name (return ()) (fun () -> add_local_fact name ty)
 
 (***************************************************************************************)
 (* Axioms hash *)
@@ -247,11 +258,13 @@ let translate name =
   compose_axioms
     (axs :: List.filter_map (Hashtbl.find_opt definition_bundles) dependencies)
 
+(* A declaration that cannot be translated gets no axioms. *)
 let retranslate lst =
   List.iter
     begin fun name ->
       if not (Axhash.mem name) then
-        Axhash.add name (translate name)
+        Axhash.add name
+          (contained name [] (fun () -> translate name))
     end
     lst
 
@@ -327,10 +340,14 @@ let begin_problem defs hyps =
 (* Output *)
 
 let output_problem_axioms fmt oc name axioms =
-  Tptp_out.write_fol_problem fmt
-    (output_string oc)
-    (List.remove_assoc name axioms)
-    (name, List.assoc name axioms)
+  match List.assoc_opt name axioms with
+  | None ->
+     raise (Hammer_errors.HammerError "The conjecture cannot be translated.")
+  | Some conjecture ->
+     Tptp_out.write_fol_problem fmt
+       (output_string oc)
+       (List.remove_assoc name axioms)
+       (name, conjecture)
 
 let output_problem fmt oc name deps =
   output_problem_axioms fmt oc name (get_axioms (name :: deps))
