@@ -38,6 +38,8 @@ Inductive huge : nat -> Prop :=
 | huge0 : huge 0
 | huge1 : forall n, huge n -> huge (S n)
 | huge2 : huge 4000.
+Inductive some_pred (P : (nat -> Prop) -> Prop) : Prop :=
+  sp : forall Q, P Q -> some_pred P.
 
 Redirect "spec_transl.d/d_vec" Hammer_transl "vec".
 Redirect "spec_transl.d/d_ev" Hammer_transl "ev".
@@ -75,6 +77,12 @@ Goal forall n (h : huge (S n)) (g : ev (S (S n))), False.
 Proof.
   intros n h g.
   hammer_dump "huge.p".
+Abort.
+
+Goal some_pred (@all nat) -> False.
+Proof.
+  intros h.
+  hammer_dump "quantifier.p".
 Abort.
 
 Goal forall m (h1 : lk m) (h2 : lk m), False.

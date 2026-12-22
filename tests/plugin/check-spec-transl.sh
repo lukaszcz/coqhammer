@@ -171,6 +171,8 @@ fails facts.p '^\$_hinv_y\$' "the local fact of fin k at k = S m keeps the case 
   '?[Z]: {y} = {D.FS_$a2}({m}, Z)' \
   "the local fact of fin k at k = S m keeps the case FS" '{y} = {D.F1_$a1}({m})'
 lacks nofacts.p "unset, no local facts" "^fof\\('\\\$_hinv_"
+# The field P Q of some_pred applies the quantifier that h gives for P.
+has quantifier.p "the local fact of a family at a quantifier" "^fof\\('\\\$_hinv_h"
 # The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
 # layer: t states its fact.
 holds tyidx.p '^\$_hinv_t\$' "the local fact of a proof-indexed family" \

@@ -662,11 +662,10 @@ let disjoin = saturating_mul
    [(a & ~b) | (~a & b)], whose distribution would count clauses such as
    [a | ~a].
 
-   An atom is a variable, a constant that is not a logical one, or an
-   application of either.  [$True] and [$False] are atoms, since the TPTP
-   writer prints them as [p($True)] and [p($False)]; so is [=] at three
-   arguments, an equality that stands as a term, as where a template puts
-   [eq A] for a parameter [R] and a field states [R x y]. *)
+   Any other formula is an atom, as the TPTP writer prints it: [$True] and
+   [$False], and a logical constant that is not at the arguments of its
+   connective, as where a template puts [eq A] for a parameter [R] and a field
+   states [R x y], or [@all A] for [P] and it states [P Q]. *)
 let clause_estimate fm =
   let literal = 1 in
   (* the estimates of [fm] asserted and denied *)
@@ -687,14 +686,7 @@ let clause_estimate fm =
           (conjoin (disjoin na pb) (disjoin nb pa),
            conjoin (disjoin pa pb) (disjoin na nb))
        end
-    | Equal _ -> (literal, literal)
-    | Var _ | Const _ | App _ ->
-       begin match flatten_app fm with
-       | (Var _, _) -> (literal, literal)
-       | (Const c, _) when not (is_logop c) -> (literal, literal)
-       | (Const "=", [_; _; _]) -> (literal, literal)
-       | _ -> invalid_arg "Spec_rules.clause_estimate"
-       end
+    | Equal _ | Var _ | Const _ | App _ -> (literal, literal)
     | _ -> invalid_arg "Spec_rules.clause_estimate"
   in
   fst (both fm)
