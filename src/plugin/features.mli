@@ -64,8 +64,10 @@ val choose_given_lemmas : hhdef list (* hyps *) -> hhdef list (* defs *) ->
 
 (* Look up the predictor's output in the context's filtered definition table.
    Predictions are returned in the predictor's ranking order, best first;
-   unknown names are dropped and the list length is at most [pred_num]. *)
-val run_predict : selection_ctx -> string (* file name (from `extract`) *) ->
+   unknown names are dropped and the list length is at most [pred_num].
+   [command] runs the predictor: [Sys.command], the default, inside a job of
+   [Parallel], and [Parallel.command] elsewhere. *)
+val run_predict : ?command:(string -> int) -> selection_ctx -> string (* file name (from `extract`) *) ->
   int (* pred_num *) -> string (* pred_method *) ->
   hhdef list (* predictions *)
 

@@ -1,3 +1,8 @@
+let start progress time jobs =
+  let p = Parallel.create progress time in
+  Parallel.start p jobs;
+  p
+
 let read_all p =
   let rec go acc =
     match Parallel.next p with
@@ -10,7 +15,7 @@ let read_all p =
 let test_long_results () =
   let result i = (i, String.make 100_000 'x') in
   let positions = List.init 8 Fun.id in
-  let p = Parallel.start ignore 30. (List.map (fun i _ -> result i) positions) in
+  let p = start ignore 30. (List.map (fun i _ -> result i) positions) in
   Unix.sleepf 0.2;
   let results = read_all p in
   Parallel.stop p;
@@ -22,7 +27,7 @@ let test_failed_jobs () =
   let jobs =
     [(fun report -> report 0; Unix._exit 1); (fun _ -> failwith "job"); (fun _ -> 2)]
   in
-  let p = Parallel.start (fun i -> failed := i :: !failed) 30. jobs in
+  let p = start (fun i -> failed := i :: !failed) 30. jobs in
   assert (read_all p = [2]);
   Parallel.stop p;
   assert (!failed = [0])
@@ -31,7 +36,7 @@ let test_failed_jobs () =
 let test_stop_command () =
   let (r, w) = Unix.pipe () in
   let job _ = Unix.dup2 w Unix.stdout; Sys.command "echo; sleep 30" in
-  let p = Parallel.start ignore 30. [job] in
+  let p = start ignore 30. [job] in
   Unix.close w;
   let ic = Unix.in_channel_of_descr r in
   assert (input_line ic = "");
@@ -39,7 +44,22 @@ let test_stop_command () =
   assert (Unix.select [r] [] [] 10. <> ([], [], []));
   assert (match input_char ic with _ -> false | exception End_of_file -> true)
 
+(* An interrupt sent only to this process stops the command of [command], which
+   holds the pipe open *)
+let test_command () =
+  assert (Parallel.command "exit 3" = 3);
+  let (r, w) = Unix.pipe () in
+  Sys.catch_break true;
+  let interrupt = "kill -INT " ^ string_of_int (Unix.getpid ()) in
+  let fd : int = Obj.magic w in
+  let cmd = interrupt ^ "; sleep 30 >&" ^ string_of_int fd in
+  assert (match Parallel.command cmd with _ -> false | exception Sys.Break -> true);
+  Sys.catch_break false;
+  Unix.close w;
+  assert (Unix.select [r] [] [] 10. <> ([], [], []))
+
 let () =
   test_long_results ();
   test_failed_jobs ();
-  test_stop_command ()
+  test_stop_command ();
+  test_command ()

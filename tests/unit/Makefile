@@ -3,7 +3,7 @@
 # installed plugin: coq_makefile installs hammer_plugin.cmxa without the
 # companion .a, so the installed package cannot be linked into an executable.
 # Hammer_lib is packed under the name the plugin sources open it by; its
-# error module is a stub (see stubs/hammer_errors.ml).
+# error module and Rocq's Control are stubs (see stubs/).
 
 OCAMLFIND ?= ocamlfind
 ROOT := ../..
@@ -22,7 +22,7 @@ all:
 	@set -e; \
 	rm -rf $(BUILD); \
 	mkdir -p $(BUILD); \
-	cp $(ROOT)/src/lib/hhlib.ml stubs/hammer_errors.ml $(BUILD)/; \
+	cp $(ROOT)/src/lib/hhlib.ml stubs/*.ml $(BUILD)/; \
 	for m in $(MODULES); do \
 	  if [ -f $(ROOT)/src/plugin/$$m.mli ]; then \
 	    cp $(ROOT)/src/plugin/$$m.mli $(BUILD)/; \
@@ -32,17 +32,18 @@ all:
 	for t in $(TESTS); do cp $$t.ml $(BUILD)/; done; \
 	cd $(BUILD); \
 	for m in $(LIB); do \
-	  $(OCAMLFIND) ocamlopt -package str,unix -for-pack Hammer_lib -c $$m.ml; \
+	  $(OCAMLFIND) ocamlopt -package str,threads.posix -for-pack Hammer_lib -c $$m.ml; \
 	done; \
-	$(OCAMLFIND) ocamlopt -package str,unix -pack -o hammer_lib.cmx \
+	$(OCAMLFIND) ocamlopt -package str,threads.posix -pack -o hammer_lib.cmx \
 	  $(addsuffix .cmx,$(LIB)); \
+	$(OCAMLFIND) ocamlopt -c control.ml; \
 	for m in $(MODULES); do \
-	  if [ -f $$m.mli ]; then $(OCAMLFIND) ocamlopt -package str,unix -c $$m.mli; fi; \
-	  $(OCAMLFIND) ocamlopt -package str,unix -c $$m.ml; \
+	  if [ -f $$m.mli ]; then $(OCAMLFIND) ocamlopt -package str,threads.posix -c $$m.mli; fi; \
+	  $(OCAMLFIND) ocamlopt -package str,threads.posix -c $$m.ml; \
 	done; \
 	for t in $(TESTS); do \
-	  $(OCAMLFIND) ocamlopt -package str,unix -linkpkg -o $$t \
-	    hammer_lib.cmx $(addsuffix .cmx,$(MODULES)) $$t.ml; \
+	  $(OCAMLFIND) ocamlopt -package str,threads.posix -linkpkg -o $$t \
+	    hammer_lib.cmx control.cmx $(addsuffix .cmx,$(MODULES)) $$t.ml; \
 	  ./$$t; \
 	done
 

@@ -478,17 +478,33 @@ let check_goal_prop gl =
 
 (***************************************************************************************)
 
-(* Stops the batch of provers whose proofs a hammer call reconstructs.  An
-   exception raised by hammer's own code or while it waits for the
-   reconstruction tactics, such as an interrupt, stops it at once; one that
-   escapes the replay of a tactic leaves it to the next hammer call. *)
+(* Stops the batch of provers whose proofs a hammer call reconstructs. *)
 let stop_open_batch = ref (fun () -> ())
 
-let stopping_on_error f =
-  try f () with e ->
-    let e = Exninfo.capture e in
-    !stop_open_batch ();
-    Exninfo.iraise e
+(* The first success of [tac ()], stopping the open batch however [tac] ends:
+   also with an interrupt, an exception that the tactic monad does not catch
+   and that may arrive in any tactic run while the batch is open.  As in
+   [Proofview.tclTIMEOUT], the lifted unit makes [tac] run inside the
+   handler. *)
+let closing_batch tac =
+  let open Logic_monad in
+  let open BackState in
+  let tac =
+    lift (NonLogical.return ()) >>= fun () -> Proofview.UnsafeRepr.repr (tac ())
+  in
+  let run state () =
+    match NonLogical.run (BackState.repr (BackState.run tac state)) with
+    | result -> !stop_open_batch (); result
+    | exception e ->
+       let e = Exninfo.capture e in
+       !stop_open_batch ();
+       Exninfo.iraise e
+  in
+  Proofview.UnsafeRepr.make
+    (get >>= fun state ->
+     lift (NonLogical.make (run state)) >>= function
+     | Nil e -> zero e
+     | Cons ((result, state), _) -> set state >> return result)
 
 let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
@@ -781,11 +797,8 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
       end
       (fun _ -> tactics)
   in
-  let partac limit tacs cont =
-    stopping_on_error (fun () -> Hhpartac.partac limit tacs cont)
-  in
   let run limit tacs f_success f_failure =
-    partac limit (List.map fst tacs)
+    Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
         if k >= 0 then
           let name = snd (List.nth tacs k) in
@@ -900,12 +913,9 @@ let run_gs_provers hyps deps goal clean seq =
      in
      let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
      Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
-     let batch =
-       try
-         Parallel.start report_failed time jobs
-       with e ->
-         clean (); raise e
-     in
+     let batch = Parallel.create report_failed time in
+     stop_open_batch := (fun () -> Parallel.stop batch);
+     (try Parallel.start batch jobs with e -> clean (); raise e);
      let arrived = ref [] in
      let note ((idx, _, _) as proof) =
        arrived := idx :: !arrived;
@@ -1223,7 +1233,6 @@ let hammer_main_tac env sigma gl mode =
     Msg.info ("Reconstructing the proof...");
     run_tactics clear_ids deps defs inverts
       begin fun tac ->
-        rd.batch.stop ();
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
                     tac ^ mk_lst_str " use:" sdeps ^
@@ -1231,35 +1240,32 @@ let hammer_main_tac env sigma gl mode =
                         mk_lst_str " inv:" sinverts ^ ".")
       end
       begin fun () ->
-        stopping_on_error begin fun () ->
-          let pending = arrived rd seen pending in
-          let (finished, running) = rd.batch.slots () in
-          let retry_exists =
-            pending <> [] || running <> [] ||
-            retry_available (finished @ rd.tried)
+        let pending = arrived rd seen pending in
+        let (finished, running) = rd.batch.slots () in
+        let retry_exists =
+          pending <> [] || running <> [] ||
+          retry_available (finished @ rd.tried)
+        in
+        if retry_exists && round < !Opt.reconstr_retries then
+          begin
+            Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
+            next_proof rd (round + 1) seen pending
+          end
+        else
+          let msg =
+            if retry_exists then
+              reconstruction_failure_msg ^
+              "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
+            else
+              reconstruction_failure_msg
           in
-          if retry_exists && round < !Opt.reconstr_retries then
-            begin
-              Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
-              next_proof rd (round + 1) seen pending
-            end
-          else
-            let msg =
-              if retry_exists then
-                reconstruction_failure_msg ^
-                "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
-              else
-                reconstruction_failure_msg
-            in
-            raise (HammerFailure msg)
-        end
+          raise (HammerFailure msg)
       end
       begin fun k ->
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
-  !stop_open_batch ();
-  stopping_on_error (fun () -> attempt 0 [] [] [])
+  attempt 0 [] [] []
 
 let hammer_tac mode =
   Proofview.Goal.enter
@@ -1269,6 +1275,7 @@ let hammer_tac mode =
     Proofview.tclORELSE
       (try_sauto ())
       begin fun _ ->
+        closing_batch @@ fun () ->
         try_tactic begin fun () ->
           if not !provers_detected then
             begin

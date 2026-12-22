@@ -449,6 +449,15 @@ let call_provers_par provers base ofname =
   | None -> raise (HammerFailure "ATPs failed to find a proof")
   | Some x -> x
 
+(* [call_provers] in a child, so that an interrupt stops the prover.  Each
+   prover keeps its own time limit. *)
+let call_provers_seq provers base ofname =
+  match
+    Parallel.run_parallel infinity [fun _ -> call_provers provers base ofname]
+  with
+  | None -> raise (HammerFailure "ATPs failed to find a proof")
+  | Some x -> x
+
 (******************************************************************************)
 (* Main functions *)
 
@@ -574,14 +583,14 @@ let predict ?only deps1 hyps deps goal =
   let call, provers =
     match only with
     | Some prover -> call_provers, [prover]
-    | None -> (if !Opt.parallel_mode then call_provers_par else call_provers), provers
+    | None -> (if !Opt.parallel_mode then call_provers_par else call_provers_seq), provers
   in
   with_problem_files provers deps1 hyps deps goal (call provers)
 
 (******************************************************************************)
 
 let detect_eprover () =
-  if Sys.command "eprover --version 2>&1 >/dev/null" = 0 then
+  if Parallel.command "eprover --version 2>&1 >/dev/null" = 0 then
     begin
       Msg.info "Eprover found";
       true
@@ -594,7 +603,7 @@ let detect_eprover () =
     end
 
 let detect_vampire () =
-  if Sys.command "vampire --version 2>&1 >/dev/null" = 0 then
+  if Parallel.command "vampire --version 2>&1 >/dev/null" = 0 then
     begin
       Msg.info "Vampire found";
       true
@@ -607,7 +616,7 @@ let detect_vampire () =
     end
 
 let command_succeeds cmd =
-  Sys.command (cmd ^ " >/dev/null 2>&1") = 0
+  Parallel.command (cmd ^ " >/dev/null 2>&1") = 0
 
 let z3_supports_tptp bin =
   let fname = Opt.temp_file "coqhammer-z3-detect" ".p" in
@@ -616,16 +625,16 @@ let z3_supports_tptp bin =
     output_string oc "fof(coqhammer_z3_detect, conjecture, $true).\n";
     close_out oc;
     let ret =
-      Sys.command
+      Parallel.command
         (z3_name bin ^ " " ^ z3_call_args bin fname ^ " >/dev/null 2>&1")
     in
     Sys.remove fname;
     ret = 0
-  with _ ->
+  with e ->
     begin
       try Sys.remove fname with _ -> ()
     end;
-    false
+    if recoverable e then false else raise e
 
 let detect_z3 () =
   if command_succeeds "z3_tptp -h" then
@@ -648,7 +657,7 @@ let detect_z3 () =
     end
 
 let detect_cvc5 () =
-  if Sys.command "cvc5 --version 2>&1 >/dev/null" = 0 then
+  if Parallel.command "cvc5 --version 2>&1 >/dev/null" = 0 then
     begin
       Msg.info "CVC5 found";
       true

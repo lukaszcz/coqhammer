@@ -70,28 +70,13 @@ let worker time tac =
 let rec restart_on_eintr f x =
   try f x with Unix.Unix_error (Unix.EINTR, _, _) -> restart_on_eintr f x
 
-(* [f ()] with SIGINT and SIGALRM blocked in the calling thread, so
-   that neither Ctrl-C ([Sys.Break]) nor an enclosing [Timeout] can
-   interrupt it; a signal arriving meanwhile is delivered when [f]
-   returns.  [Fun.protect] is not used: the exception of that signal,
-   raised while the mask is restored, must propagate as itself rather
-   than as [Fun.Finally_raised]. *)
-let with_signals_blocked f =
-  let old = Thread.sigmask Unix.SIG_BLOCK [Sys.sigint; Sys.sigalrm] in
-  let restore () = ignore (Thread.sigmask Unix.SIG_SETMASK old) in
-  match f () with
-  | r -> restore (); r
-  | exception e ->
-     let e = Exninfo.capture e in
-     restore ();
-     Exninfo.iraise e
-
 (* The workers forked and not yet reaped are kept in [unreaped].  The
    kernel cannot recycle the pid of a child until it is reaped, so
    only these pids may be signalled: any other may by now denote an
    unrelated process, or a child started by other code in this
    process.  To keep the record exact, a worker is added to it and
-   removed from it with signals blocked (see [with_signals_blocked]),
+   removed from it with signals blocked (see
+   [Hhlib.with_signals_blocked]),
    in the same step as it is forked or reaped. *)
 
 (* Poll the worker [pid] without blocking, removing it from [unreaped]
@@ -115,7 +100,7 @@ let poll_worker unreaped pid =
    blocking signals for the whole cleanup delays an interrupt only
    briefly. *)
 let kill_children unreaped =
-  with_signals_blocked
+  Hhlib.with_signals_blocked
     (fun () ->
       List.iter
         (fun pid ->
@@ -181,7 +166,7 @@ let await time unreaped pids =
   let rec poll running interval =
     Control.check_for_interrupt ();
     let polled =
-      with_signals_blocked
+      Hhlib.with_signals_blocked
         (fun () ->
           List.map (fun pid -> (pid, poll_worker unreaped pid)) running)
     in
@@ -230,7 +215,7 @@ let partac time lst0 cont =
           [worker] has detached it from the toplevel, and to the parent
           only once the pid is recorded. *)
        match
-         with_signals_blocked
+         Hhlib.with_signals_blocked
            (fun () ->
              match Unix.fork () with
              | 0 -> Some (worker time tac)

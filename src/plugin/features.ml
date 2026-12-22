@@ -396,7 +396,7 @@ let choose_given_lemmas (hyps : hhdef list) (defs : hhdef list) (lems : hhdef li
   in
   List.filter (fun def -> Hhlib.StringSet.mem (get_hhdef_name def) objs) defs
 
-let run_predict (ctx : selection_ctx) fname pred_num pred_method =
+let run_predict ?(command = Sys.command) (ctx : selection_ctx) fname pred_num pred_method =
   let oname = Opt.temp_file ("coqhammer_out" ^ pred_method ^ string_of_int pred_num) "" in
   let cmd = !Opt.predict_path ^ " " ^ fname ^ "fea " ^ fname ^ "dep " ^
     fname ^ "seq -n " ^ string_of_int pred_num ^
@@ -408,7 +408,7 @@ let run_predict (ctx : selection_ctx) fname pred_num pred_method =
                  string_of_int pred_num ^ ")...");
   if !Opt.debug_mode then
     Msg.info cmd;
-  let ret = Sys.command cmd in
+  let ret = command cmd in
   if ret <> 0 then
     begin
       (* sh exits with 127 when the command cannot be found *)
@@ -516,7 +516,7 @@ let predict (ctx : selection_ctx) (hyps : hhdef list) (goal : hhdef) : hhdef lis
   let fname = extract ctx hyps goal in
   try
     let predicted =
-      run_predict ctx fname !Opt.predictions_num !Opt.predict_method
+      run_predict ~command:Parallel.command ctx fname !Opt.predictions_num !Opt.predict_method
     in
     let r = merge_def_slots ctx !Opt.predictions_num predicted in
     clean fname;
