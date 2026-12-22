@@ -17,6 +17,12 @@ let is_proof_var ctx name =
   try Coq_typing.check_proof_var ctx name
   with e when CErrors.noncritical e -> false
 
+(* [Coq_typing.check_prop], a type that it cannot classify being no
+   proposition. *)
+let is_prop ctx ty =
+  try Coq_typing.check_prop ctx ty
+  with e when CErrors.noncritical e -> false
+
 (* Whether [convert_term] converts [tm] in [ctx] to the erased proof: a proof
    variable, or a full application, possibly to more arguments, of
    [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl]. *)
@@ -243,7 +249,7 @@ let record_type_lift_shape eligible cctx cty =
       else
         match cty with
         | Prod(vname, ty1, ty2) ->
-           if (try Coq_typing.check_prop cctx ty1 with _ -> false) then
+           if is_prop cctx ty1 then
              "prop_domain"
            else if not (var_occurs vname ty2) then
              (* a non-dependent non-Prop-domain product which the eligibility
@@ -283,8 +289,7 @@ let binder_erasure_profile ctx tm =
   let rec collect ctx tm acc =
     match tm with
     | Lam(vname, ty, body) ->
-       let erased = try Coq_typing.check_prop ctx ty with _ -> false in
-       collect ((vname, ty) :: ctx) body (erased :: acc)
+       collect ((vname, ty) :: ctx) body (is_prop ctx ty :: acc)
     | _ -> List.rev acc
   in
   collect ctx tm []
@@ -590,7 +595,7 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
                match program_fix_sub_components (coqdef_value (Defhash.find helper_name)) with
                | Some(a_ty, rel, f) -> build_program_sub helper_name a_ty rel f x
                | None -> None
-             with _ -> None
+             with e when CErrors.noncritical e -> None
            end
         | Const cname, args when is_program_fix_sub_constant cname && List.length args >= 6 ->
            let a_ty = List.nth args 0
@@ -630,7 +635,7 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
            in
            build a_ty rel f x lvars
         | _ -> None
-      with _ -> None
+      with e when CErrors.noncritical e -> None
   in
   match wf_recursion_equation body2 with
   | Some(lvars, body3) ->
@@ -682,14 +687,14 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
             try
               Defhash.add
                 (closed_definition name2 (Const(name2)) ty2)
-            with _ -> ())
+            with e when CErrors.noncritical e -> ())
         (List.combine names2 types);
       let recarg_is_prop recarg ty =
         try
           let args = Coq_typing.get_type_args ty in
           let (_, recarg_ty) = List.nth args recarg in
           Coq_typing.check_prop (List.rev (fvars @ lvars @ Hhlib.take recarg args)) recarg_ty
-        with _ ->
+        with e when CErrors.noncritical e ->
           false
       in
       let recargs_available = List.length recargs = List.length names2 in
@@ -1284,7 +1289,7 @@ and convert_bare ctx tm =
         let align_actuals cargs args =
           let is_prop_formal formals actuals ty =
             try Coq_typing.check_prop ctx (simpl (subst_params (List.rev formals) (List.rev actuals) ty))
-            with _ -> false
+            with e when CErrors.noncritical e -> false
           in
           let required_nonprop_count formals actuals rest_formals =
             let rec count formals actuals acc = function
@@ -1302,9 +1307,7 @@ and convert_bare ctx tm =
             | [] -> (List.rev actuals, rest_args)
             | (formal_name, formal_ty) :: formals2 ->
                let formal_ty = simpl (subst_params (List.rev formals) (List.rev actuals) formal_ty) in
-               let formal_is_prop =
-                 try Coq_typing.check_prop ctx formal_ty with _ -> false
-               in
+               let formal_is_prop = is_prop ctx formal_ty in
                begin match rest_args with
                | arg :: args2 ->
                   if formal_is_prop &&
@@ -1377,7 +1380,7 @@ and convert_bare ctx tm =
                | _ -> None
              end
           | _ -> None
-        with _ -> None
+        with e when CErrors.noncritical e -> None
       in
       let eta_expand_subset_constructor cname args cargs =
         let provided = List.length args in

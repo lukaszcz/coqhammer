@@ -94,7 +94,7 @@ let massoc x lst =
 let string_begins_with s1 s2 =
   try
     String.sub s1 0 (String.length s2) = s2
-  with _ ->
+  with Invalid_argument _ ->
     false
 
 let drop_prefix s pref =

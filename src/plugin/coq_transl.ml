@@ -116,7 +116,7 @@ let reinit (lst : hhdef list) =
       List.iter Defhash.add logop_defs;
       if opt_hastype then
         Defhash.add ("$HasType", Const("$HasType"), hastype_type, SortType)
-    with _ -> ()
+    with e when CErrors.noncritical e -> ()
   end;
   add_defs lst
 

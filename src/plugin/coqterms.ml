@@ -466,7 +466,7 @@ let dsubst ?(fresh = refresh_varname) lst tm =
   let getname x i acc =
     try
       (List.assoc i acc, acc)
-    with _ ->
+    with Not_found ->
       let name = fresh x
       in
       (name, (i, name) :: acc)
@@ -476,7 +476,7 @@ let dsubst ?(fresh = refresh_varname) lst tm =
       let name2 = List.assoc n acc
       in
       ((name2, ty, v), List.remove_assoc n acc)
-    with _ ->
+    with Not_found ->
       (* we're in this case if Var(name) does not occur free *)
       ((fresh name, ty, v), acc)
   in
@@ -488,7 +488,7 @@ let dsubst ?(fresh = refresh_varname) lst tm =
             let name2 = List.assoc k acc
             in
             (name2 :: names2, List.remove_assoc k acc, k + 1)
-          with _ ->
+          with Not_found ->
             (name :: names2, acc, k + 1)
         end
         ([], acc, n)
@@ -513,7 +513,7 @@ let dsubst ?(fresh = refresh_varname) lst tm =
                      in
                      (Var(name), acc2)
                    end
-                 with _ ->
+                 with Failure _ ->
                    begin
                      match Hhlib.massoc x lst with
                      | Some v -> (Lazy.force v, acc)

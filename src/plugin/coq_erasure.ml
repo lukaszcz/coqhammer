@@ -137,7 +137,8 @@ let clear () =
 exception Not_classifiable
 
 let check_prop ctx ty =
-  try Coq_typing.check_prop ctx ty with _ -> raise Not_classifiable
+  try Coq_typing.check_prop ctx ty
+  with e when CErrors.noncritical e -> raise Not_classifiable
 
 let get_inductive name =
   if Defhash.mem name then
@@ -687,7 +688,7 @@ let occurrence_indexing ctx indname ty index_formals =
     (fun indices ->
        let index_formals = Lazy.force index_formals in
        try Some (indices, informative_index_mask ctx index_formals)
-       with _ -> None)
+       with e when CErrors.noncritical e -> None)
 
 let arg_at infos idx =
   try Some (List.find (fun info -> info.arg_index = idx) infos) with Not_found -> None
@@ -729,7 +730,7 @@ let rec carrier_reaches_inductive target visited ty =
                         in
                         carrier_reaches_inductive target (name :: visited) field_ty)
                      (Hhlib.drop params_num cargs)
-                 with _ ->
+                 with e when CErrors.noncritical e ->
                    (* A malformed or unavailable telescope cannot justify
                       refinement collapse. *)
                    true)
@@ -926,7 +927,7 @@ let constructor_fields_depend_on_params params_num cname =
     List.exists
       (fun (_, ty) -> List.exists (fun name -> var_occurs name ty) param_names)
       (Hhlib.drop params_num cargs)
-  with _ ->
+  with e when CErrors.noncritical e ->
     true
 
 let classify_shape is_prop_ind has_indices ctor_infos =
@@ -968,7 +969,7 @@ let constructor_info ctx params params_num index_formals cname =
   in
   let mask =
     try informative_index_mask ctx index_formals
-    with _ -> raise Not_classifiable
+    with e when CErrors.noncritical e -> raise Not_classifiable
   in
   (* [ford_indices] stops with the shortest of its three lists; a declaration
      whose result-index patterns do not align with its own index telescope is

@@ -46,6 +46,9 @@ let rec reify v =
    leaving a branch unpruned or a fixpoint folded is always safe. *)
 let constructor_hash : (string, bool) Hashtbl.t = Hashtbl.create 257
 
+let find_def name =
+  try Some (Defhash.find name) with e when CErrors.noncritical e -> None
+
 let is_constructor name =
   match Hashtbl.find_opt constructor_hash name with
   | Some b -> b
@@ -56,11 +59,11 @@ let is_constructor name =
        | _ -> ty
      in
      let b =
-       match (try Some (Defhash.find name) with _ -> None) with
+       match find_def name with
        | Some (_, Const c, ty, _) when c = name ->
           begin match flatten_app (target ty) with
           | Const indname, _ ->
-             begin match (try Some (Defhash.find indname) with _ -> None) with
+             begin match find_def indname with
              | Some (_, IndType(_, constrs, _), _, _) -> List.mem name constrs
              | _ -> false
              end
@@ -139,7 +142,7 @@ let eval (tm : coqterm) : coqvalue =
       end
     | Const(c) ->
       begin
-        let tm2 = try coqdef_value (Defhash.find c) with _ -> tm
+        let tm2 = Option.cata coqdef_value tm (find_def c)
         in
         if tm2 = tm then
           N (CONST c)
@@ -186,7 +189,9 @@ let eval (tm : coqterm) : coqvalue =
           begin
             let (v, args) = flatten_valapp mt2
             and df =
-              try Defhash.find indname with _ -> raise Not_found
+              match find_def indname with
+              | Some def -> def
+              | None -> raise Not_found
             in
             match df with
             | (_, IndType(_, constrs, _), indtype, indsort) ->
@@ -293,7 +298,7 @@ let rec check_prop args ctx tm =
       begin
         try
           is_prop_tgt args (coqdef_type (Defhash.find c))
-        with _ ->
+        with e when CErrors.noncritical e ->
           false
       end
   | App(x, y) ->

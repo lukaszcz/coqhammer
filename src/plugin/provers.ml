@@ -123,7 +123,7 @@ let type_head s =
     with
     | Coqterms.Const(x) -> Some x
     | _ -> None
-  with _ ->
+  with e when CErrors.noncritical e ->
     None
 
 let get_atp_info names =

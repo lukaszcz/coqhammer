@@ -65,7 +65,8 @@ let rigid_clash ctx u t =
   in
   let is_informative ty =
     sort_is_available ty &&
-      (try not (Coq_typing.check_prop ctx ty) with _ -> false)
+      (try not (Coq_typing.check_prop ctx ty)
+       with e when CErrors.noncritical e -> false)
   in
   let rec clash u t =
     match flatten_app (Coq_erasure.budgeted_whnf u),
@@ -95,7 +96,7 @@ let rigid_clash ctx u t =
          some_pair_clashes (constructor_formals c1) args1 args2
     | _ -> false
   in
-  try clash u t with _ -> false
+  try clash u t with e when CErrors.noncritical e -> false
 
 (***************************************************************************************)
 (* Case expressions: the scrutinee, the branches and the index conditions *)
@@ -350,7 +351,7 @@ let rec infer_term_type ctx = function
             match simpl fn_ty with
             | Prod(name, _, body) -> Some (simpl (substvar name arg body))
             | _ -> None
-          with _ -> None
+          with e when CErrors.noncritical e -> None
         end
      | None -> None
      end
@@ -371,7 +372,7 @@ let rec infer_term_type ctx = function
      end
   | Cast(_, ty) -> Some ty
   | Fix(_, k, _, _, types, _) ->
-     begin try Some (List.nth types k) with _ -> None end
+     List.nth_opt types k
   | Let(value, (name, ty, body)) ->
      begin match infer_term_type ((name, ty) :: ctx) body with
      | Some body_ty -> Some (simpl (substvar name value body_ty))

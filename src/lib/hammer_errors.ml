@@ -6,8 +6,8 @@ let catch_errors (f : unit -> 'a) (g : exn -> 'a) =
   try
     f ()
   with
-  | Sys.Break ->
-     raise Sys.Break
+  | (Sys.Break | Control.Timeout) as e ->
+     raise e
   | e ->
      g e
 
@@ -23,8 +23,8 @@ let try_bind_fun (x : 'a) (f : 'a -> 'b) (g : Pp.t -> 'b) =
      g (Pp.str msg)
   | Failure s ->
      g (Pp.str @@ "CoqHammer bug: please report: " ^ s)
-  | Sys.Break ->
-     raise Sys.Break
+  | (Sys.Break | Control.Timeout) as e ->
+     raise e
   | CErrors.UserError p ->
      g p
   | e ->
