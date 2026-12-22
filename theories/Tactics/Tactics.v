@@ -160,21 +160,29 @@ Ltac uip_hyp_used p :=
    to [UIP_refl] (axiom [eq_rect_eq]) -- [dep:] already admits UIP-strength
    axioms via [dependent destruction]/[JMeq_eq]. Never synthesizes
    decidability with [decide equality]. *)
-Ltac uip_rewrite_once :=
+Ltac uip_rewrite_dec_eq p x :=
+  let A := type of x in
+  let dec := fresh "uip_eq_dec" in
+  assert (dec : forall a b : A, {a = b} + {a <> b})
+    by (solve [ auto with hammer_eqdec nocore ]);
+  progress rewrite (UIP_dec dec p eq_refl) in *;
+  clear dec.
+
+Ltac uip_rewrite_once_gen tac :=
   match goal with
-  | [ p : ?x = ?x |- _ ] =>
-      uip_hyp_used p;
-      first
-        [ let A := type of x in
-          let dec := fresh "uip_eq_dec" in
-          assert (dec : forall a b : A, {a = b} + {a <> b})
-            by (solve [ auto with hammer_eqdec nocore ]);
-          progress rewrite (UIP_dec dec p eq_refl) in *;
-          clear dec
-        | progress rewrite (UIP_refl _ _ p) in * ]
+  | [ p : ?x = ?x |- _ ] => uip_hyp_used p; tac p x
   end.
 
+Ltac uip_rewrite_once :=
+  uip_rewrite_once_gen
+    ltac:(fun p x =>
+            first [ uip_rewrite_dec_eq p x
+                  | progress rewrite (UIP_refl _ _ p) in * ]).
+
 Ltac uip_rewrite := repeat uip_rewrite_once; simpl in *.
+
+(* [uip_rewrite] without the axiom. *)
+Ltac uip_rewrite_dec := repeat uip_rewrite_once_gen uip_rewrite_dec_eq; simpl in *.
 
 Ltac subst_simpl := ssubst; simpl in *.
 

@@ -2,6 +2,9 @@
 
 open Names
 
+(* The option Hammer AvoidAxioms. *)
+val avoid_axioms : bool ref
+
 type 'a soption = SNone | SAll | SSome of 'a
 
 type s_opts = {

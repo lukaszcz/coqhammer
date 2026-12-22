@@ -1316,9 +1316,32 @@ Proof.
 Qed.
 End AbstractTransport.
 
+(* AvoidAxioms leaves only UIP for types with decidable equality. *)
+Set Hammer AvoidAxioms.
+
+Lemma uip_transport_no_axiom :
+  forall (P : nat -> Set) (a : nat) (e : a = a) (x : P a),
+    eq_rect a P x a e = x.
+Proof.
+  sauto dep: on.
+Qed.
+
+Goal forall (A : Type) (P : A -> Set) (a : A) (e : a = a) (x : P a),
+    eq_rect a P x a e = x.
+Proof.
+  Fail sauto dep: on.
+Abort.
+
 Inductive dvec (A : Type) : nat -> Type :=
 | dnil : dvec A 0
 | dcons : forall n, A -> dvec A n -> dvec A (S n).
+
+Goal forall (A : Type) (v : dvec A 0), v = dnil A.
+Proof.
+  Fail sauto dep: on.
+  Unset Hammer AvoidAxioms.
+  sauto dep: on.
+Qed.
 
 (* The premise of the constructor has the name of the inverted hypothesis. *)
 Inductive dvec_all (A : Type) (P : A -> Prop) : forall n, dvec A n -> Prop :=

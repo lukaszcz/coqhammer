@@ -11,6 +11,18 @@ open Hammer_lib
 module Utils = Hhutils
 module Lpo = Hhlpo
 
+(* With this option "dep: on" uses no tactic that introduces an axiom. *)
+let avoid_axioms = ref false
+
+let () =
+  let open Goptions in
+  declare_bool_option
+    { optdepr = None;
+      optstage = Summary.Stage.Interp;
+      optkey = ["Hammer"; "AvoidAxioms"];
+      optread = (fun () -> !avoid_axioms);
+      optwrite = (fun b -> avoid_axioms := b) }
+
 type 'a soption = SNone | SAll | SSome of 'a
 
 type s_opts = {
@@ -228,9 +240,12 @@ let ssubst_tac () = Utils.ltac_apply "Tactics.ssubst" []
 let subst_simpl_tac () = Utils.ltac_apply "Tactics.subst_simpl" []
 let srewrite_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.srewrite" [mk_tac_arg_id id])
 let intros_until_atom_tac () = Utils.ltac_apply "Tactics.intros_until_atom" []
+(* Whether to use the dependent elimination tactics, which introduce UIP
+   (Eqdep.Eq_rect_eq.eq_rect_eq). *)
+let use_dep opts = opts.s_dep && not !avoid_axioms
 let simple_inverting_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.simple_inverting_dep"
          "Tactics.simple_inverting_dep_nored"
@@ -241,7 +256,7 @@ let simple_inverting_tac opts =
     []
 let simple_invert_tac opts id =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.simple_invert_dep"
          "Tactics.simple_invert_dep_nored"
@@ -253,7 +268,7 @@ let simple_invert_tac opts id =
 let sapply_tac id = Utils.ltac_apply "Tactics.sapply" [mk_tac_arg_id id]
 let case_splitting_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_dep"
          "Tactics.case_splitting_dep_nored"
@@ -264,7 +279,7 @@ let case_splitting_tac opts =
     []
 let case_splitting_concl_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_concl_dep"
          "Tactics.case_splitting_concl_dep_nored"
@@ -275,7 +290,7 @@ let case_splitting_concl_tac opts =
     []
 let case_splitting_on_tac opts ind =
   Utils.ltac_eval
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_on_dep"
          "Tactics.case_splitting_on_dep_nored"
@@ -286,7 +301,7 @@ let case_splitting_on_tac opts ind =
     [Tacinterp.Value.of_constr (EConstr.UnsafeMonomorphic.mkInd ind)]
 let case_splitting_concl_on_tac opts ind =
   Utils.ltac_eval
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_concl_on_dep"
          "Tactics.case_splitting_concl_on_dep_nored"
@@ -310,7 +325,9 @@ let einstering_tac () = Utils.ltac_apply "Tactics.einstering" []
 let f_equal_tac () = Utils.ltac_apply "Tactics.f_equal_tac" []
 let simpl_sigma_tac () = Utils.ltac_apply "Tactics.simpl_sigma" []
 let generalize_proofs_tac () = Utils.ltac_apply "Tactics.generalize_proofs" []
-let uip_rewrite_tac () = Utils.ltac_apply "Tactics.uip_rewrite" []
+let uip_rewrite_tac () =
+  Utils.ltac_apply
+    (if !avoid_axioms then "Tactics.uip_rewrite_dec" else "Tactics.uip_rewrite") []
 let unfold_local_defs_tac () = Utils.ltac_apply "Tactics.unfold_local_defs" []
 
 (*****************************************************************************************)
@@ -359,12 +376,12 @@ let subst_simpl opts =
 let sinvert opts id =
   let sinv =
     if opts.s_exhaustive then
-      if opts.s_dep then
+      if use_dep opts then
         sedepinvert_tac id
       else
         seinvert_tac id
     else
-      if opts.s_dep then
+      if use_dep opts then
         sdepinvert_tac id
       else
         sinvert_tac id
@@ -455,7 +472,7 @@ let sunfold b_aggressive c =
     Tacticals.tclIDTAC
 
 let sdestruct opts t =
-  if opts.s_dep then
+  if use_dep opts then
     Utils.ltac_eval "Tactics.sdepdestruct" [Tacinterp.Value.of_constr t]
   else
     Utils.ltac_eval "Tactics.sdestruct" [Tacinterp.Value.of_constr t]
