@@ -11,17 +11,17 @@ open Hammer_lib
 module Utils = Hhutils
 module Lpo = Hhlpo
 
-(* With this option "dep: on" uses no tactic that introduces an axiom. *)
-let avoid_axioms = ref false
+(* With this option "dep: on" uses no tactic that introduces UIP as an axiom. *)
+let avoid_uip = ref false
 
 let () =
   let open Goptions in
   declare_bool_option
     { optdepr = None;
       optstage = Summary.Stage.Interp;
-      optkey = ["Hammer"; "AvoidAxioms"];
-      optread = (fun () -> !avoid_axioms);
-      optwrite = (fun b -> avoid_axioms := b) }
+      optkey = ["Hammer"; "AvoidUIP"];
+      optread = (fun () -> !avoid_uip);
+      optwrite = (fun b -> avoid_uip := b) }
 
 type 'a soption = SNone | SAll | SSome of 'a
 
@@ -242,7 +242,7 @@ let srewrite_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.srewrite"
 let intros_until_atom_tac () = Utils.ltac_apply "Tactics.intros_until_atom" []
 (* Whether to use the dependent elimination tactics, which introduce UIP
    (Eqdep.Eq_rect_eq.eq_rect_eq). *)
-let use_dep opts = opts.s_dep && not !avoid_axioms
+let use_dep opts = opts.s_dep && not !avoid_uip
 let simple_inverting_tac opts =
   Utils.ltac_apply
     (if use_dep opts then
@@ -327,7 +327,7 @@ let simpl_sigma_tac () = Utils.ltac_apply "Tactics.simpl_sigma" []
 let generalize_proofs_tac () = Utils.ltac_apply "Tactics.generalize_proofs" []
 let uip_rewrite_tac () =
   Utils.ltac_apply
-    (if !avoid_axioms then "Tactics.uip_rewrite_dec" else "Tactics.uip_rewrite") []
+    (if !avoid_uip then "Tactics.uip_rewrite_dec" else "Tactics.uip_rewrite") []
 let unfold_local_defs_tac () = Utils.ltac_apply "Tactics.unfold_local_defs" []
 
 (*****************************************************************************************)

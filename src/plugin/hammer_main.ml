@@ -938,7 +938,7 @@ let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch
     ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
      Proofview.Goal.enter begin fun gl ->
        let run_batch () =
-         let needs_dep = not !avoid_axioms && needs_dep_elim gl inverts in
+         let needs_dep = not !avoid_uip && needs_dep_elim gl inverts in
          msg_batch (stage + 1);
          run !Opt.reconstr_timelimit (List.nth (batches needs_dep) stage) msg_success fail
        in
