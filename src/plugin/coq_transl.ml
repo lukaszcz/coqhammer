@@ -1048,9 +1048,6 @@ let inversion_keeps_guard ctx vars =
   else
     fun _ -> true
 
-(* The following mutually recursively defined functions return
-   (coqterm axioms_monad) or (unit axioms_monad). *)
-
 let program_wf_simpl tm =
   (* projector, packing constructor, index of the packed field it selects *)
   let proj_table =
@@ -1183,7 +1180,292 @@ let rigid_clash ctx u t =
   try clash u t with _ -> false
 
 (***************************************************************************************)
+(* Case expressions: the scrutinee, the branches and the index conditions *)
+
+let get_case_scrutinee_type indty rt params_num =
+  let rec pom n tm =
+    match tm with
+    | Lam(_, ty, body) ->
+       if n = 0 then ty else pom (n - 1) body
+    | _ ->
+       internal_error
+         ("case return predicate is not eta-long: " ^ string_of_coqterm tm)
+  in
+  let n = List.length (Coq_typing.get_type_args indty) in
+  if n < params_num then
+    internal_error
+      ("case predicate has fewer arguments than its parameters: " ^ string_of_coqterm rt)
+  else
+    pom (n - params_num) rt
+
+let get_case_params indty rt params_num =
+  let (_, tyargs) = flatten_app (get_case_scrutinee_type indty rt params_num) in
+  if List.length tyargs < params_num then
+    internal_error
+      ("case predicate has fewer type arguments than its parameters: " ^
+       string_of_coqterm rt)
+  else
+    Hhlib.take params_num tyargs
+
+let rec get_case_branch cname cstrs brs =
+  match cstrs, brs with
+  | c :: cstrs2, b :: brs2 ->
+     if c = cname then b else get_case_branch cname cstrs2 brs2
+  | _ -> internal_error "case branch does not match constructor telescope"
+
+(* Substituting a constructor argument away has to reach the types of the
+   arguments that follow it: those types are carried into the [$Proof] casts
+   that replace erased payloads, so an argument still mentioned there would
+   be left with nothing to bind it.  [replacement] returns [None] for the
+   arguments that stay. *)
+let subst_telescope_args base_ctx args body replacement =
+  let rec hlp ctx idx args body =
+    match args with
+    | [] -> body
+    | (name, ty) :: args2 ->
+       let (args2, body) =
+         match replacement ctx idx ty with
+         | None -> (args2, body)
+         | Some value ->
+            (List.map (fun (n, t) -> (n, simple_subst name value t)) args2,
+             simple_subst name value body)
+       in
+       hlp ((name, ty) :: ctx) (idx + 1) args2 body
+  in
+  hlp base_ctx 0 args body
+
+let subst_proof_args base_ctx args body =
+  subst_telescope_args base_ctx args body
+    (fun ctx _ ty ->
+       if Coq_typing.check_prop ctx ty then Some (mk_proof_cast ty) else None)
+
+let refresh_case_args vars args =
+  let refresh_name used name =
+    if List.mem name used then
+      refresh_varname name
+    else
+      name
+  in
+  let subst_renamings renamings tm =
+    List.fold_left
+      (fun tm (name, name2) ->
+         if name = name2 then tm else substvar name (Var name2) tm)
+      tm renamings
+  in
+  let rec hlp used renamings acc args =
+    match args with
+    | [] -> List.rev acc
+    | (name, ty) :: args2 ->
+       let name2 = refresh_name used name in
+       let ty2 = subst_renamings renamings ty in
+       hlp (name2 :: used) ((name, name2) :: renamings) ((name2, ty2) :: acc) args2
+  in
+  hlp (List.map fst vars) [] [] args
+
+(* Carry the renaming [refresh_case_args] performed on a constructor
+   telescope over to terms expressed in the original binders -- the result
+   index patterns, which must keep referring to the arguments the branch
+   now binds. *)
+let refresh_case_terms args0 args tms =
+  List.map
+    (fun tm ->
+       List.fold_left2
+         (fun tm (name, _) (name2, _) ->
+            if name = name2 then tm else substvar name (Var name2) tm)
+         tm args0 args)
+    tms
+
+(* The preparation every case branch shares, whichever equation shape the
+   branch ends up in: the constructor telescope is refreshed away from the
+   enclosing context, the arguments the occurrence indices ford are
+   instantiated, the proof payloads of the branch body are erased and the
+   constructor pattern is built from the resulting spine.  [indices] and
+   [informative] are empty when the occurrence exposes no index telescope,
+   which simply fords nothing. *)
+let prepare_case_branch vars indname params params_num constrs branches
+    indices informative cname =
+  let (n, branch) = get_case_branch cname constrs branches in
+  let (patterns, args0) =
+    Coq_erasure.constructor_index_data params params_num cname
+  in
+  if List.length args0 <> n then
+    internal_error
+      ("constructor telescope arity mismatch for " ^ cname ^ " in " ^
+       indname ^ ": branch binds " ^ string_of_int n ^
+       " but normalized constructor has " ^ string_of_int (List.length args0))
+  else
+    let args = refresh_case_args vars args0 in
+    let patterns = refresh_case_terms args0 args patterns in
+    (* Fording solves a constructor argument whose result-index pattern is
+       that argument itself.  Such a branch is reachable only at the
+       scrutinee's own index, so the argument is instantiated with that
+       index instead of being quantified: a binder left universal while
+       occurring only on the right-hand side of the branch equation is
+       outright inconsistent once the constructor collapses to its
+       carrier.  Which positions those are is decided by
+       [Coq_erasure.ford_indices], the same rule the classification applies
+       to build a family's guard-side index metadata: the two must agree, or
+       a guard would state index equations these branch equations do not
+       match. *)
+    let fording = Coq_erasure.ford_indices informative indices args patterns in
+    let solved =
+      List.map
+        (fun s -> (s.Coq_erasure.ford_arg, s.Coq_erasure.ford_value))
+        fording.Coq_erasure.ford_solved
+    in
+    let patterns = fording.Coq_erasure.ford_patterns in
+    let subst_solved = subst_occurring solved in
+    let spine =
+      List.map
+        (fun (name, _) ->
+           match Hhlib.massoc name solved with
+           | Some value -> value
+           | None -> Var name)
+        args
+    in
+    let args =
+      List.fold_right
+        (fun (name, ty) acc ->
+           if List.mem_assoc name solved then acc else (name, subst_solved ty) :: acc)
+        args []
+    in
+    (* The occurrence indices now reach the emitted equation itself, not
+       just an index premise: they are substituted into the spine, and from
+       there into the constructor pattern, the branch body and the types
+       the scrutinee substitution rewrites.  Only [vars] and the retained
+       [args] are ever quantified, so an index or pattern escaping them
+       would be emitted as a free TPTP variable -- the prover rejects the
+       whole problem and the goal is lost with no diagnostic.  Check the
+       scope before anything is built from it. *)
+    let bound_names = List.map fst (vars @ args) in
+    if not (List.for_all (term_fvars_subset bound_names)
+              (indices @ spine @ patterns))
+    then
+      internal_error "case index arguments escape the normalized scope"
+    else
+    let body = simpl (mk_long_app branch spine) in
+    let body = subst_proof_args (List.rev vars) args body in
+    (args, patterns, mk_long_app (Const(cname)) (params @ spine), body)
+
+(* Refinement occurrence collapse: matching a subset value exposes the
+   erased carrier itself, and the remaining proof payload binders are erased.
+   [Coq_erasure.validate_subset] only classifies a constructor as [CSubset]
+   when every non-carrier field is a proposition that stays propositional
+   once the carrier binder is replaced by the (opaque) subset value -- in
+   particular the carrier never heads a proof-payload type.  So the
+   [check_prop] below cannot fail on a well-classified subset, and the
+   informative-payload internal error is an unreachable consistency check. *)
+let collapse_subset_case ~matched_term ~vars ~constrs ~branches subset_args carrier_idx =
+  match constrs, branches with
+  | [_], [(n, branch)] ->
+     let args = subset_args in
+     if List.length args <> n then
+       internal_error "subset constructor telescope arity mismatch"
+     else
+       let args = refresh_case_args vars args in
+       let body = simpl (mk_long_app branch (mk_vars args)) in
+       subst_telescope_args (List.rev vars) args body
+         (fun ctx idx arg_ty ->
+            if idx = carrier_idx then
+              Some matched_term
+            else if Coq_typing.check_prop ctx arg_ty then
+              Some (mk_proof_cast arg_ty)
+            else
+              internal_error "subset constructor has an unexpected informative payload")
+  | _ -> internal_error "subset case is not a singleton constructor case"
+
+let is_acc_ind indname = Coq_stdnames.is_init_wf "Acc" indname
+
+let case_index_formals indty params params_num =
+  Coq_erasure.index_formals_of
+    (Coq_typing.get_type_args indty) params params_num
+
+let constructor_index_condition index_formals informative actual_indices patterns =
+  (* The two arities are derived differently -- the formals by evaluating
+     the inductive's arity, the actual indices by the syntactic telescope
+     length of the occurrence -- so report a mismatch between them here,
+     where it names both sources, rather than let it reach the alignment
+     report below as an unexplained surplus of formal arguments. *)
+  if List.length index_formals <> List.length actual_indices then
+    internal_error
+      ("case predicate indices do not match the declared index telescope (" ^
+       string_of_int (List.length actual_indices) ^ " actual, " ^
+       string_of_int (List.length index_formals) ^ " declared)");
+  let rec conjs actuals patterns informative acc =
+    match actuals, patterns, informative with
+    | actual :: actuals2, pattern :: patterns2, keep :: informative2 ->
+       let acc =
+         (* A forded position was already instantiated with the occurrence
+            index, so its equality is a tautology. *)
+         if keep && actual <> pattern then
+           mk_eq actual pattern :: acc
+         else
+           acc
+       in
+       conjs actuals2 patterns2 informative2 acc
+    | [], [], [] ->
+       begin match acc with
+       | [] -> None
+       | _ -> Some (join_right mk_and acc)
+       end
+    | _ ->
+       internal_error
+         ("constructor result indices do not align with the case predicate (" ^
+          string_of_int (List.length actuals) ^ " actual, " ^
+          string_of_int (List.length patterns) ^ " constructor, " ^
+          string_of_int (List.length informative) ^ " formal arguments remain)")
+  in
+  conjs actual_indices patterns informative []
+
+let rec infer_term_type ctx = function
+  | Var name ->
+     begin try Some (List.assoc name ctx) with Not_found -> None end
+  | Const name ->
+     begin
+       try Some (coqdef_type (Defhash.find name)) with Failure _ -> None
+     end
+  | App(fn, arg) ->
+     begin match infer_term_type ctx fn with
+     | Some fn_ty ->
+        begin
+          try
+            match simpl fn_ty with
+            | Prod(name, _, body) -> Some (simpl (substvar name arg body))
+            | _ -> None
+          with _ -> None
+        end
+     | None -> None
+     end
+  | Lam(name, ty, body) ->
+     begin match infer_term_type ((name, ty) :: ctx) body with
+     | Some body_ty -> Some (Prod(name, ty, body_ty))
+     | None -> None
+     end
+  | Case(indname, matched, _, raw_return_type, params_num, _) ->
+     begin match infer_term_type ctx matched with
+     | Some matched_ty ->
+        begin match Coq_erasure.occurrence_indices indname matched_ty with
+        | Some indices ->
+           Some (simpl (mk_long_app raw_return_type (indices @ [matched])))
+        | None -> None
+        end
+     | None -> None
+     end
+  | Cast(_, ty) -> Some ty
+  | Fix(_, k, _, _, types, _) ->
+     begin try Some (List.nth types k) with _ -> None end
+  | Let(value, (name, ty, body)) ->
+     begin match infer_term_type ((name, ty) :: ctx) body with
+     | Some body_ty -> Some (simpl (substvar name value body_ty))
+     | None -> None
+     end
+  | _ -> None
+
+(***************************************************************************************)
 (* Lambda-lifting, fix-lifting and case-lifting *)
+
+(* The following mutually recursively defined functions return
+   (coqterm axioms_monad) or (unit axioms_monad). *)
 
 let rec emit_definition_equation ?premise axname name fvars lvars body =
   let vars = fvars @ lvars in
@@ -1438,784 +1720,503 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
   | _ ->
       failwith "fix_lifting"
 
+and emit_case_equation ?premise axname vars lhs rhs is_prop =
+  let mk_eqv = if is_prop then mk_equiv lhs rhs else mk_eq lhs rhs in
+  let mk_eqv =
+    match premise with
+    | Some prem -> mk_impl prem mk_eqv
+    | None -> mk_eqv
+  in
+  (* Split equations carry only computation.  Constructor-pattern equations
+     need no guards, and inversion axioms still provide exhaustiveness after
+     the old packaged case split is dropped.  When ClosureGuards is enabled
+     we use the ordinary guarded closure machinery uniformly. *)
+  begin
+    if !wf_mark then
+      (* WF-recursion model note: premised equations are read through the
+         total-extension model outside the erased PI premises, not as
+         unconditional delta-unfolding; Fix_eq justifies only the premised
+         form and the canaries guard consistency. *)
+      make_fol_forall_keep_prop_premises [] vars mk_eqv
+    else if !opt_closure_guards then
+      close vars (fun ctx -> prop_to_formula ctx mk_eqv)
+    else
+      make_fol_forall [] vars mk_eqv
+  end >>= fun r ->
+  add_axiom (mk_axiom axname r)
+
+and emit_case_leaf ?premise axname vars lhs body =
+  let ctx = List.rev vars in
+  emit_case_equation ?premise axname vars lhs body (Coq_typing.check_prop ctx body)
+
+(* A propositional match denotes a formula, not a program value.  Its
+   lifted predicate is bounded from below by all branches and from above
+   by one constructor branch; the inhabitation guard keeps both bounds
+   vacuous on junk values and empty propositions. *)
+and emit_prop_case axname vars lhs indname indty params params_num
+    constrs matched_term branches =
+  let ctx = List.rev vars in
+  let scrutinee, scrutinee_ty =
+    match matched_term with
+    | Var name ->
+       begin try (name, List.assoc name vars) with Not_found ->
+         internal_error "case scrutinee is not in scope"
+       end
+    | _ -> internal_error "propositional case was not normalized"
+  in
+  let index_formals = case_index_formals indty params params_num in
+  let indexing =
+    Coq_erasure.occurrence_indexing ctx indname scrutinee_ty
+      (lazy index_formals)
+  in
+  let () =
+    match indexing with
+    | None -> log 2 ("case-index-omitted: " ^ axname)
+    | Some _ -> ()
+  in
+  let actual_indices =
+    match indexing with None -> None | Some (indices, _) -> Some indices
+  and informative =
+    match indexing with None -> [] | Some (_, informative) -> informative
+  in
+  let close_fol body =
+    let rec close ctx = function
+      | (name, ty) :: rest ->
+         if Coq_typing.check_prop ctx ty then
+           prop_to_formula ctx ty >>= fun premise ->
+           close ((name, ty) :: ctx) rest >>= fun r ->
+           return (mk_impl premise r)
+         else
+           close ((name, ty) :: ctx) rest >>= fun r ->
+           return (mk_forall name type_any r)
+      | [] -> return body
+    in
+    close [] vars
+  in
+  let quantify lower args body =
+    let rec loop ctx = function
+      | (name, ty) :: rest ->
+         if Coq_typing.check_prop ctx ty then
+           prop_to_formula ctx ty >>= fun premise ->
+           loop ((name, ty) :: ctx) rest >>= fun r ->
+           return (if lower then mk_impl premise r else mk_and premise r)
+         else
+           make_guard ((name, ty) :: ctx) ty (Var name) >>= fun guard ->
+           loop ((name, ty) :: ctx) rest >>= fun r ->
+           let connective = if lower then mk_impl guard r else mk_and guard r in
+           return ((if lower then mk_forall else mk_exists) name type_any connective)
+      | [] -> return body
+    in
+    loop ctx args
+  in
+  let one_branch cname =
+    let indices = match actual_indices with None -> [] | Some indices -> indices in
+    let (args, patterns, pattern, body) =
+      prepare_case_branch vars indname params params_num constrs branches
+        indices informative cname
+    in
+    prop_to_formula (List.rev (vars @ args)) body >>= fun branch_formula ->
+    prop_to_formula (List.rev (vars @ args)) (mk_eq (Var scrutinee) pattern)
+    >>= fun scrutinee_formula ->
+    let index =
+      match actual_indices with
+      | None -> None
+      | Some indices ->
+         constructor_index_condition index_formals informative indices patterns
+    in
+    begin match index with
+    | None -> return scrutinee_formula
+    | Some premise ->
+       prop_to_formula (List.rev (vars @ args)) premise >>= fun index_formula ->
+       return (mk_and scrutinee_formula index_formula)
+    end >>= fun branch_condition ->
+    quantify true args (mk_impl branch_condition branch_formula) >>= fun lower ->
+    quantify false args (mk_and branch_condition branch_formula) >>= fun upper ->
+    return (lower, upper)
+  in
+  begin
+    if Coq_typing.check_prop ctx scrutinee_ty then
+      prop_to_formula ctx scrutinee_ty
+    else
+      make_guard ctx scrutinee_ty (Var scrutinee)
+  end >>= fun inhabitation ->
+  convert ctx lhs >>= fun predicate ->
+  mapM one_branch constrs >>= fun bounds ->
+  let lowers = List.map fst bounds and uppers = List.map snd bounds in
+  let lower_conjs = match lowers with [] -> Const("$True") | _ -> join_right mk_and lowers in
+  let upper_disjs = match uppers with [] -> Const("$False") | _ -> join_right mk_or uppers in
+  close_fol (mk_impl (mk_and inhabitation lower_conjs) predicate) >>= fun lower ->
+  add_axiom (mk_axiom (Atp_names.suffixed axname "lower") lower) >>
+  close_fol (mk_impl (mk_and inhabitation predicate) upper_disjs) >>= fun upper ->
+  add_axiom (mk_axiom (Atp_names.suffixed axname "upper") upper)
+
+and case_aux_value vars indname matched_term return_type raw_return_type params_num branches indty =
+  let z = refresh_varname "case" in
+  let ctx = List.rev vars in
+  let fallback_scrutinee_ty =
+    get_case_scrutinee_type indty return_type params_num
+  in
+  let scrutinee_ty =
+    if Coq_typing.check_prop ctx fallback_scrutinee_ty then
+      match infer_term_type ctx matched_term with
+      | Some ty -> ty
+      | None -> fallback_scrutinee_ty
+    else
+      fallback_scrutinee_ty
+  in
+  (* get_case_scrutinee_type reads the type off the return predicate, so for
+     an indexed family it mentions the predicate's own index binders, which
+     nothing here binds.  The binder standing for the scrutinee must be typed
+     in the scope of [vars] alone, or the lifted case is hash-consed against
+     a context too short for it; the scrutinee's inferred type is that same
+     type with the indices instantiated.  When inference cannot recover such
+     a closed type, the auxiliary link is omitted instead of being lifted
+     against a context too short for it. *)
+  let is_closed ty = term_fvars_subset (List.map fst vars) ty in
+  let scrutinee_ty =
+    if is_closed scrutinee_ty then
+      Some scrutinee_ty
+    else
+      match infer_term_type ctx matched_term with
+      | Some ty when is_closed ty -> Some ty
+      | _ -> None
+  in
+  match scrutinee_ty with
+  | None -> return None
+  | Some scrutinee_ty ->
+  let scrutinee_is_prop = Coq_typing.check_prop ctx scrutinee_ty in
+  let aux_case = Lam(z, scrutinee_ty,
+                     Case(indname, Var(z), return_type, raw_return_type,
+                          params_num, branches)) in
+  let occurrence_key =
+    if scrutinee_is_prop then
+      fresh_proof_case_key ()
+    else
+      case_occurrence_key ctx aux_case
+  in
+  with_lift_dependencies (fun () ->
+    find_or_insert_case occurrence_key ctx aux_case
+      begin fun cctx ctm ->
+        match ctm with
+        | Lam(_, _, Case(indname2, _, _, _, _, _)) ->
+           let name = Atp_names.case_name indname2 (unique_id ()) in
+           record_lift_stats "case_aux" name cctx ctm;
+           lambda_lifting [] name name (ctx_to_vars cctx) [] ctm
+        | _ -> internal_error "case auxiliary lifting lost its normalized case body"
+      end) >>= fun aux ->
+  if scrutinee_is_prop then
+    return (Some aux)
+  else
+    convert ctx matched_term >>= fun mt ->
+    return (Some (App(aux, mt)))
+
+(* The link equation for a case whose scrutinee is not a variable.
+   [case_aux_value] declines when the scrutinee's type cannot be closed over
+   [vars]; every other case omission is logged, so log that one too rather
+   than let the equation disappear with nothing in the dump to point at. *)
+and emit_case_link ?premise axname vars lhs indname matched_term return_type
+    raw_return_type params_num branches indty is_prop =
+  case_aux_value vars indname matched_term return_type raw_return_type
+    params_num branches indty
+  >>= function
+  | None ->
+     log 2 ("case-axiom-omitted: unresolved-scrutinee-type " ^ axname ^
+            " (" ^ indname ^ ")");
+     return ()
+  | Some rhs -> emit_case_equation ?premise (Atp_names.suffixed axname "link") vars lhs rhs is_prop
+
 and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
   let dependency_owner =
     if axname0 = "" then !translation_owner
     else Atp_names.drop_def_prefix axname0
   in
-  let get_case_scrutinee_type indty rt params_num =
-    let rec pom n tm =
-      match tm with
-      | Lam(_, ty, body) ->
-         if n = 0 then ty else pom (n - 1) body
-      | _ ->
-         internal_error
-           ("case return predicate is not eta-long: " ^ string_of_coqterm tm)
-    in
-    let n = List.length (Coq_typing.get_type_args indty) in
-    if n < params_num then
-      internal_error
-        ("case predicate has fewer arguments than its parameters: " ^ string_of_coqterm rt)
-    else
-      pom (n - params_num) rt
-  in
-  let get_params indty rt params_num =
-    let (_, tyargs) = flatten_app (get_case_scrutinee_type indty rt params_num) in
-    if List.length tyargs < params_num then
-      internal_error
-        ("case predicate has fewer type arguments than its parameters: " ^
-         string_of_coqterm rt)
-    else
-      Hhlib.take params_num tyargs
-  in
-  let rec get_branch cname cstrs brs =
-      match cstrs, brs with
-      | c :: cstrs2, b :: brs2 ->
-         if c = cname then b else get_branch cname cstrs2 brs2
-      | _ -> internal_error "case branch does not match constructor telescope"
-    in
-    (* Substituting a constructor argument away has to reach the types of the
-       arguments that follow it: those types are carried into the [$Proof] casts
-       that replace erased payloads, so an argument still mentioned there would
-       be left with nothing to bind it.  [replacement] returns [None] for the
-       arguments that stay. *)
-    let subst_telescope_args base_ctx args body replacement =
-      let rec hlp ctx idx args body =
-        match args with
-        | [] -> body
-        | (name, ty) :: args2 ->
-           let (args2, body) =
-             match replacement ctx idx ty with
-             | None -> (args2, body)
-             | Some value ->
-                (List.map (fun (n, t) -> (n, simple_subst name value t)) args2,
-                 simple_subst name value body)
-           in
-           hlp ((name, ty) :: ctx) (idx + 1) args2 body
-      in
-      hlp base_ctx 0 args body
-    in
-    let subst_proof_args base_ctx args body =
-      subst_telescope_args base_ctx args body
-        (fun ctx _ ty ->
-           if Coq_typing.check_prop ctx ty then Some (mk_proof_cast ty) else None)
-    in
-    let refresh_case_args vars args =
-      let refresh_name used name =
-        if List.mem name used then
-          refresh_varname name
-        else
-          name
-      in
-      let subst_renamings renamings tm =
-        List.fold_left
-          (fun tm (name, name2) ->
-             if name = name2 then tm else substvar name (Var name2) tm)
-          tm renamings
-      in
-      let rec hlp used renamings acc args =
-        match args with
-        | [] -> List.rev acc
-        | (name, ty) :: args2 ->
-           let name2 = refresh_name used name in
-           let ty2 = subst_renamings renamings ty in
-           hlp (name2 :: used) ((name, name2) :: renamings) ((name2, ty2) :: acc) args2
-      in
-      hlp (List.map fst vars) [] [] args
-    in
-    (* Carry the renaming [refresh_case_args] performed on a constructor
-       telescope over to terms expressed in the original binders -- the result
-       index patterns, which must keep referring to the arguments the branch
-       now binds. *)
-    let refresh_case_terms args0 args tms =
-      List.map
-        (fun tm ->
-           List.fold_left2
-             (fun tm (name, _) (name2, _) ->
-                if name = name2 then tm else substvar name (Var name2) tm)
-             tm args0 args)
-        tms
-    in
-    (* The preparation every case branch shares, whichever equation shape the
-       branch ends up in: the constructor telescope is refreshed away from the
-       enclosing context, the arguments the occurrence indices ford are
-       instantiated, the proof payloads of the branch body are erased and the
-       constructor pattern is built from the resulting spine.  [indices] and
-       [informative] are empty when the occurrence exposes no index telescope,
-       which simply fords nothing. *)
-    let prepare_case_branch vars indname params params_num constrs branches
-        indices informative cname =
-      let (n, branch) = get_branch cname constrs branches in
-      let (patterns, args0) =
-        Coq_erasure.constructor_index_data params params_num cname
-      in
-      if List.length args0 <> n then
-        internal_error
-          ("constructor telescope arity mismatch for " ^ cname ^ " in " ^
-           indname ^ ": branch binds " ^ string_of_int n ^
-           " but normalized constructor has " ^ string_of_int (List.length args0))
-      else
-        let args = refresh_case_args vars args0 in
-        let patterns = refresh_case_terms args0 args patterns in
-        (* Fording solves a constructor argument whose result-index pattern is
-           that argument itself.  Such a branch is reachable only at the
-           scrutinee's own index, so the argument is instantiated with that
-           index instead of being quantified: a binder left universal while
-           occurring only on the right-hand side of the branch equation is
-           outright inconsistent once the constructor collapses to its
-           carrier.  Which positions those are is decided by
-           [Coq_erasure.ford_indices], the same rule the classification applies
-           to build a family's guard-side index metadata: the two must agree, or
-           a guard would state index equations these branch equations do not
-           match. *)
-        let fording = Coq_erasure.ford_indices informative indices args patterns in
-        let solved =
-          List.map
-            (fun s -> (s.Coq_erasure.ford_arg, s.Coq_erasure.ford_value))
-            fording.Coq_erasure.ford_solved
-        in
-        let patterns = fording.Coq_erasure.ford_patterns in
-        let subst_solved = subst_occurring solved in
-        let spine =
-          List.map
-            (fun (name, _) ->
-               match Hhlib.massoc name solved with
-               | Some value -> value
-               | None -> Var name)
-            args
-        in
-        let args =
-          List.fold_right
-            (fun (name, ty) acc ->
-               if List.mem_assoc name solved then acc else (name, subst_solved ty) :: acc)
-            args []
-        in
-        (* The occurrence indices now reach the emitted equation itself, not
-           just an index premise: they are substituted into the spine, and from
-           there into the constructor pattern, the branch body and the types
-           the scrutinee substitution rewrites.  Only [vars] and the retained
-           [args] are ever quantified, so an index or pattern escaping them
-           would be emitted as a free TPTP variable -- the prover rejects the
-           whole problem and the goal is lost with no diagnostic.  Check the
-           scope before anything is built from it. *)
-        let bound_names = List.map fst (vars @ args) in
-        if not (List.for_all (term_fvars_subset bound_names)
-                  (indices @ spine @ patterns))
-        then
-          internal_error "case index arguments escape the normalized scope"
-        else
-        let body = simpl (mk_long_app branch spine) in
-        let body = subst_proof_args (List.rev vars) args body in
-        (args, patterns, mk_long_app (Const(cname)) (params @ spine), body)
-    in
-    (* Refinement occurrence collapse: matching a subset value exposes the
-       erased carrier itself, and the remaining proof payload binders are erased.
-       [Coq_erasure.validate_subset] only classifies a constructor as [CSubset]
-       when every non-carrier field is a proposition that stays propositional
-       once the carrier binder is replaced by the (opaque) subset value -- in
-       particular the carrier never heads a proof-payload type.  So the
-       [check_prop] below cannot fail on a well-classified subset, and the
-       informative-payload internal error is an unreachable consistency check. *)
-    let collapse_subset_case ~matched_term ~vars ~constrs ~branches subset_args carrier_idx =
-      match constrs, branches with
-      | [_], [(n, branch)] ->
-         let args = subset_args in
-         if List.length args <> n then
-           internal_error "subset constructor telescope arity mismatch"
-         else
-           let args = refresh_case_args vars args in
-           let body = simpl (mk_long_app branch (mk_vars args)) in
-           subst_telescope_args (List.rev vars) args body
-             (fun ctx idx arg_ty ->
-                if idx = carrier_idx then
-                  Some matched_term
-                else if Coq_typing.check_prop ctx arg_ty then
-                  Some (mk_proof_cast arg_ty)
-                else
-                  internal_error "subset constructor has an unexpected informative payload")
-      | _ -> internal_error "subset case is not a singleton constructor case"
-    in
-    let is_acc_ind indname = Coq_stdnames.is_init_wf "Acc" indname in
-    let collapse_prop_singleton vars indname constrs params params_num branches =
-      match constrs, branches with
-      | [cname], [(n, branch)] ->
-         let (_, args) =
-           Coq_erasure.constructor_index_data params params_num cname
-         in
-         if List.length args <> n then
-           internal_error "propositional singleton constructor telescope arity mismatch"
-         else
-           let args = refresh_case_args vars args in
-           let body = simpl (mk_long_app branch (mk_vars args)) in
-           let body = subst_proof_args (List.rev vars) args body in
-           if wf_fix_names <> [] && is_acc_ind indname && term_mentions_const wf_fix_names body then
-             begin
-               (* WF guardrail: erasing an Acc proof on a recursive path would
-                  produce the forbidden unconditional WF-unfolding equation.
-                  Fix_eq justifies only the premised equation, and the total-
-                  extension model accounts for values outside the premise. *)
-               wf_mark := true;
-               Some body
-             end
-           else
+  let collapse_prop_singleton vars indname constrs params params_num branches =
+    match constrs, branches with
+    | [cname], [(n, branch)] ->
+       let (_, args) =
+         Coq_erasure.constructor_index_data params params_num cname
+       in
+       if List.length args <> n then
+         internal_error "propositional singleton constructor telescope arity mismatch"
+       else
+         let args = refresh_case_args vars args in
+         let body = simpl (mk_long_app branch (mk_vars args)) in
+         let body = subst_proof_args (List.rev vars) args body in
+         if wf_fix_names <> [] && is_acc_ind indname && term_mentions_const wf_fix_names body then
+           begin
+             (* WF guardrail: erasing an Acc proof on a recursive path would
+                produce the forbidden unconditional WF-unfolding equation.
+                Fix_eq justifies only the premised equation, and the total-
+                extension model accounts for values outside the premise. *)
+             wf_mark := true;
              Some body
-      | _ -> internal_error "propositional singleton has an unexpected constructor shape"
-    in
-    let case_index_formals indty params params_num =
-      Coq_erasure.index_formals_of
-        (Coq_typing.get_type_args indty) params params_num
-    in
-    let constructor_index_condition index_formals informative actual_indices patterns =
-      (* The two arities are derived differently -- the formals by evaluating
-         the inductive's arity, the actual indices by the syntactic telescope
-         length of the occurrence -- so report a mismatch between them here,
-         where it names both sources, rather than let it reach the alignment
-         report below as an unexplained surplus of formal arguments. *)
-      if List.length index_formals <> List.length actual_indices then
-        internal_error
-          ("case predicate indices do not match the declared index telescope (" ^
-           string_of_int (List.length actual_indices) ^ " actual, " ^
-           string_of_int (List.length index_formals) ^ " declared)");
-      let rec conjs actuals patterns informative acc =
-        match actuals, patterns, informative with
-        | actual :: actuals2, pattern :: patterns2, keep :: informative2 ->
-           let acc =
-             (* A forded position was already instantiated with the occurrence
-                index, so its equality is a tautology. *)
-             if keep && actual <> pattern then
-               mk_eq actual pattern :: acc
-             else
-               acc
-           in
-           conjs actuals2 patterns2 informative2 acc
-        | [], [], [] ->
-           begin match acc with
-           | [] -> None
-           | _ -> Some (join_right mk_and acc)
            end
-        | _ ->
-           internal_error
-             ("constructor result indices do not align with the case predicate (" ^
-              string_of_int (List.length actuals) ^ " actual, " ^
-              string_of_int (List.length patterns) ^ " constructor, " ^
-              string_of_int (List.length informative) ^ " formal arguments remain)")
-      in
-      conjs actual_indices patterns informative []
-    in
-    let emit_equation ?premise axname vars lhs rhs is_prop =
-      let mk_eqv = if is_prop then mk_equiv lhs rhs else mk_eq lhs rhs in
-      let mk_eqv =
-        match premise with
-        | Some prem -> mk_impl prem mk_eqv
-        | None -> mk_eqv
-      in
-      (* Split equations carry only computation.  Constructor-pattern equations
-         need no guards, and inversion axioms still provide exhaustiveness after
-         the old packaged case split is dropped.  When ClosureGuards is enabled
-         we use the ordinary guarded closure machinery uniformly. *)
-      begin
-        if !wf_mark then
-          (* WF-recursion model note: premised equations are read through the
-             total-extension model outside the erased PI premises, not as
-             unconditional delta-unfolding; Fix_eq justifies only the premised
-             form and the canaries guard consistency. *)
-          make_fol_forall_keep_prop_premises [] vars mk_eqv
-        else if !opt_closure_guards then
-          close vars (fun ctx -> prop_to_formula ctx mk_eqv)
-        else
-          make_fol_forall [] vars mk_eqv
-      end >>= fun r ->
-      add_axiom (mk_axiom axname r)
-    in
-    let emit_leaf ?premise axname vars lhs body =
-      let ctx = List.rev vars in
-      emit_equation ?premise axname vars lhs body (Coq_typing.check_prop ctx body)
-    in
-    (* A propositional match denotes a formula, not a program value.  Its
-       lifted predicate is bounded from below by all branches and from above
-       by one constructor branch; the inhabitation guard keeps both bounds
-       vacuous on junk values and empty propositions. *)
-    let emit_prop_case axname vars lhs indname indty params params_num
-        constrs matched_term branches =
-      let ctx = List.rev vars in
-      let scrutinee, scrutinee_ty =
-        match matched_term with
-        | Var name ->
-           begin try (name, List.assoc name vars) with Not_found ->
-             internal_error "case scrutinee is not in scope"
-           end
-        | _ -> internal_error "propositional case was not normalized"
-      in
-      let index_formals = case_index_formals indty params params_num in
-      let indexing =
-        Coq_erasure.occurrence_indexing ctx indname scrutinee_ty
-          (lazy index_formals)
-      in
-      let () =
-        match indexing with
-        | None -> log 2 ("case-index-omitted: " ^ axname)
-        | Some _ -> ()
-      in
-      let actual_indices =
-        match indexing with None -> None | Some (indices, _) -> Some indices
-      and informative =
-        match indexing with None -> [] | Some (_, informative) -> informative
-      in
-      let close_fol body =
-        let rec close ctx = function
-          | (name, ty) :: rest ->
-             if Coq_typing.check_prop ctx ty then
-               prop_to_formula ctx ty >>= fun premise ->
-               close ((name, ty) :: ctx) rest >>= fun r ->
-               return (mk_impl premise r)
-             else
-               close ((name, ty) :: ctx) rest >>= fun r ->
-               return (mk_forall name type_any r)
-          | [] -> return body
-        in
-        close [] vars
-      in
-      let quantify lower args body =
-        let rec loop ctx = function
-          | (name, ty) :: rest ->
-             if Coq_typing.check_prop ctx ty then
-               prop_to_formula ctx ty >>= fun premise ->
-               loop ((name, ty) :: ctx) rest >>= fun r ->
-               return (if lower then mk_impl premise r else mk_and premise r)
-             else
-               make_guard ((name, ty) :: ctx) ty (Var name) >>= fun guard ->
-               loop ((name, ty) :: ctx) rest >>= fun r ->
-               let connective = if lower then mk_impl guard r else mk_and guard r in
-               return ((if lower then mk_forall else mk_exists) name type_any connective)
-          | [] -> return body
-        in
-        loop ctx args
-      in
-      let one_branch cname =
-        let indices = match actual_indices with None -> [] | Some indices -> indices in
-        let (args, patterns, pattern, body) =
-          prepare_case_branch vars indname params params_num constrs branches
-            indices informative cname
-        in
-        prop_to_formula (List.rev (vars @ args)) body >>= fun branch_formula ->
-        prop_to_formula (List.rev (vars @ args)) (mk_eq (Var scrutinee) pattern)
-        >>= fun scrutinee_formula ->
-        let index =
-          match actual_indices with
-          | None -> None
-          | Some indices ->
-             constructor_index_condition index_formals informative indices patterns
-        in
-        begin match index with
-        | None -> return scrutinee_formula
-        | Some premise ->
-           prop_to_formula (List.rev (vars @ args)) premise >>= fun index_formula ->
-           return (mk_and scrutinee_formula index_formula)
-        end >>= fun branch_condition ->
-        quantify true args (mk_impl branch_condition branch_formula) >>= fun lower ->
-        quantify false args (mk_and branch_condition branch_formula) >>= fun upper ->
-        return (lower, upper)
-      in
-      begin
-        if Coq_typing.check_prop ctx scrutinee_ty then
-          prop_to_formula ctx scrutinee_ty
-        else
-          make_guard ctx scrutinee_ty (Var scrutinee)
-      end >>= fun inhabitation ->
-      convert ctx lhs >>= fun predicate ->
-      mapM one_branch constrs >>= fun bounds ->
-      let lowers = List.map fst bounds and uppers = List.map snd bounds in
-      let lower_conjs = match lowers with [] -> Const("$True") | _ -> join_right mk_and lowers in
-      let upper_disjs = match uppers with [] -> Const("$False") | _ -> join_right mk_or uppers in
-      close_fol (mk_impl (mk_and inhabitation lower_conjs) predicate) >>= fun lower ->
-      add_axiom (mk_axiom (Atp_names.suffixed axname "lower") lower) >>
-      close_fol (mk_impl (mk_and inhabitation predicate) upper_disjs) >>= fun upper ->
-      add_axiom (mk_axiom (Atp_names.suffixed axname "upper") upper)
-    in
-    let rec infer_term_type ctx = function
-      | Var name ->
-         begin try Some (List.assoc name ctx) with Not_found -> None end
-      | Const name ->
-         begin
-           try Some (coqdef_type (Defhash.find name)) with Failure _ -> None
-         end
-      | App(fn, arg) ->
-         begin match infer_term_type ctx fn with
-         | Some fn_ty ->
-            begin
-              try
-                match simpl fn_ty with
-                | Prod(name, _, body) -> Some (simpl (substvar name arg body))
-                | _ -> None
-              with _ -> None
-            end
-         | None -> None
-         end
-      | Lam(name, ty, body) ->
-         begin match infer_term_type ((name, ty) :: ctx) body with
-         | Some body_ty -> Some (Prod(name, ty, body_ty))
-         | None -> None
-         end
-      | Case(indname, matched, _, raw_return_type, params_num, _) ->
-         begin match infer_term_type ctx matched with
-         | Some matched_ty ->
-            begin match Coq_erasure.occurrence_indices indname matched_ty with
-            | Some indices ->
-               Some (simpl (mk_long_app raw_return_type (indices @ [matched])))
-            | None -> None
-            end
-         | None -> None
-         end
-      | Cast(_, ty) -> Some ty
-      | Fix(_, k, _, _, types, _) ->
-         begin try Some (List.nth types k) with _ -> None end
-      | Let(value, (name, ty, body)) ->
-         begin match infer_term_type ((name, ty) :: ctx) body with
-         | Some body_ty -> Some (simpl (substvar name value body_ty))
-         | None -> None
-         end
-      | _ -> None
-    in
-    let case_aux_value vars indname matched_term return_type raw_return_type params_num branches indty =
-      let z = refresh_varname "case" in
-      let ctx = List.rev vars in
-      let fallback_scrutinee_ty =
-        get_case_scrutinee_type indty return_type params_num
-      in
-      let scrutinee_ty =
-        if Coq_typing.check_prop ctx fallback_scrutinee_ty then
-          match infer_term_type ctx matched_term with
-          | Some ty -> ty
-          | None -> fallback_scrutinee_ty
-        else
-          fallback_scrutinee_ty
-      in
-      (* get_case_scrutinee_type reads the type off the return predicate, so for
-         an indexed family it mentions the predicate's own index binders, which
-         nothing here binds.  The binder standing for the scrutinee must be typed
-         in the scope of [vars] alone, or the lifted case is hash-consed against
-         a context too short for it; the scrutinee's inferred type is that same
-         type with the indices instantiated.  When inference cannot recover such
-         a closed type, the auxiliary link is omitted instead of being lifted
-         against a context too short for it. *)
-      let is_closed ty = term_fvars_subset (List.map fst vars) ty in
-      let scrutinee_ty =
-        if is_closed scrutinee_ty then
-          Some scrutinee_ty
-        else
-          match infer_term_type ctx matched_term with
-          | Some ty when is_closed ty -> Some ty
-          | _ -> None
-      in
-      match scrutinee_ty with
-      | None -> return None
-      | Some scrutinee_ty ->
-      let scrutinee_is_prop = Coq_typing.check_prop ctx scrutinee_ty in
-      let aux_case = Lam(z, scrutinee_ty,
-                         Case(indname, Var(z), return_type, raw_return_type,
-                              params_num, branches)) in
-      let occurrence_key =
-        if scrutinee_is_prop then
-          fresh_proof_case_key ()
-        else
-          case_occurrence_key ctx aux_case
-      in
-      with_lift_dependencies (fun () ->
-        find_or_insert_case occurrence_key ctx aux_case
-          begin fun cctx ctm ->
-            match ctm with
-            | Lam(_, _, Case(indname2, _, _, _, _, _)) ->
-               let name = Atp_names.case_name indname2 (unique_id ()) in
-               record_lift_stats "case_aux" name cctx ctm;
-               lambda_lifting [] name name (ctx_to_vars cctx) [] ctm
-            | _ -> internal_error "case auxiliary lifting lost its normalized case body"
-          end) >>= fun aux ->
-      if scrutinee_is_prop then
-        return (Some aux)
-      else
-        convert ctx matched_term >>= fun mt ->
-        return (Some (App(aux, mt)))
-    in
-    (* The link equation for a case whose scrutinee is not a variable.
-       [case_aux_value] declines when the scrutinee's type cannot be closed over
-       [vars]; every other case omission is logged, so log that one too rather
-       than let the equation disappear with nothing in the dump to point at. *)
-    let emit_case_link ?premise axname vars lhs indname matched_term return_type
-        raw_return_type params_num branches indty is_prop =
-      case_aux_value vars indname matched_term return_type raw_return_type
-        params_num branches indty
-      >>= function
-      | None ->
-         log 2 ("case-axiom-omitted: unresolved-scrutinee-type " ^ axname ^
-                " (" ^ indname ^ ")");
-         return ()
-      | Some rhs -> emit_equation ?premise (Atp_names.suffixed axname "link") vars lhs rhs is_prop
-    in
-    (* Termination follows the structure of the generated statement: first the
-       number of root case/lambda/fix nodes remaining to compile, then the node
-       count.  Non-variable scrutinees are replaced by fresh variables in
-       hash-consed auxiliary cases; the remaining branches recurse into proper
-       bodies or delegate to value translation. *)
-    let rec compile_case ?premise lhs vars axname body =
-      match simpl body with
-      | Case(indname, matched_term, return_type, raw_return_type, params_num, branches) as case_body ->
-         let df =
-           try Defhash.find indname with Failure _ ->
-             internal_error ("missing inductive declaration: " ^ indname)
-         in
-         begin
-           match df with
-           | (_, IndType(_, constrs, pnum), indty, _) ->
-              if pnum <> params_num then
-                internal_error "case parameter arity disagrees with its inductive declaration";
-              let raw_params = get_params indty raw_return_type params_num in
-              let normalized_scrutinee_ty =
-                get_case_scrutinee_type indty return_type params_num
-              in
-              let (_, normalized_tyargs) = flatten_app normalized_scrutinee_ty in
-              let params =
-                if List.length normalized_tyargs >= params_num then
-                  Hhlib.take params_num normalized_tyargs
-                else
-                  raw_params
-              in
-              let record_case_dependency () =
-                (* Every emitted case equation relies on the structural theory
-                   of its scrutinee, including proposition-valued matches
-                   translated as lower/upper bounds. *)
-                Lift_dependencies.record indname;
-                Translation_effects.case_dependency dependency_owner indname;
-                if !translation_owner <> dependency_owner then
-                  Translation_effects.case_dependency !translation_owner indname
-              in
-              if returns_proposition (List.rev vars) return_type
-              then
-                if not opt_dependent_types ||
-                   not (Coq_erasure.complete_inductive constrs)
-                then begin
-                  (* Both propositional bounds quantify over all branches. *)
-                  log 2 ("case-axiom-omitted: propositional bounds unavailable " ^ axname);
-                  return ()
-                end
-                else begin
-                  record_case_dependency ();
-                  match matched_term with
-                  | Var _ ->
-                     emit_prop_case axname vars lhs indname indty params params_num
-                       constrs matched_term branches
-                  | _ ->
-                     emit_case_link ?premise axname vars lhs indname matched_term
-                       return_type raw_return_type params_num branches indty true
-                end
-              else if Coq_typing.check_type_target_is_prop indty then
-                if not opt_dependent_types ||
-                   not (Coq_erasure.complete_inductive constrs)
-                then begin
-                  log 2 ("case-axiom-omitted: proof elimination unavailable " ^ axname);
-                  return ()
-                end
-                else begin
-                  match matched_term with
-                  | Var _ ->
-                  begin
-                    match
-                      Coq_erasure.classify (List.rev vars) indname params
-                    with
-                    | Coq_erasure.CEmpty ->
-                       (* An elimination from an empty proposition is unreachable.
-                          Its lifted denotation is intentionally unconstrained. *)
-                       return ()
-                    | Coq_erasure.CPropSingleton ->
-                       begin
-                         match collapse_prop_singleton vars indname constrs params params_num branches with
-                         | None ->
-                            (* The WF-recursion ablation deliberately omits this
-                               equation; it never substitutes an opaque value. *)
-                            return ()
-                         | Some body2 ->
-                            record_case_dependency ();
-                            (* Singleton elimination is proof-irrelevant: the
-                               unique branch is the value for every inhabitant,
-                               so the equation needs no premise. *)
-                            compile_case ?premise lhs vars axname body2
-                       end
-                    | Coq_erasure.CRegular | Coq_erasure.CSubset _ | Coq_erasure.CEnum _ ->
-                       internal_error
-                         ("informative elimination from a non-singleton proposition " ^
-                          indname ^ " with return predicate " ^
-                          string_of_coqterm return_type)
-                  end
-                  | _ ->
-                     record_case_dependency ();
-                     emit_case_link ?premise axname vars lhs indname matched_term
-                       return_type raw_return_type params_num branches indty false
-                end
+         else
+           Some body
+    | _ -> internal_error "propositional singleton has an unexpected constructor shape"
+  in
+  (* Termination follows the structure of the generated statement: first the
+     number of root case/lambda/fix nodes remaining to compile, then the node
+     count.  Non-variable scrutinees are replaced by fresh variables in
+     hash-consed auxiliary cases; the remaining branches recurse into proper
+     bodies or delegate to value translation. *)
+  let rec compile_case ?premise lhs vars axname body =
+    match simpl body with
+    | Case(indname, matched_term, return_type, raw_return_type, params_num, branches) as case_body ->
+       let df =
+         try Defhash.find indname with Failure _ ->
+           internal_error ("missing inductive declaration: " ^ indname)
+       in
+       begin
+         match df with
+         | (_, IndType(_, constrs, pnum), indty, _) ->
+            if pnum <> params_num then
+              internal_error "case parameter arity disagrees with its inductive declaration";
+            let raw_params = get_case_params indty raw_return_type params_num in
+            let normalized_scrutinee_ty =
+              get_case_scrutinee_type indty return_type params_num
+            in
+            let (_, normalized_tyargs) = flatten_app normalized_scrutinee_ty in
+            let params =
+              if List.length normalized_tyargs >= params_num then
+                Hhlib.take params_num normalized_tyargs
+              else
+                raw_params
+            in
+            let record_case_dependency () =
+              (* Every emitted case equation relies on the structural theory
+                 of its scrutinee, including proposition-valued matches
+                 translated as lower/upper bounds. *)
+              Lift_dependencies.record indname;
+              Translation_effects.case_dependency dependency_owner indname;
+              if !translation_owner <> dependency_owner then
+                Translation_effects.case_dependency !translation_owner indname
+            in
+            if returns_proposition (List.rev vars) return_type
+            then
+              if not opt_dependent_types ||
+                 not (Coq_erasure.complete_inductive constrs)
+              then begin
+                (* Both propositional bounds quantify over all branches. *)
+                log 2 ("case-axiom-omitted: propositional bounds unavailable " ^ axname);
+                return ()
+              end
               else begin
                 record_case_dependency ();
-                let collapse_subset_case subset_args carrier_idx =
-                  collapse_subset_case ~matched_term ~vars ~constrs ~branches
-                    subset_args carrier_idx
-                in
-                (* [collapses_solved_args] says that a constructor occurrence of
-                   this family erases to its carrier alone, dropping the
-                   arguments a result index fords (see
-                   [subset_constructor_spine]).  Those arguments reach the
-                   branch equation only through the fording [prepare_case_branch]
-                   performs from the occurrence indices, so without them the
-                   equation is not merely coarse but inconsistent, exactly the
-                   hazard the fording comment above describes. *)
-                let regular_case ~collapses_solved_args () =
-                  match matched_term with
-                  | Var scrutinee when var_occurs scrutinee lhs ->
-                     let pruning_data =
-                       if not opt_dependent_types then
-                         None
-                       else
-                         let scrutinee_ty =
-                           try List.assoc scrutinee vars with Not_found ->
-                             internal_error
-                               "case scrutinee is absent from the normalized context"
-                         in
-                         let indexing =
-                           Coq_erasure.occurrence_indexing (List.rev vars) indname
-                             scrutinee_ty
-                             (lazy (case_index_formals indty params params_num))
-                         in
-                         if indexing = None then
-                           log 2 ("case-index-omitted: " ^ axname);
-                         indexing
-                     in
-                     if collapses_solved_args && pruning_data = None then begin
-                       (* Either the occurrence type does not expose the family
-                          or its index telescope could not be classified;
-                          either way nothing can be forded.  [whnf_head] is
-                          budgeted and its iota rules are constructor-guarded,
-                          so a stuck head stays possible however far the
-                          normalizer is widened; omitting the equations only
-                          loses completeness, while emitting them with a
-                          right-hand-side-only binder is outright unsound. *)
-                       log 2 ("case-axiom-omitted: unforded-carrier-collapse " ^
-                              axname ^ " (" ^ indname ^ ")");
-                       return ()
-                     end else
-                     let branch_indices =
-                       match pruning_data with
-                       | None -> ([], [])
-                       | Some data -> data
-                     in
-                     let branch_clashes patterns =
-                       match pruning_data with
-                       | None -> false
-                       | Some (indices, informative) ->
-                          if List.length indices <> List.length patterns ||
-                             List.length patterns <> List.length informative
-                          then
-                            internal_error
-                              "constructor result indices do not align with the scrutinee occurrence"
-                          else
-                            List.exists2
-                              (fun (actual, keep) pattern ->
-                                 keep && rigid_clash (List.rev vars) actual pattern)
-                              (List.combine indices informative) patterns
-                     in
-                     let rec split_scrutinee acc = function
-                       | [] -> internal_error "case scrutinee is absent from the normalized context"
-                       | (name, _) :: vars_after when name = scrutinee ->
-                          (List.rev acc, vars_after)
-                       | var :: vars2 -> split_scrutinee (var :: acc) vars2
-                     in
-                     let vars_before, vars_after = split_scrutinee [] vars in
-                     let prepare_branch cname =
-                       let (indices, informative) = branch_indices in
-                       let (args, patterns, pattern, branch_body) =
-                         prepare_case_branch vars indname params params_num constrs
-                           branches indices informative cname
-                       in
-                       let subst_scrutinee_type (name, ty) = (name, substvar scrutinee pattern ty) in
-                       let lhs2 = substvar scrutinee pattern lhs
-                       and body2 = substvar scrutinee pattern branch_body
-                       and axname2 = Atp_names.suffixed axname (short_name cname)
-                       and vars2 = vars_before @ args @ List.map subst_scrutinee_type vars_after
-                       in
-                       (branch_clashes patterns, lhs2, vars2, axname2, body2)
-                     in
-                     (* Individual data equations need only their own telescope.
-                        [prepare_branch] indexes the body in the full kernel order. *)
-                     let prepared = List.filter_map
-                         (fun c -> if Defhash.mem c then Some (prepare_branch c) else None)
-                         constrs in
-                     let prepared =
-                       List.filter
-                         (fun (clashes, _, _, axname2, _) ->
-                            if clashes then log 2 ("case-branch-pruned: " ^ axname2);
-                            not clashes)
-                         prepared
-                     in
-                     iterM
-                       (fun (_, lhs2, vars2, axname2, body2) ->
-                          compile_case ?premise lhs2 vars2 axname2 body2)
-                       prepared
-                  | _ ->
-                     emit_case_link ?premise axname vars lhs indname matched_term
-                       return_type raw_return_type params_num branches indty
-                       (Coq_typing.check_prop (List.rev vars) case_body)
-                in
-                if opt_dependent_types then
+                match matched_term with
+                | Var _ ->
+                   emit_prop_case axname vars lhs indname indty params params_num
+                     constrs matched_term branches
+                | _ ->
+                   emit_case_link ?premise axname vars lhs indname matched_term
+                     return_type raw_return_type params_num branches indty true
+              end
+            else if Coq_typing.check_type_target_is_prop indty then
+              if not opt_dependent_types ||
+                 not (Coq_erasure.complete_inductive constrs)
+              then begin
+                log 2 ("case-axiom-omitted: proof elimination unavailable " ^ axname);
+                return ()
+              end
+              else begin
+                match matched_term with
+                | Var _ ->
+                begin
                   match
                     Coq_erasure.classify (List.rev vars) indname params
                   with
-                  | Coq_erasure.CSubset {
-                      carrier_idx; subset_args; index_formals = []; _
-                    } ->
-                     compile_case ?premise lhs vars axname
-                       (collapse_subset_case subset_args carrier_idx)
-                  | Coq_erasure.CSubset { solved; _ } ->
-                     (* An indexed refinement still collapses to its carrier at
-                        every constructor occurrence, so the arguments its result
-                        indices ford are the ones the equation would otherwise
-                        lose. *)
-                     regular_case ~collapses_solved_args:(solved <> []) ()
-                  | Coq_erasure.CEnum _ ->
-                     (* Enum scrutinees (e.g. sumbool) need no special collapse;
-                        split-form validity applies to the erased constructor tags,
-                        while enum guards reuse the existing inversion scheme.
-                        Their solved arguments are informative and therefore
-                        survive in the translated pattern, so an unforded branch
-                        equation stays coarse rather than inconsistent. *)
-                     regular_case ~collapses_solved_args:false ()
-                  | Coq_erasure.CEmpty | Coq_erasure.CPropSingleton | Coq_erasure.CRegular ->
-                     regular_case ~collapses_solved_args:false ()
-                else
-                  regular_case ~collapses_solved_args:false ()
+                  | Coq_erasure.CEmpty ->
+                     (* An elimination from an empty proposition is unreachable.
+                        Its lifted denotation is intentionally unconstrained. *)
+                     return ()
+                  | Coq_erasure.CPropSingleton ->
+                     begin
+                       match collapse_prop_singleton vars indname constrs params params_num branches with
+                       | None ->
+                          (* The WF-recursion ablation deliberately omits this
+                             equation; it never substitutes an opaque value. *)
+                          return ()
+                       | Some body2 ->
+                          record_case_dependency ();
+                          (* Singleton elimination is proof-irrelevant: the
+                             unique branch is the value for every inhabitant,
+                             so the equation needs no premise. *)
+                          compile_case ?premise lhs vars axname body2
+                     end
+                  | Coq_erasure.CRegular | Coq_erasure.CSubset _ | Coq_erasure.CEnum _ ->
+                     internal_error
+                       ("informative elimination from a non-singleton proposition " ^
+                        indname ^ " with return predicate " ^
+                        string_of_coqterm return_type)
+                end
+                | _ ->
+                   record_case_dependency ();
+                   emit_case_link ?premise axname vars lhs indname matched_term
+                     return_type raw_return_type params_num branches indty false
               end
-           | _ -> internal_error "case scrutinee declaration is not inductive"
-         end
-      | Lam(vname, vtype, body2) ->
-         if Coq_typing.check_prop (List.rev vars) vtype then
-           compile_case ?premise lhs vars axname (subst_proof vname vtype body2)
-         else
-           compile_case ?premise (App(lhs, Var(vname))) (vars @ [ (vname, vtype) ]) axname body2
-      | Fix(_) as fix_body ->
-         (* The right-hand side is the ordinary value translation of the inner
-            fix, reusing the existing fix_lifting machinery. *)
-         emit_leaf ?premise axname vars lhs fix_body
-      | body2 ->
-         emit_leaf ?premise axname vars lhs body2
-    in
-    match tm with
-    | Cast(Const("$Proof"), _) | Const("$Proof") ->
-       return (Const("$Proof"))
-    | Case(indname, _, _, _, _, _) ->
-       let fname =
-         if name0 = "" then Atp_names.case_name indname (unique_id ()) else name0
-       in
-       let axname = if name0 = "" then fname else axname0 in
-       convert (List.rev fvars) (mk_long_app (Const(fname)) (mk_vars fvars))
-       >>= fun replacement ->
-       compile_case (mk_long_app replacement (mk_vars lvars)) (fvars @ lvars) axname tm >>
-       return replacement
-    | _ -> internal_error "expected case expression"
+            else begin
+              record_case_dependency ();
+              (* [collapses_solved_args] says that a constructor occurrence of
+                 this family erases to its carrier alone, dropping the
+                 arguments a result index fords (see
+                 [subset_constructor_spine]).  Those arguments reach the
+                 branch equation only through the fording [prepare_case_branch]
+                 performs from the occurrence indices, so without them the
+                 equation is not merely coarse but inconsistent, exactly the
+                 hazard the fording comment above describes. *)
+              let regular_case ~collapses_solved_args () =
+                match matched_term with
+                | Var scrutinee when var_occurs scrutinee lhs ->
+                   let pruning_data =
+                     if not opt_dependent_types then
+                       None
+                     else
+                       let scrutinee_ty =
+                         try List.assoc scrutinee vars with Not_found ->
+                           internal_error
+                             "case scrutinee is absent from the normalized context"
+                       in
+                       let indexing =
+                         Coq_erasure.occurrence_indexing (List.rev vars) indname
+                           scrutinee_ty
+                           (lazy (case_index_formals indty params params_num))
+                       in
+                       if indexing = None then
+                         log 2 ("case-index-omitted: " ^ axname);
+                       indexing
+                   in
+                   if collapses_solved_args && pruning_data = None then begin
+                     (* Either the occurrence type does not expose the family
+                        or its index telescope could not be classified;
+                        either way nothing can be forded.  [whnf_head] is
+                        budgeted and its iota rules are constructor-guarded,
+                        so a stuck head stays possible however far the
+                        normalizer is widened; omitting the equations only
+                        loses completeness, while emitting them with a
+                        right-hand-side-only binder is outright unsound. *)
+                     log 2 ("case-axiom-omitted: unforded-carrier-collapse " ^
+                            axname ^ " (" ^ indname ^ ")");
+                     return ()
+                   end else
+                   let branch_indices =
+                     match pruning_data with
+                     | None -> ([], [])
+                     | Some data -> data
+                   in
+                   let branch_clashes patterns =
+                     match pruning_data with
+                     | None -> false
+                     | Some (indices, informative) ->
+                        if List.length indices <> List.length patterns ||
+                           List.length patterns <> List.length informative
+                        then
+                          internal_error
+                            "constructor result indices do not align with the scrutinee occurrence"
+                        else
+                          List.exists2
+                            (fun (actual, keep) pattern ->
+                               keep && rigid_clash (List.rev vars) actual pattern)
+                            (List.combine indices informative) patterns
+                   in
+                   let rec split_scrutinee acc = function
+                     | [] -> internal_error "case scrutinee is absent from the normalized context"
+                     | (name, _) :: vars_after when name = scrutinee ->
+                        (List.rev acc, vars_after)
+                     | var :: vars2 -> split_scrutinee (var :: acc) vars2
+                   in
+                   let vars_before, vars_after = split_scrutinee [] vars in
+                   let prepare_branch cname =
+                     let (indices, informative) = branch_indices in
+                     let (args, patterns, pattern, branch_body) =
+                       prepare_case_branch vars indname params params_num constrs
+                         branches indices informative cname
+                     in
+                     let subst_scrutinee_type (name, ty) = (name, substvar scrutinee pattern ty) in
+                     let lhs2 = substvar scrutinee pattern lhs
+                     and body2 = substvar scrutinee pattern branch_body
+                     and axname2 = Atp_names.suffixed axname (short_name cname)
+                     and vars2 = vars_before @ args @ List.map subst_scrutinee_type vars_after
+                     in
+                     (branch_clashes patterns, lhs2, vars2, axname2, body2)
+                   in
+                   (* Individual data equations need only their own telescope.
+                      [prepare_branch] indexes the body in the full kernel order. *)
+                   let prepared = List.filter_map
+                       (fun c -> if Defhash.mem c then Some (prepare_branch c) else None)
+                       constrs in
+                   let prepared =
+                     List.filter
+                       (fun (clashes, _, _, axname2, _) ->
+                          if clashes then log 2 ("case-branch-pruned: " ^ axname2);
+                          not clashes)
+                       prepared
+                   in
+                   iterM
+                     (fun (_, lhs2, vars2, axname2, body2) ->
+                        compile_case ?premise lhs2 vars2 axname2 body2)
+                     prepared
+                | _ ->
+                   emit_case_link ?premise axname vars lhs indname matched_term
+                     return_type raw_return_type params_num branches indty
+                     (Coq_typing.check_prop (List.rev vars) case_body)
+              in
+              if opt_dependent_types then
+                match
+                  Coq_erasure.classify (List.rev vars) indname params
+                with
+                | Coq_erasure.CSubset {
+                    carrier_idx; subset_args; index_formals = []; _
+                  } ->
+                   compile_case ?premise lhs vars axname
+                     (collapse_subset_case ~matched_term ~vars ~constrs ~branches
+                        subset_args carrier_idx)
+                | Coq_erasure.CSubset { solved; _ } ->
+                   (* An indexed refinement still collapses to its carrier at
+                      every constructor occurrence, so the arguments its result
+                      indices ford are the ones the equation would otherwise
+                      lose. *)
+                   regular_case ~collapses_solved_args:(solved <> []) ()
+                | Coq_erasure.CEnum _ ->
+                   (* Enum scrutinees (e.g. sumbool) need no special collapse;
+                      split-form validity applies to the erased constructor tags,
+                      while enum guards reuse the existing inversion scheme.
+                      Their solved arguments are informative and therefore
+                      survive in the translated pattern, so an unforded branch
+                      equation stays coarse rather than inconsistent. *)
+                   regular_case ~collapses_solved_args:false ()
+                | Coq_erasure.CEmpty | Coq_erasure.CPropSingleton | Coq_erasure.CRegular ->
+                   regular_case ~collapses_solved_args:false ()
+              else
+                regular_case ~collapses_solved_args:false ()
+            end
+         | _ -> internal_error "case scrutinee declaration is not inductive"
+       end
+    | Lam(vname, vtype, body2) ->
+       if Coq_typing.check_prop (List.rev vars) vtype then
+         compile_case ?premise lhs vars axname (subst_proof vname vtype body2)
+       else
+         compile_case ?premise (App(lhs, Var(vname))) (vars @ [ (vname, vtype) ]) axname body2
+    | Fix(_) as fix_body ->
+       (* The right-hand side is the ordinary value translation of the inner
+          fix, reusing the existing fix_lifting machinery. *)
+       emit_case_leaf ?premise axname vars lhs fix_body
+    | body2 ->
+       emit_case_leaf ?premise axname vars lhs body2
+  in
+  match tm with
+  | Cast(Const("$Proof"), _) | Const("$Proof") ->
+     return (Const("$Proof"))
+  | Case(indname, _, _, _, _, _) ->
+     let fname =
+       if name0 = "" then Atp_names.case_name indname (unique_id ()) else name0
+     in
+     let axname = if name0 = "" then fname else axname0 in
+     convert (List.rev fvars) (mk_long_app (Const(fname)) (mk_vars fvars))
+     >>= fun replacement ->
+     compile_case (mk_long_app replacement (mk_vars lvars)) (fvars @ lvars) axname tm >>
+     return replacement
+  | _ -> internal_error "expected case expression"
 
 (*****************************************************************************************)
 (* Convert definitions to axioms *)
