@@ -33,6 +33,8 @@ grep -Eq '^cvc5 .*--trigger-sel=max .*\.smt2$' "$tmp/argv" || fail "the CVC5 max
 [[ $(tactic dep_goal) == *"dep: on"* ]] || fail "dep_goal: $(tactic dep_goal)"
 ! awk '/^begin dep_goal/ { on = 1 } /^end dep_goal/ { on = 0 } on' "$out" |
   grep -qF "Trying reconstruction batch 4" || fail "dep_goal: the dep: on batch is late"
+! awk '/^begin first_batch_on_each/ { on = 1 } on' "$out" | sed '/^Tactic .* succeeded/q' |
+  grep -qF "Trying reconstruction batch 2" || fail "first_batch_on_each: a later batch came first"
 retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
 [ "$(grep -cF "$retry_message" "$out")" -eq 4 ] || fail "four retries"
 awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |

@@ -606,7 +606,10 @@ let needs_dep_elim gl inverts =
   in
   List.exists needs_element elements || List.exists needs_equation equations
 
-let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
+(* Reconstruction goes by stages, the numbers of the batches of tactics from 0;
+   stage 0 also tries the pretactics.  Runs one of them, and when it fails
+   calls [msg_fail] with whether there is a next one. *)
+let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
     let opts =
       if defs <> [] then { opts with s_unfolding = SSome defs } else opts
@@ -625,6 +628,8 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
     usolve (use_deps <*> sauto (mkopts
                                   (set_quick_opts true
                                      (set_eager_opts false (hauto_s_opts ())))))
+  and rsauto =
+    usolve (use_deps <*> sauto (mkopts (default_s_opts ())))
   and rhcrush =
     usolve (use_deps <*> scrush (mkopts (hauto_s_opts ())))
   and rhfcrush =
@@ -835,71 +840,77 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
     [ (reauto, "srun (eauto)"); (rcongruence, "scongruence");
       (rtrivial, "strivial"); (rfirstorder, "sfirstorder") ]
   in
-  let nodrew_batch =
-    [ (rhauto_nodrew, "hauto drew: off");
-      (rhfcrush_nodrew, "hfcrush drew: off");
-      (rhdauto4, "hauto depth: 4");
-      (rhauto_l_nodrew, "hauto l: on drew: off") ]
-  and dep_batch =
+  let dep_batch =
     [ (rhdauto_lq_dep, "hauto lq: on dep: on");
       (rhauto_dep, "hauto dep: on");
       (rsdauto_lq_dep, "sauto lq: on dep: on");
       (rsauto_dep, "sauto dep: on") ]
   in
-  let tactics = [
+  (* The first batch runs next to the provers and proves most of what can be
+     proved.  The later ones are wider: the time they take is mostly that of
+     the ATP proofs which no tactic reconstructs, and those cost the time limit
+     once per batch.  The second has what differs most from the first: no
+     directed rewriting, which gets in the way with a premise [v = c (f v)],
+     and [sauto] with its own defaults.  The dep: on tactics may introduce UIP,
+     so they come last unless the goal may need them. *)
+  let tactics needs_dep =
+    let first =
       [ (rhauto, "hauto");
         (rqauto, "qauto");
         (rhfcrush, "hfcrush");
-        (rhlqauto, "hauto lq: on")
-      ];
-      [ (rhcrush, "hcrush");
-        (rhbauto, "hauto brefl: on");
+        (rhlqauto, "hauto lq: on") ]
+    and second =
+      [ (rsauto, "sauto");
+        (rhauto_nodrew, "hauto drew: off");
+        (rhfcrush_nodrew, "hfcrush drew: off");
+        (rhauto_l_nodrew, "hauto l: on drew: off");
         (rhauto_lq_nodrew, "hauto lq: on drew: off");
-        (rhecrush, "hecrush")
-      ];
-      [ (rhdauto6_lq, "hauto depth: 6 lq: on");
-        (rlqdauto4, "qauto depth: 4 l: on");
-        (rqblast, "qblast");
-        (rlhauto, "hauto l: on")
-      ];
-      nodrew_batch;
-      [ (rhbauto_lq, "hauto brefl: on lq: on");
-        (rhbfcrush, "hfcrush brefl: on");
-        (rheauto, "hauto depth: 2 lq: on exh: on");
-        (rhbauto4000, "hauto limit: 4000 brefl: on")
-      ];
-      [ (rhauto_norew, "hauto rew: off");
         (rlqdauto4_nodrew, "qauto depth: 4 l: on drew: off");
-        (rhauto_lq_norew, "hauto lq: on rew: off");
-        (rhdauto6_lq_nodrew, "hauto depth: 6 lq: on drew: off")
-      ];
-      [ (rhbauto_lq_nodrew, "hauto brefl: on lq: on drew: off");
-        (rhbfcrush_nodrew, "hfcrush brefl: on drew: off");
-        (rhbauto_nodrew, "hauto brefl: on drew: off");
-        (rhbauto_norew, "hauto brefl: on rew: off")
-      ];
-      dep_batch
-  ]
+        (rhdauto6_lq_nodrew, "hauto depth: 6 lq: on drew: off");
+        (rhbauto_nodrew, "hauto brefl: on drew: off") ]
+    and others =
+      [ [ (rhcrush, "hcrush");
+          (rhbauto, "hauto brefl: on");
+          (rhecrush, "hecrush");
+          (rhdauto6_lq, "hauto depth: 6 lq: on");
+          (rlqdauto4, "qauto depth: 4 l: on");
+          (rqblast, "qblast");
+          (rlhauto, "hauto l: on");
+          (rhdauto4, "hauto depth: 4") ];
+        [ (rhbauto_lq, "hauto brefl: on lq: on");
+          (rhbfcrush, "hfcrush brefl: on");
+          (rheauto, "hauto depth: 2 lq: on exh: on");
+          (rhbauto4000, "hauto limit: 4000 brefl: on");
+          (rhauto_norew, "hauto rew: off");
+          (rhauto_lq_norew, "hauto lq: on rew: off");
+          (rhbauto_lq_nodrew, "hauto brefl: on lq: on drew: off");
+          (rhbfcrush_nodrew, "hfcrush brefl: on drew: off");
+          (rhbauto_norew, "hauto brefl: on rew: off") ] ]
+    in
+    if needs_dep then
+      first :: second :: dep_batch :: others
+    else
+      first :: second :: others @ [ dep_batch ]
   in
-  let tactics =
+  let legacy =
     catch_errors
       begin fun () ->
-        tactics @
-          [ [ (rreasy (), "srun (Reconstr.rreasy)");
-              (rrsimple (), "srun (Reconstr.rrsimple)");
-              (rrcrush (), "srun (Reconstr.rrcrush)");
-              (rryelles4 (), "srun (Reconstr.rryelles4)") ];
-            [ (rrblast (), "srun (Reconstr.rrblast)");
-              (rrscrush (), "srun (Reconstr.rrscrush)");
-              (rryreconstr (), "srun (Reconstr.rryreconstr)");
-              (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
-            [ (rryelles6 (), "srun (Reconstr.rryelles6)");
-              (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
-              (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
-              (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
+        [ [ (rreasy (), "srun (Reconstr.rreasy)");
+            (rrsimple (), "srun (Reconstr.rrsimple)");
+            (rrcrush (), "srun (Reconstr.rrcrush)");
+            (rryelles4 (), "srun (Reconstr.rryelles4)") ];
+          [ (rrblast (), "srun (Reconstr.rrblast)");
+            (rrscrush (), "srun (Reconstr.rrscrush)");
+            (rryreconstr (), "srun (Reconstr.rryreconstr)");
+            (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
+          [ (rryelles6 (), "srun (Reconstr.rryelles6)");
+            (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
+            (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
+            (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
       end
-      (fun _ -> tactics)
+      (fun _ -> [])
   in
+  let batches needs_dep = tactics needs_dep @ legacy in
   let run limit tacs f_success f_failure =
     Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
@@ -920,34 +931,20 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
           f_failure ()
       end
   in
-  let rec hlp k lst =
-    match lst with
-    | [] -> Tacticals.tclZEROMSG (Pp.str "Every reconstruction batch failed.")
-    | tacs :: ts ->
-       msg_batch k;
-       run !Opt.reconstr_timelimit tacs msg_success
-         begin fun () ->
-           hlp (k + 1) ts
-         end
-  in
-  (* Clear once, before the first batch; when the clearing or every batch
-     fails, [msg_fail] runs on the goal as it was before clearing. *)
+  let fail () = Tacticals.tclZEROMSG (Pp.str "The reconstruction batch failed.") in
+  (* When the clearing or the batch fails, [msg_fail] runs on the goal as it was
+     before clearing. *)
   Proofview.tclORELSE
     ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
      Proofview.Goal.enter begin fun gl ->
-       let batches =
-         if not !avoid_axioms && needs_dep_elim gl inverts then
-           (* The dep: on tactics may introduce UIP, so the batches that most
-              often prove such goals without it come first: with a premise
-              [v = c (f v)], directed rewriting gets in the way. *)
-           let early = [ List.hd tactics; nodrew_batch; dep_batch ] in
-           early @ List.filter (fun batch -> not (List.memq batch early)) tactics
-         else
-           tactics
+       let run_batch () =
+         let needs_dep = not !avoid_axioms && needs_dep_elim gl inverts in
+         msg_batch (stage + 1);
+         run !Opt.reconstr_timelimit (List.nth (batches needs_dep) stage) msg_success fail
        in
-       run 1 pretactics msg_success (fun () -> hlp 1 batches)
+       if stage = 0 then run 1 pretactics msg_success run_batch else run_batch ()
      end)
-    (fun _ -> try_tactic msg_fail)
+    (fun _ -> try_tactic (fun () -> msg_fail (stage + 1 < List.length (batches false))))
 
 (* Reports the prover that succeeded and what it used.  Both prover paths end
    here so that the message, the minimization and the dependency listing stay
@@ -1260,16 +1257,18 @@ let hammer_main_tac env sigma gl mode =
       (pending @ List.map candidate (rd.batch.ready ()))
   in
   (* A round runs a batch of provers and reconstructs each ATP proof the
-     moment it is chosen, while the batch's other jobs go on running.  After
-     a failure, the proof with the fewest premises among those that have
-     arrived is tried next, since sauto's search space grows with the
-     premises it is given; ties keep their order.  When none has
-     arrived, the next one is awaited, and when the batch has nothing left
-     the provers are rerun without the slots that are done.  A candidate is
-     launched at most twice: once fresh and once more after preemption.
-     [round] counts the ATP proofs tried after the first, [seen] the keys of
-     those tried. *)
-  let rec attempt round tried once seen =
+     moment it is chosen, while the batch's other jobs go on running.  Most
+     proofs that can be reconstructed are by the first stage, so each proof
+     that has arrived goes through it before any goes through a later one.
+     The proof with the fewest premises is tried first, since sauto's search
+     space grows with the premises it is given; ties keep their order.  When
+     every proof that has arrived has failed at all stages, the next one is
+     awaited, and when the batch has nothing left the provers are rerun
+     without the slots that are done.  A candidate is launched at most twice:
+     once fresh and once more after preemption.  [count] is the number of ATP
+     proofs tried, [seen] has their keys, and [started] the next stage and the
+     arguments of those with a stage left. *)
+  let rec attempt count tried once seen =
     let (batch, remove_temp_dir) =
       Opt.with_kept_temp_dir (fun () -> run_provers tried)
     in
@@ -1289,13 +1288,28 @@ let hammer_main_tac env sigma gl mode =
     match batch.next () with
     | None when seen <> [] -> raise (HammerFailure reconstruction_failure_msg)
     | None -> atp_failure ()
-    | Some proof -> next_proof rd round seen [candidate proof]
-  and next_proof rd round seen pending =
-    match arrived rd seen pending with
-    | [] ->
+    | Some proof -> next_proof rd count seen [candidate proof] []
+  and next_proof rd count seen pending started =
+    match arrived rd seen pending, started with
+    | first :: rest as pending, _ when count <= !Opt.reconstr_retries ->
+       let best =
+         List.fold_left
+           (fun ((n, _, _, _) as best) ((m, _, _, _) as proof) ->
+              if m < n then proof else best)
+           first rest
+       in
+       try_proof rd count seen best (List.filter (fun p -> p != best) pending) started
+    | pending, first :: rest ->
+       let ((stage, args) as next) =
+         List.fold_left
+           (fun best proof -> if fst proof < fst best then proof else best) first rest
+       in
+       reconstruct rd count seen stage args pending
+         (List.filter (fun p -> p != next) started)
+    | _, [] ->
        begin
          match rd.batch.next () with
-         | Some proof -> next_proof rd round seen [candidate proof]
+         | Some proof -> next_proof rd count seen [candidate proof] []
          | None ->
             rd.batch.stop ();
             let (finished, preempted) = rd.batch.slots () in
@@ -1311,29 +1325,25 @@ let hammer_main_tac env sigma gl mode =
               List.filter (fun idx -> not (List.mem idx rd.once)) preempted
             in
             if retry_available tried then
-              attempt round tried once seen
+              attempt count tried once seen
             else
               raise (HammerFailure reconstruction_failure_msg)
        end
-    | first :: rest as pending ->
-       let best =
-         List.fold_left
-           (fun ((n, _, _, _) as best) ((m, _, _, _) as proof) ->
-              if m < n then proof else best)
-           first rest
-       in
-       try_proof rd round seen best (List.filter (fun p -> p != best) pending)
-  and try_proof rd round seen (_, key, pname, info) pending =
+  and try_proof rd count seen (_, key, pname, info) pending started =
     let info =
       Opt.with_temp_dir (fun () -> report_success pname info hyps defs goal)
     in
     let args = reconstruction_args info in
     (* minimization may lead to a proof already tried *)
     if List.mem (args_key args) seen then
-      next_proof rd round (key :: seen) pending
+      next_proof rd count (key :: seen) pending started
     else
-      reconstruct rd round (key :: args_key args :: seen) args pending
-  and reconstruct rd round seen (clear_ids, deps, defs, inverts) pending =
+      begin
+        Msg.info ("Reconstructing the proof...");
+        reconstruct rd (count + 1) (key :: args_key args :: seen) 0 args pending started
+      end
+  and reconstruct rd count seen stage ((clear_ids, deps, defs, inverts) as args)
+      pending started =
     let sdeps = List.map (Utils.constr_to_string sigma) deps
     and sdefs = List.map Utils.constant_to_string defs
     and sinverts = List.map Utils.inductive_to_string inverts
@@ -1342,8 +1352,7 @@ let hammer_main_tac env sigma gl mode =
       | [] -> ""
       | _ -> "clear " ^ String.concat " " (List.map Id.to_string clear_ids) ^ ".\n\t"
     in
-    Msg.info ("Reconstructing the proof...");
-    run_tactics clear_ids deps defs inverts
+    run_tactics stage clear_ids deps defs inverts
       begin fun tac ->
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
         Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
@@ -1351,17 +1360,21 @@ let hammer_main_tac env sigma gl mode =
                       mk_lst_str " unfold:" sdefs ^
                         mk_lst_str " inv:" sinverts ^ ".")
       end
-      begin fun () ->
+      begin fun more ->
+        let started = if more then started @ [(stage + 1, args)] else started in
         let pending = arrived rd seen pending in
         let (finished, running) = rd.batch.slots () in
         let retry_exists =
           pending <> [] || running <> [] ||
           retry_available (finished @ rd.tried)
         in
-        if retry_exists && round < !Opt.reconstr_retries then
+        let retry = retry_exists && count <= !Opt.reconstr_retries in
+        if started <> [] then
+          next_proof rd count seen pending started
+        else if retry then
           begin
             Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
-            next_proof rd (round + 1) seen pending
+            next_proof rd count seen pending []
           end
         else
           let msg =
@@ -1673,20 +1686,26 @@ let hammer_hook_tac prefix name =
                                  let info = extract fname in
                                  let (deps, defs, inverts, used_ids) = get_tac_args env info in
                                  let clear_ids = hyps_to_clear env sigma gl used_ids in
-                                 run_tactics clear_ids deps defs inverts
-                                   begin fun tac ->
-                                     let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 0
-                                   end
-                                   begin fun () ->
-                                     let msg = "Failure " ^ name ^ " " ^ str in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 1
-                                   end
-                                   (fun _ -> ())
+                                 let rec go stage =
+                                   run_tactics stage clear_ids deps defs inverts
+                                     begin fun tac ->
+                                       let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
+                                       ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                       Msg.info msg;
+                                       Unix._exit 0
+                                     end
+                                     begin fun more ->
+                                       if more then
+                                         go (stage + 1)
+                                       else
+                                         let msg = "Failure " ^ name ^ " " ^ str in
+                                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                         Msg.info msg;
+                                         Unix._exit 1
+                                     end
+                                     (fun _ -> ())
+                                 in
+                                 go 0
                                end
                                (fun p -> Feedback.msg_notice p; Unix._exit 1)
                            with _ ->

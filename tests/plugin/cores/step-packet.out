@@ -1,0 +1,8 @@
+unsat
+(
+|'h0'|
+|'fake_provers.step1'|
+|'fake_provers.step2'|
+|'fake_provers.step3'|
+|'_HAMMER_GOAL'|
+)

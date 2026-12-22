@@ -146,14 +146,22 @@ Set Hammer CVC5.
 Lemma retry_unproved : forall n, packet n -> P n.
 Proof. intros n h. idtac "begin unproved". Fail hammer. Abort.
 
-(* An interrupt of the reconstruction stops the prover still running: the
-   first proof keeps the reconstruction tactics busy.  This is the last call,
-   since the next would stop the prover too. *)
 Parameter step : nat -> nat -> nat -> Prop.
 Axiom step1 : forall x y z, step x y z -> step y (S x) z.
 Axiom step2 : forall x y z, step (S x) y z -> step x z (S y).
 Axiom step3 : forall x y z, step x (S y) z -> step z y x.
 Set Hammer GSMode 2.
+
+(* The second proof is reconstructed before the later batches are tried on the
+   first, which keeps the tactics busy until the second has arrived. *)
+(* fake-output: cores/step-packet.out *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma first_batch_on_each : forall n, packet n -> step 0 1 2 -> P n.
+Proof. intros n h h0. idtac "begin first_batch_on_each". hammer. Qed.
+
+(* An interrupt of the reconstruction stops the prover still running: the
+   first proof keeps the reconstruction tactics busy.  This is the last call,
+   since the next would stop the prover too. *)
 (* fake-output: cores/step.out *)
 (* fake-output: hang *)
 Lemma interrupted : step 0 1 2 -> step 100 200 301.
