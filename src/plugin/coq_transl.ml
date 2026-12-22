@@ -846,6 +846,15 @@ let binder_erasure_profile ctx tm =
   in
   collect ctx tm []
 
+(* A lifted symbol is defined at the number of context arguments which survive
+   translation. *)
+let retained_context_arity ctx =
+  List.length
+    (List.filter
+       (fun (name, _) ->
+          not (is_proof_var ctx name))
+       (ctx_to_vars ctx))
+
 let record_unfolding_sharing axname fvars subject fla =
   if Lift_stats.enabled () || opt_debug_level >= 1 then
     let names = get_free_varnames fla in
@@ -2796,17 +2805,9 @@ and close vars cont =
     in
     hlp [] vars
 
-(* A lifted symbol is defined at the number of context arguments which survive
-   translation.  Validate an application by translating it first and reading
-   the actual retained spine; syntactic proof tests are only approximations of
-   the conversion path and must never authorize an equation or schema reuse. *)
-and retained_context_arity ctx =
-  List.length
-    (List.filter
-       (fun (name, _) ->
-          not (is_proof_var ctx name))
-       (ctx_to_vars ctx))
-
+(* Validate an application by translating it first and reading the actual
+   retained spine; syntactic proof tests are only approximations of the
+   conversion path and must never authorize an equation or schema reuse. *)
 and translate_schema_application ctx schema_name schema_ctx subst =
   let candidate = convert ctx (mk_long_app (Const schema_name) subst) in
   match flatten_app (fst candidate) with
@@ -3244,7 +3245,66 @@ and add_membership_axiom name cctx cty =
        end >>= fun fla ->
      add_axiom (mk_axiom name fla)
 
-and add_typing_axiom name ty =
+and add_def_eq_axiom (name, value, ty, srt) =
+  debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
+  let axname = Atp_names.def_name name
+  and siblings () = Coq_erasure.fixpoint_siblings name
+  in
+  match value with
+  (* A let or a cast with a free variable is defined by the function of its
+     free variables ([lift_definition]), so it is lifted as a function. *)
+  | Lam _ ->
+     lambda_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
+     return ()
+  | Fix _ ->
+     fix_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
+     return ()
+  | Case _ ->
+     case_lifting [] axname name [] [] value >>= fun replacement ->
+     begin
+       match replacement with
+       | Const(c) when c = name ->
+          return ()
+       | _ ->
+          (* Anonymous occurrences are lifted to a dependency-applied symbol.
+             Named definitions normally return [name] after emitting their
+             equations; this bridge is retained for the remaining value forms. *)
+          begin
+            match ty with
+            | SortProp ->
+               prop_to_formula [] replacement >>= fun r ->
+               add_axiom (mk_axiom axname (mk_equiv (Const(name)) r))
+            | SortType | SortSet ->
+               add_def_eq_type_axiom axname name [] replacement
+            | _ ->
+               convert [] replacement >>= fun r ->
+               add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
+          end
+     end
+  | Const c when c = name ->
+     return ()
+  | _ ->
+     match ty with
+     | SortSet | SortType ->
+        add_def_eq_type_axiom axname name [] value
+     | SortProp ->
+        prop_to_formula [] value >>= fun r ->
+        add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
+        (* the definition also occurs in term position; see
+           `opt_prop_def_term_eqs' *)
+        if has_term_equation value then
+          convert [] value >>= fun r2 ->
+          add_axiom (mk_axiom (Atp_names.suffixed axname "term") (mk_eq (Const(name)) r2))
+        else
+          return ()
+     | _ ->
+        convert [] value >>= fun r ->
+        add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
+
+(***************************************************************************************)
+(* Structural axioms of declarations *)
+
+let add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));
   if not (is_logop name) && name <> "$True" && name <> "$False" && ty <> type_any then
     begin
@@ -3340,62 +3400,6 @@ and add_typing_axiom name ty =
   else
     return ()
 
-and add_def_eq_axiom (name, value, ty, srt) =
-  debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
-  let axname = Atp_names.def_name name
-  and siblings () = Coq_erasure.fixpoint_siblings name
-  in
-  match value with
-  (* A let or a cast with a free variable is defined by the function of its
-     free variables ([lift_definition]), so it is lifted as a function. *)
-  | Lam _ ->
-     lambda_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
-     return ()
-  | Fix _ ->
-     fix_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
-     return ()
-  | Case _ ->
-     case_lifting [] axname name [] [] value >>= fun replacement ->
-     begin
-       match replacement with
-       | Const(c) when c = name ->
-          return ()
-       | _ ->
-          (* Anonymous occurrences are lifted to a dependency-applied symbol.
-             Named definitions normally return [name] after emitting their
-             equations; this bridge is retained for the remaining value forms. *)
-          begin
-            match ty with
-            | SortProp ->
-               prop_to_formula [] replacement >>= fun r ->
-               add_axiom (mk_axiom axname (mk_equiv (Const(name)) r))
-            | SortType | SortSet ->
-               add_def_eq_type_axiom axname name [] replacement
-            | _ ->
-               convert [] replacement >>= fun r ->
-               add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
-          end
-     end
-  | Const c when c = name ->
-     return ()
-  | _ ->
-     match ty with
-     | SortSet | SortType ->
-        add_def_eq_type_axiom axname name [] value
-     | SortProp ->
-        prop_to_formula [] value >>= fun r ->
-        add_axiom (mk_axiom axname (mk_equiv (Const(name)) r)) >>
-        (* the definition also occurs in term position; see
-           `opt_prop_def_term_eqs' *)
-        if has_term_equation value then
-          convert [] value >>= fun r2 ->
-          add_axiom (mk_axiom (Atp_names.suffixed axname "term") (mk_eq (Const(name)) r2))
-        else
-          return ()
-     | _ ->
-        convert [] value >>= fun r ->
-        add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
-
 (* A declaration that erases to its carrier at every occurrence has no
    constructor symbol left for the declaration-level structural axioms to
    describe: injectivity of the erased constructor degenerates to a tautology,
@@ -3403,10 +3407,10 @@ and add_def_eq_axiom (name, value, ty, srt) =
    never produces.  Only declaration-independent classifications qualify --
    [is_subset_decl] rejects parameter-dependent declarations, whose structural
    axioms are therefore kept. *)
-and skip_refinement_decl_axioms indname =
+let skip_refinement_decl_axioms indname =
   opt_dependent_types && Coq_erasure.is_subset_decl indname
 
-and add_injection_axioms params_num constr =
+let add_injection_axioms params_num constr =
   debug 2 (fun () -> print_endline ("add_injection_axioms: " ^ constr));
   let ty = coqdef_type (Defhash.find constr)
   in
@@ -3493,7 +3497,7 @@ and add_injection_axioms params_num constr =
   | _ ->
      return ()
 
-and add_constructor_discrimination indname num_constructors available =
+let add_constructor_discrimination indname num_constructors available =
   let count = List.length available in
   if count < 2 then
     return ()
