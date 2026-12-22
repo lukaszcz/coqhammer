@@ -141,13 +141,10 @@ let check_prop ctx ty =
   with e when Hammer_errors.recoverable e -> raise Not_classifiable
 
 let get_inductive name =
-  if Defhash.mem name then
-    match Defhash.find name with
-    | (_, IndType(_, constrs, params_num), ind_ty, ind_sort) ->
-        Some (constrs, params_num, ind_ty, ind_sort)
-    | _ -> None
-  else
-    None
+  match Coq_typing.find_def name with
+  | Some (_, IndType(_, constrs, params_num), ind_ty, ind_sort) ->
+      Some (constrs, params_num, ind_ty, ind_sort)
+  | _ -> None
 
 let complete_inductive constrs = List.for_all Defhash.mem constrs
 
@@ -292,9 +289,7 @@ let ford_indices mask replacements args patterns =
    comes back unreduced, and the caller reads the head it failed to expose as
    the negative answer, which for every caller is the conservative one. *)
 let reduce_head ?refold ?sibling ?exhausted tm =
-  let unfold name =
-    try Some (coqdef_value (Defhash.find name)) with Failure _ -> None
-  in
+  let unfold name = Option.map coqdef_value (Coq_typing.find_def name) in
   whnf_head ?refold ?sibling ?exhausted ~budget:opt_whnf_budget ~unfold
     ~is_constructor:Coq_typing.is_constructor tm
 

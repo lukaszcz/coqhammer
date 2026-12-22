@@ -6,6 +6,7 @@
    the translation cache. *)
 
 From Hammer Require Import Hammer.
+From Corelib Require PrimString PrimInt63.
 Require Import spec_defs.
 Set Warnings "-default-output-directory".
 Set Hammer Predictions 16.
@@ -229,6 +230,18 @@ Redirect "spec_transl.d/d_q_let" Hammer_transl "q_let".
 Axiom q_case : forall (b : bool) (p : b = true),
   Q (Wr (match p in _ = c return Set with eq_refl => nat end)) (wr0 _).
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
+
+(* An index that is a constant whose value cannot be translated stands for
+   itself.  A primitive integer is the same constant at each occurrence. *)
+Section Primitive.
+  Import PrimString PrimInt63.
+  Definition pstr : string := "a"%pstring.
+  Inductive at_pstr : string -> Prop := aps : at_pstr pstr.
+  Parameter fi : int -> nat.
+  Axiom fi_ax : fi 5%uint63 = 1 -> 1 = fi 5%uint63.
+End Primitive.
+Redirect "spec_transl.d/d_at_pstr" Hammer_transl "at_pstr".
+Hammer_dump_transl "fi_ax" "fi_ax.p".
 
 (* A lemma applying an eliminator to an argument per constructor of a large
    enumeration translates in time that lets the provers run. *)

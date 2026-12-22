@@ -339,10 +339,7 @@ let constructor_index_condition index_formals informative actual_indices pattern
 let rec infer_term_type ctx = function
   | Var name ->
      begin try Some (List.assoc name ctx) with Not_found -> None end
-  | Const name ->
-     begin
-       try Some (coqdef_type (Defhash.find name)) with Failure _ -> None
-     end
+  | Const name -> Option.map coqdef_type (Coq_typing.find_def name)
   | App(fn, arg) ->
      begin match infer_term_type ctx fn with
      | Some fn_ty ->

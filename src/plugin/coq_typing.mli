@@ -7,6 +7,10 @@ type coqvalue
 val eval : coqterm -> coqvalue
 val reify : coqvalue -> coqterm
 
+(* The declaration of a name.  [None] when the name has none, or when it cannot be
+   converted, e.g. for a primitive string in it. *)
+val find_def : string -> coqdef option
+
 (* Constructorhood is answered from the definitions hash and cached, so the
    cache belongs to the same lifetime as the hash. *)
 val is_constructor : string -> bool

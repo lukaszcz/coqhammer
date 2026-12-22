@@ -219,12 +219,12 @@ let rec to_coqterm tm =
   | Comb(Comb(Comb(Id "$Proj", _), _), _) ->
      Const("unsupported__" ^ unique_id ())
   (* TODO: primitive projections not really supported *)
-  | Comb(Id "$Int", _) ->
-     Const("unsupported__" ^ unique_id ())
-  (* TODO: primitive integers not really supported *)
-  | Comb(Id "$Float", _) ->
-     Const("unsupported__" ^ unique_id ())
-  (* TODO: primitive floats not really supported *)
+  | Comb(Id "$Int", Id value) ->
+     Const("$int_" ^ value)
+  | Comb(Id "$Float", Id value) ->
+     Const("$float_" ^ value)
+  (* TODO: primitive integers and floats not really supported: a literal is a
+     constant that nothing is stated about, the same at each occurrence *)
   | _ ->
      match dest_fix tm with
      | Some (head, result_index, _, names, types, bodies) ->
