@@ -30,7 +30,7 @@ let with_case_predicate f = Hhlib.with_ref preserving_case_predicate true f
 (* Check input *)
 
 let is_valid_name name =
-  not (is_logop name) && not (Hhlib.string_begins_with name "$_")
+  not (is_logop name) && not (Atp_names.is_generated_name name)
 let check_name name = if not (is_valid_name name) then failwith ("check_name: " ^ name) else ()
 
 (***************************************************************************************)

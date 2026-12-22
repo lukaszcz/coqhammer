@@ -293,8 +293,7 @@ let unshared_symbols : (string, unit) Hashtbl.t = Hashtbl.create 64
 
 let record_unshared name = Hashtbl.replace unshared_symbols name ()
 
-let unshared_lift_name prefix =
-  let name = prefix ^ unique_id () in
+let unshared_lift name =
   record_unshared name;
   name
 
@@ -623,7 +622,7 @@ let with_lift_dependencies ?reuses_lift make =
   let delivered =
     match flatten_app (fst result) with
     | Const name, _
-         when Hhlib.string_begins_with name "$_" ->
+         when Atp_names.is_generated_name name ->
        if reused then
          Hhlib.sort_uniq String.compare
            (dependencies @ Lift_dependencies.find name)
@@ -698,33 +697,6 @@ let trial make =
        retract ()
      end)
 
-(* A lift symbol as [Hashing.register_lift]/[Hashing.find_lift_link] mint it:
-   a kind prefix followed by a [unique_id] of digits.  Axioms derived from a
-   lift's definition append a [$]-separated suffix ([$term], [$lower],
-   [$upper], [$link], [$<constructor>]), so the defining symbol is the axiom
-   name truncated at the first [$] after the prefix.  Only the kinds that emit
-   link equations are recognized: they are the ones whose symbols a later
-   occurrence can be offered for reuse, which is what ownership decides.  Of
-   those, [Lift_owners] is today queried for lambda lifts only. *)
-let defined_lift_symbol axname =
-  let matches prefix =
-    Hhlib.string_begins_with axname prefix &&
-    String.length axname > String.length prefix
-  in
-  let prefix =
-    if matches "$_lam_" then Some "$_lam_"
-    else if matches "$_type_" then Some "$_type_"
-    else None
-  in
-  match prefix with
-  | None -> None
-  | Some prefix ->
-     let start = String.length prefix in
-     let stop =
-       try String.index_from axname start '$' with Not_found -> String.length axname
-     in
-     if stop = start then None else Some (String.sub axname 0 stop)
-
 (* Replaying a cached bundle into a declaration makes available not only its
    head symbol but the definition axioms of every lift nested inside it, so
    every symbol the bundle defines is owned by the current declaration.
@@ -734,7 +706,7 @@ let defined_lift_symbol axname =
 let record_bundle_owners value =
   List.iter
     (fun (axname, _) ->
-       match defined_lift_symbol axname with
+       match Atp_names.defined_lift_symbol axname with
        | Some name -> Translation_effects.lift_owner name !translation_owner
        | None -> ())
     (extract_axioms value)
@@ -1264,7 +1236,7 @@ let rec emit_definition_equation ?premise axname name fvars lvars body =
   begin
     if term_eq then
       close_formula (fun _ -> mk_eq lhs body) >>=
-      (fun tm -> add_axiom (mk_axiom (axname ^ "$term") tm))
+      (fun tm -> add_axiom (mk_axiom (Atp_names.suffixed axname "term") tm))
     else
       return ()
   end
@@ -1398,9 +1370,9 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
   debug 3 (fun () -> print_header "fix_lifting" tm (fvars @ lvars));
   match tm with
   | Fix(cft, k, recargs, names, types, bodies) ->
-      let fix_pref = "$_fix_" ^ unique_id () ^ "_"
+      let fix_id = unique_id ()
       in
-      let names1 = List.map ((^) fix_pref) names
+      let names1 = List.map (Atp_names.fix_name fix_id) names
       in
       (* A component that has a sibling constant ([siblings], given only
          for the block that is the value of a definition) is named by it and
@@ -1470,7 +1442,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
   let dependency_owner =
     if axname0 = "" then !translation_owner
-    else Hhlib.drop_prefix axname0 "$_def_"
+    else Atp_names.drop_def_prefix axname0
   in
   let get_case_scrutinee_type indty rt params_num =
     let rec pom n tm =
@@ -1857,9 +1829,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
       let lower_conjs = match lowers with [] -> Const("$True") | _ -> join_right mk_and lowers in
       let upper_disjs = match uppers with [] -> Const("$False") | _ -> join_right mk_or uppers in
       close_fol (mk_impl (mk_and inhabitation lower_conjs) predicate) >>= fun lower ->
-      add_axiom (mk_axiom (axname ^ "$lower") lower) >>
+      add_axiom (mk_axiom (Atp_names.suffixed axname "lower") lower) >>
       close_fol (mk_impl (mk_and inhabitation predicate) upper_disjs) >>= fun upper ->
-      add_axiom (mk_axiom (axname ^ "$upper") upper)
+      add_axiom (mk_axiom (Atp_names.suffixed axname "upper") upper)
     in
     let rec infer_term_type ctx = function
       | Var name ->
@@ -1954,7 +1926,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
           begin fun cctx ctm ->
             match ctm with
             | Lam(_, _, Case(indname2, _, _, _, _, _)) ->
-               let name = "$_case_" ^ indname2 ^ "$" ^ unique_id () in
+               let name = Atp_names.case_name indname2 (unique_id ()) in
                record_lift_stats "case_aux" name cctx ctm;
                lambda_lifting [] name name (ctx_to_vars cctx) [] ctm
             | _ -> internal_error "case auxiliary lifting lost its normalized case body"
@@ -1978,7 +1950,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
          log 2 ("case-axiom-omitted: unresolved-scrutinee-type " ^ axname ^
                 " (" ^ indname ^ ")");
          return ()
-      | Some rhs -> emit_equation ?premise (axname ^ "$link") vars lhs rhs is_prop
+      | Some rhs -> emit_equation ?premise (Atp_names.suffixed axname "link") vars lhs rhs is_prop
     in
     (* Termination follows the structure of the generated statement: first the
        number of root case/lambda/fix nodes remaining to compile, then the node
@@ -2163,7 +2135,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                        let subst_scrutinee_type (name, ty) = (name, substvar scrutinee pattern ty) in
                        let lhs2 = substvar scrutinee pattern lhs
                        and body2 = substvar scrutinee pattern branch_body
-                       and axname2 = axname ^ "$" ^ short_name cname
+                       and axname2 = Atp_names.suffixed axname (short_name cname)
                        and vars2 = vars_before @ args @ List.map subst_scrutinee_type vars_after
                        in
                        (branch_clashes patterns, lhs2, vars2, axname2, body2)
@@ -2236,7 +2208,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
        return (Const("$Proof"))
     | Case(indname, _, _, _, _, _) ->
        let fname =
-         if name0 = "" then "$_case_" ^ indname ^ "$" ^ unique_id () else name0
+         if name0 = "" then Atp_names.case_name indname (unique_id ()) else name0
        in
        let axname = if name0 = "" then fname else axname0 in
        convert (List.rev fvars) (mk_long_app (Const(fname)) (mk_vars fvars))
@@ -2507,7 +2479,7 @@ and convert_term ctx tm =
   if proof_like_after_erasure ctx tm then
     return (Const("$Proof"))
   else if lifts_proposition ctx tm then
-    let name = unshared_lift_name "$_prop_"
+    let name = unshared_lift (Atp_names.prop_name (unique_id ()))
     in
     let fvars = get_fvars ctx tm
     in
@@ -2936,7 +2908,7 @@ and remove_lambda ctx tm =
     | None ->
     Hashing.find_or_insert_key "" coqterm_hash key
       begin fun cctx ctm ->
-        let name = "$_lam_" ^ unique_id ()
+        let name = Atp_names.lam_name (unique_id ())
         in
         (* A lambda lift's definition equation relates [name] and its body only
            when both are applied to the lambda-bound arguments; the unapplied
@@ -2982,9 +2954,9 @@ and remove_case ctx tm =
     find_or_insert_case (case_occurrence_key ctx tm) ctx tm
       begin fun cctx ctm ->
         (* [case_lifting] mints its symbols internally, so the diagnostic
-           identifies the entry by a fresh name of its own; it uses the name
-           only to tell registry entries apart. *)
-        record_lift_stats "case" ("$_case_" ^ unique_id ()) cctx ctm;
+           identifies the entry by a fresh number of its own, which only
+           tells registry entries apart. *)
+        record_lift_stats "case" (unique_id ()) cctx ctm;
         case_lifting [] "" "" (ctx_to_vars cctx) [] ctm
       end)
 
@@ -2992,7 +2964,7 @@ and remove_cast ctx tm =
   debug 3 (fun () -> print_header "remove_cast" tm ctx);
   match tm with
   | Cast(trm, ty) ->
-      let fname = unshared_lift_name "$_cast_"
+      let fname = unshared_lift (Atp_names.cast_name (unique_id ()))
       in
       let (def, occurrence) = lift_definition ctx fname trm ty
       in
@@ -3010,7 +2982,7 @@ and remove_fix ctx tm =
   with_lift_dependencies (fun () ->
     Hashing.find_or_insert coqterm_hash ctx tm
       begin fun cctx ctm ->
-        record_lift_stats "fix" ("$_fix_" ^ unique_id ()) cctx ctm;
+        record_lift_stats "fix" (unique_id ()) cctx ctm;
         fix_lifting [] "" "" (ctx_to_vars cctx) [] ctm
       end)
 
@@ -3018,7 +2990,7 @@ and remove_let ctx tm =
   debug 3 (fun () -> print_header "remove_let" tm ctx);
   match tm with
   | Let(value, (name, ty, body)) ->
-      let name2 = unshared_lift_name ("$_let_" ^ name ^ "_")
+      let name2 = unshared_lift (Atp_names.let_name name (unique_id ()))
       in
       let (def, val2) = lift_definition ctx name2 value ty
       in
@@ -3063,11 +3035,11 @@ and remove_type ctx ty =
               arrow are themselves translated through this branch, the doubling
               compounds to 2^n on a telescope of n nested arrows. *)
            convert cctx (mk_long_app (Const("$_arrow")) [ty1; ty2]) >>= fun subject ->
-           add_type_unfolding_axiom ("$_arrow_" ^ unique_id ())
+           add_type_unfolding_axiom (Atp_names.arrow_name (unique_id ()))
              (ctx_to_vars cctx) cty (return subject) >>
            return subject
         | _ ->
-           let name = "$_type_" ^ unique_id ()
+           let name = Atp_names.type_name (unique_id ())
            and vars = ctx_to_vars cctx
            in
            let link = link_lift "type" name cctx cty in
@@ -3140,7 +3112,7 @@ and add_link_axiom name cctx ctm link =
             rhs >>= fun rhs ->
             return (mk_eq lhs rhs)
           end >>= fun r ->
-        add_axiom (mk_axiom ("$_link_" ^ unique_id ()) r)
+        add_axiom (mk_axiom (Atp_names.link_name (unique_id ())) r)
      end
 
 and add_def_eq_type_axiom axname name fvars ty =
@@ -3233,7 +3205,7 @@ and membership_definition instance =
        with_lift_dependencies (fun () ->
          Hashing.find_or_insert_key "member" coqterm_hash key
            (fun cctx cty ->
-              let name = "$_member_" ^ unique_id () in
+              let name = Atp_names.member_name (unique_id ()) in
               defining_guard instance (Some name)
                 (fun () -> add_membership_axiom name cctx cty) >>
               return (Const(name))))
@@ -3275,7 +3247,7 @@ and add_typing_axiom name ty =
   debug 2 (fun () -> print_endline ("add_typing_axiom: " ^ name));
   if not (is_logop name) && name <> "$True" && name <> "$False" && ty <> type_any then
     begin
-      let axname = "$_typeof_" ^ name in
+      let axname = Atp_names.typeof_name name in
       let applied_form () =
         type_to_guard [] (refresh_bvars ty) (Const(name))
       in
@@ -3301,7 +3273,7 @@ and add_typing_axiom name ty =
              if concludes_its_antecedents applied then
                return ()
              else
-               add_axiom (mk_axiom (axname ^ "$applied") applied)
+               add_axiom (mk_axiom (Atp_names.suffixed axname "applied") applied)
            else
              add_axiom (mk_axiom axname (mk_and memb applied))
         | _ ->
@@ -3345,7 +3317,7 @@ and add_typing_axiom name ty =
             in
             mk_forall xvar type_any (hlp ax)
           in
-          let name2 = "$_type_" ^ name ^ "_" ^ unique_id ()
+          let name2 = Atp_names.type_name (name ^ "_" ^ unique_id ())
           and args = Coq_typing.get_type_args ty
           in
           (* TODO: fix proof arguments in ax *)
@@ -3358,8 +3330,8 @@ and add_typing_axiom name ty =
                  (mk_long_app (Const(name)) ys))
           in
           make_guard [] ty (Const(name2)) >>= fun guard ->
-          add_axiom (mk_axiom ("$_tydef_" ^ name2) (fix_ax ax)) >>
-          add_axiom (mk_axiom ("$_typeof_" ^ name) guard)
+          add_axiom (mk_axiom (Atp_names.tydef_name name2) (fix_ax ax)) >>
+          add_axiom (mk_axiom (Atp_names.typeof_name name) guard)
         end
       else
         add_typing_axioms false
@@ -3369,7 +3341,7 @@ and add_typing_axiom name ty =
 
 and add_def_eq_axiom (name, value, ty, srt) =
   debug 2 (fun () -> print_endline ("add_def_eq_axiom: " ^ name));
-  let axname = "$_def_" ^ name
+  let axname = Atp_names.def_name name
   and siblings () = Coq_erasure.fixpoint_siblings name
   in
   match value with
@@ -3416,7 +3388,7 @@ and add_def_eq_axiom (name, value, ty, srt) =
            `opt_prop_def_term_eqs' *)
         if has_term_equation value then
           convert [] value >>= fun r2 ->
-          add_axiom (mk_axiom (axname ^ "$term") (mk_eq (Const(name)) r2))
+          add_axiom (mk_axiom (Atp_names.suffixed axname "term") (mk_eq (Const(name)) r2))
         else
           return ()
      | _ ->
@@ -3516,7 +3488,7 @@ and add_injection_axioms params_num constr =
        else
          hlp2 0 [] ty ty [] [] []
      end >>= fun ax ->
-     add_axiom (mk_axiom ("$_inj_" ^ constr) ax)
+     add_axiom (mk_axiom (Atp_names.inj_name constr) ax)
   | _ ->
      return ()
 
@@ -3553,12 +3525,12 @@ and add_constructor_discrimination indname num_constructors available =
         (fun ((_, c1, vars1, term1), (_, c2, vars2, term2)) ->
            quantify prop_to_formula (vars1 @ vars2) (mk_not (mk_eq term1 term2))
            >>= fun ax ->
-           add_axiom (mk_axiom ("$_discrim_" ^ c1 ^ "$" ^ c2) ax))
+           add_axiom (mk_axiom (Atp_names.discrim_name c1 c2) ax))
         (Hhlib.mk_pairs constructors)
     else
       let bits =
         List.init width
-          (fun bit -> Const ("$_ctor_bit_" ^ indname ^ "$" ^ string_of_int bit))
+          (fun bit -> Const (Atp_names.ctor_bit_name indname (string_of_int bit)))
       in
       iterM
         (fun (ordinal, name, vars, term) ->
@@ -3574,7 +3546,7 @@ and add_constructor_discrimination indname num_constructors available =
              return (join_left mk_and literals)
            in
            quantify code vars term >>= fun ax ->
-           add_axiom (mk_axiom ("$_ctor_code_" ^ indname ^ "$" ^ name) ax))
+           add_axiom (mk_axiom (Atp_names.ctor_code_name indname name) ax))
         constructors
 
 (******************************************************************************)
@@ -4470,7 +4442,7 @@ let add_inversion_axioms indname =
   debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
   let axiom stages tm =
     add_axiom
-      (mk_axiom ("$_inversion_" ^ indname) (inverse_formula stages tm))
+      (mk_axiom (Atp_names.inversion_name indname) (inverse_formula stages tm))
   in
   match template_stages indname declaration_instance with
   | None | Some { ts_empty = true; _ } -> return ()
@@ -4500,8 +4472,8 @@ let add_pattern_rules indname =
                       v.Spec_rules.vs_candidate ->
              add_axiom
                (mk_axiom
-                  (Printf.sprintf "$_inversion_%s$%d" indname
-                     lf.Spec_rules.lf_ordinal)
+                  (Atp_names.suffixed (Atp_names.inversion_name indname)
+                     (string_of_int lf.Spec_rules.lf_ordinal))
                   v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
           | _ -> return ())
        cover
@@ -4618,7 +4590,7 @@ let local_fact_family name ty =
 let typing_formula n ty =
   let (((), axioms), settle) = trial (fun () -> add_typing_axiom n ty) in
   settle false;
-  List.assoc_opt ("$_typeof_" ^ n) (axioms [])
+  List.assoc_opt (Atp_names.typeof_name n) (axioms [])
 
 (* The typing axioms of the hypotheses among the solutions [solved], each
    once; a guard at such a solution is stated by the problem already.

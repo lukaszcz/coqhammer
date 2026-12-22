@@ -1,4 +1,5 @@
-(* Regression tests for the decoding of the premise names an ATP reports back.
+(* Regression tests for the names the translation generates and for the decoding
+   of the premise names an ATP reports back.
    The names come from tptp_out, and recovering the Coq constant behind one is
    prefix and suffix surgery on hardcoded offsets, so a change to the emitted
    naming scheme silently mis-attributes premises rather than failing loudly.
@@ -96,6 +97,48 @@ let () =
        [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.M";
          "$_inversion_Δ.t$2"; "$_case_$_case_Bar.u$2$O"; "$_case_Foo.Z$1$link";
          "$_case_Baz.v$1$link"; "$_def_Foo.f" ])
+
+(* What the builders make, the parsers take apart. *)
+let () =
+  let open Atp_names in
+  let nat = "Corelib.Init.Datatypes.nat" in
+  let case = case_name nat "2" in
+  check_strings "built defs" [ "Foo.f"; "Foo.g" ]
+    (get_defs
+       [ def_name "Foo.f"; suffixed (def_name "Foo.g") "term";
+         suffixed (def_name case) "O"; suffixed (def_name (lam_name "1")) "S" ]);
+  check_strings "built typings" [ "Foo.f"; "Foo.g" ]
+    (get_typings [ typeof_name "Foo.f"; suffixed (typeof_name "Foo.g") "applied" ]);
+  check_strings "built cases" [ nat ]
+    (get_cases [ suffixed case "link"; suffixed (case_name case "3") "O" ]);
+  check_strings "built inversions" [ "Foo.list"; "Foo.tree" ]
+    (get_inversion_premises
+       [ inversion_name "Foo.tree"; suffixed (inversion_name "Foo.list") "2" ]);
+  check_strings "built types"
+    [ nat; "Foo.C"; "Foo.D"; "Foo.codes"; "Foo.tree" ]
+    (get_types ~head:Option.some
+       [ inj_name "Foo.C"; discrim_name "Foo.D" "Foo.E"; case;
+         ctor_code_name "Foo.codes" "Foo.C9"; inversion_name "Foo.tree" ]);
+  let hinv = { hinv_owner = "H"; hinv_ind = "Foo.le"; hinv_eqs = [ "e1"; "e2" ] } in
+  check_strings "built local fact" [ hinv_name hinv ]
+    (List.map hinv_name (get_hinvs [ hinv_name hinv; def_name "H" ]));
+  check_strings "definition subjects" [ "Foo.f"; case ]
+    (List.map drop_def_prefix [ def_name "Foo.f"; case ]);
+  check_strings "defined lifts" [ lam_name "1"; lam_name "2"; type_name "3" ]
+    (List.filter_map defined_lift_symbol
+       [ lam_name "1"; suffixed (lam_name "2") "term"; type_name "3";
+         lam_name ""; suffixed (lam_name "") "O"; case; def_name (lam_name "4") ]);
+  let bit = ctor_bit_name nat "0" in
+  check_strings "constructor bits" [ bit ]
+    (List.filter is_ctor_bit_name [ bit; ctor_code_name nat "O"; nat ]);
+  let generated =
+    [ bit; case; tydef_name (type_name "1"); link_name "2"; arrow_name "3";
+      fix_name "4" "f"; member_name "5"; prop_name "6"; cast_name "7";
+      let_name "x" "8" ]
+  in
+  check_strings "generated names" generated
+    (List.filter is_generated_name (nat :: "$HasType" :: "x" :: generated));
+  check_strings "generated names are no dependencies" [] (get_deps generated)
 
 let () =
   if !failures > 0 then

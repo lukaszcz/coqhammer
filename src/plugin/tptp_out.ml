@@ -22,12 +22,9 @@ let tconst_hash = Hashtbl.create 100
    the preamble declares; the translation writes each name with one signature *)
 let smt_hash = Hashtbl.create 100
 
-(* These reserved symbols are fresh FOL predicates, independent of [happ]. *)
-let is_constructor_bit_predicate c = String.starts_with ~prefix:"$_ctor_bit_" c
-
 (* The predicates that are no application of a constant: [$HasType] and the
-   constructor bits. *)
-let is_reserved_predicate c = c = "$HasType" || is_constructor_bit_predicate c
+   constructor bits, which are fresh FOL predicates, independent of [happ]. *)
+let is_reserved_predicate c = c = "$HasType" || Atp_names.is_ctor_bit_name c
 
 (******************************************************************************)
 (* Constant hashes *)
@@ -44,7 +41,7 @@ let rec add_consts_to_hash tm =
         in
         begin
           match x with
-          | Const(c) when not (is_constructor_bit_predicate c) ->
+          | Const(c) when not (Atp_names.is_ctor_bit_name c) ->
             let n = List.length args
             and m = try Hashtbl.find const_hash c with Not_found -> Stdlib.max_int
             in
@@ -432,7 +429,7 @@ let rec write_fol_formula out tm =
       | _ ->
         write_t out y (fun () -> write_fol_term out ty)
     end
-  | App(Const(c), x) when is_constructor_bit_predicate c ->
+  | App(Const(c), x) when Atp_names.is_ctor_bit_name c ->
       write_fol_appterm out true c [x]
   | App(_) when opt_predicate_optimization ->
       let (x, args) = flatten_app tm
