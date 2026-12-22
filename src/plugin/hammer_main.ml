@@ -547,7 +547,8 @@ let needs_dep_elim gl inverts =
     match kind evd head with
     | Constr.Construct ((ind, _ as c), _) ->
       dependent_args (Inductiveops.constructor_nrealdecls env c) head ||
-      List.exists equates_pairs (List.skipn (Inductiveops.inductive_nparams env ind) args)
+      (* a constructor may be applied to fewer arguments than its parameters *)
+      List.exists equates_pairs (Hhlib.drop (Inductiveops.inductive_nparams env ind) args)
     | _ -> false
   in
   let mentioned i =
@@ -556,12 +557,15 @@ let needs_dep_elim gl inverts =
       (List.init (i - 1) Fun.id)
   in
   (* the hypotheses of an indexed family: the de Bruijn index, the family, and
-     its parameters and indices *)
+     its parameters and indices.  The types are reduced without the matches and
+     the fixpoints, which may compute for an unbounded time. *)
   let elements =
     List.concat
       (List.mapi
          (fun j d ->
-            let ty = Reductionops.whd_all env evd (Vars.lift (j + 1) (R.get_type d)) in
+            let ty =
+              Reductionops.whd_betadeltazeta env evd (Vars.lift (j + 1) (R.get_type d))
+            in
             let (head, args) = decompose_app_list evd ty in
             match kind evd head with
             | Constr.Ind (ind, _) when Inductiveops.inductive_nrealargs env ind > 0 ->

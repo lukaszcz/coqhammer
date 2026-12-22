@@ -105,6 +105,15 @@ Lemma dep_goal_no_axiom : forall A n (v : vec A (S n)), exists x t, v = vcons A 
 Proof. intros A n v. idtac "end dep_goal". Fail hammer. Abort.
 Unset Hammer AvoidUIP.
 
+(* Whether the goal may need the dep: on batch is found with a constructor
+   without its parameter in an equation, and without computing the type of e. *)
+Definition slow (n : nat) : bool := Nat.eqb (Nat.pow 3 n) (S (Nat.pow 3 n)).
+(* fake-output: cores/g01-cvc5.out *)
+Lemma dep_test : forall n (x : forall A, list A) (h : packet n)
+  (e : if slow 40 then True else False),
+  @nil = x -> P n.
+Proof. intros n x h e. hammer. Qed.
+
 (* A failed reconstruction is followed by another ATP proof only when
    ReconstrRetries allows it. *)
 Set Hammer GSMode 1.
