@@ -144,12 +144,17 @@ let coq_axioms = [
 (* [make ()], or [default] where it fails, so that a part of a declaration or
    a premise that cannot be translated, such as one too deep for the stack,
    does not cost the rest of the problem.  The lifts and cache entries of the
-   failed translation are retracted, their axioms being lost. *)
-let contained name default make =
+   failed translation are retracted, their axioms being lost.  [part] says what
+   is lost. *)
+let contained part default make =
   try fst (Hashing.tentative_lifts make)
   with e when Hammer_errors.recoverable e ->
     if !Opt.debug_mode then
-      Msg.info ("Cannot translate " ^ name ^ ": " ^ Printexc.to_string e);
+      Msg.info
+        ("Cannot translate " ^ part ^ ": " ^
+           match e with
+           | Hammer_errors.HammerError msg -> msg
+           | _ -> Printexc.to_string e);
     default
 
 let add_def_axioms ((name, value, ty, srt) as def) =
@@ -207,9 +212,11 @@ let add_def_axioms ((name, value, ty, srt) as def) =
          add_axiom (mk_axiom name r)
        else
          add_typing_axiom name ty >>
-         contained name (return ()) (fun () -> add_def_eq_axiom def)
+         contained ("the definition of " ^ name) (return ())
+           (fun () -> add_def_eq_axiom def)
      end >>= fun () ->
-     contained name (return ()) (fun () -> add_local_fact name ty)
+     contained ("the local fact of " ^ name) (return ())
+       (fun () -> add_local_fact name ty)
 
 (***************************************************************************************)
 (* Axioms hash *)
