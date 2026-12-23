@@ -231,19 +231,26 @@ Axiom q_case : forall (b : bool) (p : b = true),
   Q (Wr (match p in _ = c return Set with eq_refl => nat end)) (wr0 _).
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
 
-(* An index that is a constant whose value cannot be translated stands for
-   itself.  A primitive integer is the same constant at each occurrence. *)
+(* Primitive literals.  A constant or a hypothesis whose value cannot be
+   translated keeps its type, and a declaration may mention a constant whose type
+   cannot be translated, as an index or in a match.  A primitive integer is the
+   same constant at each occurrence. *)
 Section Primitive.
   Import PrimString PrimInt63.
   Definition pstr : string := "a"%pstring.
-  Inductive at_pstr : string -> Prop := aps : at_pstr pstr.
+  Inductive tagged_nat : string -> Type := tn : forall s, nat -> tagged_nat s.
+  Definition tagged_a := tagged_nat "a"%pstring.
+  Parameter ta : tagged_nat "a"%pstring.
+  Inductive at_ta : tagged_a -> Prop := ata : at_ta ta.
+  Definition untag_S : nat := S (match ta with tn _ n => n end).
   Parameter fi : int -> nat.
   Axiom fi_ax : fi 5%uint63 = 1 -> 1 = fi 5%uint63.
-  (* A hypothesis whose value cannot be translated keeps its type. *)
-  Goal let s := "a"%pstring in at_pstr s.
+  Goal let s := "a"%pstring in s = s.
   Proof. intro s. hammer_dump "pstr_hyp.p". Abort.
 End Primitive.
-Redirect "spec_transl.d/d_at_pstr" Hammer_transl "at_pstr".
+Redirect "spec_transl.d/d_pstr" Hammer_transl "pstr".
+Redirect "spec_transl.d/d_at_ta" Hammer_transl "at_ta".
+Redirect "spec_transl.d/d_untag_S" Hammer_transl "untag_S".
 Hammer_dump_transl "fi_ax" "fi_ax.p".
 
 (* A lemma applying an eliminator to an argument per constructor of a large

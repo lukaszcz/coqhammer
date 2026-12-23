@@ -191,10 +191,13 @@ has d_codes.out "a family of ten constructors has constructor codes" \
 # A proof at an index whose type is a match returning Type: the inverse of
 # mixed is stated.
 has d_mixed.out "a family indexed by a match on a sort has its inverse" '^\$_inversion_%Mmixed:'
-# An index whose value, a primitive string, cannot be translated.
-has d_at_pstr.out "a family at a constant without a translation has its inverse" \
-  '^\$_inversion_%Mat_pstr:.*= spec_transl\.pstr\)'
+# Values and types that cannot be translated, with a primitive string.
+has d_pstr.out "a constant without a translated value has its typing" '^\$_typeof_%Mpstr:'
 has pstr_hyp.p "a hypothesis without a translated value has its typing" "^fof\\('\\\$_typeof_s', axiom,"
+has d_at_ta.out "a family at a constant without a translated type has its inverse" \
+  '^\$_inversion_%Mat_ta:.*= spec_transl\.ta\)'
+has d_untag_S.out "a match on a constant without a translated type keeps its definition" \
+  '^\$_def_%Muntag_S: .*\(%NS @ '
 # A primitive integer.
 has fi_ax.p "the occurrences of a primitive integer are the same constant" \
   'spec__transl_2efi___24a1\(([^)]*)\) = .* = cspec__transl_2efi___24a1\(\1\)'

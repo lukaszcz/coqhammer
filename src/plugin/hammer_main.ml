@@ -178,6 +178,12 @@ let is_self_projection env c b =
   | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
   | _ -> false
 
+(* A value that cannot be read, such as one with a primitive string, is treated
+   as that of an axiom. *)
+let hhvalue_of env sigma b =
+  try hhterm_of (without_projections env sigma b)
+  with e when recoverable e -> mk_id "$Axiom"
+
 (* only for constants *)
 let hhproof_of env sigma c =
   (* [body_of_constant] may raise [Not_found] when the opaque proof body
@@ -189,7 +195,7 @@ let hhproof_of env sigma c =
   begin match Utils.body_of_constant c with
   | Some (b, _, _) ->
      if is_self_projection env c b then mk_id "$Axiom"
-     else hhterm_of (without_projections env sigma b)
+     else hhvalue_of env sigma b
   | None -> mk_id "$Axiom"
   | exception Not_found -> mk_id "$Axiom"
   end
@@ -232,7 +238,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   let kind = get_type_of env sigma ty in
   let body =
     match maybe_body with
-    | Some b -> Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma b))
+    | Some b -> Hh_term.delay_hhterm (fun () -> hhvalue_of env sigma b)
     | None -> Hh_term.delay_hhterm (fun () -> mk_id "$Axiom")
   in
   let opaque =
@@ -245,27 +251,22 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
      (fun () -> hhterm_of (without_projections env sigma ty)),
    body)
 
-(* The hypotheses, without the values and the types that cannot be read, such as
-   one with an existential variable or a primitive string: without its value a
-   hypothesis is an assumption, without its type it is left out. *)
+(* The hypotheses, without those whose type cannot be read, such as one with an
+   existential variable or a primitive string. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
   let to_constr = EConstr.to_constr ~abort_on_undefined_evars:false sigma in
   let read decl =
     let open Context.Named.Declaration in
-    let read_with body =
-      try
-        let (_, _, _, ty, value) as def =
-          hhdef_of_hyp env sigma
-            (get_id decl, Option.map to_constr body, to_constr (get_type decl))
-        in
-        ignore (Hh_term.force_hhterm ty);
-        ignore (Hh_term.force_hhterm value);
-        Some def
-      with e when recoverable e -> None
-    in
-    List.find_map read_with [ get_value decl; None ]
+    try
+      let (_, _, _, ty, _) as def =
+        hhdef_of_hyp env sigma
+          (get_id decl, Option.map to_constr (get_value decl), to_constr (get_type decl))
+      in
+      ignore (Hh_term.force_hhterm ty);
+      Some def
+    with e when recoverable e -> None
   in
   List.filter_map read (Proofview.Goal.hyps gl)
 
