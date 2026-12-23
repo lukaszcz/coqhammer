@@ -299,17 +299,13 @@ let readable (_, _, _, ty, _) =
   try ignore (Hh_term.force_hhterm ty); true
   with e when recoverable e -> false
 
-let quantified_goal env sigma hyps siblings concl =
-  hhdef_of_goal env sigma (Evar_goal.quantify env sigma hyps siblings concl)
-
-let readable_sibling env sigma ty =
-  readable (quantified_goal env sigma [] [ty] EConstr.mkProp)
+let quantified_goal env sigma hyps concl =
+  hhdef_of_goal env sigma (Evar_goal.quantify env sigma hyps concl)
 
 (* The hypotheses whose type can be read, unlike that of one with an array that
    [array_term] refuses: the names of those that mention an existential variable,
-   and the others.  The rest is reported, with the [siblings] that cannot be
-   read. *)
-let read_hyps siblings env sigma gl =
+   and the others.  The rest is reported. *)
+let read_hyps env sigma gl =
   let open Context.Named.Declaration in
   let hyps = Proofview.Goal.hyps gl in
   let to_constr = EConstr.to_constr sigma in
@@ -326,7 +322,7 @@ let read_hyps siblings env sigma gl =
   (* what depends on a hypothesis that cannot be read is left out with it *)
   let read_evar_hyp decl unread =
     if Id.Set.disjoint unread (Termops.global_vars_set_of_decl env sigma decl) &&
-       readable (quantified_goal env sigma [decl] [] EConstr.mkProp)
+       readable (quantified_goal env sigma [decl] EConstr.mkProp)
     then unread
     else Id.Set.add (get_id decl) unread
   in
@@ -335,30 +331,20 @@ let read_hyps siblings env sigma gl =
   in
   let others = List.filter (fun decl -> not (Id.Set.mem (get_id decl) evar_ids)) hyps in
   let (defs, unread) = List.partition_map read others in
-  let ignoring what names =
-    if names <> "" then
-      Msg.info ("Ignoring the " ^ what ^ " that cannot be translated: " ^ names)
-  in
-  ignoring "hypotheses"
-    (names_of_hyps gl (List.fold_right Id.Set.add unread unread_evar_hyps));
-  ignoring "other goals"
-    (String.concat ", "
-       (List.filter_map
-          (fun ty ->
-             if readable_sibling env sigma ty then None
-             else Some (Pp.string_of_ppcmds (Printer.pr_leconstr_env env sigma ty)))
-          siblings));
+  let unread = List.fold_right Id.Set.add unread unread_evar_hyps in
+  if not (Id.Set.is_empty unread) then
+    Msg.info ("Ignoring the hypotheses that cannot be translated: " ^
+                names_of_hyps gl unread);
   (Id.Set.diff evar_ids unread_evar_hyps, defs)
 
 (* The goal with the hypotheses [evar_ids], which mention existential variables,
-   as premises, and the [siblings], other goals to prove with it. *)
-let goal_with evar_ids siblings env sigma gl =
+   as premises. *)
+let goal_with evar_ids env sigma gl =
   let concl = Proofview.Goal.concl gl in
   if Id.Set.is_empty evar_ids && not (Termops.occur_existential sigma concl) then
     hhdef_of_goal env sigma concl
   else
-    quantified_goal env sigma (decls_of gl evar_ids)
-      (List.filter (readable_sibling env sigma) siblings) concl
+    quantified_goal env sigma (decls_of gl evar_ids) concl
 
 let my_search env =
   let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in
@@ -413,16 +399,12 @@ let get_defs env sigma : Hh_term.hhdef list =
                         with e when recoverable e -> None)
                      (my_search env)))
 
-let linked_hyps env sigma gl =
-  Evar_goal.linked_hyps env sigma (Proofview.Goal.hyps gl) (Proofview.Goal.concl gl)
-
 (* The three views of a goal every entry point below starts from.  Building the
    selection context from them is left to the caller: it reads the filtering
    options, so some entry points must set those first. *)
 let get_goal_context env sigma gl =
-  let (readable, hyps) = read_hyps [] env sigma gl in
-  let evar_ids = Id.Set.inter (linked_hyps env sigma gl) readable in
-  (goal_with evar_ids [] env sigma gl, hyps, get_defs env sigma)
+  let (evar_ids, hyps) = read_hyps env sigma gl in
+  (goal_with evar_ids env sigma gl, hyps, get_defs env sigma)
 
 (* The selection context for every path that goes on to extract features.
    [Features.prepare_def_slots] must run before [Features.extract]: extraction
@@ -526,17 +508,16 @@ let get_tac_args env info =
 
 (* The local hypotheses not needed by the ATP proof: neither used as
    premises (`used_ids`), nor put in the goal for their existential
-   variables (`evar_ids`), nor depended upon by one of these, by the goal
-   or by the `siblings` proved with it. Clearing them before
-   reconstruction considerably speeds up proof search (issue #118).
-   Section variables are never cleared. *)
-let hyps_to_clear env sigma gl evar_ids siblings used_ids =
+   variables (`evar_ids`), nor depended upon by one of these or by the
+   goal. Clearing them before reconstruction considerably speeds up
+   proof search (issue #118). Section variables are never cleared. *)
+let hyps_to_clear env sigma gl evar_ids used_ids =
   if not !Opt.clear_unused then
     []
   else
     let keep =
       Evar_goal.needed_hyps env sigma (List.fold_right Id.Set.add used_ids evar_ids)
-        (Proofview.Goal.concl gl :: siblings)
+        (Proofview.Goal.concl gl)
     in
     let section_ids =
       List.fold_right
@@ -566,26 +547,27 @@ let check_goal_prop gl =
 (* Stops the batch of provers whose proofs a hammer call reconstructs. *)
 let stop_open_batch = ref (fun () -> ())
 
-(* The first success of [tac ()], running [finally] however [tac] ends: also with
-   an interrupt, an exception that the tactic monad does not catch and that may
-   arrive in any tactic run.  Such an exception, or an assertion of Rocq that
-   fails, also leaves a forked worker through here, where [finally] would stop the
-   provers of the parent.  As in [Proofview.tclTIMEOUT], the lifted unit makes
-   [tac] run inside the handler. *)
-let protect finally tac =
+(* The first success of [tac ()], stopping the open batch however [tac] ends:
+   also with an interrupt, an exception that the tactic monad does not catch
+   and that may arrive in any tactic run while the batch is open.  Such an
+   exception, or an assertion of Rocq that fails, also leaves a forked worker
+   through here, which must not stop the provers of the parent.  As in
+   [Proofview.tclTIMEOUT], the lifted unit makes [tac] run inside the
+   handler. *)
+let closing_batch tac =
   let open Logic_monad in
   let open BackState in
   let pid = Unix.getpid () in
-  let finally () = if Unix.getpid () = pid then finally () in
+  let close () = if Unix.getpid () = pid then !stop_open_batch () in
   let tac =
     lift (NonLogical.return ()) >>= fun () -> Proofview.UnsafeRepr.repr (tac ())
   in
   let run state () =
     match NonLogical.run (BackState.repr (BackState.run tac state)) with
-    | result -> finally (); result
+    | result -> close (); result
     | exception e ->
        let e = Exninfo.capture e in
-       finally ();
+       close ();
        Exninfo.iraise e
   in
   Proofview.UnsafeRepr.make
@@ -593,21 +575,6 @@ let protect finally tac =
      lift (NonLogical.make (run state)) >>= function
      | Nil e -> zero e
      | Cons ((result, state), _) -> set state >> return result)
-
-let closing_batch tac = protect (fun () -> !stop_open_batch ()) tac
-
-(* [tac ()] with one ATP proof to reconstruct, which the provers have to find in
-   the time of a reconstruction batch *)
-let quickly tac =
-  let atp_limit = !Opt.atp_timelimit and retries = !Opt.reconstr_retries in
-  let limit = if !Opt.reconstr_timelimit = 0 then atp_limit else !Opt.reconstr_timelimit in
-  protect
-    (fun () -> Opt.atp_timelimit := atp_limit; Opt.reconstr_retries := retries)
-    begin fun () ->
-      Opt.atp_timelimit := min atp_limit limit;
-      Opt.reconstr_retries := 0;
-      tac ()
-    end
 
 (* Whether the reconstruction of the goal of [gl] may need dependent elimination
    ("dep: on"), given the inductive types inverted in the ATP proof.  Plain
@@ -1288,17 +1255,18 @@ let do_choice slots hyps deps goal lems =
     let (pname, info) = Provers.predict deps1 hyps deps goal in
     no_slot pname info
 
-(* What to run in place of the hammer tactic, with [space] before each tactic *)
-let report_script space tacs =
-  Msg.info ("Replace the hammer tactic with:" ^ space ^ String.concat ("." ^ space) tacs)
-
 let try_sauto () =
   if !Opt.sauto_timelimit = 0 then
     Proofview.tclZERO (Failure "timeout")
   else
     Tacbest.run_best !Opt.sauto_timelimit (Tacbest.hammer_pretactics ()) []
-      (fun str tac -> report_script " " [str]; tac)
-      (fun () -> Proofview.tclZERO (Failure "timeout"))
+      begin fun str tac ->
+        Msg.info ("Replace the hammer tactic with: " ^ str);
+        tac
+      end
+      begin fun () ->
+        Proofview.tclZERO (Failure "timeout")
+      end
 
 (***************************************************************************************)
 
@@ -1312,11 +1280,14 @@ type round = {
   once : int list;
 }
 
-(* Runs the provers on the goal that [goal_with] gives, with the hypotheses and
-   the accessible objects given.  [reconstruct_goal] runs a stage of
-   [run_tactics] with the arguments it gets. *)
-let hammer_main_tac (hyps, defs) evar_ids siblings env sigma gl mode reconstruct_goal =
-  let goal = goal_with evar_ids siblings env sigma gl in
+let hammer_main_tac env sigma gl mode =
+  let (goal, hyps, defs) = get_goal_context env sigma gl in
+  let evar_ids = Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl) in
+  (* [commands] are the tactics that give [expanded]. *)
+  let (expanded, commands) =
+    Evar_goal.expand_applied_evars env sigma (decls_of gl evar_ids)
+      (Proofview.Goal.concl gl)
+  in
   (* Both take the slots already tried. *)
   let (run_provers, slots_remain) =
     match mode with
@@ -1334,22 +1305,15 @@ let hammer_main_tac (hyps, defs) evar_ids siblings env sigma gl mode reconstruct
         (fun tried -> not (List.is_empty (slots tried))))
   in
   let reconstruction_failure_msg =
-    "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'." ^
-    if Id.Set.is_empty evar_ids &&
-       not (Termops.occur_existential sigma (Proofview.Goal.concl gl)) then ""
-    else
-      "\nThe value of an existential variable cannot use what a later case analysis gives, such as the witness of an existential hypothesis or lemma. If it needs that, run hammer before the variable is introduced (e.g. before eexists)."
+    "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
   in
-  (* The siblings may be too hard, so the provers get one round with them. *)
-  let retry_available tried =
-    !Opt.gs_mode > 0 && siblings = [] && slots_remain tried
-  in
+  let retry_available tried = !Opt.gs_mode > 0 && slots_remain tried in
   if !Opt.debug_mode then
     Msg.info ("Found " ^ string_of_int (List.length defs) ^
                 " accessible Coq objects.");
   let reconstruction_args info =
     let (deps, defs, inverts, used_ids) = get_tac_args env info in
-    (hyps_to_clear env sigma gl evar_ids siblings used_ids, deps, defs, inverts)
+    (hyps_to_clear env sigma gl evar_ids used_ids, deps, defs, inverts)
   in
   (* What [run_tactics] gets, which identifies an ATP proof. *)
   let args_key (clear_ids, deps, defs, inverts) =
@@ -1458,8 +1422,25 @@ let hammer_main_tac (hyps, defs) evar_ids siblings env sigma gl mode reconstruct
         Msg.info ("Reconstructing the proof...");
         reconstruct rd (count + 1) (key :: args_key args :: seen) 0 args pending started
       end
-  and reconstruct rd count seen stage args pending started =
-    reconstruct_goal stage args
+  and reconstruct rd count seen stage ((clear_ids, deps, defs, inverts) as args)
+      pending started =
+    let sdeps = List.map (Utils.constr_to_string sigma) deps
+    and sdefs = List.map Utils.constant_to_string defs
+    and sinverts = List.map Utils.inductive_to_string inverts
+    and scommands = String.concat "" (List.map (fun tac -> tac ^ ".\n\t") commands)
+    and sclear =
+      match clear_ids with
+      | [] -> ""
+      | _ -> "clear " ^ String.concat " " (List.map Id.to_string clear_ids) ^ ".\n\t"
+    in
+    run_tactics stage clear_ids deps defs inverts
+      begin fun tac ->
+        Msg.info ("Tactic " ^ tac ^ " succeeded.");
+        Msg.info ("Replace the hammer tactic with:\n\t" ^ scommands ^ sclear ^
+                    tac ^ mk_lst_str " use:" sdeps ^
+                      mk_lst_str " unfold:" sdefs ^
+                        mk_lst_str " inv:" sinverts ^ ".")
+      end
       begin fun more ->
         let started = if more then started @ [(stage + 1, args)] else started in
         let pending = arrived rd seen pending in
@@ -1490,163 +1471,33 @@ let hammer_main_tac (hyps, defs) evar_ids siblings env sigma gl mode reconstruct
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
-  attempt 0 [] [] []
-
-(* [commands] are tactics that were run before. *)
-let reconstruct_goal sigma commands stage (clear_ids, deps, defs, inverts) =
-  run_tactics stage clear_ids deps defs inverts
-    begin fun tac ->
-      Msg.info ("Tactic " ^ tac ^ " succeeded.");
-      let clear =
-        if clear_ids = [] then []
-        else ["clear " ^ String.concat " " (List.map Id.to_string clear_ids)]
-      in
-      report_script "\n\t"
-        (commands @ clear @
-           [tac ^ mk_lst_str " use:" (List.map (Utils.constr_to_string sigma) deps) ^
-              mk_lst_str " unfold:" (List.map Utils.constant_to_string defs) ^
-                mk_lst_str " inv:" (List.map Utils.inductive_to_string inverts) ^ "."])
-    end
-
-let warn_shared () =
-  Msg.info "The values of existential variables were chosen without the other goals that share them"
-
-(* [tac], with a warning if it sets an existential variable that the [siblings]
-   share, since the value may spoil them *)
-let warn_if_shared siblings tac =
-  Proofview.tclEVARMAP >>= fun before ->
-  tac <*>
-  Proofview.tclEVARMAP >>= fun after ->
-  if Evar_goal.sets_shared before after siblings then warn_shared ();
-  Proofview.tclUNIT ()
-
-(* Proves the goal with values of its existential variables for which the
-   [siblings] hold too.  [prove_joint] finds the values: it gets the evar map with
-   those applied to variables expanded and a tactic that makes the goal, without
-   the given hypotheses, the conjunction with the siblings, and proves that.  This
-   proof is dropped, and [prove] proves the goal after the tactics that it gets,
-   which set the values. *)
-let with_siblings evar_ids siblings env sigma gl prove_joint prove =
-  let open Proofview.Unsafe in
-  let concl = Proofview.Goal.concl gl and hyps = decls_of gl evar_ids in
-  let (expanded, _) = Evar_goal.expand_applied_evars env sigma hyps concl in
-  let set_joint_goal clear_ids =
-    let (sigma, goal) = Evar_goal.joint_goal env expanded clear_ids siblings concl in
-    tclEVARS sigma <*> tclSETGOALS [Proofview.with_empty_state goal]
-  in
-  prove_joint expanded set_joint_goal <*>
-  Proofview.tclEVARMAP >>= fun solved ->
-  let (sigma, commands) = Evar_goal.instantiate env sigma solved hyps concl in
-  tclEVARS sigma <*>
-    tclSETGOALS [Proofview.goal_with_state (Proofview.Goal.goal gl) (Proofview.Goal.state gl)] <*>
-    warn_if_shared siblings (prove sigma commands)
-
-(* An ATP proof goes only through the first stage with the siblings, since one
-   tactic has to prove them all. *)
-let hammer_with_siblings context evar_ids siblings env sigma gl mode =
-  let proved = ref None in
-  with_siblings evar_ids siblings env sigma gl
-    begin fun sigma set_joint_goal ->
-      hammer_main_tac context evar_ids siblings.Evar_goal.statements env sigma gl mode
-        begin fun stage ((clear_ids, deps, defs, inverts) as args) fail batch ->
-          set_joint_goal clear_ids <*>
-            run_tactics stage [] deps defs inverts (fun _ -> proved := Some args)
-              (fun _ -> fail false) batch
-        end
-    end
-    begin fun sigma commands ->
-      let args = Option.get !proved in
-      let rec prove stage =
-        reconstruct_goal sigma commands stage args
-          (fun more ->
-             if more then prove (stage + 1)
-             else raise (HammerFailure "proof reconstruction failed."))
-          ignore
-      in
-      prove 0
-    end
+  Proofview.Unsafe.tclEVARSADVANCE expanded <*> attempt 0 [] [] []
 
 let hammer_tac mode =
   Proofview.Goal.enter
     begin fun gl ->
     let env = Proofview.Goal.env gl in
     let sigma = Proofview.Goal.sigma gl in
-    let goal = Proofview.Goal.goal gl in
-    let siblings_with evar_ids =
-      Evar_goal.siblings env sigma goal (decls_of gl evar_ids)
-        (Proofview.Goal.concl gl)
-    in
-    (* The tactics see all hypotheses, so they may set what only an unlinked one
-       shares. *)
-    let siblings =
-      lazy (siblings_with (Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)))
-    in
-    let context =
-      lazy
-        (let (readable, hyps) =
-           read_hyps (Lazy.force siblings).Evar_goal.statements env sigma gl
-         in
-         (readable, (hyps, get_defs env sigma)))
-    in
-    let run tac =
-      closing_batch (fun () -> try_tactic (fun () -> tac (snd (Lazy.force context))))
-    in
-    let joint evar_ids siblings =
-      run (fun context -> hammer_with_siblings context evar_ids siblings env sigma gl mode)
-    in
-    let alone evar_ids =
-      run begin fun context ->
-        let (sigma, commands) =
-          Evar_goal.expand_applied_evars env sigma (decls_of gl evar_ids)
-            (Proofview.Goal.concl gl)
-        in
-        Proofview.Unsafe.tclEVARSADVANCE sigma <*>
-          warn_if_shared (Lazy.force siblings)
-            (hammer_main_tac context evar_ids [] env sigma gl mode
-               (reconstruct_goal sigma commands))
+    Proofview.tclORELSE
+      (try_sauto ())
+      begin fun _ ->
+        closing_batch @@ fun () ->
+        try_tactic begin fun () ->
+          if not !provers_detected then
+            begin
+              Msg.info "Detecting provers...";
+              if not (Provers.detect ()) then
+                Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
+              else
+                begin
+                  provers_detected := true;
+                  hammer_main_tac env sigma gl mode
+                end
+            end
+          else
+            hammer_main_tac env sigma gl mode
+        end
       end
-    in
-    let retry tac msg next =
-      Proofview.tclORELSE tac (fun _ -> Msg.info ("Retrying " ^ msg); next ())
-    in
-    (* The siblings may be too hard or false, so the goal is then tried alone. *)
-    let attempt limit evar_ids =
-      let near = siblings_with evar_ids in
-      if near.Evar_goal.statements = [] then
-        alone evar_ids
-      else
-        retry
-          (limit (fun () -> joint evar_ids { near with shared = (Lazy.force siblings).shared }))
-          "without the other goals that share existential variables"
-          (fun () -> alone evar_ids)
-    in
-    (* The hypotheses whose existential variables are not linked to the goal are
-       rarely needed, so they come last. *)
-    let run_provers () =
-      let (readable, _) = Lazy.force context in
-      let linked = Id.Set.inter (linked_hyps env sigma gl) readable in
-      let attempt_linked = attempt (fun tac -> tac ()) linked in
-      if Id.Set.equal linked readable then
-        attempt_linked
-      else
-        retry attempt_linked
-          ("with the hypotheses that mention existential variables: " ^
-             names_of_hyps gl (Id.Set.diff readable linked))
-          (fun () -> attempt quickly readable)
-    in
-    let with_provers tac =
-      try_tactic begin fun () ->
-        if not !provers_detected then
-          begin
-            Msg.info "Detecting provers...";
-            provers_detected := Provers.detect ()
-          end;
-        if !provers_detected then tac ()
-        else
-          Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
-      end
-    in
-    Proofview.tclORELSE (try_sauto ()) (fun _ -> with_provers run_provers)
     end
 
 let predict_tac n pred_method =
@@ -1915,8 +1766,10 @@ let hammer_hook_tac prefix name =
                                  Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
                                  let info = extract fname in
                                  let (deps, defs, inverts, used_ids) = get_tac_args env info in
-                                 let evar_ids = linked_hyps env sigma gl in
-                                 let clear_ids = hyps_to_clear env sigma gl evar_ids [] used_ids in
+                                 let evar_ids =
+                                   Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)
+                                 in
+                                 let clear_ids = hyps_to_clear env sigma gl evar_ids used_ids in
                                  let rec go stage =
                                    run_tactics stage clear_ids deps defs inverts
                                      begin fun tac ->

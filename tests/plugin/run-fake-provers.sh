@@ -44,17 +44,8 @@ awk '/^begin unproved/ { on = 1 } on' "$out" |
 ! kill "$(cat "$tmp/state/hang")" 2>/dev/null || fail "interrupted: a prover is left running"
 values=$(grep "^Current value of Hammer" "$out")
 [ "$(head -n 5 <<< "$values")" = "$(tail -n 5 <<< "$values")" ] || fail "Unset changes a default: $values"
-[[ $(tactic evar_hyp_unlinked) == *"clear e." ]] || fail "evar_hyp_unlinked: $(tactic evar_hyp_unlinked)"
-grep -qxF "Retrying with the hypotheses that mention existential variables: e" "$out" || fail "evar_hyp_retry"
-grep -qxF "Retrying without the other goals that share existential variables" "$out" || fail "a retry without the siblings"
-grep -qxF "The values of existential variables were chosen without the other goals that share them" "$out" ||
-  fail "a value chosen without the siblings"
-[[ $(awk '/^begin evar_sauto/ { on = 1; next } on' "$out" | sed 1q) == "Replace the hammer tactic with: "* ]] || fail "evar_sauto"
-grep -A 1 -F "instantiate (2 := nat)." "$out" | grep -qF "instantiate (1 := 0)." || fail "the script for a type and its value"
-[ "$(grep -cF "run hammer before the variable is introduced" "$out")" -eq 1 ] || fail "the advice for existential variables"
 [[ $(tactic evar_context_cleared) == *"clear u." ]] || fail "evar_context_cleared: $(tactic evar_context_cleared)"
 grep -qxF "Ignoring the hypotheses that cannot be translated: e" "$out" || fail "the hypotheses left out"
-[ "$(grep -c "^Ignoring the hypotheses .*: h, u$\|^Ignoring the other goals .*: A .* ?m = n$" "$out")" -eq 2 ] || fail "what evar_unreadable leaves out"
 ! grep -F "CoqHammer bug" "$out" >&2 || fail "a bug is reported"
 [ "$status" -eq 0 ] || cat "$out"
 exit $status

@@ -17,38 +17,6 @@ let evar_hyps env sigma hyps =
     end
     hyps Id.Set.empty
 
-(* Adds the existential variables in [t] and in their types, and the variables
-   in both, except the values given to the context of an existential variable. *)
-let rec mentions sigma t (evars, ids) =
-  match kind sigma t with
-  | Constr.Var id -> (evars, Id.Set.add id ids)
-  | Constr.Evar (evk, _) when Evar.Set.mem evk evars -> (evars, ids)
-  | Constr.Evar (evk, _) ->
-     mentions sigma (Evd.evar_concl (Evd.find_undefined sigma evk)) (Evar.Set.add evk evars, ids)
-  | _ -> fold sigma (fun acc t -> mentions sigma t acc) (evars, ids) t
-
-let linked_hyps env sigma hyps concl =
-  let evar_ids = evar_hyps env sigma hyps in
-  let rec grow ((evars, ids) as mentioned) linked rest =
-    let is_linked decl =
-      let (evars', ids') =
-        Decl.fold_constr (mentions sigma) decl (Evar.Set.empty, Id.Set.empty)
-      in
-      Id.Set.mem (Decl.get_id decl) ids ||
-      not (Evar.Set.disjoint evars evars') || not (Id.Set.disjoint linked ids')
-    in
-    match List.partition is_linked rest with
-    | [], _ -> linked
-    | decls, rest ->
-       grow (List.fold_right (Decl.fold_constr (mentions sigma)) decls mentioned)
-         (List.fold_right (fun decl -> Id.Set.add (Decl.get_id decl)) decls linked) rest
-  in
-  if Id.Set.is_empty evar_ids then
-    evar_ids
-  else
-    grow (mentions sigma concl (Evar.Set.empty, Id.Set.empty)) Id.Set.empty
-      (List.filter (fun decl -> Id.Set.mem (Decl.get_id decl) evar_ids) hyps)
-
 (* Backward dependency closure: extends [ids] with the variables of the types
    and bodies in [env], as [vars] gives them, of those in it. *)
 let rec close_deps vars env ids =
@@ -97,9 +65,9 @@ let rec needed_vars env sigma t =
   in
   add Id.Set.empty t
 
-let needed_hyps env sigma ids goals =
+let needed_hyps env sigma ids concl =
   let vars = needed_vars env sigma in
-  close_deps vars env (List.fold_left (fun ids goal -> Id.Set.union ids (vars goal)) ids goals)
+  close_deps vars env (Id.Set.union ids (vars concl))
 
 let lib_const name = mkRef (Rocqlib.lib_ref name, EInstance.empty)
 
@@ -119,72 +87,6 @@ let close_decl sigma decl body =
   match decl with
   | Decl.LocalDef (x, value, _) -> Vars.replace_vars sigma [(x.binder_name, value)] body
   | Decl.LocalAssum _ -> mkNamedProd_or_LetIn sigma decl body
-
-(* The existential variables of a goal and the variables in their contexts *)
-let evars_and_contexts sigma hyps concl =
-  let (evars, _) =
-    List.fold_right (Decl.fold_constr (mentions sigma)) hyps
-      (mentions sigma concl (Evar.Set.empty, Id.Set.empty))
-  in
-  let add_context evk ids =
-    List.fold_left (fun ids decl -> Id.Set.add (Decl.get_id decl) ids) ids
-      (Evd.evar_filtered_context (Evd.find_undefined sigma evk))
-  in
-  (evars, Evar.Set.fold add_context evars Id.Set.empty)
-
-type siblings = {
-  statements : EConstr.t list;
-  shared : Evar.Set.t;
-  context : Id.Set.t;
-}
-
-let siblings env sigma goal hyps concl =
-  let (evars, context) = evars_and_contexts sigma hyps concl in
-  let env_ids = Termops.vars_of_env env in
-  let close evi =
-    let bound decl own =
-      let id = Decl.get_id decl in
-      let is_shared =
-        Id.Set.mem id context && Id.Set.mem id env_ids &&
-        Decl.equal (ERelevance.equal sigma) (eq_constr sigma) decl (lookup_named id env) &&
-        not (List.exists
-               (fun d -> Termops.occur_var_in_decl env sigma (Decl.get_id d) decl) own)
-      in
-      if is_shared then own else decl :: own
-    in
-    List.fold_left (fun body decl -> close_decl sigma decl body) (Evd.evar_concl evi)
-      (List.fold_right bound (Evd.evar_filtered_context evi) [])
-  in
-  let add evk evi goals =
-    if Evar.equal evk goal || Evar.Set.mem evk evars ||
-       Evar.Set.mem evk (Evd.given_up sigma) ||
-       not (is_prop (Evd.evar_filtered_env env evi) sigma (Evd.evar_concl evi))
-    then goals
-    else
-      let statement = close evi in
-      (statement, Evarutil.undefined_evars_of_term sigma statement) :: goals
-  in
-  let add_evars = List.fold_left (fun evs (_, evs') -> Evar.Set.union evs evs') in
-  let rec grow linked siblings rest =
-    match List.partition (fun (_, evs) -> not (Evar.Set.disjoint linked evs)) rest with
-    | [], _ -> siblings
-    | near, rest -> grow (add_evars linked near) (siblings @ near) rest
-  in
-  let siblings =
-    if Evar.Set.is_empty evars then [] else grow evars [] (Evd.fold_undefined add sigma [])
-  in
-  let mentioned = add_evars Evar.Set.empty siblings in
-  { statements = List.map fst siblings; shared = Evar.Set.inter evars mentioned; context }
-
-(* The undefined existential variables in the value of [evk] *)
-let open_evars sigma evk =
-  let EvarInfo evi = Evd.find sigma evk in
-  Evarutil.undefined_evars_of_term sigma (mkEvar (evk, Evd.evar_identity_subst evi))
-
-let sets_shared sigma solved siblings =
-  let is_set evk = Evarutil.advance solved evk = None in
-  Evar.Set.exists (fun evk -> Evar.Set.exists is_set (open_evars sigma evk))
-    siblings.shared
 
 (* A value of each [Ex] whose type does not depend on another one is assumed. *)
 let close env sigma quantifiers concl =
@@ -362,47 +264,16 @@ let quantify_evar env sigma (quantifiers, concl) evk =
     in
     (quantifiers, replace concl)
 
-let quantify env sigma hyps siblings concl =
+let quantify env sigma hyps concl =
   let nf_beta = Reductionops.nf_beta env sigma in
-  let hyps = List.map (Decl.map_constr nf_beta) hyps
-  and siblings = List.map nf_beta siblings and concl = nf_beta concl in
-  let evars =
-    ordered_evars sigma
-      (List.fold_right (fun ty concl -> mkArrow ty ERelevance.relevant concl) siblings
-         (it_mkNamedProd_or_LetIn sigma concl hyps))
-  in
+  let hyps = List.map (Decl.map_constr nf_beta) hyps and concl = nf_beta concl in
+  let evars = ordered_evars sigma (it_mkNamedProd_or_LetIn sigma concl hyps) in
   let (products, concl) = intro_products sigma (Termops.vars_of_env env) concl in
-  (* [exists _ : S, G] is [S /\ G]. *)
-  let add_sibling quantifiers ty =
-    let name = Namegen.next_ident_away (Id.of_string "s") (bound_vars env quantifiers) in
-    insert (Ex (Decl.LocalAssum (make_annot name ERelevance.relevant, ty)))
-      (Termops.global_vars_set env sigma ty) quantifiers
-  in
   let (quantifiers, concl) =
     List.fold_left (quantify_evar env sigma)
-      (List.fold_left add_sibling
-         (List.map (fun decl -> All decl) (products @ hyps)) siblings,
-       concl)
-      evars
+      (List.map (fun decl -> All decl) (products @ hyps), concl) evars
   in
   close env sigma quantifiers concl
-
-let joint_goal env sigma cleared siblings concl =
-  let context =
-    List.filter (fun decl -> not (List.mem (Decl.get_id decl) cleared))
-      (named_context env)
-  in
-  let (shared, own) =
-    List.partition (fun decl -> Id.Set.mem (Decl.get_id decl) siblings.context) context
-  in
-  let conj = lib_const "core.and.type" in
-  let goal =
-    List.fold_right (fun ty goal -> mkApp (conj, [| ty; goal |])) siblings.statements
-      (it_mkNamedProd_or_LetIn sigma concl own)
-  in
-  let env = Environ.reset_with_named_context (val_of_named_context shared) env in
-  let (sigma, goal) = Evarutil.new_evar env sigma (Reductionops.nf_beta env sigma goal) in
-  (sigma, fst (destEvar sigma goal))
 
 (* The conclusion and the parts of the hypotheses, with how a tactic names them *)
 let places hyps concl =
@@ -431,29 +302,6 @@ let instantiate_command sigma places evk value =
       (CList.index_opt Evar.equal evk (evars [] t))
   in
   List.find_map command places
-
-let instantiate env sigma solved hyps concl =
-  let places = places hyps concl in
-  let is_known evk' = Evd.mem sigma evk' && Evd.evar_has_name evk' sigma in
-  let set evk (sigma, commands) =
-    let evi = Evd.find_undefined sigma evk in
-    let value = Evarutil.nf_evar solved (mkEvar (evk, Evd.evar_identity_subst evi)) in
-    let evars = Evarutil.undefined_evars_of_term solved value in
-    if Evar.Set.mem evk evars || not (Evar.Set.for_all is_known evars) then
-      (sigma, commands)
-    else
-      let printed = Printer.pr_leconstr_env (Evd.evar_filtered_env env evi) solved value in
-      match instantiate_command sigma places evk printed with
-      | Some command -> (Evd.define evk value sigma, command :: commands)
-      | None -> (sigma, commands)
-  in
-  (* The type of an existential variable is set first: the tactic would set it
-     too, and the positions of the others would change. *)
-  let (sigma, commands) =
-    List.fold_right set (ordered_evars sigma (it_mkNamedProd_or_LetIn sigma concl hyps))
-      (Evd.set_universe_context sigma (Evd.ustate solved), [])
-  in
-  (sigma, List.rev commands)
 
 let expand_applied_evars env sigma hyps concl =
   let places = places hyps concl in

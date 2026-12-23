@@ -205,12 +205,8 @@ Section Evars.
   Lemma evar_applied : (forall n, Q n n) -> exists f, forall n, Q n (f n).
   Proof. intro h. eexists. intro n. hammer. Qed.
 
-  Lemma evar_sibling : forall n, Q 0 0 -> Q n n -> (forall k, Q k k -> Q (S k) (S k)) ->
-    exists m, Q m m /\ m = S n.
-  Proof. intros n h h1 h2. eexists. split. hammer. reflexivity. Qed.
-
   Lemma evar_constant : forall n, Q 0 7 -> (forall k m, Q k m -> Q (S k) m) -> exists m, Q n m.
-  Proof. intros n h h1. eexists. induction n. 2: hammer. exact h. Qed.
+  Proof. intros n h h1. eexists. induction n. 2: hammer. Abort.
 
   (* A reconstruction tactic fails here with an assertion of Rocq. *)
   Lemma evar_assertion : forall a, (forall x y, Q x y -> x = 7 -> R y a) ->

@@ -141,41 +141,10 @@ Proof.
   - Fail hammer. exact e.
 Qed.
 
-(* So is another goal that shares an existential variable, and both are reported
-   once, not in each attempt. *)
-(* fake-output: cores/g05-eprover.timeout.out *)
+(* A hypothesis with an existential variable is a premise of the goal, so it is
+   not cleared before reconstruction although no core can list it. *)
 (* fake-output: cores/g01-cvc5.out *)
-Lemma evar_unreadable : forall (A : arr nat -> nat -> Prop) n, A arr0 n -> packet n ->
-  exists m, (A arr0 m -> P m) /\ A arr0 m /\ m = n.
-Proof.
-  unfold arr0. intros A n h h0. eexists. split; [ intro u; hammer | auto ].
-Qed.
-
-(* A hypothesis with an existential variable of the goal is a premise of the
-   goal, so it is not cleared before reconstruction although no core can list
-   it. *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_hyp_kept : exists m, (packet m -> P m) /\ m = 0.
-Proof.
-  eexists. split.
-  - intro e. hammer.
-  - reflexivity.
-Qed.
-
-(* One whose existential variable is not in the goal is left out, so it neither
-   gets a value that spoils the other goal nor disturbs reconstruction. *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_hyp_unlinked : forall n, packet n -> exists m, (m = n -> P n) /\ m = n.
-Proof.
-  intros n h. eexists. split.
-  - intro e. idtac "begin evar_hyp_unlinked". hammer.
-  - reflexivity.
-Qed.
-
-(* It is a premise in a second attempt. *)
-(* fake-output: cores/g05-eprover.timeout.out *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_hyp_retry : exists m, (packet m -> exists k, P k) /\ m = 0.
+Lemma evar_hyp_kept : exists m, (packet m -> exists k, P k) /\ m = 0.
 Proof.
   eexists. split.
   - intro e. hammer.
@@ -188,44 +157,10 @@ Qed.
 Lemma evar_context_cleared : forall n k, k = n -> packet n -> exists m, P m.
 Proof. intros n k u h. eexists. idtac "begin evar_context_cleared". hammer. Qed.
 
-(* The instance is one that the other goal allows, whichever of the two packets
-   that is. *)
-(* fake-output: cores/g01-cvc5.out *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_sibling : forall k n, packet k -> packet n ->
-  (exists m, P m /\ m = k) /\ (exists m, P m /\ m = n).
-Proof. intros k n h h0. split; eexists; split; [ hammer | reflexivity | hammer | reflexivity ]. Qed.
-
-(* Also when the other goal mentions it only in a local definition, or shares it
-   only through a third goal. *)
-(* fake-output: cores/g01-cvc5.out *)
-Goal forall k n, packet k -> packet n -> exists m, P m /\ m = k.
-Proof. intros k n h h0. evar (m : nat). exists m. split; [ hammer | reflexivity ]. Qed.
-(* fake-output: cores/g01-cvc5.out *)
-Goal forall k n, packet k -> packet n -> exists m p, P m /\ m = p /\ p = k.
-Proof. intros k n h h0. do 2 eexists. split; [| split ]; [ hammer | | ]; reflexivity. Qed.
-
-(* The printed script sets the type of a value before the value. *)
-(* fake-output: cores/g01-cvc5.out *)
-Goal forall (A : forall X, X -> Prop) (n : nat), n = n -> A nat 0 -> exists X (x : X), A X x /\ X = nat.
-Proof. intros A n u h. do 2 eexists. split. hammer. reflexivity. Qed.
-
-(* What sauto proves is taken at once, also when its value does not suit the other
-   goal: no prover runs. *)
-Set Hammer SAutoLimit 1.
-Goal forall (A : nat -> Prop) n, A n -> exists m, A m /\ m = S m.
-Proof. intros A n h. eexists. split. idtac "begin evar_sauto". hammer. Abort.
-Set Hammer SAutoLimit 0.
-
-(* The goal is proved without the other one when they have no proof together. *)
-(* fake-output: cores/g05-eprover.timeout.out *)
+(* The value may spoil the other goal that has the variable, as with eauto. *)
 (* fake-output: cores/g01-cvc5.out *)
 Goal forall n, packet n -> exists m, P m /\ m = S m.
 Proof. intros n h. eexists. split. hammer. Abort.
-
-(* fake-output: cores/g01-cvc5.out *)
-Goal exists n, S n = n.
-Proof. eexists. Fail hammer. Abort.
 
 (* A failed reconstruction is followed by another ATP proof only when
    ReconstrRetries allows it. *)
