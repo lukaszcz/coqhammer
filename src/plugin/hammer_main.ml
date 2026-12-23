@@ -253,7 +253,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
    body)
 
 (* The hypotheses, without those whose type cannot be read, such as one with an
-   existential variable or a primitive array. *)
+   existential variable or a primitive array, which are reported. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
@@ -266,10 +266,14 @@ let get_hyps gl =
           (get_id decl, Option.map to_constr (get_value decl), to_constr (get_type decl))
       in
       ignore (Hh_term.force_hhterm ty);
-      Some def
-    with e when recoverable e -> None
+      Either.Left def
+    with e when recoverable e -> Either.Right (Id.to_string (get_id decl))
   in
-  List.filter_map read (Proofview.Goal.hyps gl)
+  let (hyps, unread) = List.partition_map read (Proofview.Goal.hyps gl) in
+  if unread <> [] then
+    Msg.info ("Ignoring the hypotheses that cannot be translated: " ^
+                String.concat ", " (List.rev unread));
+  hyps
 
 let get_goal gl =
   let env = Proofview.Goal.env gl and sigma = Proofview.Goal.sigma gl in
