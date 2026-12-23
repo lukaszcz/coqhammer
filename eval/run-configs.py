@@ -87,12 +87,12 @@ COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
 OUTPUTS = {"corpus", "configs", "rounds", "runs.tsv", "summary.txt"}
 # The limit of the compilation of one file, and what a compilation in the mode
 # reconstr gets in addition for each output it replays: twice the longest one
-# replay takes, 2 * (1 + 11 * 5 + 5) = 122 seconds.  The replay runs the batch
-# of pretactics for 1 s, then each of at most 11 batches of reconstruction
-# tactics (8, and 3 of the legacy Reconstr when it is loaded) for the 5 s of
+# replay takes, 2 * (1 + 8 * 5 + 5) = 92 seconds.  The replay runs the batch
+# of pretactics for 1 s, then each of at most 8 batches of reconstruction
+# tactics (5, and 3 of the legacy Reconstr when it is loaded) for the 5 s of
 # ReconstrLimit in children, then the one that succeeded again in the parent.
 COMPILE_SECONDS = 5400
-REPLAY_SECONDS = 122
+REPLAY_SECONDS = 92
 
 
 def fail(message):
