@@ -57,7 +57,7 @@ let rec to_term = function
      tick 1;
      mk_long_app (Const (Hhutils.get_global_name (Names.GlobRef.ConstructRef c)))
        (List.map (fun arg -> to_term (Lazy.force arg)) args)
-  | Term tm -> tm
+  | Term tm -> tick (term_size tm); tm
   | Elements _ | Function _ -> raise No_value
 
 let apply f arg =

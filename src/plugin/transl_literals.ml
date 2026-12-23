@@ -31,14 +31,34 @@ let rec primitive_type ty =
        end
   | _ -> None
 
+(* What is known of the type of an argument. *)
+type argument_type =
+  | Primitive of string
+  | Sort
+  | Argument of int
+  (* the argument of this number *)
+  | Other
+
+(* The types of the arguments of a term of type [ty], and what it is applied. *)
+let argument_types ty =
+  let (args, result) = Term.decompose_prod ty in
+  let argument_type i ty =
+    match Constr.kind ty with
+    | Constr.Sort _ -> Sort
+    | Constr.Rel n when n <= i -> Argument (i - n)
+    | _ -> Option.cata (fun ty -> Primitive ty) Other (primitive_type ty)
+  in
+  (List.mapi (fun i (_, ty) -> argument_type i ty) (List.rev args), result)
+
 (* What the constant [name] of the translation stands for. *)
 type head =
   | Value of Constr.t
-  | Type
-  | Constructor of Names.constructor
-  | Operation of Names.Constant.t * string option list
+  | Type of argument_type list * string option
+  (* with its name if it is primitive *)
+  | Constructor of Names.constructor * argument_type list
+  | Operation of Names.Constant.t * argument_type list
   (* a primitive operation, or a definition with an argument or a value of a
-     primitive type; with the primitive types of the arguments *)
+     primitive type *)
   | Unknown
 
 let head name =
@@ -47,23 +67,25 @@ let head name =
   | None when is_logop name || Atp_names.is_reserved_name name -> Unknown
   | None ->
     match Nametab.global_of_path (Libnames.path_of_string name) with
-    | Names.GlobRef.IndRef _ -> Type
-    | Names.GlobRef.ConstructRef c -> Constructor c
+    | Names.GlobRef.IndRef ind ->
+       let (_, mip) = Inductive.lookup_mind_specif (Global.env ()) ind in
+       Type (fst (argument_types mip.mind_user_arity), None)
+    | Names.GlobRef.ConstructRef ((ind, i) as c) ->
+       let (_, mip) = Inductive.lookup_mind_specif (Global.env ()) ind in
+       Constructor (c, fst (argument_types mip.mind_user_lc.(i - 1)))
     | Names.GlobRef.ConstRef c ->
        let cb = Environ.lookup_constant c (Global.env ()) in
-       if Term.isArity cb.const_type then
-         Type
-       else
-         begin match cb.const_body with
-         | Declarations.Def _ | Declarations.Primitive _ ->
-            let (args, result) = Term.decompose_prod cb.const_type in
-            let types = List.rev_map (fun (_, ty) -> primitive_type ty) args in
-            if List.exists Option.has_some (primitive_type result :: types) then
-              Operation (c, types)
-            else
-              Unknown
-         | _ -> Unknown
-         end
+       let (types, result) = argument_types cb.const_type in
+       let is_primitive = function Primitive _ -> true | _ -> false in
+       begin match cb.const_body with
+       | _ when Term.isArity cb.const_type ->
+          Type (types, primitive_type (Constr.UnsafeMonomorphic.mkConst c))
+       | Declarations.Def _ | Declarations.Primitive _
+            when Option.has_some (primitive_type result)
+                 || List.exists is_primitive types ->
+          Operation (c, types)
+       | _ -> Unknown
+       end
     | _ -> Unknown
     | exception Not_found -> Unknown
 
@@ -84,193 +106,603 @@ type reading = {
   (* whether it is the Rocq term, with no argument left out or replaced by the
      translation; the value is right only for such a term *)
   value : value option;
-  variables : (string * string) list option;
-  (* the variables, with their types, at whose values the term has a value;
-     [None] if it depends on something else *)
+  is_computed : bool;
+  (* whether a literal or a value computed from one is in the term *)
+  variables : (string * string option) list option;
+  (* the variables at whose values the term has a value, with their types if
+     these are primitive; [None] if it depends on something else *)
+}
+
+(* A set of variables of an axiom that need values. *)
+type pattern = {
+  operation : coqterm option;
+  (* an operation that has no value because of them; without one, the terms of
+     the axiom at their values may be of use for other axioms *)
+  needed : Matching.variables;
+  types : coqcontext;
+  needs_literal : bool;
+  (* whether no literal is in it, and none would be the value of a variable *)
+}
+
+type axiom = {
+  number : int;
+  mutable occurrences : Matching.occurrence list;
+  mutable patterns : pattern list;
+  mutable unsorted : string list;
+  (* variables that may be types or propositions *)
+  computed : coqterm list;
+  (* the terms of an instance that were computed from a literal *)
+  mutable own_room : int;
+  (* the room for the facts of the second and further uses of the axiom *)
+}
+
+let new_axiom ?(computed = []) number own_room =
+  { number; occurrences = []; patterns = []; unsorted = []; computed; own_room }
+
+(* A pattern in the search for the values of its variables. *)
+type search = {
+  axiom : axiom;
+  pattern : pattern;
+  places : (Matching.occurrence list * Matching.places) Lazy.t;
+  (* the terms of the axiom that have a variable of the pattern *)
+  tried : unit Matching.Table.t;
+  (* the values at which it was evaluated *)
 }
 
 (* The declaration of the variable [name], bound over [body], if its guard says
-   that it is a type. *)
-let type_variable name = function
-  | App(App(Const _, guard), _)
-       when List.exists (fun sort -> guard = mk_hastype (Var name) (Const sort))
-              ["Set"; "Type"] ->
-     [(name, SortType)]
+   that it is a type or a proposition. *)
+let sort_variable name = function
+  | App(App(Const _, guard), _) ->
+     let has_sort (sort, _) = guard = mk_hastype (Var name) (Const sort) in
+     List.find_opt has_sort
+       [("Set", SortType); ("Type", SortType); ("Prop", SortProp)]
+     |> Option.cata (fun (_, sort) -> [(name, sort)]) []
   | _ -> []
 
-(* A table with its keys in the order in which they were added, last first. *)
-let add_new (table, keys) key v =
-  if not (Hashtbl.mem table key) then begin
-    Hashtbl.add table key v;
-    keys := (key, v) :: !keys
-  end
+let type_variables ctx =
+  List.filter_map (fun (x, sort) -> if sort = SortType then Some x else None) ctx
 
-(* The facts about the literals in [axioms].  The first of them are the first to
-   get room. *)
-let facts axioms =
+(* The size of [tm] with the values of its variables. *)
+let instance_size values =
+  let sizes = List.map (fun (x, tm) -> (x, term_size tm)) values in
+  let rec size = function
+    | Var x -> Option.default 1 (List.assoc_opt x sizes)
+    | App(x, y) -> 1 + size x + size y
+    | tm -> term_size tm
+  in
+  size
+
+(* Adds to [axioms] the sets of variables without an operation at whose values a
+   term of the axiom may be of use for the operations of others.  The terms that
+   can give values to the variables of an operation are of use; [axioms_with]
+   gives the axioms with a term with variables that has the same head, the term
+   and the variables, and [related] the terms with one of the variables. *)
+let add_links related axioms_with axioms =
+  let used = Hashtbl.create 64 in
+  let rec use_heads axiom needed =
+    List.iter
+      (fun { Matching.head; _ } ->
+         if not (Hashtbl.mem used head) then begin
+           Hashtbl.add used head ();
+           List.iter link (Hashtbl.find_all axioms_with head)
+         end)
+      (related needed axiom)
+  and link (axiom, { Matching.types; _ }, vars) =
+    let needed =
+      List.sort_uniq String.compare vars
+      |> List.filter
+           (fun x -> not (List.mem_assoc x types || List.mem x axiom.unsorted))
+      |> List.map (fun x -> (x, None))
+    in
+    let has_variables pattern =
+      List.sort_uniq String.compare (List.map fst pattern.needed)
+      = List.map fst needed
+    in
+    if needed <> [] && not (List.exists has_variables axiom.patterns) then begin
+      axiom.patterns <-
+        { operation = None; needed; types; needs_literal = true }
+        :: axiom.patterns;
+      use_heads axiom needed
+    end
+  in
+  List.iter
+    (fun axiom ->
+       List.iter (fun { needed; _ } -> use_heads axiom needed) axiom.patterns)
+    axioms
+
+let add_variable vars (x, ty) =
+  match List.assoc_opt x vars with
+  | Some (Some _) -> vars
+  | Some None when ty = None -> vars
+  | _ -> (x, ty) :: List.remove_assoc x vars
+
+(* The state of the search for the facts of a problem. *)
+
+let heads : (string, head) Hashtbl.t = Hashtbl.create 1024
+let literals = Hashtbl.create 64
+(* the parameters and the bodies of the symbols lifted from [let] *)
+let lets = Hashtbl.create 16
+let results = Matching.Table.create 64
+let patterns = Matching.Table.create 64
+let guessed = Matching.Table.create 64
+let equations = ref []
+let room = ref 0
+(* whether a value got no room *)
+let full = ref false
+(* the literals that occur elsewhere than as a part of an array, last first *)
+let used = ref []
+let is_used = Hashtbl.create 64
+(* the axiom that is read *)
+let current = ref (new_axiom 0 0)
+
+let reset () =
   Evaluation.reset ();
-  (* Twice the size, since an equation repeats an operation of the problem before
-     it gives the value. *)
-  let room =
-    ref (2 * List.fold_left (fun n (_, ax) -> n + written_size 1 ax) 0 axioms)
-  in
-  let heads = Hashtbl.create 1024 in
-  let literals = Hashtbl.create 64 in
-  let head name =
-    match Hashtbl.find_opt heads name with
-    | Some head -> head
-    | None ->
-       let head = head name in
-       Hashtbl.add heads name head;
-       begin match head with
-       | Value v -> Hashtbl.add literals (Const name) v
+  Hashtbl.reset heads;
+  Hashtbl.reset literals;
+  Hashtbl.reset lets;
+  Matching.Table.reset results;
+  Matching.Table.reset patterns;
+  Matching.Table.reset guessed;
+  equations := [];
+  full := false;
+  used := [];
+  Hashtbl.reset is_used
+
+let add_let_definition (name, ax) =
+  let rec add = function
+    | Quant(_, (_, _, body)) -> add body
+    | Equal(tm, body) ->
+       begin match flatten_app tm with
+       | Const name, params
+            when List.for_all (function Var _ -> true | _ -> false) params ->
+          Hashtbl.replace lets name
+            (List.concat_map get_free_varnames params, body)
        | _ -> ()
-       end;
-       head
-  in
-  let results = Hashtbl.create 64 in
-  let equations = ref [] in
-  (* whether a value got no room *)
-  let full = ref false in
-  (* the literals that occur elsewhere than as a part of an array *)
-  let used = (Hashtbl.create 64, ref []) in
-  (* the operations on a variable that are not a part of another one *)
-  let patterns = (Hashtbl.create 64, ref []) in
-  let use = function
-    | { value = Some (Literal v); term = Const _ as tm; _ } -> add_new used tm v
-    | { value = None; variables = Some [var]; term; _ } ->
-       add_new patterns term var
+       end
     | _ -> ()
   in
-  let unknown exact term = { term; exact; value = None; variables = None } in
-  let known exact term value variables =
-    { term; exact; value = Some value; variables }
-  in
-  let yes = Lazy.from_val true and no = Lazy.from_val false in
-  let all_variables args =
-    List.fold_left
-      (fun vars arg ->
-         match vars, arg.variables with
-         | Some vars, Some vars' -> Some (List.sort_uniq compare (vars @ vars'))
-         | _ -> None)
-      (Some []) args
-  in
-  let argument arg =
-    Lazy.from_val (Option.default (Term arg.term) arg.value)
-  in
-  (* The reading of [tm] and of its subterms.  States the values of the
-     operations.  [ctx] has the variables that are types. *)
-  let rec visit ctx tm =
-    match tm with
-    | Const _ | App _ ->
-       let (hd, terms) = flatten_app tm in
-       let args = List.map (visit ctx) terms in
-       begin match hd with
-       | Const name -> visit_app ctx name (head name) args
-       | _ -> List.iter use args; unknown no tm
-       end
-    | Equal(x, y) ->
-       use (visit ctx x);
-       use (visit ctx y);
-       unknown no tm
-    | Quant(_, (name, _, body)) ->
-       use (visit (type_variable name body @ ctx) body);
-       unknown no tm
-    | Var _ -> unknown yes tm
-    | _ -> unknown no tm
-  and visit_app ctx name head args =
-    let terms = List.map (fun arg -> arg.term) args in
-    let term = mk_long_app (Const name) terms in
-    let exact =
-      lazy (List.for_all (fun arg -> Lazy.force arg.exact) args
-            && Coq_erasure.keeps_arguments ctx name terms)
-    in
+  if Atp_names.(is_let_name (drop_def_prefix name)) then add ax
+
+let head name =
+  match Hashtbl.find_opt heads name with
+  | Some head -> head
+  | None ->
+     let head = head name in
+     Hashtbl.add heads name head;
+     begin match head with
+     | Value v -> Hashtbl.add literals (Const name) (literal_type v)
+     | _ -> ()
+     end;
+     head
+
+let use ctx = function
+  | { value = Some (Literal v); term = Const _ as tm; _ } ->
+     if not (Hashtbl.mem is_used tm) then begin
+       Hashtbl.add is_used tm ();
+       used := (tm, literal_type v) :: !used
+     end
+  | { value = None; variables = Some (_ :: _ as needed); term = App _ as term;
+      is_computed; _ } ->
+     if not (Matching.Table.mem patterns term) then begin
+       Matching.Table.add patterns term ();
+       !current.patterns <-
+         { operation = Some term; needed; types = ctx;
+           needs_literal =
+             not is_computed
+             && List.for_all (fun (_, ty) -> ty = None) needed }
+         :: !current.patterns
+     end
+  | _ -> ()
+
+(* A typing says nothing about the value of a variable in it. *)
+let occur ctx head args =
+  let is_connective =
     match head with
-    | Value v -> known yes term (Literal v) (Some [])
-    | Type -> known exact term (Term term) (all_variables args)
-    | Constructor c ->
-       List.iter use args;
-       known exact term (Data (c, List.map argument args)) (all_variables args)
-    | Operation (c, types) when Lazy.force exact ->
-       begin match Hashtbl.find_opt results term with
-       | Some result -> result
-       | None -> operate ctx c types term args
-       end
-    | _ -> List.iter use args; unknown exact term
-  and operate ctx c types term args =
-    let args = type_arguments types args in
-    let variables = all_variables args in
-    let evaluate () =
-      let v =
-        List.fold_left (fun f arg -> apply f (argument arg)) (constant c) args
-      in
-      (v, try Some (to_term v) with No_value -> None)
-    in
-    match bounded evaluate with
-    | (Elements _ as v, _) -> known yes term v variables
-    | (v, tm) ->
-       List.iter use args;
-       let fits = charge term tm in
-       begin match Option.map (visit ctx) (if fits then tm else None) with
-       | Some ({ exact = lazy true; term = tm; _ } as result) ->
-          let eq = mk_eq term tm in
-          let vars = List.map (fun x -> (x, type_any)) (get_free_varnames eq) in
-          equations := mk_long_forall vars eq :: !equations;
-          Hashtbl.add results term result;
-          result
-       | _ -> known yes term v variables
-       end
-    | exception No_value ->
-       let is_open = match variables with Some (_ :: _) -> true | _ -> false in
-       if variables = Some [] then ignore (charge term None);
-       (* The value of an operation is stated with those of its parts. *)
-       List.iter (fun arg -> if not is_open || arg.value <> None then use arg) args;
-       { (unknown yes term) with
-         variables = if is_open then variables else None }
-  (* A variable gets the type of the argument in whose place it is. *)
-  and type_arguments types args =
-    match types, args with
-    | Some ty :: types, ({ term = Var x; _ } as arg) :: args ->
-       { arg with variables = Some [(x, ty)] } :: type_arguments types args
-    | _ :: types, arg :: args -> arg :: type_arguments types args
-    | _ -> args
-  (* Whether there is room for a term and its value.  A term without a value
-     takes the room that it would need, so that few are tried. *)
-  and charge term tm =
-    (* A new literal is written again in its type and in its code. *)
-    let copies = 2 + Transl_structural.bit_width (Hashtbl.length literals) in
-    let cost =
-      written_size 1 term + Option.cata (written_size copies) 0 tm
-    in
-    let fits = cost <= !room in
-    if fits then room := !room - cost else full := true;
-    fits
+    | Const name -> is_logop name || name = "$HasType"
+    | _ -> false
   in
-  List.iter (fun (_, formula) -> use (visit [] formula)) axioms;
-  (* A lemma about an operation may be used at any literal.  Only the terms with
-     one variable are instantiated. *)
-  let used = List.rev !(snd used) in
+  if args <> [] && not is_connective then begin
+    let terms = List.map (fun arg -> arg.term) in
+    let all_terms = terms args in
+    !current.occurrences <-
+      { head; args = all_terms; types = ctx;
+        computed = terms (List.filter (fun arg -> arg.is_computed) args);
+        size = lazy (term_size (mk_long_app head all_terms)) }
+      :: !current.occurrences
+  end
+
+let unknown ?(is_computed = false) exact term =
+  { term; exact; value = None; is_computed; variables = None }
+
+let known exact term value is_computed variables =
+  { term; exact; value = Some value; is_computed; variables }
+
+let yes = Lazy.from_val true
+let no = Lazy.from_val false
+
+let all_variables args =
+  List.fold_left
+    (fun vars arg ->
+       match vars, arg.variables with
+       | Some vars, Some vars' -> Some (List.fold_left add_variable vars vars')
+       | _ -> None)
+    (Some []) args
+
+let argument arg = Lazy.from_val (Option.default (Term arg.term) arg.value)
+
+let has_computed args = List.exists (fun arg -> arg.is_computed) args
+
+(* Whether there is room for something of the size [cost].  All that is built is
+   paid for, so that the sizes of all terms together are linear in that of the
+   problem, and so is the time to measure them. *)
+let pay cost =
+  let fits = cost <= !room in
+  if fits then room := !room - cost else full := true;
+  fits
+
+(* A new literal is written again in its type and in its code. *)
+let charge term tm =
+  let copies = 2 + Transl_structural.bit_width (Hashtbl.length literals) in
+  pay (written_size 1 term + Option.cata (written_size copies) 0 tm)
+
+(* The reading of [tm] and of its subterms.  States the values of the
+   operations.  [ctx] has the variables that are types or propositions. *)
+let rec visit ctx tm =
+  match tm with
+  | Const _ | App _ ->
+     let (hd, terms) = flatten_app tm in
+     let args = List.map (visit ctx) terms in
+     begin match hd with
+     | Const name when Hashtbl.mem lets name ->
+        occur ctx hd args;
+        visit_let ctx name args
+     | Const name -> visit_app ctx name (head name) args
+     | _ ->
+        occur ctx hd args;
+        List.iter (use ctx) args;
+        unknown ~is_computed:(has_computed args) no tm
+     end
+  | Equal(x, y) ->
+     use ctx (visit ctx x);
+     use ctx (visit ctx y);
+     unknown no tm
+  | Quant(_, (name, _, body)) ->
+     let ctx = sort_variable name body @ ctx in
+     use ctx (visit ctx body);
+     unknown no tm
+  | Var x ->
+     (* No value depends on a type. *)
+     { (unknown yes tm) with
+       variables =
+         if List.assoc_opt x ctx = Some SortType then Some [] else None }
+  | _ -> unknown no tm
+
+and visit_app ctx name head args =
+  let terms = List.map (fun arg -> arg.term) args in
+  let term = mk_long_app (Const name) terms in
+  let exact =
+    lazy (List.for_all (fun arg -> Lazy.force arg.exact) args
+          && Coq_erasure.keeps_arguments ctx name terms)
+  in
+  let is_computed =
+    has_computed args || List.mem term !current.computed
+  in
+  (* A constructor says nothing about the value of a variable in it, and the
+     value of an operation is stated. *)
+  match head with
+  | Value v -> known yes term (Literal v) true (Some [])
+  | Type (types, _) ->
+     occur ctx (Const name) args;
+     List.iter (use ctx) args;
+     let args = type_arguments ctx types args in
+     known exact term (Term term) is_computed (all_variables args)
+  | Constructor (c, types) ->
+     List.iter (use ctx) args;
+     let args = type_arguments ctx types args in
+     known exact term (Data (c, List.map argument args))
+       is_computed (all_variables args)
+  | Operation (c, types) when Lazy.force exact ->
+     begin match Matching.Table.find_opt results term with
+     | Some result -> result
+     | None -> operate ctx c types ~is_computed term args
+     end
+  | Operation (_, types) ->
+     delay ctx types (unknown ~is_computed exact term) args
+  | Unknown ->
+     occur ctx (Const name) args;
+     List.iter (use ctx) args;
+     unknown ~is_computed exact term
+
+(* The lifted [let] with the name [name], which has the value of its body. *)
+and visit_let ctx name args =
+  let (params, body) = Hashtbl.find lets name in
+  let terms = List.map (fun arg -> arg.term) args in
+  let term = mk_long_app (Const name) terms in
+  let variables = all_variables (type_arguments ctx [] args) in
+  let folded =
+    { (unknown ~is_computed:(has_computed args) no term) with variables }
+  in
+  match Matching.Table.find_opt results term with
+  | Some result -> result
+  | None when variables = Some [] && List.compare_lengths params terms = 0 ->
+     let result = visit ctx (simple_substs (List.combine params terms) body) in
+     (* The bodies of others in the body may double its size each time. *)
+     let result = if pay (term_size result.term) then result else folded in
+     Matching.Table.add results term result;
+     result
+  | None -> folded
+
+and operate ctx c types ~is_computed term args =
+  let variables = all_variables (type_arguments ctx types args) in
+  let evaluate () =
+    let v =
+      List.fold_left (fun f arg -> apply f (argument arg)) (constant c) args
+    in
+    (v, try Some (to_term v) with No_value -> None)
+  in
+  match bounded evaluate with
+  | (Elements _ as v, _) -> known yes term v true variables
+  | (v, tm) ->
+     List.iter (use ctx) args;
+     let fits = charge term tm in
+     begin match Option.map (visit ctx) (if fits then tm else None) with
+     | Some ({ exact = lazy true; term = tm; _ } as result) ->
+        let result = { result with is_computed = true } in
+        let eq = mk_eq term tm in
+        let vars = List.map (fun x -> (x, type_any)) (get_free_varnames eq) in
+        equations := mk_long_forall vars eq :: !equations;
+        Matching.Table.add results term result;
+        result
+     | _ -> known yes term v true variables
+     end
+  | exception No_value ->
+     let result = delay ctx types (unknown ~is_computed yes term) args in
+     if result.variables = Some [] then { result with variables = None }
+     else result
+
+(* The reading [reading] of an operation that is not evaluated, but may have a
+   value where its variables have one. *)
+and delay ctx types reading args =
+  let args = type_arguments ctx types args in
+  let variables = all_variables args in
+  List.iter (use ctx) args;
+  { reading with variables }
+
+(* A variable gets the type of the argument in whose place it is.  One that
+   may be a proposition gets no value: where the translation left out proofs of
+   it, nothing is left out at a type. *)
+and type_arguments ctx types args =
+  let primitive_type = function
+    | Primitive ty -> Some ty
+    | Argument n ->
+       begin match (List.nth args n).term with
+       | Const name -> (match head name with Type (_, ty) -> ty | _ -> None)
+       | _ -> None
+       end
+    | Sort | Other -> None
+  in
+  List.mapi
+    (fun i arg ->
+       match arg with
+       | { term = Var x; _ } ->
+          let ty = List.nth_opt types i in
+          if List.mem_assoc x ctx then
+            arg
+          else if ty = Some Sort then begin
+            !current.unsorted <- x :: !current.unsorted;
+            arg
+          end else
+            { arg with variables = Some [(x, Option.bind ty primitive_type)] }
+       | _ -> arg)
+    args
+
+(* Reads the axioms, each with twice its size as room, since an equation repeats
+   an operation of the problem before it gives the value.  Matches give values
+   to the variables by their names, so no two of them have the same. *)
+let read_axioms axioms =
+  let axioms =
+    List.mapi
+      (fun i (_, ax) ->
+         (refresh_bvars ax, new_axiom i (2 * written_size 1 ax)))
+      axioms
+  in
+  room := List.fold_left (fun n (_, axiom) -> n + axiom.own_room) 0 axioms;
+  List.map
+    (fun (formula, axiom) ->
+       current := axiom;
+       use [] (visit [] formula);
+       axiom)
+    axioms
+
+(* The problem of the axioms, and the searches of each with their numbers and by
+   the heads of the terms with variables. *)
+let searches axioms =
+  let problem =
+    Matching.create
+      ~targets:
+        (List.concat_map (fun axiom -> List.rev axiom.occurrences) axioms)
+      ~literals:(List.rev !used)
+      ~literal_type:(Hashtbl.find_opt literals)
+      ~is_operation:
+        (fun name -> match head name with Operation _ -> true | _ -> false)
+  in
+  (* the terms with variables of each axiom, with these variables *)
+  let open_terms =
+    let rec add_variables vars = function
+      | Var x -> x :: vars
+      | App(x, y) -> add_variables (add_variables vars x) y
+      | Const _ -> vars
+      | tm -> get_free_varnames tm @ vars
+    in
+    let open_term ({ Matching.args; _ } as term) =
+      match List.fold_left add_variables [] args with
+      | [] -> None
+      | vars -> Some (term, vars)
+    in
+    List.map (fun axiom -> List.filter_map open_term axiom.occurrences) axioms
+    |> Array.of_list
+  in
+  let related needed axiom =
+    List.filter
+      (fun (_, vars) -> List.exists (fun (x, _) -> List.mem x vars) needed)
+      open_terms.(axiom.number)
+    |> List.map fst
+  in
+  let axioms_with = Hashtbl.create 1024 in
   List.iter
-    (fun (tm, (x, ty)) ->
-       full := false;
+    (fun axiom ->
        List.iter
-         (fun (literal, v) ->
-            if not !full && literal_type v = ty then
-              ignore (visit [] (simple_subst x literal tm)))
-         used)
-    (List.rev !(snd patterns));
+         (fun (term, vars) ->
+            Hashtbl.add axioms_with term.Matching.head (axiom, term, vars))
+         open_terms.(axiom.number))
+    axioms;
+  add_links related axioms_with axioms;
+  let search axiom ({ needed; types; needs_literal; _ } as pattern) =
+    let places =
+      lazy
+        (let terms = related needed axiom in
+         (terms,
+          Matching.places problem ~types:(type_variables types) ~needs_literal
+            needed terms))
+    in
+    { axiom; pattern; places; tried = Matching.Table.create 8 }
+  in
+  let searches =
+    List.map (fun axiom -> List.rev_map (search axiom) axiom.patterns) axioms
+    |> Array.of_list
+  in
+  let searches_with head =
+    List.map (fun (axiom, _, _) -> axiom.number)
+      (Hashtbl.find_all axioms_with head)
+  in
+  (problem, searches, searches_with)
+
+(* Evaluates the pattern at a solution, and then [terms] of the axiom, if there
+   is room.  Returns the terms there. *)
+let instantiate terms { axiom; pattern; _ } { Matching.values; computed } =
+  let instance = new_axiom ~computed axiom.number 0 in
+  let terms =
+    Option.List.cons pattern.operation
+      (List.map (fun { Matching.head; args; _ } -> mk_long_app head args) terms)
+  in
+  let instance_size = instance_size values in
+  current := instance;
+  if pay (List.fold_left (fun n tm -> n + instance_size tm) 0 terms) then
+    List.iter
+      (fun tm -> ignore (visit pattern.types (simple_substs values tm)))
+      terms;
+  instance.occurrences
+
+let use_axiom search solution =
+  instantiate (fst (Lazy.force search.places)) search solution
+
+(* The same for a further use of the axiom, in its own room: a lemma such as
+   [P x -> P (add x 1)] has a use at each term that it gives, and would leave no
+   room to the others. *)
+let use_again ({ axiom; _ } as search) solution =
+  let given = min axiom.own_room !room in
+  let rest = !room - given in
+  room := given;
+  let terms = use_axiom search solution in
+  axiom.own_room <- axiom.own_room - given + !room;
+  room := !room + rest;
+  terms
+
+(* Whether a variable may be guessed.  The same operation of one variable has
+   the same instances at the literals in every axiom, and is guessed once. *)
+let can_guess { pattern; _ } =
+  match pattern with
+  | { operation = Some operation; needed = [(x, _)]; needs_literal = false;
+      _ } ->
+     let key = simple_substs [(x, Var "")] operation in
+     not (Matching.Table.mem guessed key)
+     && (Matching.Table.add guessed key (); true)
+  | { operation; needs_literal; _ } -> operation <> None && not needs_literal
+
+(* Tries one match or takes one instance of each search in turn, until there is
+   no room for the next instance, so that no axiom takes all the room.  Returns
+   the terms of the instances. *)
+let run problem ~steps ?(guess = false) ?(use_recent = false) use searches =
+  let terms = ref [] in
+  let queue = Queue.create () in
+  List.iter
+    (fun search ->
+       let places = snd (Lazy.force search.places) in
+       Queue.add
+         (search, Matching.solutions problem places ~steps ~guess ~use_recent)
+         queue)
+    searches;
+  while not (Queue.is_empty queue) do
+    let (({ tried; _ } as search), solutions) = Queue.pop queue in
+    match solutions () with
+    | Seq.Nil -> ()
+    | Seq.Cons (None, solutions) -> Queue.add (search, solutions) queue
+    | Seq.Cons (Some solution, solutions) ->
+       full := false;
+       let values =
+         List.sort compare solution.Matching.values
+         |> List.concat_map (fun (x, tm) -> [Var x; tm])
+       in
+       let key = mk_long_app (Const "") values in
+       if not (Matching.Table.mem tried key) then begin
+         Matching.Table.add tried key ();
+         terms := use search solution @ !terms
+       end;
+       if not !full then Queue.add (search, solutions) queue
+  done;
+  !terms
+
+(* The types of the literals, and that those of one type differ. *)
+let literal_facts () =
   let typed =
-    Hashtbl.fold (fun tm v typed -> (literal_type v, tm) :: typed) literals []
+    Hashtbl.fold (fun tm ty typed -> (ty, tm) :: typed) literals []
     |> List.sort compare
   in
-  let typings = List.map (fun (ty, tm) -> mk_hastype tm (Const(ty))) typed in
   let distinct ty =
     let terms = List.filter (fun (ty', _) -> ty' = ty) typed in
     Transl_structural.add_discrimination ty (List.length terms)
       (List.mapi (fun i (_, tm) -> (i, string_of_int i, [], tm)) terms)
     |> Transl_state.extract_axioms |> List.map snd
   in
-  List.rev !equations @ typings
+  List.map (fun (ty, tm) -> mk_hastype tm (Const(ty))) typed
   @ List.concat_map distinct (List.sort_uniq String.compare (List.map fst typed))
+
+(* The facts about the literals in [axioms].  The first of them are the first to
+   get room.  A prover can use [forall x y, ltb x y = true -> R x y] for [R 2 3]
+   only if it has the value of [ltb 2 3], a term that is not in the problem.
+   Therefore the operations of an axiom are evaluated also at the values of its
+   variables at which it is of use, see [Matching]. *)
+let facts axioms =
+  reset ();
+  List.iter add_let_definition axioms;
+  let axioms = read_axioms axioms in
+  let size = List.fold_left (fun n axiom -> n + axiom.own_room) 0 axioms in
+  let (problem, searches, searches_with) = searches axioms in
+  let all_searches = List.concat (Array.to_list searches) in
+  (* the steps for matching, in proportion to the size as well *)
+  let steps = ref size in
+  let use_recent use can_use =
+    List.concat_map searches_with (Matching.recent_heads problem)
+    |> List.sort_uniq Int.compare
+    |> List.concat_map (Array.get searches)
+    |> List.filter can_use
+    |> run problem ~steps ~use_recent:true use
+  in
+  (* Uses the axioms where they match the new terms that this gives. *)
+  let rec use_again_at terms =
+    if Matching.add_targets problem terms then
+      use_again_at (use_recent use_again (fun _ -> true))
+  in
+  let needs_literal { pattern; _ } = pattern.needs_literal in
+  let others = List.filter (fun search -> not (needs_literal search)) in
+  let terms = run problem ~steps use_axiom (others all_searches) in
+  (* These patterns can use only terms with a literal, and most have none. *)
+  let terms' = use_recent use_axiom needs_literal in
+  use_again_at (terms' @ terms);
+  (* A guess is of less use than a match.  Its terms are not followed. *)
+  ignore
+    (run problem ~steps:(ref size) ~guess:true (instantiate [])
+       (List.filter can_guess all_searches));
+  List.rev !equations @ literal_facts ()
   |> List.mapi
        (fun i fact -> mk_axiom ("_HAMMER_COQ_LITERAL_" ^ string_of_int i) fact)

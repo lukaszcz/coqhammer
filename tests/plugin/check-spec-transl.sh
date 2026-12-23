@@ -212,6 +212,14 @@ holds inst_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
   '{Corelib.Numbers.Cyclic.Int63.PrimInt63.diveucl_$a2}({$int_7}, {$int_2}) = {N.pair_$a4}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {$int_3}, {$int_1})' \
   "an operation on a variable equals its value at a literal" \
   '{Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_2}, {$int_7}) = {N.true} & {Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_7}, {$int_7}) = {N.false}'
+holds rel_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
+  "an operation on two variables equals its value where a term matches" \
+  '{Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_2}, {$int_3}) = {N.true} & {Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_4}, {$int_5}) = {N.true}'
+lacks rel_ax.p "an operation on two variables is not evaluated at all literals" \
+  'LITERAL.*ltb.*\(c_24int__5, *c_24int__2\)'
+holds to_Z_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
+  "a definition below a predicate equals its value where a term matches" \
+  '{Corelib.Numbers.Cyclic.Int63.Uint63Axioms.to_Z_$a1}({$int_3}) = {Corelib.Numbers.BinNums.Zpos_$a1}({Corelib.Numbers.BinNums.xI_$a1}({Corelib.Numbers.BinNums.xH}))'
 holds def_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
   "a definition on integers equals its value" \
   '{M.digits_$a1}({$int_4}) = {N.cons_$a3}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {$int_5}, {N.nil_$a1}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}))' \
@@ -228,6 +236,12 @@ has cfg_ax.p "a record with a constructor term as a parameter is evaluated" 'LIT
 has cfg_ax.p "a parameter that no type depends on may be a variable" 'LITERAL.*height.* = c_24int__6\)'
 has cfg_ax.p "a field whose type depends on the parameter is plain data" 'LITERAL.*size.* = c_24int__6\)'
 lacks opt_ax.p "a parameter that a type depends on may not be an operation or a variable" 'LITERAL.*size'
+has box_ax.p "a variable for a type gets a value with the others" 'LITERAL.*diff___24a2\([A-Za-z0-9_]*nat,'
+has part_ax.p "a record is evaluated where its parameter leaves nothing out" 'LITERAL.*top.*false.* = c_24int__3\)'
+lacks part_ax.p "a record is not evaluated where its parameter leaves a proof out" 'LITERAL.*top.*true'
+lacks part_ax.p "a variable for a proposition gets no value" 'LITERAL.*diff'
+lacks proof_box_ax.p "nor does one without a guard" 'LITERAL.*diff'
+lacks name_ax.p "a variable gets no value from another one with its name" 'LITERAL.*total'
 # A family with its indices in the definition of its arity.
 has d_len.out "a match on a family with hidden indices has its equations" \
   '^\$_def_%Mlen\$star_step: '

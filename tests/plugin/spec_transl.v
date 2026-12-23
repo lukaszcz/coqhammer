@@ -6,7 +6,7 @@
    the translation cache. *)
 
 From Hammer Require Import Hammer.
-From Corelib Require PrimArray PrimFloat PrimString PrimInt63.
+From Corelib Require PrimArray PrimFloat PrimString PrimInt63 Uint63Axioms.
 Require Import spec_defs.
 Set Warnings "-default-output-directory".
 Set Hammer Predictions 16.
@@ -234,11 +234,12 @@ Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
 (* Primitive literals.  An integer, a float or a string is a constant of its type,
    the same at each occurrence, and distinct from the others.  An array is made
    from its default by setting the elements that differ from it.  A primitive
-   operation on literals, also in place of a variable, equals its value, while
-   there is room to write it.  So does a definition with an argument or a value
-   of a primitive type, unless it is stuck or takes too many steps. *)
+   operation on literals equals its value, while there is room to write it.  So
+   does a definition with an argument or a value of a primitive type, unless it
+   is stuck or takes too many steps.  One variable may take any literal, and the
+   others those with which a term of the axiom is one of the problem. *)
 Section Primitive.
-  Import PrimArray PrimFloat PrimString PrimInt63.
+  Import PrimArray PrimFloat PrimString PrimInt63 Uint63Axioms.
   Definition arr (n : nat) := [| [| n; 0 | 0 |] | [| | n |] |]%array.
   Parameter lit : int -> float -> string -> Prop.
   Axiom lit_ax : lit 5%uint63 0.5%float "a b"%pstring -> lit 5%uint63 1%float "a b"%pstring.
@@ -248,9 +249,12 @@ Section Primitive.
     lit 0%uint63 (-0)%float "".
   Axiom inst_ax : forall x, ltb x 7%uint63 = true -> fst (diveucl 7 2)%uint63 = x ->
     lit x 1%float "" -> lit x 1%float "c".
+  Parameter unknown : int.
+  Parameter rel : int -> int -> Prop.
+  Axiom rel_ax : (forall x y, ltb x y = true -> rel x y) -> rel 2 3 -> rel 4 5.
+  Axiom to_Z_ax : (forall x y, BinNums.IntDef.Z.lt (to_Z x) (to_Z y) -> rel x y) -> rel 2 3.
   Definition max := max_length.
   Definition digits (x : int) := cons (add x 1%uint63) nil.
-  Parameter unknown : int.
   Definition stuck (x : int) := add x unknown.
   Fixpoint power (n : nat) (x : int) :=
     match n with O => x | S n => add (power n x) (power n x) end.
@@ -281,11 +285,49 @@ Section Primitive.
     forall n, height n (mk_cfg n 5 6) = 6%uint63.
   Axiom opt_ax : size (ltb 2 1) (mk_opt (ltb 2 1) (exist _ 0%uint63 eq_refl) 6) = 6%uint63 ->
     forall b x, size b (mk_opt b x 6) = 6%uint63.
+  (* Proofs are left out only at some parameters, and at a proposition. *)
+  Record part (b : bool) := mk_part { body : tree; rest : if b return Type then True else nat }.
+  Definition top (b : bool) (p : part b) (n : int) :=
+    match body b p with node x _ _ _ => add x n | leaf => n end.
+  Inductive box (A : Type) := mk_box (a : A) (x y : int).
+  Definition diff (A : Type) (b : box A) := match b with mk_box _ _ x y => sub x y end.
+  Parameter on : forall A : Type, A -> Prop.
+  Axiom box_ax : (forall A (b : box A), on _ b -> on _ (diff A b)) ->
+    on (box nat) (mk_box nat 0 9 5) -> on nat 0.
+  Axiom part_ax : (forall b (p : part b), on _ p -> on _ (top b p 3)) ->
+    on (part true) (mk_part true leaf I) -> on (part false) (mk_part false leaf 0) ->
+    forall (B : Prop) (b : B), (on B b -> lit (diff B (mk_box B b 3 7)) 1%float "") -> on nat 0.
+  Parameter keyed : Type -> int -> Prop.
+  Axiom proof_box_ax : (forall (B : Prop) (b : B) (c : bool) x,
+      if c then keyed B x -> on int (diff B (mk_box B b x 7)) else True) ->
+    (forall x, keyed nat x -> ltb x 9 = true) -> keyed nat 5 -> on nat 0.
+  (* A lemma has no use at a term of the type of a variable of another one. *)
+  Fixpoint total (l : list int) := match l with nil => 0%uint63 | cons x l => add x (total l) end.
+  Axiom name_ax : (forall l : list int, on _ l -> ltb (total l) 3 = true) /\
+    (forall l : list nat, on _ l -> on nat 0) -> on (list nat) nil -> on nat 0.
+  (* The terms of the instances grow, but only in proportion to the problem. *)
+  Fixpoint size_of (l : list int) := match l with nil => 0%uint63 | cons _ l => add 1 (size_of l) end.
+  Parameter ints : list int.
+  Axiom grow_ax :
+    (forall l : list int, on _ l -> ltb (size_of l) 9 = true -> on _ (app (app l l) (app l l))) ->
+    on _ ints -> on nat 0.
+  Axiom grow_type_ax :
+    (forall A n, keyed A n -> ltb n 9 = true -> keyed (A * A * (A * A)) n) ->
+    keyed nat 3 -> keyed nat 4 -> on nat 0.
+  Axiom grow_let_ax :
+    ltac:(let rec sum n x :=
+            match n with
+            | O => exact (keyed nat x)
+            | S ?n => let y := fresh in refine (let y := add x x in _); sum n y
+            end
+          in sum 30 (add unknown 1)).
 End Primitive.
 Hammer_dump_transl "arr" "arr.p".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
 Hammer_dump_transl "op_ax" "op_ax.p".
 Hammer_dump_transl "inst_ax" "inst_ax.p".
+Hammer_dump_transl "rel_ax" "rel_ax.p".
+Hammer_dump_transl "to_Z_ax" "to_Z_ax.p".
 Hammer_dump_transl "def_ax" "def_ax.p".
 Hammer_dump_transl "cat_ax" "cat_ax.p".
 Hammer_dump_transl "record_ax" "record_ax.p".
@@ -294,6 +336,13 @@ Hammer_dump_transl "subset_record_ax" "subset_record_ax.p".
 Hammer_dump_transl "proof_ax" "proof_ax.p".
 Hammer_dump_transl "cfg_ax" "cfg_ax.p".
 Hammer_dump_transl "opt_ax" "opt_ax.p".
+Hammer_dump_transl "box_ax" "box_ax.p".
+Hammer_dump_transl "part_ax" "part_ax.p".
+Hammer_dump_transl "proof_box_ax" "proof_box_ax.p".
+Hammer_dump_transl "name_ax" "name_ax.p".
+Timeout 20 Hammer_dump_transl "grow_ax" "grow_ax.p".
+Timeout 20 Hammer_dump_transl "grow_type_ax" "grow_type_ax.p".
+Timeout 20 Hammer_dump_transl "grow_let_ax" "grow_let_ax.p".
 
 (* A family whose indices are hidden by a definition of its arity: a match on it
    has its equations. *)

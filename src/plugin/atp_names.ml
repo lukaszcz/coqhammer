@@ -10,6 +10,7 @@ let ctor_bit_prefix = "$_ctor_bit_"
 let ctor_code_prefix = "$_ctor_code_"
 let case_prefix = "$_case_"
 let lam_prefix = "$_lam_"
+let let_prefix = "$_let_"
 let hinv_prefix = "$_hinv_"
 
 let suffixed name suffix = name ^ "$" ^ suffix
@@ -32,11 +33,13 @@ let type_name id = "$_type_" ^ id
 let member_name id = "$_member_" ^ id
 let prop_name id = "$_prop_" ^ id
 let cast_name id = "$_cast_" ^ id
-let let_name x id = "$_let_" ^ x ^ "_" ^ id
+let let_name x id = let_prefix ^ x ^ "_" ^ id
 
 let is_generated_name s = String.starts_with ~prefix:"$_" s
 
 let is_ctor_bit_name s = String.starts_with ~prefix:ctor_bit_prefix s
+
+let is_let_name s = String.starts_with ~prefix:let_prefix s
 
 let drop_def_prefix s = Hhlib.drop_prefix s def_prefix
 

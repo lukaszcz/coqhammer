@@ -34,6 +34,8 @@ src/plugin/transl_structural.mli
 src/plugin/transl_structural.ml
 src/plugin/evaluation.mli
 src/plugin/evaluation.ml
+src/plugin/matching.mli
+src/plugin/matching.ml
 src/plugin/transl_literals.mli
 src/plugin/transl_literals.ml
 src/plugin/transl_inverse.mli

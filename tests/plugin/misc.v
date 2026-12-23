@@ -140,6 +140,42 @@ Goal (forall s, length s = 2%uint63 -> PS s) -> PS "ab". Proof. hammer. Qed.
 
 End Primitive.
 
+(* Lemmas with an operation on several variables: the literals at which it is
+   needed are in the other terms of the lemma. *)
+Module Instances.
+Import PrimInt63.
+Local Open Scope uint63_scope.
+#[local] Set Hammer SAutoLimit 0.
+Parameters (P Q : int -> Prop) (R : int -> int -> Prop) (V : nat -> list int -> Prop).
+
+Goal (forall x y, ltb x y = true -> R x y) -> R 2 3. Proof. hammer. Qed.
+Goal forall S : int -> int -> Prop,
+  (forall x y, eqb (land x y) 1 = true -> S x y) -> S 5 3.
+Proof. hammer. Qed.
+Goal (forall x y z, P x -> P y -> Q z -> ltb (add x y) z = true -> R x z) ->
+  P 2 -> P 3 -> Q 7 -> R 2 7.
+Proof. hammer. Qed.
+Goal (forall n x y, V (S n) (x :: y :: nil) /\ ltb x y = true -> R x y) ->
+  P 1 /\ V 4 (2 :: 3 :: nil) -> R 2 3.
+Proof. hammer. Qed.
+(* The second lemma is needed at a value that the first one gives. *)
+Goal forall A : Prop, (forall x, P x -> Q (add x 1)) ->
+  (forall x, Q x -> ltb x 9 = true -> A) -> P 2 -> A.
+Proof. hammer. Qed.
+
+(* The literals reach the operation through another lemma, or the variables are
+   arguments of a [let] or the parameter of a record. *)
+Parameter D : int -> int -> Prop.
+Goal (forall x y, D x y -> R x y) -> (forall x y, ltb y x = true -> D x y) -> R 4 2.
+Proof. hammer. Qed.
+Goal (forall x y, (let z := add x y in ltb z 9 = true) -> R x y) -> R 2 3.
+Proof. hammer. Qed.
+Record cfg (n : int) := Cfg { width : int; height : int }.
+Parameter ok : forall n, cfg n -> Prop.
+Goal (forall n c, ltb (mul n (width n c)) 99 = true -> ok n c) -> ok 3 (Cfg 3 4 5).
+Proof. hammer. Qed.
+End Instances.
+
 (* Primitive arrays *)
 From Corelib Require PrimArray PrimInt63.
 

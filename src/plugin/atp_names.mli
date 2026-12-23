@@ -41,6 +41,8 @@ val is_reserved_name : string -> bool
 
 val is_ctor_bit_name : string -> bool
 
+val is_let_name : string -> bool
+
 (* The constant of a [def_name]; any other name is returned as it is. *)
 val drop_def_prefix : string -> string
 

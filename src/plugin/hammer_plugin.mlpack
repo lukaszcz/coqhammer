@@ -18,6 +18,7 @@ Transl_case
 Transl_terms
 Transl_structural
 Evaluation
+Matching
 Transl_literals
 Transl_inverse
 Transl_local_facts
