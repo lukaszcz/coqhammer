@@ -1,140 +1,34 @@
 open Hammer_lib
 open Goptions
 
-let predictions_num = ref 1024
-
-let _ =
-  let gdopt=
+(* The value of the option [Hammer key], which Unset sets back to [default]. *)
+let int_option ?(min = 0) key default =
+  let value = ref default in
+  declare_int_option
     { optdepr=None;
       optstage = Interp;
-      optkey=["Hammer";"Predictions"];
-      optread=(fun ()->Some !predictions_num);
-      optwrite=
-   (function
-        None -> predictions_num := 128
-      |	Some i -> predictions_num := (max i 16))}
-  in
-  declare_int_option gdopt
+      optkey=["Hammer"; key];
+      optread=(fun () -> Some !value);
+      optwrite=(fun v -> value := Option.cata (max min) default v)};
+  value
 
-let definition_premises = ref 32
+let predictions_num = int_option ~min:16 "Predictions" 1024
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"DefinitionPremises"];
-      optread=(fun ()->Some !definition_premises);
-      optwrite=
-   (function
-        None -> definition_premises := 32
-      | Some i -> definition_premises := (max i 0))}
-  in
-  declare_int_option gdopt
+let definition_premises = int_option "DefinitionPremises" 32
 
-let definition_features = ref 16
+let definition_features = int_option "DefinitionFeatures" 16
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"DefinitionFeatures"];
-      optread=(fun ()->Some !definition_features);
-      optwrite=
-   (function
-        None -> definition_features := 16
-      | Some i -> definition_features := (max i 0))}
-  in
-  declare_int_option gdopt
+let sauto_timelimit = int_option "SAutoLimit" 1
 
-let sauto_timelimit = ref 1
+let atp_timelimit = int_option "ATPLimit" 20
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"SAutoLimit"];
-      optread=(fun ()->Some !sauto_timelimit);
-      optwrite=
-   (function
-        None -> sauto_timelimit := 1
-      |	Some i -> sauto_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
+let reconstr_timelimit = int_option "ReconstrLimit" 5
 
-let atp_timelimit = ref 20
+let reconstr_retries = int_option "ReconstrRetries" 3
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ATPLimit"];
-      optread=(fun ()->Some !atp_timelimit);
-      optwrite=
-   (function
-        None -> atp_timelimit := 10
-      |	Some i -> atp_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
+let minimize_threshold = int_option "MinimizationThreshold" 8
 
-let reconstr_timelimit = ref 5
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ReconstrLimit"];
-      optread=(fun ()->Some !reconstr_timelimit);
-      optwrite=
-   (function
-        None -> reconstr_timelimit := 10
-      |	Some i -> reconstr_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
-
-let reconstr_retries = ref 3
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ReconstrRetries"];
-      optread=(fun ()->Some !reconstr_retries);
-      optwrite=
-   (function
-        None -> reconstr_retries := 3
-      | Some i -> reconstr_retries := (max i 0))}
-  in
-  declare_int_option gdopt
-
-let minimize_threshold = ref 8
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"MinimizationThreshold"];
-      optread=(fun ()->Some !minimize_threshold);
-      optwrite=
-   (function
-        None -> minimize_threshold := 0
-      |	Some i -> minimize_threshold := (max i 0))}
-  in
-  declare_int_option gdopt
-
-let gs_mode = ref 8
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"GSMode"];
-      optread=(fun ()->Some !gs_mode);
-      optwrite=
-   (function
-        None -> gs_mode := 16
-      |	Some i -> gs_mode := i)}
-  in
-  declare_int_option gdopt
+let gs_mode = int_option "GSMode" 8
 
 let eprover_enabled = ref true
 

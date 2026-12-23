@@ -42,6 +42,8 @@ awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |
 awk '/^begin unproved/ { on = 1 } on' "$out" |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "retry_unproved message"
 ! kill "$(cat "$tmp/state/hang")" 2>/dev/null || fail "interrupted: a prover is left running"
+values=$(grep "^Current value of Hammer" "$out")
+[ "$(head -n 5 <<< "$values")" = "$(tail -n 5 <<< "$values")" ] || fail "Unset changes a default: $values"
 ! grep -F "CoqHammer bug" "$out" >&2 || fail "a bug is reported"
 [ "$status" -eq 0 ] || cat "$out"
 exit $status

@@ -11,6 +11,14 @@ From Corelib Require PrimString.
 From Stdlib Require Import Arith.PeanoNat.
 Require Import spec_defs.
 
+(* Unset sets a number back to its default. *)
+Test Hammer Predictions. Test Hammer ATPLimit. Test Hammer ReconstrLimit.
+Test Hammer MinimizationThreshold. Test Hammer GSMode.
+Unset Hammer Predictions. Unset Hammer ATPLimit. Unset Hammer ReconstrLimit.
+Unset Hammer MinimizationThreshold. Unset Hammer GSMode.
+Test Hammer Predictions. Test Hammer ATPLimit. Test Hammer ReconstrLimit.
+Test Hammer MinimizationThreshold. Test Hammer GSMode.
+
 Set Hammer SAutoLimit 0.
 Set Hammer GSMode 0.
 Set Hammer ReconstrRetries 0.
@@ -117,7 +125,7 @@ Set Hammer ReconstrLimit 1.
 (* fake-output: cores/g01-cvc5.out *)
 Lemma dep_test_slow : forall n, packet n -> (if slow 40 then True else False) -> P n.
 Proof. intros n h. Timeout 30 Fail hammer. Abort.
-Set Hammer ReconstrLimit 5.
+Unset Hammer ReconstrLimit.
 
 (* A hypothesis that cannot be read, here one with a primitive string and one
    with an existential variable, is left out.  A goal that cannot be read is an
