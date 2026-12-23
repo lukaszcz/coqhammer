@@ -317,6 +317,15 @@ val family_argument_mask :
     proposition); [None] for any other application or when that is not
     decided. *)
 
+val keeps_arguments : coqcontext -> string -> coqterm list -> bool
+(** Whether an application of [name] in [ctx] that is translated to one to
+    [args] has just the arguments [args].  The translation leaves out some
+    proofs and replaces an element of a subset by its carrier, depending on how
+    they are written, so this holds when no argument, and none that may follow,
+    can be a proof or an element of a subset, by its type at this instance.
+    Each of [args] has to be a term that the translation left as it was.  A
+    variable that is not in [ctx] is of an unknown type. *)
+
 val mutual_block : string -> string list
 (** The inductives of the mutual block of [indname], [indname] included, in
     the order of the block, read from the kernel by name. *)

@@ -128,9 +128,19 @@ let constructor_readings : (string, int * coqterm) Hashtbl.t =
 (* The answers of [is_subset_decl], by the name of the inductive. *)
 let subset_decls : (string, bool) Hashtbl.t = Hashtbl.create 64
 
+(* The argument telescopes of the declarations that can be converted, each with
+   the target of the type as its last entry. *)
+let telescopes : (string, (string * coqterm) list option) Hashtbl.t =
+  Hashtbl.create 64
+
+(* The answers of [is_plain_data]. *)
+let plain_types : (coqcontext * coqterm, bool) Hashtbl.t = Hashtbl.create 64
+
 let clear () =
   Hashtbl.clear memo;
   Hashtbl.clear subset_decls;
+  Hashtbl.clear telescopes;
+  Hashtbl.clear plain_types;
   Hashtbl.clear fixpoint_siblings_memo;
   Hashtbl.clear constructor_readings
 
@@ -1281,6 +1291,93 @@ let family_argument_mask ctx family args =
       with Not_classifiable -> None
       end
   | None -> None
+
+(* Whether no reduction of Rocq unfolds the constant or the hypothesis [name].
+   The value of another one may be missing from [Defhash]. *)
+let is_irreducible name =
+  match Nametab.global_of_path (Libnames.path_of_string name) with
+  | Names.GlobRef.ConstRef c ->
+      begin match (Environ.lookup_constant c (Global.env ())).const_body with
+      | Declarations.(Undef _ | OpaqueDef _ | Primitive _) -> true
+      | _ -> false
+      end
+  | _ | exception Not_found ->
+      (* Only a hypothesis of the goal is a [$Const] here, not the variable of a
+         section, which may have a value that [Defhash] lacks. *)
+      match Defhash.source name with
+      | Some (Comb(Id "$Const", _), opaque, _, _, _) -> opaque
+      | _ -> false
+
+(* Whether a term of type [ty] in [ctx] is certainly neither a proof nor an
+   element of a subset, nor a function that takes or returns one.  An inductive
+   with a proposition as a parameter may be a proposition itself, as
+   [True * True] is by template polymorphism, and one with a family as a
+   parameter may be a subset at another form of that family. *)
+let rec is_plain_data ctx ty =
+  match Hashtbl.find_opt plain_types (ctx, ty) with
+  | Some plain -> plain
+  | None ->
+      let plain = compute_plain_data ctx ty in
+      Hashtbl.add plain_types (ctx, ty) plain;
+      plain
+
+and compute_plain_data ctx ty =
+  let exhausted = ref false in
+  match flatten_app (reduce_head ~exhausted ty) with
+  | _ when !exhausted -> false
+  | (SortProp | SortSet | SortType), [] -> true
+  | Var name, [] ->
+      begin match List.assoc_opt name ctx with
+      | Some (SortSet | SortType) -> true
+      | _ -> false
+      end
+  | Prod (_, domain, codomain), [] ->
+      is_plain_data ctx domain && is_plain_data ctx codomain
+  | (Const c as head), args when Option.has_some (Defhash.source c) ->
+      not (check_prop ctx (mk_long_app head args)) &&
+        begin match get_inductive c with
+        | Some (_, params_num, ind_ty, _) ->
+            has_plain_parameters ctx params_num ind_ty args
+            && fst (classify_tagged ctx c args) <> TSubset
+        | None -> is_irreducible c
+        end
+  | _ -> false
+
+(* Whether the first [n] of [args], those of an inductive of arity [arity], are
+   types of plain data. *)
+and has_plain_parameters ctx n arity args =
+  n = 0 ||
+    match arity, args with
+    | Prod (_, ty, arity), arg :: args ->
+        is_sort ty && is_plain_data ctx arg
+        && has_plain_parameters ctx (n - 1) arity args
+    | _ -> false
+
+let argument_telescope name =
+  match Hashtbl.find_opt telescopes name with
+  | Some telescope -> telescope
+  | None ->
+      let telescope =
+        Option.map
+          (fun def ->
+             let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
+             formals @ [("", target)])
+          (Coq_typing.find_def name)
+      in
+      Hashtbl.add telescopes name telescope;
+      telescope
+
+let keeps_arguments ctx name args =
+  match argument_telescope name with
+  | Some telescope ->
+      begin try
+        (* the types of the arguments and of what follows them *)
+        let types = argument_types telescope (args @ [Const "$Proof"]) in
+        List.compare_lengths types args > 0
+        && List.for_all (is_plain_data ctx) types
+      with Not_classifiable -> false
+      end
+  | None -> args = [] && not (Defhash.mem name)
 
 (* The kernel declaration of the mutual block of the inductive [indname]. *)
 let kernel_block indname =

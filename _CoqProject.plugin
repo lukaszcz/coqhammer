@@ -32,6 +32,10 @@ src/plugin/transl_terms.mli
 src/plugin/transl_terms.ml
 src/plugin/transl_structural.mli
 src/plugin/transl_structural.ml
+src/plugin/evaluation.mli
+src/plugin/evaluation.ml
+src/plugin/transl_literals.mli
+src/plugin/transl_literals.ml
 src/plugin/transl_inverse.mli
 src/plugin/transl_inverse.ml
 src/plugin/transl_local_facts.mli

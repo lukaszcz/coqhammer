@@ -201,18 +201,13 @@ let add_injection_axioms params_num constr =
   | _ ->
      return ()
 
-let add_constructor_discrimination indname num_constructors available =
-  let count = List.length available in
+let rec bit_width n = if n = 0 then 0 else 1 + bit_width (n lsr 1)
+
+let add_discrimination name num terms =
+  let count = List.length terms in
   if count < 2 then
     return ()
   else
-    let constructors =
-      List.map
-        (fun (ordinal, name) ->
-           let vars = Coq_typing.get_type_args (coqdef_type (Defhash.find name)) in
-           (ordinal, name, vars, mk_long_app (Const name) (mk_vars vars)))
-        available
-    in
     let quantify convert_body vars body =
       if !opt_closure_guards || opt_discrimination_guards then
         let rec guarded ctx = function
@@ -224,25 +219,24 @@ let add_constructor_discrimination indname num_constructors available =
         make_fol_forall ~convert_body [] vars body
     in
     (* Each pair needs one literal. Alternatively, one unary predicate per
-       bit of the kernel ordinal separates the constructor images. A model
-       of the pairwise disequalities can interpret each bit as the union of
-       the guarded images whose ordinal has that bit set. *)
-    let rec bit_width n = if n = 0 then 0 else 1 + bit_width (n lsr 1) in
-    let width = bit_width (num_constructors - 1) in
+       bit of the ordinal separates the images. A model of the pairwise
+       disequalities can interpret each bit as the union of the guarded images
+       whose ordinal has that bit set. *)
+    let width = bit_width (num - 1) in
     if count <= 2 * width + 1 then
       iterM
         (fun ((_, c1, vars1, term1), (_, c2, vars2, term2)) ->
            quantify prop_to_formula (vars1 @ vars2) (mk_not (mk_eq term1 term2))
            >>= fun ax ->
            add_axiom (mk_axiom (Atp_names.discrim_name c1 c2) ax))
-        (Hhlib.mk_pairs constructors)
+        (Hhlib.mk_pairs terms)
     else
       let bits =
         List.init width
-          (fun bit -> Const (Atp_names.ctor_bit_name indname (string_of_int bit)))
+          (fun bit -> Const (Atp_names.ctor_bit_name name (string_of_int bit)))
       in
       iterM
-        (fun (ordinal, name, vars, term) ->
+        (fun (ordinal, c, vars, term) ->
            let code ctx term =
              convert_term ctx term >>= fun term ->
              let literals =
@@ -255,5 +249,13 @@ let add_constructor_discrimination indname num_constructors available =
              return (join_left mk_and literals)
            in
            quantify code vars term >>= fun ax ->
-           add_axiom (mk_axiom (Atp_names.ctor_code_name indname name) ax))
-        constructors
+           add_axiom (mk_axiom (Atp_names.ctor_code_name name c) ax))
+        terms
+
+let add_constructor_discrimination indname num_constructors available =
+  add_discrimination indname num_constructors
+    (List.map
+       (fun (ordinal, name) ->
+          let vars = Coq_typing.get_type_args (coqdef_type (Defhash.find name)) in
+          (ordinal, name, vars, mk_long_app (Const name) (mk_vars vars)))
+       available)

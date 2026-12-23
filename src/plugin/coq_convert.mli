@@ -6,9 +6,18 @@ open Coqterms
 val to_coqterm : hhterm -> coqterm
 val to_coqdef : hhdef -> coqdef
 
-(* The name of the type of the primitive literal that the constant [name] of the
-   translation stands for; [None] for any other constant. *)
-val literal_type : string -> string option
+(* The constant of the translation that stands for a primitive integer, float or
+   string, which the raw term [$Literal name] converts to; [None] for any other
+   term. *)
+val literal_name : Constr.t -> string option
+
+(* The inverse of [literal_name]. *)
+val literal_value : string -> Constr.t option
+
+(* Whether a primitive literal was converted since [clear]: every literal of a
+   problem comes from a conversion, so without one there is none to look for. *)
+val converted_literal : bool ref
+val clear : unit -> unit
 
 (* The carrier [A], converted, of a raw type [@eq A x y] that the conversion
    lowers to the equation [x = y], dropping [A]; [None] for any other raw

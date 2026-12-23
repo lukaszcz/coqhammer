@@ -103,6 +103,43 @@ Proof.
   hammer.
 Qed.
 
+From Corelib Require PrimInt63 PrimFloat PrimString PrimArray.
+From Stdlib Require Uint63.
+From Stdlib Require Import BinInt.
+
+(* Primitive literals: they differ, and the operations on them and the functions
+   defined with these compute. *)
+Section Primitive.
+
+Import PrimInt63 PrimFloat PrimString.
+
+Variables (P : int -> Prop) (PF : float -> Prop) (PS : string -> Prop).
+
+Local Open Scope uint63_scope.
+
+Goal 5 = 6 -> False. Proof. hammer. Qed.
+Goal P 5 -> P (PrimInt63.add 2 3). Proof. hammer. Qed.
+Goal P (PrimInt63.add (PrimInt63.mul 2 3) 1) -> P 7. Proof. hammer. Qed.
+Goal (forall x, PrimInt63.ltb x 3 = true -> P x) -> P 2. Proof. hammer. Qed.
+Goal Uint63.to_Z 5 = 5%Z. Proof. hammer. Qed.
+Goal P 5 -> P (Uint63.of_Z 5%Z). Proof. hammer. Qed.
+Definition table := PrimArray.set (PrimArray.make 3 1) 1 2.
+Goal P 2 -> P (PrimArray.get table 1). Proof. hammer. Qed.
+
+Local Open Scope float_scope.
+
+Goal 0 = -0 -> False. Proof. hammer. Qed.
+Goal PF 0.75 -> PF (PrimFloat.add 0.5 0.25). Proof. hammer. Qed.
+Goal (forall x, PrimFloat.ltb x 3 = true -> PF x) -> PF 2. Proof. hammer. Qed.
+
+Local Open Scope pstring_scope.
+
+Goal "a" = "b" -> False. Proof. hammer. Qed.
+Goal PS (cat "a" "b") -> PS "ab". Proof. hammer. Qed.
+Goal (forall s, length s = 2%uint63 -> PS s) -> PS "ab". Proof. hammer. Qed.
+
+End Primitive.
+
 (* Primitive arrays *)
 From Corelib Require PrimArray PrimInt63.
 
@@ -134,4 +171,8 @@ Lemma array_hyp : forall n, P [| 1; n | 0 |] -> Q [| 1; n | 0 |].
 Proof.
   hammer.
 Qed.
+
+(* The operations compute, also when the elements are not literals. *)
+Goal forall n, get [| 1; S n | 0 |] 1 = S n. Proof. hammer. Qed.
+Goal forall A (x y : A), length [| x; y | x |] = 2%uint63. Proof. hammer. Qed.
 End Arrays.

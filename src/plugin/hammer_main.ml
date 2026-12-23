@@ -138,12 +138,8 @@ let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
   | CoFix (n,recdef) -> tuple [mk_id "$CoFix";
                                mk_id (string_of_int n);
                                hhterm_of_precdeclaration recdef]
-  | Int n            -> tuple [mk_id "$Int";
-                               mk_id (Uint63.to_string n)]
-  | Float n          -> tuple [mk_id "$Float";
-                               mk_id (Float64.to_string n)]
-  | String s         -> tuple [mk_id "$String";
-                               mk_id (Pstring.to_string s)]
+  | Int _ | Float _ | String _ ->
+     tuple [mk_id "$Literal"; mk_id (Option.get (Coq_convert.literal_name t))]
   | Array (u, elems, default, ty) -> hhterm_of (array_term u elems default ty)
 
 and hhterm_of_constrarray a =

@@ -96,23 +96,38 @@ let lowered_to_equation name =
   && name = Lazy.force logic_eq
 
 (* A primitive literal is a constant named by its value, the same at each
-   occurrence.  Only its type is stated ([literal_type]). *)
+   occurrence.  Distinct values have distinct names: 17 digits determine a
+   float, 0 and -0 differ, and nan is one value. *)
 let int_prefix = "$int_"
 let float_prefix = "$float_"
 let string_prefix = "$string_"
 
-let literal_type name =
-  let open Retroknowledge in
-  let types = Environ.retroknowledge (Global.env ()) in
-  let typed (prefix, ty) =
-    if String.starts_with ~prefix name then
-      Option.map (fun c -> Hhutils.get_global_name (Names.GlobRef.ConstRef c)) ty
-    else
-      None
+let literal_name tm =
+  match Constr.kind tm with
+  | Constr.Int n -> Some (int_prefix ^ Uint63.to_string n)
+  | Constr.Float n -> Some (float_prefix ^ Float64.to_string n)
+  | Constr.String s -> Some (string_prefix ^ Pstring.to_string s)
+  | _ -> None
+
+let literal_value name =
+  let int_value s = Constr.mkInt (Uint63.of_int64 (Int64.of_string s)) in
+  let float_value = function
+    | "neg_infinity" -> Constr.mkFloat (Float64.of_float neg_infinity)
+    | s -> Constr.mkFloat (Float64.of_string s)
   in
-  List.find_map typed
-    [ (int_prefix, types.retro_int63); (float_prefix, types.retro_float64);
-      (string_prefix, types.retro_string) ]
+  let string_value s = Constr.mkString (Pstring.unsafe_of_string s) in
+  List.find_map
+    (fun (prefix, value) ->
+       if String.starts_with ~prefix name then
+         Some (value (Hhlib.drop_prefix name prefix))
+       else
+         None)
+    [ (int_prefix, int_value); (float_prefix, float_value);
+      (string_prefix, string_value) ]
+
+let converted_literal = ref false
+
+let clear () = converted_literal := false
 
 let rec to_coqterm tm =
   match tm with
@@ -238,12 +253,9 @@ let rec to_coqterm tm =
   | Comb(Comb(Comb(Id "$Proj", _), _), _) ->
      Const("unsupported__" ^ unique_id ())
   (* TODO: primitive projections not really supported *)
-  | Comb(Id "$Int", Id value) ->
-     Const(int_prefix ^ value)
-  | Comb(Id "$Float", Id value) ->
-     Const(float_prefix ^ value)
-  | Comb(Id "$String", Id value) ->
-     Const(string_prefix ^ value)
+  | Comb(Id "$Literal", Id name) ->
+     converted_literal := true;
+     Const(name)
   | _ ->
      match dest_fix tm with
      | Some (head, result_index, _, names, types, bodies) ->

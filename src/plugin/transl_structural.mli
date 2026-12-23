@@ -15,6 +15,16 @@ val skip_refinement_decl_axioms : string -> bool
 (* [add_injection_axioms params_num constr]: the injectivity of [constr]. *)
 val add_injection_axioms : int -> string -> unit axioms_monad
 
+(* The number of binary digits of a natural number. *)
+val bit_width : int -> int
+
+(* [add_discrimination name num terms]: the [terms], among [num] with distinct
+   ordinals, have disjoint images.  Each is given by its ordinal, its name, its
+   arguments and the term itself; the predicates that separate many terms are
+   named after [name]. *)
+val add_discrimination :
+  string -> int -> (int * string * coqcontext * coqterm) list -> unit axioms_monad
+
 (* [add_constructor_discrimination indname num_constructors available]: the
    discrimination of the constructors [available] of [indname], each with its
    ordinal among all [num_constructors]. *)

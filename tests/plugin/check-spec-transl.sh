@@ -196,10 +196,34 @@ holds arr.p '^\$_def_' "an array literal is made and set" \
   '![N]: {M.arr_$a1}(N) = {Corelib.Array.PrimArray.set_$a4}({Corelib.Array.PrimArray.array_$a1}({N.nat}), {Corelib.Array.PrimArray.make_$a3}({Corelib.Array.PrimArray.array_$a1}({N.nat}), {$int_1}, {Corelib.Array.PrimArray.make_$a3}({N.nat}, {$int_0}, N)), {$int_0}, {Corelib.Array.PrimArray.set_$a4}({N.nat}, {Corelib.Array.PrimArray.make_$a3}({N.nat}, {$int_2}, {N.O}), {$int_0}, N))'
 # Primitive integers, floats and strings.
 holds lit_ax.p '^(spec_transl\.lit_ax|_HAMMER_COQ_LITERAL_[0-9]+)$' \
-  "a primitive literal is a constant of its type" \
-  '({M.lit_$a3}({$int_5}, {$float_0.5}, {$string_a b}) => {M.lit_$a3}({$int_5}, {$float_1}, {$string_a b})) & {Corelib.Numbers.Cyclic.Int63.PrimInt63.int_$t}({$int_5}) & {Corelib.Floats.PrimFloat.float_$t}({$float_0.5}) & {Corelib.Strings.PrimString.string_$t}({$string_a b})'
-has lit_ax.p "each literal is typed once" '^fof\(.*LITERAL_3'
-lacks lit_ax.p "a repeated literal is typed once" '^fof\(.*LITERAL_4'
+  "a primitive literal is a constant of its type, distinct from the others" \
+  '({M.lit_$a3}({$int_5}, {$float_0.5}, {$string_a b}) => {M.lit_$a3}({$int_5}, {$float_1}, {$string_a b})) & {Corelib.Numbers.Cyclic.Int63.PrimInt63.int_$t}({$int_5}) & {Corelib.Floats.PrimFloat.float_$t}({$float_0.5}) & {Corelib.Strings.PrimString.string_$t}({$string_a b}) & {$float_0.5} != {$float_1}'
+holds op_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
+  "a nested operation on integers equals its value" \
+  '{Corelib.Numbers.Cyclic.Int63.PrimInt63.add_$a2}({Corelib.Numbers.Cyclic.Int63.PrimInt63.mul_$a2}({$int_2}, {$int_3}), {$int_1}) = {$int_7}' \
+  "an operation on strings equals its value" \
+  '{Corelib.Strings.PrimString.cat_$a2}({$string_a}, {$string_b}) = {$string_ab}' \
+  "0 and -0 differ" \
+  '{Corelib.Floats.PrimFloat.sub_$a2}({$float_0}, {$float_0}) != {Corelib.Floats.PrimFloat.opp_$a1}({$float_0})' \
+  "an operation on a long string equals its value" \
+  '{Corelib.Strings.PrimString.length_$a1}({Corelib.Strings.PrimString.make_$a2}({$int_1000}, {$int_97})) = {$int_1000}'
+holds inst_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
+  "an operation whose value is a pair equals it" \
+  '{Corelib.Numbers.Cyclic.Int63.PrimInt63.diveucl_$a2}({$int_7}, {$int_2}) = {N.pair_$a4}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {$int_3}, {$int_1})' \
+  "an operation on a variable equals its value at a literal" \
+  '{Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_2}, {$int_7}) = {N.true} & {Corelib.Numbers.Cyclic.Int63.PrimInt63.ltb_$a2}({$int_7}, {$int_7}) = {N.false}'
+holds def_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
+  "a definition on integers equals its value" \
+  '{M.digits_$a1}({$int_4}) = {N.cons_$a3}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {$int_5}, {N.nil_$a1}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}))' \
+  "a constant defined as a literal equals it" '{M.max} = {$int_16777211}'
+lacks def_ax.p "a stuck term and a long evaluation have no value" \
+  'LITERAL.*(stuck|power)'
+lacks cat_ax.p "long values are not all written" 'c_24string__(ab){200}'
+lacks record_ax.p "a record with an erased proof is not evaluated" \
+  'LITERAL.*(hi|mk_*range)___24a'
+lacks subset_ax.p "an element of a subset is not evaluated" 'LITERAL.*root'
+lacks subset_record_ax.p "an element of a subset record is not evaluated" 'LITERAL.*first'
+lacks proof_ax.p "a function with an erased proof is not evaluated" 'LITERAL.*pick'
 # A family with its indices in the definition of its arity.
 has d_len.out "a match on a family with hidden indices has its equations" \
   '^\$_def_%Mlen\$star_step: '

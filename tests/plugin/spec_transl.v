@@ -232,16 +232,60 @@ Axiom q_case : forall (b : bool) (p : b = true),
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
 
 (* Primitive literals.  An integer, a float or a string is a constant of its type,
-   the same at each occurrence.  An array is made from its default by setting the
-   elements that differ from it. *)
+   the same at each occurrence, and distinct from the others.  An array is made
+   from its default by setting the elements that differ from it.  A primitive
+   operation on literals, also in place of a variable, equals its value, while
+   there is room to write it.  So does a definition with an argument or a value
+   of a primitive type, unless it is stuck or takes too many steps. *)
 Section Primitive.
   Import PrimArray PrimFloat PrimString PrimInt63.
   Definition arr (n : nat) := [| [| n; 0 | 0 |] | [| | n |] |]%array.
   Parameter lit : int -> float -> string -> Prop.
   Axiom lit_ax : lit 5%uint63 0.5%float "a b"%pstring -> lit 5%uint63 1%float "a b"%pstring.
+  Axiom op_ax :
+    lit (add (mul 2 3) 1)%uint63 (0.5 + 0.25)%float (cat "a" "b")%pstring ->
+    lit (length (make 1000 97))%uint63 (0 - 0)%float "" ->
+    lit 0%uint63 (-0)%float "".
+  Axiom inst_ax : forall x, ltb x 7%uint63 = true -> fst (diveucl 7 2)%uint63 = x ->
+    lit x 1%float "" -> lit x 1%float "c".
+  Definition max := max_length.
+  Definition digits (x : int) := cons (add x 1%uint63) nil.
+  Parameter unknown : int.
+  Definition stuck (x : int) := add x unknown.
+  Fixpoint power (n : nat) (x : int) :=
+    match n with O => x | S n => add (power n x) (power n x) end.
+  Axiom def_ax : digits 4%uint63 = nil -> lit max 1%float "" ->
+    lit (stuck 4) 1%float "" -> lit (power 70 4) 1%float "".
+  Axiom cat_ax : lit 5%uint63 1%float
+    ltac:(let rec chain n s :=
+            match n with O => exact s | S ?n => chain n (cat s "ab") end in
+          chain 200 ""%pstring).
+  Record range := mk_range { lo : int; hi : int; ordered : ltb lo hi = true }.
+  Inductive tree := node (x : int) (red : bool) (l r : tree) | leaf.
+  Definition root (s : {t : tree | t <> leaf}) :=
+    match proj1_sig s with node x _ _ _ => x | leaf => 0%uint63 end.
+  Record fine_tree := fine { shape : tree; is_fine : shape = shape }.
+  Definition first (n : int) (s t : fine_tree) := s.
+  Definition pick (A : Type) (n : int) (p : n = n) (x y : A) := x.
+  Parameters f g : int -> int.
+  Axiom record_ax : forall x y (H : ltb x y = true),
+    hi (mk_range x y H) = add 3 4 -> hi (mk_range 5 6 eq_refl) = 6%uint63.
+  Axiom subset_ax : forall H,
+    root (exist _ (node 5 true (node (add 3 4) true leaf leaf) leaf) H) = 5%uint63.
+  Axiom subset_record_ax :
+    first (add 3 4) (fine leaf eq_refl) (fine leaf eq_refl) = fine leaf eq_refl.
+  Axiom proof_ax : pick (int -> int) 3 eq_refl f g (add 3 4) = f 7%uint63.
 End Primitive.
 Hammer_dump_transl "arr" "arr.p".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
+Hammer_dump_transl "op_ax" "op_ax.p".
+Hammer_dump_transl "inst_ax" "inst_ax.p".
+Hammer_dump_transl "def_ax" "def_ax.p".
+Hammer_dump_transl "cat_ax" "cat_ax.p".
+Hammer_dump_transl "record_ax" "record_ax.p".
+Hammer_dump_transl "subset_ax" "subset_ax.p".
+Hammer_dump_transl "subset_record_ax" "subset_record_ax.p".
+Hammer_dump_transl "proof_ax" "proof_ax.p".
 
 (* A family whose indices are hidden by a definition of its arity: a match on it
    has its equations. *)

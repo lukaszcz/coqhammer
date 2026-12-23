@@ -17,6 +17,8 @@ Transl_state
 Transl_case
 Transl_terms
 Transl_structural
+Evaluation
+Transl_literals
 Transl_inverse
 Transl_local_facts
 Coq_transl

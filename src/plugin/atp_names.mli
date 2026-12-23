@@ -36,6 +36,9 @@ val let_name : string -> string -> string (* the variable, [id] *)
 (* Whether [s] has the form of a generated name, which no Coq name has. *)
 val is_generated_name : string -> bool
 
+(* Whether a name is one of the translation's own, which no global has. *)
+val is_reserved_name : string -> bool
+
 val is_ctor_bit_name : string -> bool
 
 (* The constant of a [def_name]; any other name is returned as it is. *)

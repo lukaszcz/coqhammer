@@ -28,6 +28,8 @@ let set_local_hypotheses names =
   List.iteri (fun i name -> Hashtbl.add local_hypotheses name i) names;
   local_equalities := None
 
+let is_local_hypothesis name = Hashtbl.mem local_hypotheses name
+
 (* The registered hypotheses in the order of their registration. *)
 let registered_hypotheses () =
   List.map snd
@@ -39,7 +41,7 @@ let registered_hypotheses () =
    hypothesis whose raw definition is opaque (a local definition is
    transparent). *)
 let local_assumption name =
-  Hashtbl.mem local_hypotheses name &&
+  is_local_hypothesis name &&
     match Defhash.source name with
     | Some (_, opaque, _, _, _) -> opaque
     | None -> false
@@ -144,7 +146,7 @@ let stated_typings ~charge solved =
        (List.filter_map
           (fun (_, p) ->
              match Spec_rules.term_of_pat p with
-             | Const n when Hashtbl.mem local_hypotheses n && Defhash.mem n ->
+             | Const n when is_local_hypothesis n && Defhash.mem n ->
                 Some n
              | _ -> None)
           solved))
@@ -406,7 +408,7 @@ let add_local_fact name ty =
    [Coq_transl.translate] composes in are those of membership definitions,
    which have none. *)
 let proof_fact (owner, bundle) =
-  if Hashtbl.mem local_hypotheses owner then
+  if is_local_hypothesis owner then
     Option.bind
       (List.find_opt (fun (axiom, _) -> Atp_names.is_hinv_name axiom) bundle)
       (fun fact ->
