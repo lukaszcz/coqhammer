@@ -77,6 +77,22 @@ Proof.
   hammer.
 Qed.
 
+(* A family with indices that a definition hides has its declared type *)
+Section Hidden_indices.
+#[local] Set Hammer SAutoLimit 0.
+Definition crel (A : Type) := A -> A -> Type.
+Inductive cplus (A : Type) (R : crel A) : crel A :=
+| cplus_one : forall x y, R x y -> cplus A R x y
+| cplus_step : forall x y z, R x y -> cplus A R y z -> cplus A R x z.
+
+Lemma hidden_indices : forall good : (forall A, crel A -> Prop),
+  (forall A (R : crel A), good A R) ->
+  forall A (R : crel A), good A (cplus A R).
+Proof.
+  hammer.
+Qed.
+End Hidden_indices.
+
 Lemma in_int_lt2 : forall p q r : nat, Between.in_int p q r -> q >= p /\ r >= p /\ r <= q.
 Proof.
   hammer.

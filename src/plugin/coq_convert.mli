@@ -3,6 +3,7 @@ open Hh_term
 open Coqterms
 
 (* convert hhterm to coqterm *)
+val to_coqterm : hhterm -> coqterm
 val to_coqdef : hhdef -> coqdef
 
 (* The name of the type of the primitive literal that the constant [name] of the

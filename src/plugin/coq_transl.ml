@@ -83,16 +83,12 @@ let clear_declaration_caches () =
   Transl_case.clear_declarations ();
   Transl_inverse.clear_declarations ()
 
+let adjust tm =
+  let tm = adjust_logops (adjust_varnames tm) in
+  if opt_simpl then simpl tm else tm
+
 let reinit (lst : hhdef list) =
-  let conv h =
-    let def = Coq_convert.to_coqdef h in
-    let def = coqdef_map adjust_varnames def in
-    let def = coqdef_map adjust_logops def in
-    if opt_simpl then
-      coqdef_map simpl def
-    else
-      def
-  in
+  let conv h = coqdef_map adjust (Coq_convert.to_coqdef h) in
   let rec add_defs lst =
     match lst with
     | h :: t ->
@@ -141,6 +137,14 @@ let coq_axioms = [
             (mk_hastype (Var("X")) (Const("Type")))))
     ]
 
+(* The type that the inductive [name] is declared with, which its entry replaces
+   by the arity with all the indices.  Only the declared one matches a guard such
+   as [HasType R (relation A)]. *)
+let declared_type name =
+  match Defhash.source name with
+  | Some (_, _, _, ty, _) -> adjust (Coq_convert.to_coqterm (force_hhterm ty))
+  | None -> coqdef_type (Defhash.find name)
+
 (* [make ()], or [default] where it fails, so that a part of a declaration or
    a premise that cannot be translated, such as one too deep for the stack,
    does not cost the rest of the problem.  The lifts and cache entries of the
@@ -174,7 +178,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                 case interderivability theorem. *)
              add_inverse_and_pattern_rules name ~prop:true >>
              if not opt_omit_toplevel_prop_typing_axioms then
-               add_typing_axiom name ty
+               add_typing_axiom name (declared_type name)
              else
                return ()
            end
@@ -194,7 +198,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                  (fun acc (_, c) -> add_injection_axioms params_num c >> acc)
                  (return ()) available) >>
             add_constructor_discrimination name (List.length constrs) available >>
-            add_typing_axiom name ty >>
+            add_typing_axiom name (declared_type name) >>
             if skip_refinement_decl then
               return ()
             else

@@ -12,7 +12,9 @@ type hhdef =
     bool (* is opaque? *) *
     hhterm (* kind; Comb(Id "$Sort", Id "$Prop") if type is a proposition *) *
     hhterm_thunk (* type *) *
-    hhterm_thunk (* term: definiens (value or proof term) *)
+    hhterm_thunk (* term: definiens (value or proof term); of an inductive, its
+                    arity with the indices that a definition in its type hides,
+                    such as [relation A] *)
 
 let delay_hhterm make = { ht_make = make; ht_value = None }
 

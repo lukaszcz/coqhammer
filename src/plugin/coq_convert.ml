@@ -277,7 +277,7 @@ let equality_carrier ty =
 
 let to_coqdef (def : hhdef) =
   match def with
-  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, ty, _) ->
+  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, _, arity) ->
       (* Search filters apply to each global independently. Exhaustiveness and
          case branch numbers both need the kernel's full constructor order. *)
       let ind = Hhutils.get_inductive indname in
@@ -287,7 +287,7 @@ let to_coqdef (def : hhdef) =
       in
       log 2 ("to_coqdef: " ^ indname);
       (indname, IndType(indname, constrs, int_of_string params_num),
-       to_coqterm (force_hhterm ty), to_coqsort kind)
+       to_coqterm (force_hhterm arity), to_coqsort kind)
   | (Comb(Id "$Const", Id name), _, Comb(Id "$Sort", Id "$Prop"), ty, _) ->
       log 2 ("to_coqdef (omit proof): " ^ name);
       (name, Const(name), to_coqterm (force_hhterm ty), SortProp)

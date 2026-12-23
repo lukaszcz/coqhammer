@@ -226,14 +226,7 @@ let hhproof_of env sigma c =
 
 let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   let glob_ref = Globnames.canonical_gr glob_ref in
-  let ty = match glob_ref with
-    (* the arity with its indices, also those a definition stands for, such as
-       [relation A]; the case translation counts them *)
-    | Names.GlobRef.IndRef i ->
-       let mip = snd (Inductive.lookup_mind_specif env i) in
-       Term.mkArity (mip.mind_arity_ctxt, mip.mind_sort)
-    | _ -> fst (Typeops.type_of_global_in_context env glob_ref)
-  in
+  let ty = fst (Typeops.type_of_global_in_context env glob_ref) in
   let kind = get_type_of env sigma ty in
   let const = match glob_ref with
     | Names.GlobRef.ConstRef c -> hhterm_of_constant c
@@ -249,6 +242,12 @@ let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
   in
   let term = match glob_ref with
     | Names.GlobRef.ConstRef c -> Hh_term.delay_hhterm (fun () -> hhproof_of env sigma c)
+    | Names.GlobRef.IndRef i ->
+       Hh_term.delay_hhterm
+         (fun () ->
+           let mip = snd (Inductive.lookup_mind_specif env i) in
+           hhterm_of (without_projections env sigma
+                        (Term.mkArity (mip.mind_arity_ctxt, mip.mind_sort))))
     | _ -> Hh_term.delay_hhterm (fun () -> mk_id "$Axiom")
   in
   let opaque = match glob_ref with
