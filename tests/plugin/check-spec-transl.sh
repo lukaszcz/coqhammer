@@ -224,6 +224,10 @@ lacks record_ax.p "a record with an erased proof is not evaluated" \
 lacks subset_ax.p "an element of a subset is not evaluated" 'LITERAL.*root'
 lacks subset_record_ax.p "an element of a subset record is not evaluated" 'LITERAL.*first'
 lacks proof_ax.p "a function with an erased proof is not evaluated" 'LITERAL.*pick'
+has cfg_ax.p "a record with a constructor term as a parameter is evaluated" 'LITERAL.*width.* = c_24int__5\)'
+has cfg_ax.p "a parameter that no type depends on may be a variable" 'LITERAL.*height.* = c_24int__6\)'
+has cfg_ax.p "a field whose type depends on the parameter is plain data" 'LITERAL.*size.* = c_24int__6\)'
+lacks opt_ax.p "a parameter that a type depends on may not be an operation or a variable" 'LITERAL.*size'
 # A family with its indices in the definition of its arity.
 has d_len.out "a match on a family with hidden indices has its equations" \
   '^\$_def_%Mlen\$star_step: '

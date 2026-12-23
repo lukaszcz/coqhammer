@@ -275,6 +275,12 @@ Section Primitive.
   Axiom subset_record_ax :
     first (add 3 4) (fine leaf eq_refl) (fine leaf eq_refl) = fine leaf eq_refl.
   Axiom proof_ax : pick (int -> int) 3 eq_refl f g (add 3 4) = f 7%uint63.
+  Record cfg (n : nat) := mk_cfg { width : int; height : int }.
+  Record opt (b : bool) := mk_opt { flag : if b then int else {x : int | x = 0%uint63}; size : int }.
+  Axiom cfg_ax : width 3 (mk_cfg 3 5 6) = 5%uint63 -> size true (mk_opt true 5%uint63 6) = 6%uint63 ->
+    forall n, height n (mk_cfg n 5 6) = 6%uint63.
+  Axiom opt_ax : size (ltb 2 1) (mk_opt (ltb 2 1) (exist _ 0%uint63 eq_refl) 6) = 6%uint63 ->
+    forall b x, size b (mk_opt b x 6) = 6%uint63.
 End Primitive.
 Hammer_dump_transl "arr" "arr.p".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
@@ -286,6 +292,8 @@ Hammer_dump_transl "record_ax" "record_ax.p".
 Hammer_dump_transl "subset_ax" "subset_ax.p".
 Hammer_dump_transl "subset_record_ax" "subset_record_ax.p".
 Hammer_dump_transl "proof_ax" "proof_ax.p".
+Hammer_dump_transl "cfg_ax" "cfg_ax.p".
+Hammer_dump_transl "opt_ax" "opt_ax.p".
 
 (* A family whose indices are hidden by a definition of its arity: a match on it
    has its equations. *)

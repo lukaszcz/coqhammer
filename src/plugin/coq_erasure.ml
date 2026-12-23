@@ -1308,11 +1308,54 @@ let is_irreducible name =
       | Some (Comb(Id "$Const", _), opaque, _, _, _) -> opaque
       | _ -> false
 
+let argument_telescope name =
+  match Hashtbl.find_opt telescopes name with
+  | Some telescope -> telescope
+  | None ->
+      let telescope =
+        Option.map
+          (fun def ->
+             let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
+             formals @ [("", target)])
+          (Coq_typing.find_def name)
+      in
+      Hashtbl.add telescopes name telescope;
+      telescope
+
+(* The kernel declaration of the mutual block of the inductive [indname]. *)
+let kernel_block indname =
+  let (mind, _) = Hhutils.get_inductive indname in
+  (mind, Environ.lookup_mind mind (Global.env ()))
+
+(* Whether the parameter [i] of the inductive [indname] occurs in the type of an
+   argument of a constructor of the block, other than as a parameter of one of
+   the inductives of the block. *)
+let is_relevant_parameter indname i =
+  let (_, mib) = kernel_block indname in
+  let params_num = mib.Declarations.mind_nparams in
+  (* [k] is the number of the binders passed *)
+  let rec occurs k t =
+    match Constr.kind t with
+    | Constr.Rel n -> n = k - i
+    | Constr.App (f, args) when Constr.isRel f && Constr.destRel f > k ->
+       List.exists (occurs k) (Hhlib.drop params_num (Array.to_list args))
+    | _ ->
+       Constr.fold_constr_with_binders succ
+         (fun k found t -> found || occurs k t) k false t
+  in
+  let rec in_arguments k t =
+    match Constr.kind t with
+    | Constr.Prod (_, ty, t) ->
+       k >= params_num && occurs k ty || in_arguments (k + 1) t
+    | Constr.LetIn _ -> true
+    | _ -> false
+  in
+  Array.exists
+    (fun mip -> Array.exists (in_arguments 0) mip.Declarations.mind_user_lc)
+    mib.mind_packets
+
 (* Whether a term of type [ty] in [ctx] is certainly neither a proof nor an
-   element of a subset, nor a function that takes or returns one.  An inductive
-   with a proposition as a parameter may be a proposition itself, as
-   [True * True] is by template polymorphism, and one with a family as a
-   parameter may be a subset at another form of that family. *)
+   element of a subset, nor a function that takes or returns one. *)
 let rec is_plain_data ctx ty =
   match Hashtbl.find_opt plain_types (ctx, ty) with
   | Some plain -> plain
@@ -1336,36 +1379,40 @@ and compute_plain_data ctx ty =
   | (Const c as head), args when Option.has_some (Defhash.source c) ->
       not (check_prop ctx (mk_long_app head args)) &&
         begin match get_inductive c with
-        | Some (_, params_num, ind_ty, _) ->
-            has_plain_parameters ctx params_num ind_ty args
+        | Some (_, params_num, _, _) ->
+            are_plain_parameters ctx ~is_relevant:(is_relevant_parameter c) c
+              (Hhlib.take params_num args)
             && fst (classify_tagged ctx c args) <> TSubset
         | None -> is_irreducible c
         end
   | _ -> false
 
-(* Whether the first [n] of [args], those of an inductive of arity [arity], are
-   types of plain data. *)
-and has_plain_parameters ctx n arity args =
-  n = 0 ||
-    match arity, args with
-    | Prod (_, ty, arity), arg :: args ->
-        is_sort ty && is_plain_data ctx arg
-        && has_plain_parameters ctx (n - 1) arity args
-    | _ -> false
-
-let argument_telescope name =
-  match Hashtbl.find_opt telescopes name with
-  | Some telescope -> telescope
-  | None ->
-      let telescope =
-        Option.map
-          (fun def ->
-             let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
-             formals @ [("", target)])
-          (Coq_typing.find_def name)
-      in
-      Hashtbl.add telescopes name telescope;
-      telescope
+(* Whether the first arguments [args] of the inductive or constructor [c]
+   leave no doubt what the type with these parameters is.  An inductive with a
+   proposition as a parameter may be a proposition itself, as [True * True] is by
+   template polymorphism.  One with a family or a value as a parameter may be a
+   subset at another form of it, unless the value has only one form: it is made
+   of constructors and literals.  A value that is not relevant to the type may
+   be any. *)
+and are_plain_parameters ctx ?(is_relevant = fun _ -> true) c args =
+  match argument_telescope c with
+  | Some telescope ->
+      List.combine (argument_types telescope args) args
+      |> CList.for_all_i
+           (fun i (ty, arg) ->
+              if is_sort ty then
+                is_plain_data ctx arg
+              else
+                is_plain_data ctx ty &&
+                  (not (is_relevant i) ||
+                     match flatten_app arg with
+                     | Const c, args when Coq_typing.is_constructor c ->
+                         are_plain_parameters ctx c args
+                     | Const c, [] ->
+                         Option.has_some (Coq_convert.literal_value c)
+                     | _ -> false))
+           0
+  | None -> false
 
 let keeps_arguments ctx name args =
   match argument_telescope name with
@@ -1378,11 +1425,6 @@ let keeps_arguments ctx name args =
       with Not_classifiable -> false
       end
   | None -> args = [] && not (Defhash.mem name)
-
-(* The kernel declaration of the mutual block of the inductive [indname]. *)
-let kernel_block indname =
-  let (mind, _) = Hhutils.get_inductive indname in
-  (mind, Environ.lookup_mind mind (Global.env ()))
 
 let mutual_block indname =
   let (mind, mib) = kernel_block indname in
