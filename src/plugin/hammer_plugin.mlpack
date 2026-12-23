@@ -27,5 +27,6 @@ Features
 Paired_output
 Provers
 Reconstr
+Evar_goal
 Hammer_main
 G_hammer

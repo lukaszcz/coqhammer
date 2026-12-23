@@ -297,6 +297,30 @@ Fixpoint len R x y (s : star R x y) : nat :=
   match s with star_refl _ _ => 0 | star_step _ _ _ _ _ s' => S (len _ _ _ s') end.
 Redirect "spec_transl.d/d_len" Hammer_transl "len".
 
+(* Existential variables are quantified, with the hypotheses that mention them
+   as premises: inside the products that bind the values of their context, as a
+   function of the variable whose value differs between the hypothesis and the
+   goal, and after the ones in their type.  A value is assumed to exist, but not
+   where that depends on another one, as in the last goal. *)
+Section Evars.
+  Parameter E : nat -> nat -> Prop.
+  Parameter pos : forall n, 0 < n -> nat.
+  Goal forall n, exists m, E n m -> E m m.
+  Proof. intro n. evar (k : nat). exists k. intro h. hammer_dump "evar_hyp.p". Abort.
+  Goal forall n, exists m, E n m.
+  Proof. intro n. eexists. revert n. hammer_dump "evar_product.p". Abort.
+  Goal forall n, exists m, E n m.
+  Proof. intro n. eexists. induction n. all: cycle 1. hammer_dump "evar_function.p". Abort.
+  Goal exists f : nat -> nat, E (f 0) (f 1).
+  Proof. eexists. hammer_dump "evar_own_function.p". Abort.
+  Goal exists n (v : vec nat n), E n n /\ v = v.
+  Proof. do 2 eexists. hammer_dump "evar_type.p". Abort.
+  Goal forall n, exists p : 0 < n, E (pos n p) n.
+  Proof. intro n. eexists. hammer_dump "evar_proof.p". revert n.
+    match goal with |- forall n, @?G n => cut (exists n, G n); [ admit | eexists ] end.
+    hammer_dump "evar_instance.p". Abort.
+End Evars.
+
 (* A lemma applying an eliminator to an argument per constructor of a large
    enumeration translates in time that lets the provers run. *)
 Timeout 10 Hammer_dump_transl "Corelib.Init.Byte.byte_rect" "byte_rect.p".

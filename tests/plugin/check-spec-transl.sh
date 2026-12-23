@@ -227,6 +227,23 @@ lacks proof_ax.p "a function with an erased proof is not evaluated" 'LITERAL.*pi
 # A family with its indices in the definition of its arity.
 has d_len.out "a match on a family with hidden indices has its equations" \
   '^\$_def_%Mlen\$star_step: '
+# Existential variables; E is a binary predicate, and n a hypothesis.
+E='E___24a2'
+value='conjecture, !\[(V[^]]*)\]:\([^ ]*nat___24t\(\1\) => '
+has evar_hyp.p "a hypothesis with an evar is a premise under its quantifier" \
+  "$value\\?\\[(V[^]]*)\\]:\\(.*$E\\(cn,\\2\\) => .*$E\\(\\2,\\2\\)"
+has evar_product.p "an evar is quantified inside a product its context has" \
+  "$value.*\\?\\[(V[^]]*)\\]:\\(.*$E\\(\\1,\\2\\)"
+has evar_function.p "an evar at two values of n is a function of n" \
+  "\\?\\[(V[^]]*)\\]:\\(.*$E\\(cn,happ\\(\\1,cn\\)\\) => .*$E\\(([^ ]*),happ\\(\\1,\\2\\)\\)"
+constant="conjecture, .*!\\[(V[^]]*)\\]:\\([^!]*\\?\\[(V[^]]*)\\]:\\(.*!\\[(V[^]]*)\\]:\\([^ ]* => \\(?happ\\(\\2,\\3\\) = \\1\\)"
+has evar_function.p "an evar that becomes a function may be constant" "$constant"
+lacks evar_own_function.p "only an evar that becomes a function gets constant functions" "$constant"
+has evar_type.p "an evar is quantified before one whose type mentions it, which may have no value" \
+  "$value\\?\\[(V[^]]*)\\]:\\([^ ]* & \\?\\[(V[^]]*)\\]:\\([^ ]*vec___24t\\([^ ]*,\\2,\\3\\)"
+has evar_proof.p "a proof evar is assumed" "conjecture, \\(p\\([^ ]*lt[^ ]*,cn\\)\\) => .*$E\\("
+has evar_instance.p "a proof evar at another evar is not assumed" \
+  "$value\\?\\[(V[^]]*)\\]:\\([^ ]* & \\(p\\([^ ]*lt[^ ]*,\\2\\)\\) & .*$E\\("
 # A family whose arity is a definition outside the known ones.
 has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conjecture,"
 # A type that reaches itself through the variable of a let: the guard of the

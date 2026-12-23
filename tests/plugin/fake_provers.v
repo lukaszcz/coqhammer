@@ -7,6 +7,7 @@
    except where tested. *)
 
 From Hammer Require Import Hammer.
+From Corelib Require Import PrimInt63.
 From Stdlib Require Import Arith.PeanoNat.
 Require Import spec_defs.
 
@@ -126,15 +127,131 @@ Lemma dep_test_slow : forall n, packet n -> (if slow 40 then True else False) ->
 Proof. intros n h. Timeout 30 Fail hammer. Abort.
 Unset Hammer ReconstrLimit.
 
-(* A hypothesis that cannot be read, here one with an existential variable, is
-   left out and reported.  A goal that cannot be read is an error, not a bug. *)
+(* A hypothesis that cannot be read, here one with an array of a type declared
+   without the operations of the library, is left out and reported.  A goal that
+   cannot be read is an error, not a bug. *)
+Primitive arr := #array_type.
+Primitive mk : forall A, PrimInt63.int -> A -> arr A := #array_make.
+Definition arr0 : arr nat := Eval compute in mk nat 1%uint63 0.
 (* fake-output: cores/g01-cvc5.out *)
-Lemma unreadable : forall n, packet n -> exists m : nat, (m = n -> P n) /\ m = n.
+Lemma unreadable : forall n s, s = arr0 -> packet n -> P n /\ s = arr0.
+Proof.
+  unfold arr0. intros n s e h. split.
+  - hammer.
+  - Fail hammer. exact e.
+Qed.
+
+(* So is another goal that shares an existential variable, and both are reported
+   once, not in each attempt. *)
+(* fake-output: cores/g05-eprover.timeout.out *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_unreadable : forall (A : arr nat -> nat -> Prop) n, A arr0 n -> packet n ->
+  exists m, (A arr0 m -> P m) /\ A arr0 m /\ m = n.
+Proof.
+  unfold arr0. intros A n h h0. eexists. split; [ intro u; hammer | auto ].
+Qed.
+
+(* A hypothesis with an existential variable of the goal is a premise of the
+   goal, so it is not cleared before reconstruction although no core can list
+   it. *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_hyp_kept : exists m, (packet m -> P m) /\ m = 0.
+Proof.
+  eexists. split.
+  - intro e. hammer.
+  - reflexivity.
+Qed.
+
+(* One whose existential variable is not in the goal is left out, so it neither
+   gets a value that spoils the other goal nor disturbs reconstruction. *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_hyp_unlinked : forall n, packet n -> exists m, (m = n -> P n) /\ m = n.
 Proof.
   intros n h. eexists. split.
-  - intro e. hammer.
-  - Fail hammer. reflexivity.
+  - intro e. idtac "begin evar_hyp_unlinked". hammer.
+  - reflexivity.
 Qed.
+
+(* It is a premise in a second attempt. *)
+(* fake-output: cores/g05-eprover.timeout.out *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_hyp_retry : exists m, (packet m -> exists k, P k) /\ m = 0.
+Proof.
+  eexists. split.
+  - intro e. hammer.
+  - reflexivity.
+Qed.
+
+(* Of the context of an existential variable, the unused proof u is cleared and
+   the unused k, a possible value, is not. *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_context_cleared : forall n k, k = n -> packet n -> exists m, P m.
+Proof. intros n k u h. eexists. idtac "begin evar_context_cleared". hammer. Qed.
+
+(* The instance is one that the other goal allows, whichever of the two packets
+   that is. *)
+(* fake-output: cores/g01-cvc5.out *)
+(* fake-output: cores/g01-cvc5.out *)
+Lemma evar_sibling : forall k n, packet k -> packet n ->
+  (exists m, P m /\ m = k) /\ (exists m, P m /\ m = n).
+Proof. intros k n h h0. split; eexists; split; [ hammer | reflexivity | hammer | reflexivity ]. Qed.
+
+(* So is the one that sauto finds before the provers run, also when the other goal
+   mentions it only in a local definition. *)
+Set Hammer SAutoLimit 1.
+Lemma evar_sibling_sauto : forall (A : nat -> Prop) k n, A k -> A n ->
+  (exists m, A m /\ m = k) /\ (exists m, A m /\ m = n).
+Proof.
+  intros A k n h h0.
+  split; evar (m : nat); exists m; split; [ hammer | reflexivity | hammer | reflexivity ].
+Qed.
+
+(* Or shares it only through a third goal, *)
+Goal forall (A : nat -> Prop) k n, A k -> A n ->
+  (exists m p, A m /\ m = p /\ p = k) /\ (exists m p, A m /\ m = p /\ p = n).
+Proof.
+  intros A k n h h0.
+  split; do 2 eexists; (split; [| split ]); [ hammer | | | hammer | | ]; reflexivity.
+Qed.
+(* or with a hypothesis that is not linked to the goal. *)
+Goal forall (R : nat -> nat -> Prop) T, (forall x, R x x -> T) -> R 1 1 ->
+  exists m, (R m m -> T : Prop) /\ m = 5.
+Proof. intros R T h h0. eexists. split. intro e. hammer. reflexivity. Qed.
+
+(* A value is used also when a part of it is still open. *)
+Goal forall (A B : nat * nat -> nat -> Prop) n, A (0, n) n -> (forall k, A (1, k) k) ->
+  (forall k, B (1, k) k) -> exists k m, A m k /\ B m k.
+Proof. intros A B n h h0 h1. eexists ?[k]. eexists. split. hammer. exact (h1 _). Abort.
+
+(* The printed script sets the type of a value before the value. *)
+Goal forall A : forall X, X -> Prop, A nat 0 -> exists X (x : X), A X x /\ X = nat.
+Proof. intros A h. do 2 eexists. split. hammer. reflexivity. Qed.
+
+(* The proof that sauto finds without an unprovable other goal is used: at once
+   if it leaves the common value open, else after one round of the provers. *)
+Goal exists m, m = m /\ m = S m.
+Proof. eexists. split. hammer. Abort.
+(* fake-output: cores/g05-eprover.timeout.out *)
+Goal forall (A : nat -> Prop) n, A n -> exists m, A m /\ m = S m.
+Proof. intros A n h. eexists. split. hammer. Abort.
+(* That round has its time also when reconstruction has no limit. *)
+Set Hammer ReconstrLimit 0.
+(* fake-output: cores/gcd-comm-cvc5.out *)
+Goal forall (A : nat -> Prop) k n, A n -> A k ->
+  exists m, A m /\ m = n /\ Nat.gcd n k = Nat.gcd k n.
+Proof. intros A k n h h0. eexists. split. hammer. exact (conj eq_refl (Nat.gcd_comm _ _)). Qed.
+Unset Hammer ReconstrLimit.
+Set Hammer SAutoLimit 0.
+
+(* The goal is proved without the other one when they have no proof together. *)
+(* fake-output: cores/g05-eprover.timeout.out *)
+(* fake-output: cores/g01-cvc5.out *)
+Goal forall n, packet n -> exists m, P m /\ m = S m.
+Proof. intros n h. eexists. split. hammer. Abort.
+
+(* fake-output: cores/g01-cvc5.out *)
+Goal exists n, S n = n.
+Proof. eexists. Fail hammer. Abort.
 
 (* A failed reconstruction is followed by another ATP proof only when
    ReconstrRetries allows it. *)
