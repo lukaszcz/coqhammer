@@ -204,6 +204,9 @@ holds lit_ax.p '^(spec_transl\.lit_ax|_HAMMER_COQ_LITERAL_[0-9]+)$' \
   '({M.lit_$a3}({$int_5}, {$float_0.5}, {$string_a b}) => {M.lit_$a3}({$int_5}, {$float_1}, {$string_a b})) & {Corelib.Numbers.Cyclic.Int63.PrimInt63.int_$t}({$int_5}) & {Corelib.Floats.PrimFloat.float_$t}({$float_0.5}) & {Corelib.Strings.PrimString.string_$t}({$string_a b})'
 has lit_ax.p "each literal is typed once" '^fof\(.*LITERAL_3'
 lacks lit_ax.p "a repeated literal is typed once" '^fof\(.*LITERAL_4'
+# A family with its indices in the definition of its arity.
+has d_len.out "a match on a family with hidden indices has its equations" \
+  '^\$_def_%Mlen\$star_step: '
 # A family whose arity is a definition outside the known ones.
 has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conjecture,"
 # A type that reaches itself through the variable of a let: the guard of the

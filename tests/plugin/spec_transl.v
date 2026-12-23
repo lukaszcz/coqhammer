@@ -254,6 +254,16 @@ Redirect "spec_transl.d/d_at_ta" Hammer_transl "at_ta".
 Redirect "spec_transl.d/d_untag_S" Hammer_transl "untag_S".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
 
+(* A family whose indices are hidden by a definition of its arity: a match on it
+   has its equations. *)
+Definition brel (A : Type) := A -> A -> Type.
+Inductive star (R : brel nat) : brel nat :=
+| star_refl : forall x, star R x x
+| star_step : forall x y z, R x y -> star R y z -> star R x z.
+Fixpoint len R x y (s : star R x y) : nat :=
+  match s with star_refl _ _ => 0 | star_step _ _ _ _ _ s' => S (len _ _ _ s') end.
+Redirect "spec_transl.d/d_len" Hammer_transl "len".
+
 (* A lemma applying an eliminator to an argument per constructor of a large
    enumeration translates in time that lets the provers run. *)
 Timeout 10 Hammer_dump_transl "Corelib.Init.Byte.byte_rect" "byte_rect.p".
