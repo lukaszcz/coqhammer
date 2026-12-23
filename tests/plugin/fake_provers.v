@@ -107,13 +107,17 @@ Proof. intros A n v. idtac "end dep_goal". Fail hammer. Abort.
 Unset Hammer AvoidUIP.
 
 (* Whether the goal may need the dep: on batch is found with a constructor
-   without its parameter in an equation, and without computing the type of e. *)
-Definition slow (n : nat) : bool := Nat.eqb (Nat.pow 3 n) (S (Nat.pow 3 n)).
+   without its parameter in an equation, and without computing the types of the
+   premises, which would not end here. *)
 (* fake-output: cores/g01-cvc5.out *)
-Lemma dep_test : forall n (x : forall A, list A) (h : packet n)
-  (e : if slow 40 then True else False),
-  @nil = x -> P n.
-Proof. intros n x h e. hammer. Qed.
+Lemma dep_test : forall n (x : forall A, list A), packet n -> @nil = x -> P n.
+Proof. intros n x h. hammer. Qed.
+Definition slow (n : nat) : bool := Nat.eqb (Nat.pow 3 n) (S (Nat.pow 3 n)).
+Set Hammer ReconstrLimit 1.
+(* fake-output: cores/g01-cvc5.out *)
+Lemma dep_test_slow : forall n, packet n -> (if slow 40 then True else False) -> P n.
+Proof. intros n h. Timeout 30 Fail hammer. Abort.
+Set Hammer ReconstrLimit 5.
 
 (* A hypothesis that cannot be read, here one with a primitive string and one
    with an existential variable, is left out.  A goal that cannot be read is an

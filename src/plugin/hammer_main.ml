@@ -245,26 +245,27 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
      (fun () -> hhterm_of (without_projections env sigma ty)),
    body)
 
-(* The hypotheses, without those whose type or value cannot be read, such as
-   one with an existential variable or a primitive string. *)
+(* The hypotheses, without the values and the types that cannot be read, such as
+   one with an existential variable or a primitive string: without its value a
+   hypothesis is an assumption, without its type it is left out. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
   let to_constr = EConstr.to_constr ~abort_on_undefined_evars:false sigma in
-  let make_good =
-    function
-    | Context.Named.Declaration.LocalAssum(x, y) ->
-       (x.binder_name, None, to_constr y)
-    | Context.Named.Declaration.LocalDef(x, y, z) ->
-       (x.binder_name, Some (to_constr y), to_constr z)
-  in
   let read decl =
-    try
-      let (_, _, _, ty, body) as def = hhdef_of_hyp env sigma (make_good decl) in
-      ignore (Hh_term.force_hhterm ty);
-      ignore (Hh_term.force_hhterm body);
-      Some def
-    with e when recoverable e -> None
+    let open Context.Named.Declaration in
+    let read_with body =
+      try
+        let (_, _, _, ty, value) as def =
+          hhdef_of_hyp env sigma
+            (get_id decl, Option.map to_constr body, to_constr (get_type decl))
+        in
+        ignore (Hh_term.force_hhterm ty);
+        ignore (Hh_term.force_hhterm value);
+        Some def
+      with e when recoverable e -> None
+    in
+    List.find_map read_with [ get_value decl; None ]
   in
   List.filter_map read (Proofview.Goal.hyps gl)
 

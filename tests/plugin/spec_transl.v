@@ -239,6 +239,9 @@ Section Primitive.
   Inductive at_pstr : string -> Prop := aps : at_pstr pstr.
   Parameter fi : int -> nat.
   Axiom fi_ax : fi 5%uint63 = 1 -> 1 = fi 5%uint63.
+  (* A hypothesis whose value cannot be translated keeps its type. *)
+  Goal let s := "a"%pstring in at_pstr s.
+  Proof. intro s. hammer_dump "pstr_hyp.p". Abort.
 End Primitive.
 Redirect "spec_transl.d/d_at_pstr" Hammer_transl "at_pstr".
 Hammer_dump_transl "fi_ax" "fi_ax.p".
