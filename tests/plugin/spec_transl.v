@@ -6,7 +6,7 @@
    the translation cache. *)
 
 From Hammer Require Import Hammer.
-From Corelib Require PrimString PrimInt63.
+From Corelib Require PrimArray PrimFloat PrimString PrimInt63.
 Require Import spec_defs.
 Set Warnings "-default-output-directory".
 Set Hammer Predictions 16.
@@ -232,26 +232,27 @@ Axiom q_case : forall (b : bool) (p : b = true),
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
 
 (* Primitive literals.  A constant or a hypothesis whose value cannot be
-   translated keeps its type, and a declaration may mention a constant whose type
-   cannot be translated, as an index or in a match.  A primitive integer is the
-   same constant at each occurrence. *)
+   translated, here one with an array, keeps its type, and a declaration may
+   mention a constant whose type cannot be translated, as an index or in a match.
+   An integer, a float or a string is a constant of its type, the same at each
+   occurrence. *)
 Section Primitive.
-  Import PrimString PrimInt63.
-  Definition pstr : string := "a"%pstring.
-  Inductive tagged_nat : string -> Type := tn : forall s, nat -> tagged_nat s.
-  Definition tagged_a := tagged_nat "a"%pstring.
-  Parameter ta : tagged_nat "a"%pstring.
+  Import PrimArray PrimFloat PrimString PrimInt63.
+  Definition arr : array nat := [| 1 | 0 |]%array.
+  Inductive tagged_nat : array nat -> Type := tn : forall s, nat -> tagged_nat s.
+  Definition tagged_a := tagged_nat [| 1 | 0 |]%array.
+  Parameter ta : tagged_nat [| 1 | 0 |]%array.
   Inductive at_ta : tagged_a -> Prop := ata : at_ta ta.
   Definition untag_S : nat := S (match ta with tn _ n => n end).
-  Parameter fi : int -> nat.
-  Axiom fi_ax : fi 5%uint63 = 1 -> 1 = fi 5%uint63.
-  Goal let s := "a"%pstring in s = s.
-  Proof. intro s. hammer_dump "pstr_hyp.p". Abort.
+  Parameter lit : int -> float -> string -> Prop.
+  Axiom lit_ax : lit 5%uint63 0.5%float "a b"%pstring -> lit 5%uint63 1%float "a b"%pstring.
+  Goal let s := [| 1 | 0 |]%array in s = s.
+  Proof. intro s. hammer_dump "arr_hyp.p". Abort.
 End Primitive.
-Redirect "spec_transl.d/d_pstr" Hammer_transl "pstr".
+Redirect "spec_transl.d/d_arr" Hammer_transl "arr".
 Redirect "spec_transl.d/d_at_ta" Hammer_transl "at_ta".
 Redirect "spec_transl.d/d_untag_S" Hammer_transl "untag_S".
-Hammer_dump_transl "fi_ax" "fi_ax.p".
+Hammer_dump_transl "lit_ax" "lit_ax.p".
 
 (* A lemma applying an eliminator to an argument per constructor of a large
    enumeration translates in time that lets the provers run. *)

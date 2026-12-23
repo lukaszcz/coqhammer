@@ -95,6 +95,25 @@ let lowered_to_equation name =
   not !preserving_case_predicate && opt_translate_eq
   && name = Lazy.force logic_eq
 
+(* A primitive literal is a constant named by its value, the same at each
+   occurrence.  Only its type is stated ([literal_type]). *)
+let int_prefix = "$int_"
+let float_prefix = "$float_"
+let string_prefix = "$string_"
+
+let literal_type name =
+  let open Retroknowledge in
+  let types = Environ.retroknowledge (Global.env ()) in
+  let typed (prefix, ty) =
+    if String.starts_with ~prefix name then
+      Option.map (fun c -> Hhutils.get_global_name (Names.GlobRef.ConstRef c)) ty
+    else
+      None
+  in
+  List.find_map typed
+    [ (int_prefix, types.retro_int63); (float_prefix, types.retro_float64);
+      (string_prefix, types.retro_string) ]
+
 let rec to_coqterm tm =
   match tm with
   | Comb(Comb(Id "$Ind", Id name), _)
@@ -220,11 +239,11 @@ let rec to_coqterm tm =
      Const("unsupported__" ^ unique_id ())
   (* TODO: primitive projections not really supported *)
   | Comb(Id "$Int", Id value) ->
-     Const("$int_" ^ value)
+     Const(int_prefix ^ value)
   | Comb(Id "$Float", Id value) ->
-     Const("$float_" ^ value)
-  (* TODO: primitive integers and floats not really supported: a literal is a
-     constant that nothing is stated about, the same at each occurrence *)
+     Const(float_prefix ^ value)
+  | Comb(Id "$String", Id value) ->
+     Const(string_prefix ^ value)
   | _ ->
      match dest_fix tm with
      | Some (head, result_index, _, names, types, bodies) ->

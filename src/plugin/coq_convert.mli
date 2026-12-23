@@ -5,6 +5,10 @@ open Coqterms
 (* convert hhterm to coqterm *)
 val to_coqdef : hhdef -> coqdef
 
+(* The name of the type of the primitive literal that the constant [name] of the
+   translation stands for; [None] for any other constant. *)
+val literal_type : string -> string option
+
 (* The carrier [A], converted, of a raw type [@eq A x y] that the conversion
    lowers to the equation [x = y], dropping [A]; [None] for any other raw
    type. *)

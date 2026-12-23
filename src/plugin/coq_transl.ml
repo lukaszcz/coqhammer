@@ -295,8 +295,21 @@ let problem_bundles lst =
   in
   if !opt_local_facts then without_repeated_facts bundles else bundles
 
+(* The types of the primitive literals in [axioms].  A literal has no
+   declaration that could be selected as a premise. *)
+let literal_axioms axioms =
+  List.concat_map (fun (_, formula) -> get_const_names formula) axioms
+  |> List.sort_uniq String.compare
+  |> List.filter_map
+       (fun name ->
+          Option.map (fun ty -> mk_hastype (Const(name)) (Const(ty)))
+            (Coq_convert.literal_type name))
+  |> List.mapi
+       (fun i typing -> mk_axiom ("_HAMMER_COQ_LITERAL_" ^ string_of_int i) typing)
+
 let get_axioms lst =
-  compose_axioms (coq_axioms :: List.map snd (problem_bundles lst))
+  let axioms = compose_axioms (coq_axioms :: List.map snd (problem_bundles lst)) in
+  literal_axioms axioms @ axioms
 
 let remove_def name =
   Defhash.remove name;

@@ -191,16 +191,19 @@ has d_codes.out "a family of ten constructors has constructor codes" \
 # A proof at an index whose type is a match returning Type: the inverse of
 # mixed is stated.
 has d_mixed.out "a family indexed by a match on a sort has its inverse" '^\$_inversion_%Mmixed:'
-# Values and types that cannot be translated, with a primitive string.
-has d_pstr.out "a constant without a translated value has its typing" '^\$_typeof_%Mpstr:'
-has pstr_hyp.p "a hypothesis without a translated value has its typing" "^fof\\('\\\$_typeof_s', axiom,"
+# Values and types that cannot be translated, with a primitive array.
+has d_arr.out "a constant without a translated value has its typing" '^\$_typeof_%Marr:'
+has arr_hyp.p "a hypothesis without a translated value has its typing" "^fof\\('\\\$_typeof_s', axiom,"
 has d_at_ta.out "a family at a constant without a translated type has its inverse" \
   '^\$_inversion_%Mat_ta:.*= spec_transl\.ta\)'
 has d_untag_S.out "a match on a constant without a translated type keeps its definition" \
   '^\$_def_%Muntag_S: .*\(%NS @ '
-# A primitive integer.
-has fi_ax.p "the occurrences of a primitive integer are the same constant" \
-  'spec__transl_2efi___24a1\(([^)]*)\) = .* = cspec__transl_2efi___24a1\(\1\)'
+# Primitive integers, floats and strings.
+holds lit_ax.p '^(spec_transl\.lit_ax|_HAMMER_COQ_LITERAL_[0-9]+)$' \
+  "a primitive literal is a constant of its type" \
+  '({M.lit_$a3}({$int_5}, {$float_0.5}, {$string_a b}) => {M.lit_$a3}({$int_5}, {$float_1}, {$string_a b})) & {Corelib.Numbers.Cyclic.Int63.PrimInt63.int_$t}({$int_5}) & {Corelib.Floats.PrimFloat.float_$t}({$float_0.5}) & {Corelib.Strings.PrimString.string_$t}({$string_a b})'
+has lit_ax.p "each literal is typed once" '^fof\(.*LITERAL_3'
+lacks lit_ax.p "a repeated literal is typed once" '^fof\(.*LITERAL_4'
 # A family whose arity is a definition outside the known ones.
 has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conjecture,"
 # A type that reaches itself through the variable of a let: the guard of the

@@ -119,7 +119,8 @@ let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
                                mk_id (Uint63.to_string n)]
   | Float n          -> tuple [mk_id "$Float";
                                mk_id (Float64.to_string n)]
-  | String _         -> raise (HammerError "Primitive strings not supported.")
+  | String s         -> tuple [mk_id "$String";
+                               mk_id (Pstring.to_string s)]
   | Array _          -> raise (HammerError "Primitive arrays not supported.")
 
 and hhterm_of_constrarray a =
@@ -178,7 +179,7 @@ let is_self_projection env c b =
   | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
   | _ -> false
 
-(* A value that cannot be read, such as one with a primitive string, is treated
+(* A value that cannot be read, such as one with a primitive array, is treated
    as that of an axiom. *)
 let hhvalue_of env sigma b =
   try hhterm_of (without_projections env sigma b)
@@ -252,7 +253,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
    body)
 
 (* The hypotheses, without those whose type cannot be read, such as one with an
-   existential variable or a primitive string. *)
+   existential variable or a primitive array. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in
