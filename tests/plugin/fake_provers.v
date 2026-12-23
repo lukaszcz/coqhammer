@@ -196,51 +196,25 @@ Lemma evar_sibling : forall k n, packet k -> packet n ->
   (exists m, P m /\ m = k) /\ (exists m, P m /\ m = n).
 Proof. intros k n h h0. split; eexists; split; [ hammer | reflexivity | hammer | reflexivity ]. Qed.
 
-(* So is the one that sauto finds before the provers run, also when the other goal
-   mentions it only in a local definition. *)
-Set Hammer SAutoLimit 1.
-Lemma evar_sibling_sauto : forall (A : nat -> Prop) k n, A k -> A n ->
-  (exists m, A m /\ m = k) /\ (exists m, A m /\ m = n).
-Proof.
-  intros A k n h h0.
-  split; evar (m : nat); exists m; split; [ hammer | reflexivity | hammer | reflexivity ].
-Qed.
-
-(* Or shares it only through a third goal, *)
-Goal forall (A : nat -> Prop) k n, A k -> A n ->
-  (exists m p, A m /\ m = p /\ p = k) /\ (exists m p, A m /\ m = p /\ p = n).
-Proof.
-  intros A k n h h0.
-  split; do 2 eexists; (split; [| split ]); [ hammer | | | hammer | | ]; reflexivity.
-Qed.
-(* or with a hypothesis that is not linked to the goal. *)
-Goal forall (R : nat -> nat -> Prop) T, (forall x, R x x -> T) -> R 1 1 ->
-  exists m, (R m m -> T : Prop) /\ m = 5.
-Proof. intros R T h h0. eexists. split. intro e. hammer. reflexivity. Qed.
-
-(* A value is used also when a part of it is still open. *)
-Goal forall (A B : nat * nat -> nat -> Prop) n, A (0, n) n -> (forall k, A (1, k) k) ->
-  (forall k, B (1, k) k) -> exists k m, A m k /\ B m k.
-Proof. intros A B n h h0 h1. eexists ?[k]. eexists. split. hammer. exact (h1 _). Abort.
+(* Also when the other goal mentions it only in a local definition, or shares it
+   only through a third goal. *)
+(* fake-output: cores/g01-cvc5.out *)
+Goal forall k n, packet k -> packet n -> exists m, P m /\ m = k.
+Proof. intros k n h h0. evar (m : nat). exists m. split; [ hammer | reflexivity ]. Qed.
+(* fake-output: cores/g01-cvc5.out *)
+Goal forall k n, packet k -> packet n -> exists m p, P m /\ m = p /\ p = k.
+Proof. intros k n h h0. do 2 eexists. split; [| split ]; [ hammer | | ]; reflexivity. Qed.
 
 (* The printed script sets the type of a value before the value. *)
-Goal forall A : forall X, X -> Prop, A nat 0 -> exists X (x : X), A X x /\ X = nat.
-Proof. intros A h. do 2 eexists. split. hammer. reflexivity. Qed.
+(* fake-output: cores/g01-cvc5.out *)
+Goal forall (A : forall X, X -> Prop) (n : nat), n = n -> A nat 0 -> exists X (x : X), A X x /\ X = nat.
+Proof. intros A n u h. do 2 eexists. split. hammer. reflexivity. Qed.
 
-(* The proof that sauto finds without an unprovable other goal is used: at once
-   if it leaves the common value open, else after one round of the provers. *)
-Goal exists m, m = m /\ m = S m.
-Proof. eexists. split. hammer. Abort.
-(* fake-output: cores/g05-eprover.timeout.out *)
+(* What sauto proves is taken at once, also when its value does not suit the other
+   goal: no prover runs. *)
+Set Hammer SAutoLimit 1.
 Goal forall (A : nat -> Prop) n, A n -> exists m, A m /\ m = S m.
-Proof. intros A n h. eexists. split. hammer. Abort.
-(* That round has its time also when reconstruction has no limit. *)
-Set Hammer ReconstrLimit 0.
-(* fake-output: cores/gcd-comm-cvc5.out *)
-Goal forall (A : nat -> Prop) k n, A n -> A k ->
-  exists m, A m /\ m = n /\ Nat.gcd n k = Nat.gcd k n.
-Proof. intros A k n h h0. eexists. split. hammer. exact (conj eq_refl (Nat.gcd_comm _ _)). Qed.
-Unset Hammer ReconstrLimit.
+Proof. intros A n h. eexists. split. idtac "begin evar_sauto". hammer. Abort.
 Set Hammer SAutoLimit 0.
 
 (* The goal is proved without the other one when they have no proof together. *)

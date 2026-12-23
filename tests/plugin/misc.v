@@ -180,6 +180,7 @@ End Arrays.
 (* Goals with existential variables: the witness comes from a hypothesis, the
    hypothesis mentions one, and its context has a variable bound in the goal. *)
 Section Evars.
+  #[local] Set Hammer SAutoLimit 0.
   Variables Q R : nat -> nat -> Prop.
   Hypothesis R_trans : forall x y z, R x y -> R y z -> R x z.
 

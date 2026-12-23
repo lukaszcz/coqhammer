@@ -30,10 +30,6 @@ type siblings = {
 val siblings :
   Environ.env -> Evd.evar_map -> Evar.t -> EConstr.named_context -> EConstr.t -> siblings
 
-(** Whether [solved], an extension of the evar map, gives a value to an existential
-    variable other than the goal: a cheap test that is needed for [sets_shared]. *)
-val sets_evar : Evd.evar_map -> Evd.evar_map -> Evar.t -> bool
-
 (** Whether [solved], an extension of the evar map, gives a value to a shared
     existential variable, or to one in the value that it has already. *)
 val sets_shared : Evd.evar_map -> Evd.evar_map -> siblings -> bool

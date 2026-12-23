@@ -1292,16 +1292,13 @@ let do_choice slots hyps deps goal lems =
 let report_script space tacs =
   Msg.info ("Replace the hammer tactic with:" ^ space ^ String.concat ("." ^ space) tacs)
 
-let run_pretactics success =
+let try_sauto () =
   if !Opt.sauto_timelimit = 0 then
     Proofview.tclZERO (Failure "timeout")
   else
-    Tacbest.run_best !Opt.sauto_timelimit (Tacbest.hammer_pretactics ()) [] success
+    Tacbest.run_best !Opt.sauto_timelimit (Tacbest.hammer_pretactics ()) []
+      (fun str tac -> report_script " " [str]; tac)
       (fun () -> Proofview.tclZERO (Failure "timeout"))
-
-(* [commands] are tactics that were run before. *)
-let try_sauto commands =
-  run_pretactics (fun str tac -> report_script " " (commands @ [str]); tac)
 
 (***************************************************************************************)
 
@@ -1544,14 +1541,6 @@ let with_siblings evar_ids siblings env sigma gl prove_joint prove =
     tclSETGOALS [Proofview.goal_with_state (Proofview.Goal.goal gl) (Proofview.Goal.state gl)] <*>
     warn_if_shared siblings (prove sigma commands)
 
-let sauto_with_siblings evar_ids siblings env sigma gl =
-  if siblings.Evar_goal.statements = [] then
-    Proofview.tclZERO Not_found
-  else
-    with_siblings evar_ids siblings env sigma gl
-      (fun _ set_joint_goal -> set_joint_goal [] <*> run_pretactics (fun _ tac -> tac))
-      (fun _ commands -> try_sauto commands)
-
 (* An ATP proof goes only through the first stage with the siblings, since one
    tactic has to prove them all. *)
 let hammer_with_siblings context evar_ids siblings env sigma gl mode =
@@ -1577,30 +1566,6 @@ let hammer_with_siblings context evar_ids siblings env sigma gl mode =
       prove 0
     end
 
-exception Shared_value
-
-(* Proves [goal] by sauto.  If this sets an existential variable that the
-   [siblings] share, [joint] is tried first, since the value may spoil them. *)
-let sauto_alone goal siblings joint =
-  run_pretactics begin fun str tac ->
-    let check_shared =
-      Proofview.tclEVARMAP >>= fun before ->
-      tac <*>
-      Proofview.tclEVARMAP >>= fun after ->
-      if Evar_goal.sets_evar before after goal &&
-         Evar_goal.sets_shared before after (Lazy.force siblings)
-      then Proofview.tclZERO Shared_value
-      else Proofview.tclUNIT (report_script " " [str])
-    in
-    Proofview.tclORELSE check_shared
-      begin function
-        | (Shared_value, _) ->
-           Proofview.tclORELSE (joint ())
-             (fun _ -> warn_shared (); report_script " " [str]; tac)
-        | (e, info) -> Proofview.tclZERO ~info e
-      end
-  end
-
 let hammer_tac mode =
   Proofview.Goal.enter
     begin fun gl ->
@@ -1613,8 +1578,9 @@ let hammer_tac mode =
     in
     (* The tactics see all hypotheses, so they may set what only an unlinked one
        shares. *)
-    let evar_ids = lazy (Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)) in
-    let siblings = lazy (siblings_with (Lazy.force evar_ids)) in
+    let siblings =
+      lazy (siblings_with (Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)))
+    in
     let context =
       lazy
         (let (readable, hyps) =
@@ -1680,17 +1646,7 @@ let hammer_tac mode =
           Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
       end
     in
-    let sauto_joint () =
-      sauto_with_siblings (Lazy.force evar_ids) (Lazy.force siblings) env sigma gl
-    in
-    let quick_joint () =
-      quickly (fun () ->
-        with_provers (fun () -> joint (fst (Lazy.force context)) (Lazy.force siblings)))
-    in
-    Proofview.tclORELSE
-      (sauto_alone goal siblings
-         (fun () -> Proofview.tclORELSE (sauto_joint ()) (fun _ -> quick_joint ())))
-      (fun _ -> Proofview.tclORELSE (sauto_joint ()) (fun _ -> with_provers run_provers))
+    Proofview.tclORELSE (try_sauto ()) (fun _ -> with_provers run_provers)
     end
 
 let predict_tac n pred_method =

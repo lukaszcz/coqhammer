@@ -1,6 +1,0 @@
-unsat
-(
-|'h'|
-|'Stdlib.Arith.PeanoNat.Nat.gcd_comm'|
-|'_HAMMER_GOAL'|
-)

@@ -181,15 +181,9 @@ let open_evars sigma evk =
   let EvarInfo evi = Evd.find sigma evk in
   Evarutil.undefined_evars_of_term sigma (mkEvar (evk, Evd.evar_identity_subst evi))
 
-let is_set solved evk = Evarutil.advance solved evk = None
-
-let sets_evar sigma solved goal =
-  Evd.fold_undefined
-    (fun evk _ found -> found || (not (Evar.equal evk goal) && is_set solved evk))
-    sigma false
-
 let sets_shared sigma solved siblings =
-  Evar.Set.exists (fun evk -> Evar.Set.exists (is_set solved) (open_evars sigma evk))
+  let is_set evk = Evarutil.advance solved evk = None in
+  Evar.Set.exists (fun evk -> Evar.Set.exists is_set (open_evars sigma evk))
     siblings.shared
 
 (* A value of each [Ex] whose type does not depend on another one is assumed. *)
