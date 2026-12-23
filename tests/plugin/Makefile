@@ -630,6 +630,6 @@ deep_premise.vo: deep_premise.v deep_lib.vo
 	grep -Eq '^fof\(.*conjecture' deep_premise.p
 
 clean:
-	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d
+	-rm -rf *.vo *.glob *.out .*.aux spec_transl.d deep_premise.p
 
 .PHONY: all test-no-provers test-extraction test-consistency clean
