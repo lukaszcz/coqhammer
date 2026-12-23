@@ -81,6 +81,21 @@ let hhterm_of_bool b =
   if b then mk_app (mk_id "$Bool") (mk_id "$True")
   else mk_app (mk_id "$Bool") (mk_id "$False")
 
+(* A primitive array literal as a convertible term over the constants of its
+   lemmas, which the library declares next to the type of arrays: [make] with
+   the default, then [set] for each element that differs from it. *)
+let array_term u elems default ty =
+  let array = Option.get (Environ.retroknowledge (Global.env ())).retro_array in
+  let app name args =
+    mkApp (mkConstU (Constant.change_label array (Id.of_string name), u), args)
+  in
+  let int i = mkInt (Uint63.of_int i) in
+  let set (i, t) x =
+    (i + 1, if Constr.equal x default then t else app "set" [| ty; t; int i; x |])
+  in
+  let make = app "make" [| ty; int (Array.length elems); default |] in
+  snd (Array.fold_left set (0, make) elems)
+
 let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
   match Constr.kind t with
   | Rel n -> tuple [mk_id "$Rel"; mk_id (string_of_int n)]
@@ -121,7 +136,7 @@ let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
                                mk_id (Float64.to_string n)]
   | String s         -> tuple [mk_id "$String";
                                mk_id (Pstring.to_string s)]
-  | Array _          -> raise (HammerError "Primitive arrays not supported.")
+  | Array (u, elems, default, ty) -> hhterm_of (array_term u elems default ty)
 
 and hhterm_of_constrarray a =
   tuple ((mk_id "$ConstrArray") :: List.map hhterm_of (Array.to_list a))
@@ -179,8 +194,8 @@ let is_self_projection env c b =
   | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
   | _ -> false
 
-(* A value that cannot be read, such as one with a primitive array, is treated
-   as that of an axiom. *)
+(* A value that cannot be read, such as one with an existential variable, is
+   treated as that of an axiom. *)
 let hhvalue_of env sigma b =
   try hhterm_of (without_projections env sigma b)
   with e when recoverable e -> mk_id "$Axiom"
@@ -260,7 +275,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
    body)
 
 (* The hypotheses, without those whose type cannot be read, such as one with an
-   existential variable or a primitive array, which are reported. *)
+   existential variable, which are reported. *)
 let get_hyps gl =
   let env = Proofview.Goal.env gl in
   let sigma = Proofview.Goal.sigma gl in

@@ -44,7 +44,7 @@ awk '/^begin unproved/ { on = 1 } on' "$out" |
 ! kill "$(cat "$tmp/state/hang")" 2>/dev/null || fail "interrupted: a prover is left running"
 values=$(grep "^Current value of Hammer" "$out")
 [ "$(head -n 5 <<< "$values")" = "$(tail -n 5 <<< "$values")" ] || fail "Unset changes a default: $values"
-grep -qF "Ignoring the hypotheses that cannot be translated: e, e'" "$out" || fail "the hypotheses left out"
+grep -q "Ignoring the hypotheses that cannot be translated: e$" "$out" || fail "the hypotheses left out"
 ! grep -F "CoqHammer bug" "$out" >&2 || fail "a bug is reported"
 [ "$status" -eq 0 ] || cat "$out"
 exit $status

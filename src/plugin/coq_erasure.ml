@@ -314,7 +314,7 @@ let saturated_occurrence ty =
 
 (* The raw value of the declaration [name] ([Defhash.source]), when it is a
    constant that is neither opaque nor a proof and both its type and its
-   value can be encoded (a primitive string or array cannot).  [peek_hhterm]
+   value can be encoded (an existential variable cannot).  [peek_hhterm]
    leaves the raw definition as it found it.  A raw term holds no fresh
    identifier, which only its conversion mints, so two raw values are equal
    exactly when the kernel terms agree but for what the translation does not

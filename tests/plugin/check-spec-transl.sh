@@ -191,13 +191,9 @@ has d_codes.out "a family of ten constructors has constructor codes" \
 # A proof at an index whose type is a match returning Type: the inverse of
 # mixed is stated.
 has d_mixed.out "a family indexed by a match on a sort has its inverse" '^\$_inversion_%Mmixed:'
-# Values and types that cannot be translated, with a primitive array.
-has d_arr.out "a constant without a translated value has its typing" '^\$_typeof_%Marr:'
-has arr_hyp.p "a hypothesis without a translated value has its typing" "^fof\\('\\\$_typeof_s', axiom,"
-has d_at_ta.out "a family at a constant without a translated type has its inverse" \
-  '^\$_inversion_%Mat_ta:.*= spec_transl\.ta\)'
-has d_untag_S.out "a match on a constant without a translated type keeps its definition" \
-  '^\$_def_%Muntag_S: .*\(%NS @ '
+# Primitive arrays, with a nested, an empty and a default element.
+holds arr.p '^\$_def_' "an array literal is made and set" \
+  '![N]: {M.arr_$a1}(N) = {Corelib.Array.PrimArray.set_$a4}({Corelib.Array.PrimArray.array_$a1}({N.nat}), {Corelib.Array.PrimArray.make_$a3}({Corelib.Array.PrimArray.array_$a1}({N.nat}), {$int_1}, {Corelib.Array.PrimArray.make_$a3}({N.nat}, {$int_0}, N)), {$int_0}, {Corelib.Array.PrimArray.set_$a4}({N.nat}, {Corelib.Array.PrimArray.make_$a3}({N.nat}, {$int_2}, {N.O}), {$int_0}, N))'
 # Primitive integers, floats and strings.
 holds lit_ax.p '^(spec_transl\.lit_ax|_HAMMER_COQ_LITERAL_[0-9]+)$' \
   "a primitive literal is a constant of its type" \

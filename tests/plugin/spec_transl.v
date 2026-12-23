@@ -231,27 +231,16 @@ Axiom q_case : forall (b : bool) (p : b = true),
   Q (Wr (match p in _ = c return Set with eq_refl => nat end)) (wr0 _).
 Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
 
-(* Primitive literals.  A constant or a hypothesis whose value cannot be
-   translated, here one with an array, keeps its type, and a declaration may
-   mention a constant whose type cannot be translated, as an index or in a match.
-   An integer, a float or a string is a constant of its type, the same at each
-   occurrence. *)
+(* Primitive literals.  An integer, a float or a string is a constant of its type,
+   the same at each occurrence.  An array is made from its default by setting the
+   elements that differ from it. *)
 Section Primitive.
   Import PrimArray PrimFloat PrimString PrimInt63.
-  Definition arr : array nat := [| 1 | 0 |]%array.
-  Inductive tagged_nat : array nat -> Type := tn : forall s, nat -> tagged_nat s.
-  Definition tagged_a := tagged_nat [| 1 | 0 |]%array.
-  Parameter ta : tagged_nat [| 1 | 0 |]%array.
-  Inductive at_ta : tagged_a -> Prop := ata : at_ta ta.
-  Definition untag_S : nat := S (match ta with tn _ n => n end).
+  Definition arr (n : nat) := [| [| n; 0 | 0 |] | [| | n |] |]%array.
   Parameter lit : int -> float -> string -> Prop.
   Axiom lit_ax : lit 5%uint63 0.5%float "a b"%pstring -> lit 5%uint63 1%float "a b"%pstring.
-  Goal let s := [| 1 | 0 |]%array in s = s.
-  Proof. intro s. hammer_dump "arr_hyp.p". Abort.
 End Primitive.
-Redirect "spec_transl.d/d_arr" Hammer_transl "arr".
-Redirect "spec_transl.d/d_at_ta" Hammer_transl "at_ta".
-Redirect "spec_transl.d/d_untag_S" Hammer_transl "untag_S".
+Hammer_dump_transl "arr" "arr.p".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
 
 (* A family whose indices are hidden by a definition of its arity: a match on it

@@ -7,7 +7,6 @@
    except where tested. *)
 
 From Hammer Require Import Hammer.
-From Corelib Require PrimArray.
 From Stdlib Require Import Arith.PeanoNat.
 Require Import spec_defs.
 
@@ -127,20 +126,15 @@ Lemma dep_test_slow : forall n, packet n -> (if slow 40 then True else False) ->
 Proof. intros n h. Timeout 30 Fail hammer. Abort.
 Unset Hammer ReconstrLimit.
 
-(* A hypothesis that cannot be read, here one with a primitive array and one with
-   an existential variable, is left out and reported.  A goal that cannot be read
-   is an error, not a bug. *)
-Section Unreadable.
-Import PrimArray.
+(* A hypothesis that cannot be read, here one with an existential variable, is
+   left out and reported.  A goal that cannot be read is an error, not a bug. *)
 (* fake-output: cores/g01-cvc5.out *)
-Lemma unreadable : forall n (s : array nat), s = [| 1 | 0 |]%array -> packet n ->
-  exists m : nat, (m = n -> P n) /\ m = n.
+Lemma unreadable : forall n, packet n -> exists m : nat, (m = n -> P n) /\ m = n.
 Proof.
-  intros n s e h. eexists. split.
-  - intro e'. hammer.
+  intros n h. eexists. split.
+  - intro e. hammer.
   - Fail hammer. reflexivity.
 Qed.
-End Unreadable.
 
 (* A failed reconstruction is followed by another ATP proof only when
    ReconstrRetries allows it. *)

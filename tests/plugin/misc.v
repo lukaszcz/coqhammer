@@ -86,3 +86,36 @@ Lemma nat_compare_eq : forall n m : nat, PeanoNat.Nat.compare n m = Eq <-> n = m
 Proof.
   hammer.
 Qed.
+
+(* Primitive arrays *)
+From Corelib Require PrimArray PrimInt63.
+
+Section Arrays.
+Import PrimArray PrimInt63.
+Local Open Scope array_scope.
+#[local] Set Hammer SAutoLimit 0.
+Parameter P Q : array nat -> Prop.
+Axiom P_lit : P [| 1; 2 | 0 |].
+Axiom P_Q : forall s, P s -> Q s.
+
+Lemma array_axiom : Q [| 1; 2 | 0 |].
+Proof.
+  hammer.
+Qed.
+
+Lemma array_get : (forall (a : array nat) i x, get (set a i x) i = x) ->
+  get [| 1; 2 | 0 |] 1 = 2.
+Proof.
+  hammer.
+Qed.
+
+Lemma array_default : P (make 2 0) -> Q [| 0; 0 | 0 |].
+Proof.
+  hammer.
+Qed.
+
+Lemma array_hyp : forall n, P [| 1; n | 0 |] -> Q [| 1; n | 0 |].
+Proof.
+  hammer.
+Qed.
+End Arrays.
