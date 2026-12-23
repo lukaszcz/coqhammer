@@ -1,6 +1,7 @@
 Hh_term
 Msg
 Coq_transl_opts
+Opt
 Atp_names
 Coq_stdnames
 Coqterms
@@ -19,7 +20,6 @@ Transl_structural
 Transl_inverse
 Transl_local_facts
 Coq_transl
-Opt
 Parallel
 Features
 Paired_output

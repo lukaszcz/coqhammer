@@ -148,7 +148,8 @@ let coq_axioms = [
 let contained name default make =
   try fst (Hashing.tentative_lifts make)
   with e when Hammer_errors.recoverable e ->
-    log 1 ("cannot translate " ^ name ^ ": " ^ Printexc.to_string e);
+    if !Opt.debug_mode then
+      Msg.info ("Cannot translate " ^ name ^ ": " ^ Printexc.to_string e);
     default
 
 let add_def_axioms ((name, value, ty, srt) as def) =
