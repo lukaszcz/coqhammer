@@ -85,15 +85,23 @@ let hhterm_of_bool b =
    lemmas, which the library declares next to the type of arrays: [make] with
    the default, then [set] for each element that differs from it. *)
 let array_term u elems default ty =
-  let array = Option.get (Environ.retroknowledge (Global.env ())).retro_array in
-  let app name args =
-    mkApp (mkConstU (Constant.change_label array (Id.of_string name), u), args)
+  let env = Global.env () in
+  let array = Option.get (Environ.retroknowledge env).retro_array in
+  let app name prim args =
+    let c = Constant.change_label array (Id.of_string name) in
+    match Environ.lookup_constant_opt c env with
+    | Some { const_body = Primitive p; _ } when p = prim ->
+       mkApp (mkConstU (c, u), args)
+    | _ ->
+       raise (HammerError ("Primitive arrays not supported: " ^
+                             Constant.to_string c ^ " is not the primitive " ^
+                               CPrimitives.to_string prim ^ "."))
   in
   let int i = mkInt (Uint63.of_int i) in
   let set (i, t) x =
-    (i + 1, if Constr.equal x default then t else app "set" [| ty; t; int i; x |])
+    (i + 1, if Constr.equal x default then t else app "set" Arrayset [| ty; t; int i; x |])
   in
-  let make = app "make" [| ty; int (Array.length elems); default |] in
+  let make = app "make" Arraymake [| ty; int (Array.length elems); default |] in
   snd (Array.fold_left set (0, make) elems)
 
 let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
