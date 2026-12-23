@@ -62,6 +62,7 @@ int main(int argc, char *argv[])
 	pid_t   pid;
 	pid_t   child_pid;
 	int     status;
+        pid_t   caller = getppid();
 
 	if (argc < 3 || (time_to_run = atoi(argv[1])) <= 0)
 		usage(argv[0]);
@@ -86,6 +87,9 @@ int main(int argc, char *argv[])
 #ifdef __linux__
 			/* The new group is out of reach of a signal to the caller's. */
 			(void) prctl(PR_SET_PDEATHSIG, SIGTERM);
+                        /* It may have died before that. */
+                        if (getppid() != caller)
+                            terminate(SIGTERM);
 #endif
 			alarm(time_to_run);
 			while ((pid = wait(&status)) != -1 && pid != child_pid)
