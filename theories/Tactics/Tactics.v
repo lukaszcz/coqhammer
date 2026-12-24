@@ -627,9 +627,12 @@ Ltac simple_invert H :=
   solve [ inversion H ] || invert_one_subgoal_gen invert H.
 Ltac simple_invert_nored H :=
   solve [ inversion H ] || invert_one_subgoal_nored_gen invert H.
+(* The inversion keeps the premises of the constructor, so repeating it on a
+   recursive type might not end. *)
 Ltac simple_invert_dep_nored H :=
   solve [ depelim H ] ||
   let ty := type of H in
+  isNonRecursiveInd ty;
   depelim H; [idtac]; try clear_inverted true H ty; notHyp ty; ssubst.
 Ltac simple_invert_dep H := simple_invert_dep_nored H; simpl in *.
 

@@ -1354,6 +1354,38 @@ Proof.
   sauto lq: on dep: on inv: dvec_all.
 Qed.
 
+(* The simple inversion ends on recursive, mutual and nested types, and keeps
+   the premises for the other ones. *)
+Module DepSimpleInversion.
+
+Inductive P : nat -> Prop := p : forall n, P (S n) -> P n.
+Inductive Q1 : nat -> Prop := q1 : forall n, Q2 (S n) -> Q1 n
+with Q2 : nat -> Prop := q2 : forall n, Q1 (S n) -> Q2 n.
+Inductive R : nat -> Prop := r : forall n l, List.Forall R (S n :: l) -> R n.
+Inductive T (A : Prop) : nat -> Prop := t : forall n, A -> T A (S n).
+
+Goal forall n, P n -> P (S (S n)).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall n, Q1 n -> Q1 (S (S n)).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall n, R n -> exists l, List.Forall R (S n :: l).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall A n, T A n -> A.
+Proof.
+  intros; simple_inverting_dep; assumption.
+Qed.
+
+End DepSimpleInversion.
+
 Lemma uip_unused_gate (a b : nat) (e : a = a) : b = b.
 Proof.
   Fail uip_rewrite_once.

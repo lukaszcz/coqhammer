@@ -93,6 +93,10 @@ let is_indexed_ind ind =
   let open Declarations in
   mind.mind_packets.(snd ind).mind_nrealargs > 0
 
+let is_recursive_ind ind =
+  Inductiveops.mis_is_recursive
+    (snd (Inductive.lookup_mind_specif (Global.env ()) ind))
+
 (***************************************************************************************)
 
 let rec close f ctx t =

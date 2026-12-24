@@ -37,6 +37,10 @@ val get_ind_nargs : inductive -> int
 
 val is_indexed_ind : inductive -> bool
 
+(* Whether a constructor has an argument whose type mentions the inductive type,
+   or one mutual with it, possibly nested in another inductive type. *)
+val is_recursive_ind : inductive -> bool
+
 val close : (Name.t * 'a * 'a -> 'a) -> (Name.t * 'a) list -> 'a -> 'a
 
 val get_tactic : string -> Tacexpr.ltac_constant
