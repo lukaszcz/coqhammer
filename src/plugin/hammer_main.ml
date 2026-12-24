@@ -355,20 +355,7 @@ let my_search () =
   Search.generic_search env (Evd.from_env env) iter;
   List.rev !ans
 
-let unique_hhdefs hhdefs =
-  let hash = Hashtbl.create 128 in
-  List.filter
-    begin fun def ->
-      let name = Hh_term.get_hhdef_name def in
-      if Hashtbl.mem hash name then
-        false
-      else
-        begin
-          Hashtbl.add hash name true;
-          true
-        end
-    end
-    hhdefs
+let unique_hhdefs = List.uniquize_key Hh_term.get_hhdef_name
 
 let get_defs env sigma : Hh_term.hhdef list =
   unique_hhdefs
@@ -498,6 +485,11 @@ let hyps_to_clear env sigma gl evar_ids used_ids =
         else Some id
       end
       (List.rev (Proofview.Goal.hyps gl))
+
+(* The arguments [run_tactics] reconstructs the ATP proof [info] with. *)
+let reconstruction_args env sigma gl evar_ids info =
+  let (deps, defs, inverts, used_ids) = get_tac_args env info in
+  (hyps_to_clear env sigma gl evar_ids used_ids, deps, defs, inverts)
 
 let check_goal_prop gl =
   let env = Proofview.Goal.env gl in
@@ -1074,10 +1066,6 @@ let hammer_main_tac env sigma gl mode =
   if !Opt.debug_mode then
     Msg.info ("Found " ^ string_of_int (List.length defs) ^
                 " accessible Coq objects.");
-  let reconstruction_args info =
-    let (deps, defs, inverts, used_ids) = get_tac_args env info in
-    (hyps_to_clear env sigma gl evar_ids used_ids, deps, defs, inverts)
-  in
   (* What [run_tactics] gets, which identifies an ATP proof. *)
   let args_key (clear_ids, deps, defs, inverts) =
     (List.map Id.to_string clear_ids,
@@ -1088,7 +1076,9 @@ let hammer_main_tac env sigma gl mode =
   (* An ATP proof with its premise count (taken before minimization, which
      runs only for a proof about to be tried) and its key. *)
   let candidate (_, pname, info) =
-    let (_, deps, defs, inverts) as args = reconstruction_args info in
+    let (_, deps, defs, inverts) as args =
+      reconstruction_args env sigma gl evar_ids info
+    in
     (List.length deps + List.length defs + List.length inverts,
      args_key args, pname, info)
   in
@@ -1134,18 +1124,14 @@ let hammer_main_tac env sigma gl mode =
     | Some proof -> next_proof rd count seen [candidate proof] []
   and next_proof rd count seen pending started =
     match arrived rd seen pending, started with
-    | first :: rest as pending, _ when count <= !Opt.reconstr_retries ->
+    | (_ :: _ as pending), _ when count <= !Opt.reconstr_retries ->
        let best =
-         List.fold_left
-           (fun ((n, _, _, _) as best) ((m, _, _, _) as proof) ->
-              if m < n then proof else best)
-           first rest
+         List.min (fun (m, _, _, _) (n, _, _, _) -> Int.compare m n) pending
        in
        try_proof rd count seen best (List.filter (fun p -> p != best) pending) started
-    | pending, first :: rest ->
+    | pending, _ :: _ ->
        let ((stage, args) as next) =
-         List.fold_left
-           (fun best proof -> if fst proof < fst best then proof else best) first rest
+         List.min (fun (m, _) (n, _) -> Int.compare m n) started
        in
        reconstruct rd count seen stage args pending
          (List.filter (fun p -> p != next) started)
@@ -1176,7 +1162,7 @@ let hammer_main_tac env sigma gl mode =
     let info =
       Opt.with_temp_dir (fun () -> report_success pname info hyps defs goal)
     in
-    let args = reconstruction_args info in
+    let args = reconstruction_args env sigma gl evar_ids info in
     (* minimization may lead to a proof already tried *)
     if List.mem (args_key args) seen then
       next_proof rd count (key :: seen) pending started
@@ -1404,17 +1390,6 @@ let hammer_objects () =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   Msg.info ("Found " ^ string_of_int (List.length (get_defs env sigma)) ^ " accessible Coq objects.")
 
-let write_selection_metadata oc (metadata : Features.selection_metadata) =
-  let string_of_occurrence = function
-    | Some occurrence -> string_of_int occurrence
-    | None -> "none"
-  in
-  Printf.fprintf oc "d_size=%d min_occ=%s median_occ=%s k=%d\n"
-    metadata.def_candidates
-    (string_of_occurrence metadata.seed_min_occ)
-    (string_of_occurrence metadata.seed_median_occ)
-    metadata.forced_slots
-
 let hammer_hook_tac prefix name =
   let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
                   ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
@@ -1452,31 +1427,17 @@ let hammer_hook_tac prefix name =
                   Opt.predict_method := met;
                   let dir = "atp/problems/" ^ str in
                   ignore (Sys.command ("mkdir -p " ^ dir));
-                  (* Before the dump, not after: the metadata ranks the
-                     definitional candidates, and the dump releases the
-                     converted trees that ranking reads, so taking it second
-                     would convert every candidate whose size is not cached
-                     yet a second time. *)
-                  let metadata = Features.selection_metadata ctx n in
                   let defs1 =
                     Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
                   in
                   let problem_base = dir ^ "/" ^ name in
                   let write = Provers.write_atp defs1 hyps defs goal in
-                  (* Stable format for the premise-screening summarizer. Only
-                     accessible, nontrivial seed constants are counted;
-                     [none] denotes an empty seed, and an even seed uses its
-                     lower middle occurrence count as the median. Per-goal
-                     paired publication avoids append races under [make -j]
-                     and makes [.p] the marker for a complete
-                     [.smt2]/[.meta]/[.p] set. *)
+                  (* [.p] is written last, as the marker for a complete
+                     [.smt2]/[.p] pair. *)
                   Paired_output.write
                     ~commit_path:(problem_base ^ ".p")
                     ~write_commit:(write Tptp_out.Tptp)
-                    ~companions:
-                      [(problem_base ^ ".smt2", write Tptp_out.Smtlib);
-                       (problem_base ^ ".meta",
-                        fun oc -> write_selection_metadata oc metadata)]
+                    ~companions:[(problem_base ^ ".smt2", write Tptp_out.Smtlib)]
                 end
                 premises;
               Msg.info ("Done processing " ^ name ^ ".\n");
@@ -1509,12 +1470,12 @@ let hammer_hook_tac prefix name =
                              try_fun
                                begin fun () ->
                                  Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                                 let info = extract fname in
-                                 let (deps, defs, inverts, used_ids) = get_tac_args env info in
                                  let evar_ids =
                                    Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)
                                  in
-                                 let clear_ids = hyps_to_clear env sigma gl evar_ids used_ids in
+                                 let (clear_ids, deps, defs, inverts) =
+                                   reconstruction_args env sigma gl evar_ids (extract fname)
+                                 in
                                  let rec go stage =
                                    run_tactics stage clear_ids deps defs inverts
                                      begin fun tac ->
