@@ -43,6 +43,7 @@ expect_seconds() {
 }
 unset COMPILE_TIMEOUT
 expect_seconds 600 check
+expect_seconds 720 atp
 expect_seconds 5200 reconstr
 expect_seconds 7 reconstr COMPILE_TIMEOUT=7
 

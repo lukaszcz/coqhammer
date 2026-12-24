@@ -7,12 +7,15 @@ OFILES=$(patsubst problems/%.v,problems/%.vo,$(FFILES))
 COQFLAGS ?=
 COQC=rocq c $(COQFLAGS) $(shell find problems/ -name "*.conf" -exec cat {} + | tr "\n" " ")
 # The limit of a compilation in seconds, unless COMPILE_TIMEOUT is set: 600, and
-# where the hook works on the goals 2300 more for each goal of the file, the time
-# that replays of 50 prover outputs take at 46 each (see run-configs.py).
+# where the hook works on the goals GOAL_TIME more for each goal of the file: the
+# time that replays of 50 prover outputs take at 46 each (see run-configs.py), or
+# 60 to generate the problems of a goal, which takes about 7.
+GOAL_TIME=2300
+logs/atp/%.log: GOAL_TIME=60
 LIMIT=$(dir $(firstword $(MAKEFILE_LIST)))tools/limit.sh
 LIMITED_COQC=$(LIMIT) $(or $(COMPILE_TIMEOUT),600) $(COQC)
 LIMITED_HOOK=$(LIMIT) $(or $(COMPILE_TIMEOUT),$(shell \
-  expr 600 + 2300 \* $$(grep -c hammer_hook "$<"))) $(COQC)
+  expr 600 + $(GOAL_TIME) \* $$(grep -c hammer_hook "$<"))) $(COQC)
 
 all:
 	@echo "See README on how to invoke make."
