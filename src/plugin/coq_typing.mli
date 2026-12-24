@@ -11,10 +11,7 @@ val reify : coqvalue -> coqterm
    converted, e.g. for a primitive string in it. *)
 val find_def : string -> coqdef option
 
-(* Constructorhood is answered from the definitions hash and cached, so the
-   cache belongs to the same lifetime as the hash. *)
 val is_constructor : string -> bool
-val clear_constructor_hash : unit -> unit
 
 (* Whether a type is a proposition; fails where it cannot tell. *)
 val check_prop : coqcontext -> coqterm -> bool
@@ -38,3 +35,12 @@ val destruct_type_app : coqterm (* type *) ->
 
 val get_type_args : coqterm (* type *) -> (string * coqterm) list
 val get_type_app_target : coqterm (* type *) -> coqterm
+
+(* For each parameter of a constant or a variable of the context, whether its
+   type is known to be a proposition; no parameters when the type of the head is
+   not known. *)
+val proof_parameters : coqcontext -> coqterm -> bool list
+
+(* [is_constructor] and [proof_parameters] are cached for as long as the
+   definitions hash is the same. *)
+val clear_declaration_caches : unit -> unit

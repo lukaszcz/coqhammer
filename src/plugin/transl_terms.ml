@@ -17,26 +17,24 @@ let is_proof_var ctx name =
   try Coq_typing.check_proof_var ctx name
   with e when Hammer_errors.recoverable e -> false
 
-(* Whether [convert_term] converts [tm] in [ctx] to the erased proof: a proof
-   variable, or a full application, possibly to more arguments, of
-   [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl]. *)
-let proof_like_after_erasure ctx tm =
-  match tm with
+(* Whether [convert_term] converts [tm] in [ctx] to the erased proof: an
+   application of a proof, or a function that gives one. *)
+let rec proof_like_after_erasure ctx tm =
+  match fst (flatten_app tm) with
   | Var name -> is_proof_var ctx name
-  | _ ->
-     match flatten_app tm with
-     | Const name, args ->
-        if Coq_stdnames.is_init_logic "eq_refl" name then
-          List.length args >= 2
-        else if Coq_stdnames.is_init_logic "eq_trans" name then
-          List.length args >= 6
-        else if Coq_stdnames.is_init_logic "eq_sym" name then
-          List.length args >= 4
-        else if Coq_stdnames.is_jmeq "JMeq_refl" name then
-          List.length args >= 2
-        else
-          false
-     | _ -> false
+  | Const name ->
+     begin match Coq_typing.find_def name with
+     | Some def -> coqdef_sort def = SortProp
+     | None -> false
+     end
+  | Lam (name, ty, body) -> proof_like_after_erasure ((name, ty) :: ctx) body
+  | _ -> false
+
+(* Whether the next argument of the application [tm] is for a parameter whose
+   type is a proposition; [None] when the parameter is not known. *)
+let next_parameter_is_proof ctx tm =
+  let (head, args) = flatten_app tm in
+  List.nth_opt (Coq_typing.proof_parameters ctx head) (List.length args)
 
 (* Whether [convert_term] lifts [tm] in [ctx], when it is not
    [proof_like_after_erasure], to a [$_prop_] symbol of its own at each
@@ -1351,11 +1349,18 @@ and convert_bare ctx tm =
       if x2 = Const("$Proof") then
         return (Const("$Proof"))
       else
-        convert_term ctx y >>= fun y2 ->
-        if y2 = Const("$Proof") then
+        (* The parameter decides, as in the definition of the head, so that the
+           head has the same arity everywhere: a proof given at a parameter of a
+           variable type stays, as [$Proof]. *)
+        let is_proof = next_parameter_is_proof ctx x in
+        if is_proof = Some true then
           return x2
         else
-          return (App(x2, y2))
+          convert_term ctx y >>= fun y2 ->
+          if y2 = Const("$Proof") && is_proof = None then
+            return x2
+          else
+            return (App(x2, y2))
       | _ -> failwith "convert: app"
       end
       end

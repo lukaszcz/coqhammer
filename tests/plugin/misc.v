@@ -267,3 +267,47 @@ End Evars.
 
 Lemma polymorphic_lemma : forall n : nat, Good (nat * nat) (n, n).
 Proof. hammer. Qed.
+
+(* A proof given to a function is erased as in the definition of the function,
+   whether it is a hypothesis, a lemma, a function or a field; at a parameter of
+   a variable type it stays. *)
+Module ProofArguments.
+
+Set Hammer SAutoLimit 0.
+
+Axiom A : Type.
+Axiom Q : A -> Prop.
+Axiom f : A -> A -> A.
+Axiom a : A.
+Axiom q : forall x, Q x.
+Definition g (x : A) (h : Q x) := f x x.
+Definition g' (h : forall x, Q x) (x : A) := f x a.
+Definition second {X Y : Type} (x : X) (y : Y) := y.
+Record C := { e : A; law : Q e }.
+
+Goal forall h : Q a, g a h = f a a.
+Proof.
+  intro h; hammer.
+Qed.
+
+Goal g a (q a) = f a a.
+Proof.
+  hammer.
+Qed.
+
+Goal g' (fun x => q x) a = f a a.
+Proof.
+  hammer.
+Qed.
+
+Goal e {| e := a; law := q a |} = a.
+Proof.
+  hammer.
+Qed.
+
+Goal second (q a) 3 = 3.
+Proof.
+  hammer.
+Qed.
+
+End ProofArguments.

@@ -68,8 +68,9 @@ let declaration_templates :
 
 (* How the arguments [retained] of the translation of an application line
    up with its arguments, given which are informative ([mask]).  The
-   translation drops a proof that is a variable and keeps one that is a
-   constant or a lemma application, so the arguments are attributed only
+   translation drops the arguments of the parameters that are proofs at every
+   instance, and keeps a proof given at a parameter of a variable type
+   ([Coq_typing.proof_parameters]), so the arguments are attributed only
    where the count of [retained] leaves no choice: [Dropped] when it has one
    argument per informative one, [Kept] when it has one per argument.
    [aligned] has [None] for a proof.  Any other count is [Unattributed]. *)

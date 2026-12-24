@@ -69,8 +69,6 @@ let is_constructor name =
           end
        | _ -> false)
 
-let clear_constructor_hash () = Hashtbl.clear constructor_hash
-
 (* Iota for a fixpoint fires only when its recursive argument has a constructor
    at the head.  Unfolding it unconditionally is not a conversion, and on a
    definition by well-founded recursion it does not even terminate: the
@@ -407,3 +405,30 @@ let destruct_type_app ty =
 
 let get_type_args ty = snd (destruct_type_eval ty)
 let get_type_app_target ty = let (t, _, _) = destruct_type_app ty in t
+
+let proof_parameters_hash : (string, bool list) Hashtbl.t = Hashtbl.create 257
+
+let rec proof_telescope ctx = function
+  | Prod (name, ty, body) ->
+     is_prop ctx ty :: proof_telescope ((name, ty) :: ctx) body
+  | ty ->
+     snd
+       (List.fold_left_map
+          (fun ctx (name, ty) -> ((name, ty) :: ctx, is_prop ctx ty))
+          ctx (get_type_args ty))
+
+let rec proof_parameters ctx head =
+  match head, ctx with
+  | Const name, _ ->
+     Hhlib.find_or_add proof_parameters_hash name
+       (fun () ->
+          Option.cata (fun def -> proof_telescope [] (coqdef_type def)) []
+            (find_def name))
+  | Var name, (name', ty) :: ctx' ->
+     if name = name' then proof_telescope ctx' ty
+     else proof_parameters ctx' head
+  | _ -> []
+
+let clear_declaration_caches () =
+  Hashtbl.clear constructor_hash;
+  Hashtbl.clear proof_parameters_hash

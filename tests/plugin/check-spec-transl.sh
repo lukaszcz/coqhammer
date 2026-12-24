@@ -142,10 +142,10 @@ fails rules16.p '^\$_inversion_spec_defs\.ev\$' "the rules of ev hold only at th
   '![X]: ~ {D.ev_$a1}(X)'
 same "the rules of ev do not depend on the premises" \
   "fof('\$_inversion_spec_defs.ev" rules16.p rules128.p
-# A split whose constructor term keeps a proof parameter, jc refl0 against
-# jc eq_refl, is not made: at_refl has its inverse and no rule.
+# The proof parameter refl0 of the constructors is erased, so at_refl has a rule
+# at each.
 has rules_at_refl.out "a family indexed by a proof has its inverse" '^\$_inversion_%Mat_refl:'
-lacks rules_at_refl.out "a family indexed by a proof has no rules" '^\$_inversion_%Mat_refl\$'
+has rules_at_refl.out "a family indexed by a proof has a rule" '^\$_inversion_%Mat_refl\$'
 # The declared type of huge2 is over the work of a split below the first:
 # huge has the rule at S x and none deeper.
 has rules_huge.out "huge has the rule at S x" \
@@ -173,10 +173,9 @@ fails facts.p '^\$_hinv_y\$' "the local fact of fin k at k = S m keeps the case 
 lacks nofacts.p "unset, no local facts" "^fof\\('\\\$_hinv_"
 # The field P Q of some_pred applies the quantifier that h gives for P.
 has quantifier.p "the local fact of a family at a quantifier" "^fof\\('\\\$_hinv_h"
-# The proof index of tyidx R p 0 leaves the recursive entry of ti1 with no
-# layer: t states its fact.
+# A proof at the index A of tyidx stays as an argument: t states its fact.
 holds tyidx.p '^\$_hinv_t\$' "the local fact of a proof-indexed family" \
-  '{M.tyidx_$a2}({M.R}, {N.O})'
+  '{M.tyidx_$a3}({M.R}, c_24Proof, {N.O})'
 # The declarations of huge are over the work of a local fact: h states none,
 # g its own.
 lacks huge.p "a local fact over the work has none" "^fof\\('\\\$_hinv_h"

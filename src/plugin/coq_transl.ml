@@ -79,7 +79,7 @@ let adjust_logops =
    prune a reachable branch. *)
 let clear_declaration_caches () =
   Coq_erasure.clear ();
-  Coq_typing.clear_constructor_hash ();
+  Coq_typing.clear_declaration_caches ();
   Transl_case.clear_declarations ();
   Transl_inverse.clear_declarations ()
 
