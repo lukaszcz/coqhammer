@@ -75,7 +75,8 @@ class RunConfigsTest(unittest.TestCase):
             (tmp / "bin").mkdir()
             # The hook of Rocq: the replay fails until the file fixed is there.
             script(tmp / "bin" / "rocq", f"""\
-mode=$(cat coqhammer.opt)
+{{ read mode; read cells; }} < coqhammer.opt
+[ "$cells" = knn-32 ] || exit 1
 echo $mode >> {tmp}/calls
 if [ $mode = gen-atp ]; then
   mkdir -p atp/problems/knn-32

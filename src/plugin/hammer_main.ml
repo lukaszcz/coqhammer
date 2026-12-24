@@ -1390,23 +1390,38 @@ let hammer_objects () =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   Msg.info ("Found " ^ string_of_int (List.length (get_defs env sigma)) ^ " accessible Coq objects.")
 
+(* The mode of [hammer_hook] and the premise settings it runs on.  The mode is
+   the first line of coqhammer.opt.  The second line, which is optional, lists
+   the settings, as in "knn-32 nbayes-1024"; without it they are the full
+   grid. *)
+let read_hook_options () =
+  let grid = "knn-32 knn-64 knn-128 knn-256 knn-1024 \
+              nbayes-32 nbayes-64 nbayes-128 nbayes-256 nbayes-1024"
+  in
+  let ic = open_in "coqhammer.opt" in
+  Hhlib.protect (fun () -> close_in ic)
+    begin fun () ->
+      let mode = input_line ic in
+      let settings = try input_line ic with End_of_file -> grid in
+      let parse setting =
+        try Scanf.sscanf setting "%[a-z]-%u%!" (fun met n -> (met, n))
+        with Scanf.Scan_failure _ | Failure _ | End_of_file ->
+          failwith ("Bad premise setting in coqhammer.opt: " ^ setting)
+      in
+      (mode, List.map parse (String.split_on_char ' ' settings))
+    end
+
 let hammer_hook_tac prefix name =
-  let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
-                  ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
-  and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
+  let provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
                  ("z3", Provers.extract_z3_data); ("cvc5", Provers.extract_cvc5_data);
                  ("cvc5max", Provers.extract_cvc5_data)]
-  in
-  let premise_prover_lst = Hhlib.mk_all_pairs premises provers
   in
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
     try
       if check_goal_prop gl then
         begin
-          let fopt = open_in "coqhammer.opt" in
-          let str = input_line fopt in
-          close_in fopt;
+          let (str, premises) = read_hook_options () in
           if str = "check" then
             Tacticals.tclIDTAC
           else if str = "gen-atp" then
@@ -1512,7 +1527,7 @@ let hammer_hook_tac prefix name =
                 | [] ->
                    Tacticals.tclIDTAC
               in
-              hlp premise_prover_lst
+              hlp (Hhlib.mk_all_pairs premises provers)
             end
           else if str = "prove" then
             begin

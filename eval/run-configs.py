@@ -209,10 +209,10 @@ def read_configs(path):
     return configs
 
 
-def make(work, mode, target, jobs, timeout, env, files=None):
-    """Compile the files of WORK (or FILES of them) with the hook in MODE,
-    with the rule TARGET of eval/Makefile."""
-    (work / "coqhammer.opt").write_text(mode + "\n")
+def make(work, mode, cells, target, jobs, timeout, env, files=None):
+    """Compile the files of WORK (or FILES of them) with the hook in MODE on
+    CELLS, with the rule TARGET of eval/Makefile."""
+    (work / "coqhammer.opt").write_text(f"{mode}\n{' '.join(cells)}\n")
     shutil.rmtree(work / "logs" / target, ignore_errors=True)
     run(["make", "-f", EVAL / "Makefile", "-j", jobs, target, f"COMPILE_TIMEOUT={timeout}",
          *([f"FFILES={' '.join(sorted(files))}"] if files is not None else [])],
@@ -235,7 +235,7 @@ def generate(config, out, cells, provers, jobs):
     if config.vernacular:
         run([sys.executable, EVAL / "tools" / "insert-committed-preamble.py", work / "problems"],
             env=dict(config.env, COQHAMMER_HOOK_PREAMBLE=config.vernacular))
-    make(work, "gen-atp", "atp", jobs, COMPILE_SECONDS, config.env)
+    make(work, "gen-atp", cells, "atp", jobs, COMPILE_SECONDS, config.env)
     made = sorted(path.name for path in (work / "atp" / "problems").glob("*"))
     (work / "atp" / "cells").mkdir()
     for cell in cells:
@@ -337,7 +337,7 @@ def run_round(number, configs, goal_names, goal_file, args, out):
             fail(f"{prover} gave no SZS status on any problem, for one {example}")
     rows = []
     for config in order:
-        replayed = replay(config, number, results, goal_file, args.jobs, out)
+        replayed = replay(config, number, results, goal_file, args.cells, args.jobs, out)
         for goal in sorted(goal_names):
             for cell in args.cells:
                 for prover in args.provers:
@@ -349,7 +349,7 @@ def run_round(number, configs, goal_names, goal_file, args, out):
     return rows
 
 
-def replay(config, number, results, goal_file, jobs, out):
+def replay(config, number, results, goal_file, cells, jobs, out):
     """Replay the proofs of round NUMBER under CONFIG: the (goal, cell,
     prover) of the outputs reconstructed."""
     work = out / "configs" / config.name
@@ -368,7 +368,7 @@ def replay(config, number, results, goal_file, jobs, out):
     done = work / f"out-r{number}"
     if not done.is_dir():
         print(f"round {number}: replaying {sum(replays.values())} proofs of {config.name}", flush=True)
-        make(work, "reconstr", "reconstr", max(1, jobs // 4),
+        make(work, "reconstr", cells, "reconstr", max(1, jobs // 4),
              COMPILE_SECONDS + REPLAY_SECONDS * max(replays.values()), config.env, replays)
         (work / "out").rename(done)
     replayed = set()
