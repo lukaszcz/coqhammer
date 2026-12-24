@@ -46,7 +46,7 @@ def statuses(problems, seconds, jobs):
                 (work / "i" / "f" / problem.name).write_text(text)
             # A prover killed at its limit fails its rule; its output is empty.
             subprocess.run(["make", "-s", "-k", "-j", str(jobs), "-f", EVAL / "atp" / "Makefile",
-                            f"TIM={seconds}", prover], cwd=work, stderr=subprocess.DEVNULL)
+                            f"TIM={seconds}", prover], cwd=work, capture_output=True)
             for problem in problems:
                 output = work / "o" / prover / problem.name
                 text = output.read_text(errors="replace") if output.is_file() else ""
