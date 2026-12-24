@@ -3,6 +3,11 @@ CAMLPKGS+= -package coq-hammer-tactics.lib
 
 post-all:: predict htimeout
 
+# Rebuild the plugin when the interface of the installed library changes.
+TACTICS_CMI := $(wildcard $(shell $(OCAMLFIND) query coq-hammer-tactics 2>/dev/null)/hammer_lib.cmi)
+
+$(MLIFILES:.mli=.cmi) $(foreach ext,cmo cmx,$(MLFILES:.ml=.$(ext)) $(MLGFILES:.mlg=.$(ext))): $(TACTICS_CMI)
+
 predict: src/predict/main.cpp src/predict/predictor.cpp src/predict/format.cpp src/predict/knn.cpp src/predict/nbayes.cpp src/predict/rforest.cpp src/predict/tfidf.cpp src/predict/dtree.cpp
 	c++ -std=c++11 -DCOQ_MODE -O2 -Wall src/predict/main.cpp -o predict
 
