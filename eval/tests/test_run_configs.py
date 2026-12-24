@@ -117,6 +117,11 @@ echo "# SZS status Theorem"
             # The run is complete, and another one with other options is not.
             self.assertEqual(run()[1], [])
             self.assertEqual(run("--atp-time", "3")[1], ["g1.p", "g2.p", "gen-atp", "reconstr"])
+            # A prover that says nothing is broken, unless it ran to its limit.
+            script(tmp / "bin" / "eprover", "")
+            self.assertIn("eprover gave no SZS status", run("--atp-time", "1")[0].stderr)
+            script(tmp / "bin" / "eprover", "sleep 1\n")
+            self.assertEqual(run("--atp-time", "1")[0].returncode, 0)
 
     def test_killed_prover(self):
         with tempfile.TemporaryDirectory() as tmp:

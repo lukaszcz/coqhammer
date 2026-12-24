@@ -322,7 +322,8 @@ def run_round(number, configs, goal_names, goal_file, args, out):
             cell, goal, prover, members = futures[future]
             status, cpu, log = future.result()
             statuses[prover].add(status)
-            if status == "none":
+            # A prover killed at its limit is not broken.
+            if status == "none" and cpu < args.atp_time:
                 suffix = problem_suffix(prover)
                 silent[prover] = f"{out}/rounds/r{number}/{members[0]}/{cell}/i/f/{goal}{suffix}:\n{log}"
             for name in members:

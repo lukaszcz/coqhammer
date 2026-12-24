@@ -73,6 +73,8 @@ case "$mode" in
     build_current
     prefix="$eval_dir/_installs/current"
     cd "$eval_dir"
+    # Each step below skips what an earlier evaluation has left an output of.
+    rm -rf logs/reconstr atp/i atp/o out
     PATH="$prefix/bin:$PATH" \
     OCAMLPATH="$prefix${OCAMLPATH:+:$OCAMLPATH}" \
     COQFLAGS="-coqlib $prefix/coq${COQFLAGS:+ $COQFLAGS}" \
