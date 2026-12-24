@@ -61,7 +61,7 @@ Example, the defaults against seven switches of the plugin unset:
       LocalFacts OwnerRetention; do printf ' Unset Hammer %s.' $switch; done
     echo; } > /tmp/configs.txt
   ./run-configs.py --corpus /tmp/lists --configs /tmp/configs.txt --out /tmp/run \\
-      --sample 100 --cap 20 --seed 1 --jobs 12 --compare unset defaults
+      --sample 50 --cap 20 --seed 1 --jobs 12 --compare unset defaults
   ./run-configs.py --summarize /tmp/run/runs.tsv --compare unset defaults"""
 
 import argparse
