@@ -110,21 +110,25 @@ let with_ref r v f =
   r := v;
   Fun.protect ~finally:(fun () -> r := previous) f
 
+(* [f ()], with [cleanup ()] run when [f] returns or raises.  Unlike with
+   [Fun.protect], an exception of [cleanup] propagates as itself rather than
+   as [Fun.Finally_raised]: a signal arriving meanwhile raises [Sys.Break] or
+   [Control.Timeout], which must stay recognizable as an interrupt. *)
+let protect cleanup f =
+  match f () with
+  | r -> cleanup (); r
+  | exception e ->
+     let backtrace = Printexc.get_raw_backtrace () in
+     cleanup ();
+     Printexc.raise_with_backtrace e backtrace
+
 (* [f ()] with SIGINT and SIGALRM blocked in the calling thread, so
    that neither Ctrl-C ([Sys.Break]) nor an enclosing [Timeout] can
    interrupt it; a signal arriving meanwhile is delivered when [f]
-   returns.  [Fun.protect] is not used: the exception of that signal,
-   raised while the mask is restored, must propagate as itself rather
-   than as [Fun.Finally_raised]. *)
+   returns. *)
 let with_signals_blocked f =
   let old = Thread.sigmask Unix.SIG_BLOCK [Sys.sigint; Sys.sigalrm] in
-  let restore () = ignore (Thread.sigmask Unix.SIG_SETMASK old) in
-  match f () with
-  | r -> restore (); r
-  | exception e ->
-     let backtrace = Printexc.get_raw_backtrace () in
-     restore ();
-     Printexc.raise_with_backtrace e backtrace
+  protect (fun () -> ignore (Thread.sigmask Unix.SIG_SETMASK old)) f
 
 (* The bindings of the string-keyed [tbl], in the byte order of their keys:
    unlike the order of [Hashtbl.iter], it does not depend on the size the

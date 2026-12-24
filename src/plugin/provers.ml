@@ -464,8 +464,8 @@ let with_problem_files provers deps1 hyps deps goal f =
          provers)
   in
   let ofname = base ^ ".out" in
-  Fun.protect
-    ~finally:(fun () -> remove_files (base :: ofname :: List.map snd files))
+  Hhlib.protect
+    (fun () -> remove_files (base :: ofname :: List.map snd files))
     (fun () ->
        (* [Opt.temp_file] reserves only [base]: create each problem file
           exclusively too, since outside an invocation directory (in debug

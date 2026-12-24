@@ -58,8 +58,27 @@ let test_command () =
   Unix.close w;
   assert (Unix.select [r] [] [] 10. <> ([], [], []))
 
+(* An interrupt that arrives while [run_parallel] stops the other jobs is
+   raised as itself.  The job stopped sends it. *)
+let test_interrupted_stop () =
+  let parent = Unix.getpid () in
+  let interrupt _ = Unix.kill parent Sys.sigint; Unix._exit 1 in
+  let (r, w) = Unix.pipe () in
+  let stopped _ =
+    Sys.set_signal Sys.sigterm (Sys.Signal_handle interrupt);
+    assert (Unix.write_substring w "r" 0 1 = 1);
+    Unix.sleep 30
+  in
+  let first _ = ignore (Unix.read r (Bytes.create 1) 0 1) in
+  Sys.catch_break true;
+  assert (match Parallel.run_parallel 30. [stopped; first] with
+          | _ -> false
+          | exception Sys.Break -> true);
+  Sys.catch_break false
+
 let () =
   test_long_results ();
   test_failed_jobs ();
   test_stop_command ();
-  test_command ()
+  test_command ();
+  test_interrupted_stop ()

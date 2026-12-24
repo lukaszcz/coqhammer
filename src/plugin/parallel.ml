@@ -122,7 +122,7 @@ let ready p =
 (* Runs the jobs and returns the first result. *)
 let run_parallel time lst =
   let p = create ignore time in
-  Fun.protect ~finally:(fun () -> stop p) (fun () -> start p lst; next p)
+  Hhlib.protect (fun () -> stop p) (fun () -> start p lst; next p)
 
 (* [Sys.command cmd] in a child, which an interrupt stops: [Sys.command] itself
    ignores Ctrl-C until [cmd] ends.  Not for use in a job, whose own [stop]
