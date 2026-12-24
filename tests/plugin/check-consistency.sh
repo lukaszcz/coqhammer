@@ -110,13 +110,12 @@ run_job() {
   mode=$1
   prover=$2
   problem=$3
-  timeout=$4
-  label=$5
-  out=$6
+  label=$4
+  out=$5
 
   case "$mode" in
-    negative) run_negative "$prover" "$problem" "$timeout" "$label" "$out" ;;
-    positive) try_theorem "$prover" "$problem" "$timeout" "$label" "$out" ;;
+    negative) run_negative "$prover" "$problem" "$label" "$out" ;;
+    positive) try_theorem "$prover" "$problem" "$label" "$out" ;;
     *) echo "consistency canary FAILED: unknown ATP job $mode:$prover" >&2; exit 1 ;;
   esac
 }
@@ -165,7 +164,7 @@ start_job() {
   printf '%s\n' "$label" >"$job_dir/label"
   [ -n "$out" ] || out="$job_dir/$prover.out"
 
-  run_job "$mode" "$prover" "$problem" "$TIMEOUT" "$label" "$out" &
+  run_job "$mode" "$prover" "$problem" "$label" "$out" &
   job_pids="$job_pids $!:$job_dir"
   job_count=$((job_count + 1))
   if [ "$job_count" -ge "$WORKERS" ]; then
@@ -210,24 +209,31 @@ note_nonzero_exit() {
     return 0
   fi
 
-  case "$status" in
-    8)
-      echo "NOTE: $prover exited with status 8 (resource exhaustion) on $label; treating the result as inconclusive"
-      ;;
-    *)
-      echo "NOTE: $prover exited with status $status on $label; treating the result as inconclusive"
-      ;;
-  esac
+  echo "NOTE: $prover exited with status $status on $label; treating the result as inconclusive"
   return 0
 }
 
 . "$(dirname "$0")/atp-lib.sh"
 atp_detect
 
-if [ "$have_eprover" -eq 0 ] && [ "$have_vampire" -eq 0 ] &&
-   [ "$have_z3" -eq 0 ] && [ "$have_cvc5" -eq 0 ]; then
+provers=
+[ "$have_eprover" -eq 0 ] || provers="$provers E"
+[ "$have_vampire" -eq 0 ] || provers="$provers Vampire"
+[ "$have_z3" -eq 0 ] || provers="$provers Z3"
+[ "$have_cvc5" -eq 0 ] || provers="$provers CVC5"
+[ -n "$provers" ] ||
   fail "no supported ATP binary found; dumped consistency canaries were not ATP-checked"
-fi
+
+# Start a job of the given mode for each available prover, its output going to
+# OUT_PREFIX-PROVER.out if a prefix is given.  CVC5 reads the SMT-LIB twin of
+# the problem, which sits next to it.
+start_prover_jobs() {
+  for prover in $provers; do
+    input=$2
+    [ "$prover" != CVC5 ] || input=${2%.p}.smt2
+    start_job "$1" "$prover" "$input" "$3" "${4:+$4-$prover.out}"
+  done
+}
 
 check_unprovable_status() {
   prover=$1
@@ -260,9 +266,8 @@ check_unprovable_status() {
 run_negative() {
   prover=$1
   problem=$2
-  timeout=$3
-  label=$4
-  out=$5
+  label=$3
+  out=$4
 
   # From a large problem E's relevancy filter drops every axiom not connected to
   # the conjecture, which is all of them for $false; it keeps hypotheses.
@@ -273,7 +278,7 @@ run_negative() {
   fi
 
   echo "CHECK: $prover consistency on $label"
-  if atp_invoke "$prover" "$problem" "$timeout" "$out"; then
+  if atp_invoke "$prover" "$problem" "$TIMEOUT" "$out"; then
     :
   else
     note_nonzero_exit "$prover" "$?" "$out" "$label" "$atp_wall_limit"
@@ -284,12 +289,11 @@ run_negative() {
 try_theorem() {
   prover=$1
   problem=$2
-  timeout=$3
-  label=$4
-  out=$5
+  label=$3
+  out=$4
 
   echo "CHECK: $prover proves $label"
-  if atp_invoke "$prover" "$problem" "$timeout" "$out"; then
+  if atp_invoke "$prover" "$problem" "$TIMEOUT" "$out"; then
     :
   else
     note_nonzero_exit "$prover" "$?" "$out" "$label" "$atp_wall_limit"
@@ -310,25 +314,10 @@ try_theorem() {
 }
 
 # Helper kept separate for negative consistency checks: those tests can pass an
-# already-formed conjecture here and assert that ATPs do not prove it.  CVC5
-# checks the SMT-LIB twin of the problem, which sits next to it.
+# already-formed conjecture here and assert that ATPs do not prove it.
 assert_unprovable_problem() {
-  problem=$1
-  timeout=$2
-  label=$3
-  [ -f "$problem" ] || fail "missing dumped problem $problem"
-  if [ "$have_eprover" -eq 1 ]; then
-    start_job negative E "$problem" "$label" ""
-  fi
-  if [ "$have_vampire" -eq 1 ]; then
-    start_job negative Vampire "$problem" "$label" ""
-  fi
-  if [ "$have_z3" -eq 1 ]; then
-    start_job negative Z3 "$problem" "$label" ""
-  fi
-  if [ "$have_cvc5" -eq 1 ]; then
-    start_job negative CVC5 "${problem%.p}.smt2" "$label" ""
-  fi
+  [ -f "$1" ] || fail "missing dumped problem $1"
+  start_prover_jobs negative "$1" "$2"
 }
 
 # Copy the SMT-LIB twin of a dumped TPTP problem to the twin of a derived one,
@@ -357,7 +346,6 @@ derive_smt_problem() {
 check_index=0
 assert_unprovable() {
   source_problem=$1
-  timeout=$2
 
   [ -f "$source_problem" ] || fail "missing dumped problem $source_problem"
   false_problem=$tmpdir/false-$check_index.p
@@ -369,7 +357,7 @@ assert_unprovable() {
     "$source_problem" >"$false_problem"
   derive_smt_problem "$source_problem" "$false_problem" ""
 
-  assert_unprovable_problem "$false_problem" "$timeout" "$source_problem"
+  assert_unprovable_problem "$false_problem" "$source_problem"
 }
 
 make_bad_successor_problem() {
@@ -428,36 +416,18 @@ make_bad_successor_problem() {
 }
 
 assert_provable() {
-  problem=$1
-  timeout=$2
-  label=$3
+  label=$2
   job_successes=0
-  positive_eprover_out="$tmpdir/jobs/positive-eprover.out"
-  positive_vampire_out="$tmpdir/jobs/positive-vampire.out"
-  positive_z3_out="$tmpdir/jobs/positive-z3.out"
-  positive_cvc5_out="$tmpdir/jobs/positive-cvc5.out"
 
-  [ -f "$problem" ] || fail "missing dumped problem $problem"
-  if [ "$have_eprover" -eq 1 ]; then
-    start_job positive E "$problem" "$label" "$positive_eprover_out"
-  fi
-  if [ "$have_vampire" -eq 1 ]; then
-    start_job positive Vampire "$problem" "$label" "$positive_vampire_out"
-  fi
-  if [ "$have_z3" -eq 1 ]; then
-    start_job positive Z3 "$problem" "$label" "$positive_z3_out"
-  fi
-  if [ "$have_cvc5" -eq 1 ]; then
-    start_job positive CVC5 "${problem%.p}.smt2" "$label" "$positive_cvc5_out"
-  fi
+  [ -f "$1" ] || fail "missing dumped problem $1"
+  start_prover_jobs positive "$1" "$label" "$tmpdir/jobs/positive"
   if [ "$job_count" -gt 0 ]; then
     reap_jobs
   fi
   if [ "$job_successes" -eq 0 ]; then
-    [ "$have_eprover" -eq 1 ] && show_prover_output "E" "$positive_eprover_out" "$label"
-    [ "$have_vampire" -eq 1 ] && show_prover_output "Vampire" "$positive_vampire_out" "$label"
-    [ "$have_z3" -eq 1 ] && show_prover_output "Z3" "$positive_z3_out" "$label"
-    [ "$have_cvc5" -eq 1 ] && show_prover_output "CVC5" "$positive_cvc5_out" "$label"
+    for prover in $provers; do
+      show_prover_output "$prover" "$tmpdir/jobs/positive-$prover.out" "$label"
+    done
     fail "no available prover reported a proving status for $label"
   fi
 }
@@ -470,39 +440,39 @@ echo "GEN: dumping consistency canaries into $tmpdir"
 COQHAMMER_DUMP_DIR="$tmpdir" $COQC consistency_canaries.v >"$tmpdir/gen.log" 2>&1 \
   || { cat "$tmpdir/gen.log" >&2; fail "compiling consistency_canaries.v"; }
 
-assert_provable "$tmpdir/transport-tr-refl.p" "$TIMEOUT" "transport tr reflexivity"
+assert_provable "$tmpdir/transport-tr-refl.p" "transport tr reflexivity"
 
-assert_unprovable "$tmpdir/consistency-idiv.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-idiv2.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-idiv3.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-idiv.p"
+assert_unprovable "$tmpdir/consistency-idiv2.p"
+assert_unprovable "$tmpdir/consistency-idiv3.p"
 
 bad_idiv=$tmpdir/bad-idiv.p
 make_bad_successor_problem "$tmpdir/consistency-idiv.p" "$bad_idiv" \
   "idiv violated-premise unfolding instance"
-assert_unprovable_problem "$bad_idiv" "$TIMEOUT" "idiv violated-premise unfolding instance"
+assert_unprovable_problem "$bad_idiv" "idiv violated-premise unfolding instance"
 
 bad_idiv2=$tmpdir/bad-idiv2.p
 make_bad_successor_problem "$tmpdir/consistency-idiv2.p" "$bad_idiv2" \
   "idiv2 violated-premise unfolding instance"
-assert_unprovable_problem "$bad_idiv2" "$TIMEOUT" "idiv2 violated-premise unfolding instance"
+assert_unprovable_problem "$bad_idiv2" "idiv2 violated-premise unfolding instance"
 
 bad_idiv3=$tmpdir/bad-idiv3.p
 make_bad_successor_problem "$tmpdir/consistency-idiv3.p" "$bad_idiv3" \
   "idiv3 violated-premise unfolding instance"
-assert_unprovable_problem "$bad_idiv3" "$TIMEOUT" "idiv3 violated-premise unfolding instance"
+assert_unprovable_problem "$bad_idiv3" "idiv3 violated-premise unfolding instance"
 
-assert_unprovable "$tmpdir/consistency-h.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-indexed-poly-subset.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-dsize.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-dheight.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-eq-rect.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-nat-add.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-prop-or-match.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-false-case-prop.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-options-default.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-options-on.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-options-off.p" "$TIMEOUT"
-assert_unprovable "$tmpdir/consistency-nested-guards.p" "$TIMEOUT"
+assert_unprovable "$tmpdir/consistency-h.p"
+assert_unprovable "$tmpdir/consistency-indexed-poly-subset.p"
+assert_unprovable "$tmpdir/consistency-dsize.p"
+assert_unprovable "$tmpdir/consistency-dheight.p"
+assert_unprovable "$tmpdir/consistency-eq-rect.p"
+assert_unprovable "$tmpdir/consistency-nat-add.p"
+assert_unprovable "$tmpdir/consistency-prop-or-match.p"
+assert_unprovable "$tmpdir/consistency-false-case-prop.p"
+assert_unprovable "$tmpdir/consistency-options-default.p"
+assert_unprovable "$tmpdir/consistency-options-on.p"
+assert_unprovable "$tmpdir/consistency-options-off.p"
+assert_unprovable "$tmpdir/consistency-nested-guards.p"
 
 if [ "$job_count" -gt 0 ]; then
   reap_jobs
