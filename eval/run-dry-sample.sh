@@ -10,10 +10,8 @@ usage() {
 Usage: ./run-dry-sample.sh --label LABEL --corpus CORPUS [--prefix PREFIX]
                            [--prover eprover] [--premise knn-32]
                            [--compile-timeout SEC]
-                           [--compile-timeout-grace SEC]
 
-Compile timeout defaults: 600 seconds per file, with 10 seconds of TERM grace
-before process-group KILL.
+The compile timeout is per file and defaults to 600 seconds.
 
 Run the eval harness on a small committed sample: compile/check, generate ATP
 problems with hammer_hook, run one prover on one premise-selection directory,
@@ -28,7 +26,6 @@ prover=eprover
 premise=knn-32
 jobs=1
 compile_timeout=600
-compile_timeout_grace=10
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -39,7 +36,6 @@ while [ "$#" -gt 0 ]; do
     --premise) need_value "$@"; premise="$2"; shift 2 ;;
     -j|--jobs) need_value "$@"; jobs="$2"; shift 2 ;;
     --compile-timeout) need_value "$@"; compile_timeout="$2"; shift 2 ;;
-    --compile-timeout-grace) need_value "$@"; compile_timeout_grace="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -49,7 +45,7 @@ if [ -z "$label" ] || [ -z "$corpus" ]; then
   usage >&2
   exit 2
 fi
-for value in "$jobs" "$compile_timeout" "$compile_timeout_grace"; do
+for value in "$jobs" "$compile_timeout"; do
   if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
     echo "Jobs and compile timeouts must be positive integers: $value" >&2
     exit 2
@@ -112,10 +108,9 @@ coqc_cmd="rocq c -coqlib $prefix/coq"
 compile() {
   local target="$1" status=0
   make -k -j "$jobs" "$target" COQC="$coqc_cmd" \
-    COMPILE_TIMEOUT="$compile_timeout" \
-    COMPILE_TIMEOUT_GRACE="$compile_timeout_grace" || status=$?
+    COMPILE_TIMEOUT="$compile_timeout" || status=$?
   if [ "$status" -ne 0 ]; then
-    grep -rhE 'rocq-compile-supervisor: (TIMEOUT|KILLED) ' "logs/$target" >&2 || true
+    grep -rh '^limit.sh: ' "logs/$target" >&2 || true
   fi
   return "$status"
 }
@@ -173,7 +168,6 @@ find out -type f | sort > "$result_dir/reconstruction-outputs.lst"
   echo "prover=$prover"
   echo "premise=$premise"
   echo "compile_timeout=$compile_timeout"
-  echo "compile_timeout_grace=$compile_timeout_grace"
   echo "generated=$(wc -l < "$result_dir/generated.lst")"
   echo "prover_outputs=$(wc -l < "$result_dir/prover-outputs.lst")"
   echo "theorems=$( (grep -RE "SZS status (Theorem|ContradictoryAxioms)" "atp/o/$prover-$premise" 2>/dev/null || true) | wc -l )"

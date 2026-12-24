@@ -6,18 +6,8 @@ OFILES=$(patsubst problems/%.v,problems/%.vo,$(FFILES))
 # environment and silently evaluate against the active switch instead.
 COQFLAGS ?=
 COQC=rocq c $(COQFLAGS) $(shell find problems/ -name "*.conf" -exec cat {} + | tr "\n" " ")
-COMPILE_SUPERVISOR ?= tools/rocq-compile-supervisor.sh
 COMPILE_TIMEOUT ?= 600
-COMPILE_TIMEOUT_GRACE ?= 10
-COMPILE_PHASE ?= compile
-SUPERVISED_COQC=$(COMPILE_SUPERVISOR) --timeout "$(COMPILE_TIMEOUT)" \
-	--grace "$(COMPILE_TIMEOUT_GRACE)" --phase "$(COMPILE_PHASE)"
-# The phase that the supervisor names in its report of a timeout.
-problems/%.vo: COMPILE_PHASE = init
-logs/check/%.log: COMPILE_PHASE = check
-logs/atp/%.log: COMPILE_PHASE = gen-atp
-logs/reconstr/%.log: COMPILE_PHASE = reconstruction
-logs/prove/%.log: COMPILE_PHASE = prove
+LIMITED_COQC=$(dir $(firstword $(MAKEFILE_LIST)))tools/limit.sh $(COMPILE_TIMEOUT) $(COQC)
 
 all:
 	@echo "See README on how to invoke make."
@@ -28,8 +18,8 @@ test-prepare-corpus:
 test-rebuild-config:
 	bash tests/test_rebuild_config.sh
 
-test-compile-supervisor:
-	bash tests/test_compile_supervisor.sh
+test-limit:
+	bash tests/test_limit.sh
 
 test-atp-makefile:
 	bash tests/test_atp_makefile.sh
@@ -40,34 +30,33 @@ test-check-consistency:
 test-run-configs:
 	python3 tests/test_run_configs.py
 
-test: test-prepare-corpus test-rebuild-config test-compile-supervisor \
+test: test-prepare-corpus test-rebuild-config test-limit \
       test-atp-makefile test-check-consistency test-run-configs
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
 	@mkdir -p logs/init
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" \
-		> logs/init/`basename "$@" .vo`.log 2>&1
+	$(LIMITED_COQC) "$<" > logs/init/`basename "$@" .vo`.log 2>&1
 
 check: $(patsubst problems/%.v,logs/check/%.log,$(FFILES))
 logs/check/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_COQC) "$<" > "$@" 2>&1
 
 atp: $(patsubst problems/%.v,logs/atp/%.log,$(FFILES))
 logs/atp/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_COQC) "$<" > "$@" 2>&1
 
 reconstr: $(patsubst problems/%.v,logs/reconstr/%.log,$(FFILES))
 logs/reconstr/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_COQC) "$<" > "$@" 2>&1
 
 prove: $(patsubst problems/%.v,logs/prove/%.log,$(FFILES))
 logs/prove/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_COQC) "$<" > "$@" 2>&1
 
 clean-vo:
 	rm -f $(OFILES)
@@ -82,6 +71,6 @@ clean-problems: clean-vo
 	rm -f $(patsubst problems/%.v,problems/%.glob,$(FFILES))
 
 .PHONY: clean clean-vo clean-problems test test-prepare-corpus \
-        test-rebuild-config test-compile-supervisor test-atp-makefile \
+        test-rebuild-config test-limit test-atp-makefile \
         test-check-consistency test-run-configs \
         check atp reconstr prove init all

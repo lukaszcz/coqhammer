@@ -215,7 +215,6 @@ def make(work, mode, target, jobs, timeout, env, files=None):
     (work / "coqhammer.opt").write_text(mode + "\n")
     shutil.rmtree(work / "logs" / target, ignore_errors=True)
     run(["make", "-f", EVAL / "Makefile", "-j", jobs, target, f"COMPILE_TIMEOUT={timeout}",
-         f"COMPILE_SUPERVISOR={EVAL / 'tools' / 'rocq-compile-supervisor.sh'}",
          *([f"FFILES={' '.join(sorted(files))}"] if files is not None else [])],
         cwd=work, env=env)
 
