@@ -6,8 +6,13 @@ OFILES=$(patsubst problems/%.v,problems/%.vo,$(FFILES))
 # environment and silently evaluate against the active switch instead.
 COQFLAGS ?=
 COQC=rocq c $(COQFLAGS) $(shell find problems/ -name "*.conf" -exec cat {} + | tr "\n" " ")
-COMPILE_TIMEOUT ?= 600
-LIMITED_COQC=$(dir $(firstword $(MAKEFILE_LIST)))tools/limit.sh $(COMPILE_TIMEOUT) $(COQC)
+# The limit of a compilation in seconds, unless COMPILE_TIMEOUT is set: 600, and
+# where the hook works on the goals 2300 more for each goal of the file, the time
+# that replays of 50 prover outputs take at 46 each (see run-configs.py).
+LIMIT=$(dir $(firstword $(MAKEFILE_LIST)))tools/limit.sh
+LIMITED_COQC=$(LIMIT) $(or $(COMPILE_TIMEOUT),600) $(COQC)
+LIMITED_HOOK=$(LIMIT) $(or $(COMPILE_TIMEOUT),$(shell \
+  expr 600 + 2300 \* $$(grep -c hammer_hook "$<"))) $(COQC)
 
 all:
 	@echo "See README on how to invoke make."
@@ -46,17 +51,17 @@ logs/check/%.log: problems/%.v
 atp: $(patsubst problems/%.v,logs/atp/%.log,$(FFILES))
 logs/atp/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(LIMITED_COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 reconstr: $(patsubst problems/%.v,logs/reconstr/%.log,$(FFILES))
 logs/reconstr/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(LIMITED_COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 prove: $(patsubst problems/%.v,logs/prove/%.log,$(FFILES))
 logs/prove/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(LIMITED_COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 clean-vo:
 	rm -f $(OFILES)

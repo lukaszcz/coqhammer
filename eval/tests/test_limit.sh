@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # limit.sh keeps the status of its command, and leaves none of its processes at
-# the limit or after an interrupt.
+# the limit or after an interrupt.  The Makefile gives a file time for each goal.
 set -u
-limit=$(dirname "$0")/../tools/limit.sh
+eval_dir=$(cd "$(dirname "$0")/.." && pwd)
+limit=$eval_dir/tools/limit.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -31,5 +32,18 @@ expect_stopped "limit"
 # As Ctrl-C in a terminal, which reaches the script but not the command.
 timeout --foreground -s INT 1 "$limit" 60 sh -c "$command"
 expect_stopped "interrupt"
+
+mkdir "$tmp/problems"
+printf '  hammer_hook "a" "g%d".\n' 1 2 > "$tmp/problems/a.v"
+expect_seconds() {
+  local seconds=$1
+  shift
+  (cd "$tmp" && make -n -f "$eval_dir/Makefile" "$@") | grep -q "limit.sh $seconds rocq c" ||
+    fail "make $*: the limit is not $seconds s"
+}
+unset COMPILE_TIMEOUT
+expect_seconds 600 check
+expect_seconds 5200 reconstr
+expect_seconds 7 reconstr COMPILE_TIMEOUT=7
 
 echo "test_limit: ok"
