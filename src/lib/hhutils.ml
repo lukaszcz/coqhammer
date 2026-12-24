@@ -127,6 +127,15 @@ let ltac_eval tac (args: Tacinterp.Value.t list) =
   let ist = { (Tacinterp.default_ist ()) with Tacinterp.lfun = lfun; } in
   Tacinterp.eval_tactic_ist ist (get_tacexpr tac args)
 
+let with_globals refs tac =
+  Proofview.Goal.enter begin fun gl ->
+    let (sigma, terms) =
+      List.fold_left_map (Evd.fresh_global (Proofview.Goal.env gl))
+        (Proofview.Goal.sigma gl) refs
+    in
+    Proofview.tclTHEN (Proofview.Unsafe.tclEVARS sigma) (tac terms)
+  end
+
 let get_hyps gl =
   List.map
     (function

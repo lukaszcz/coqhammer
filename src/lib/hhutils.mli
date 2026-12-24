@@ -47,6 +47,11 @@ val ltac_apply : string -> Tacexpr.glob_tactic_arg list -> unit Proofview.tactic
 
 val ltac_eval : string -> Tacinterp.Value.t list -> unit Proofview.tactic
 
+(* Runs a tactic on the terms of the globals, a universe polymorphic one at
+   fresh universes. *)
+val with_globals : GlobRef.t list -> (EConstr.t list -> unit Proofview.tactic) ->
+                   unit Proofview.tactic
+
 val get_hyps : Proofview.Goal.t -> (Id.t * EConstr.t) list
 
 val drop_all_lambdas : Evd.evar_map -> EConstr.t -> EConstr.t

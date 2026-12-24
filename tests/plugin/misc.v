@@ -260,3 +260,10 @@ Section Evars.
     exists m k, (Q m a -> k = m -> m = 7 -> R a a) /\ k = 7.
   Proof. intros a h. do 2 eexists. split. intros. hammer. reflexivity. Qed.
 End Evars.
+
+(* The proof uses a universe polymorphic lemma. *)
+#[universes(polymorphic)] Axiom Good : forall A : Type, A -> Prop.
+#[universes(polymorphic)] Axiom good_pair : forall (A : Type) (x : A), Good (A * A) (x, x).
+
+Lemma polymorphic_lemma : forall n : nat, Good (nat * nat) (n, n).
+Proof. hammer. Qed.

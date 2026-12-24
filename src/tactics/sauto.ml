@@ -288,8 +288,11 @@ let case_splitting_concl_tac opts =
          "Tactics.case_splitting_concl"
          "Tactics.case_splitting_concl_nored")
     []
+let ltac_eval_ind tac ind =
+  Utils.with_globals [GlobRef.IndRef ind]
+    (fun inds -> Utils.ltac_eval tac (List.map Tacinterp.Value.of_constr inds))
 let case_splitting_on_tac opts ind =
-  Utils.ltac_eval
+  ltac_eval_ind
     (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_on_dep"
@@ -298,9 +301,9 @@ let case_splitting_on_tac opts ind =
        with_reduction opts
          "Tactics.case_splitting_on"
          "Tactics.case_splitting_on_nored")
-    [Tacinterp.Value.of_constr (EConstr.UnsafeMonomorphic.mkInd ind)]
+    ind
 let case_splitting_concl_on_tac opts ind =
-  Utils.ltac_eval
+  ltac_eval_ind
     (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_concl_on_dep"
@@ -309,7 +312,7 @@ let case_splitting_concl_on_tac opts ind =
        with_reduction opts
          "Tactics.case_splitting_concl_on"
          "Tactics.case_splitting_concl_on_nored")
-    [Tacinterp.Value.of_constr (EConstr.UnsafeMonomorphic.mkInd ind)]
+    ind
 let forwarding_tac () = Utils.ltac_apply "Tactics.forwarding" []
 let forwarding_nored_tac () = Utils.ltac_apply "Tactics.forwarding_nored" []
 let srewriting_tac () = Utils.ltac_apply "Tactics.srewriting" []

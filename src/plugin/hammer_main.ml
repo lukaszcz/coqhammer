@@ -422,6 +422,8 @@ let globref_to_econstr r =
   | Names.GlobRef.IndRef(i) -> EConstr.UnsafeMonomorphic.mkInd i
   | Names.GlobRef.ConstructRef(cr) -> EConstr.UnsafeMonomorphic.mkConstruct cr
 
+let globref_to_string sigma r = Utils.constr_to_string sigma (globref_to_econstr r)
+
 let globref_to_const r =
   match r with
   | Names.GlobRef.ConstRef(c) -> c
@@ -470,7 +472,7 @@ let get_tac_args env info =
     | Names.GlobRef.IndRef(i) -> i
     | _ -> raise (HammerError ("ATP premise " ^ s ^ " is not an inductive type."))
   in
-  (List.map globref_to_econstr (filter_nonvars (List.map locate deps)),
+  (filter_nonvars (List.map locate deps),
    List.map globref_to_const (filter_consts (List.map locate defs)),
    List.map locate_inductive inverts,
    List.map Id.of_string (local_deps @ owners))
@@ -656,7 +658,7 @@ let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch
     if inverts <> [] then { opts with s_inversions = SSome inverts } else opts
   in
   let use_deps =
-    Generalize.generalize deps <*>
+    Utils.with_globals deps Generalize.generalize <*>
       Tacticals.tclDO (List.length deps) (Tactics.intro_move None Logic.MoveFirst)
   in
   let reconstr tac opts = usolve (use_deps <*> tac (mkopts opts)) in
@@ -1079,7 +1081,7 @@ let hammer_main_tac env sigma gl mode =
   (* What [run_tactics] gets, which identifies an ATP proof. *)
   let args_key (clear_ids, deps, defs, inverts) =
     (List.map Id.to_string clear_ids,
-     List.sort Stdlib.compare (List.map (Utils.constr_to_string sigma) deps),
+     List.sort Stdlib.compare (List.map (globref_to_string sigma) deps),
      List.map Utils.constant_to_string defs,
      List.map Utils.inductive_to_string inverts)
   in
@@ -1185,7 +1187,7 @@ let hammer_main_tac env sigma gl mode =
       end
   and reconstruct rd count seen stage ((clear_ids, deps, defs, inverts) as args)
       pending started =
-    let sdeps = List.map (Utils.constr_to_string sigma) deps
+    let sdeps = List.map (globref_to_string sigma) deps
     and sdefs = List.map Utils.constant_to_string defs
     and sinverts = List.map Utils.inductive_to_string inverts
     and scommands = String.concat "" (List.map (fun tac -> tac ^ ".\n\t") commands)

@@ -1953,3 +1953,9 @@ Lemma lem_unfold_none : forall (n : nat), n = n.
 Proof. sauto unfold: -. Qed.
 
 End UnfoldNotationTests.
+
+(* "cases:" accepts a universe polymorphic inductive type. *)
+#[universes(polymorphic)] Inductive poly_bool@{u} : Type@{u} := poly_true | poly_false.
+
+Lemma lem_cases_polymorphic : forall b, match b with poly_true => 1 | poly_false => 1 end = 1.
+Proof. sauto cases: poly_bool. Qed.
