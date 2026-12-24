@@ -15,9 +15,20 @@ Overview of changes
   for axiom-free UIP rewriting, with fallback to UIP_refl (eq_rect_eq)
   when no decider is registered
 * hammer reconstructs proofs while other provers are still running and
-  can retry with another proof (Hammer ReconstrRetries).
+  can retry with another proof (`Hammer ReconstrRetries`).
+* `Hammer AvoidUIP` option to reconstruct proofs without the UIP axiom.
 * Replaced CVC4 with cvc5 via SMT-LIB and updated the greedy prover schedule.
+* Support for primitive integer, float, string and array literals in
+  `hammer`.
+* Values of functions and predicates at the literals of a problem are
+  computed and given to the ATPs, also for lemmas with several unknowns,
+  e.g., `forall x y, ltb x y = true -> R x y` with the goal `R 2 3`.
 * `Hammer_dump`/`hammer_dump` for writing the current goal's TPTP problem.
+* `hammer` works on goals with existential variables.
+* Hypotheses that cannot be translated are left out and reported,
+  instead of making `hammer` fail.
+* Support for E 3.5 (issue #238).
+* Fixed timeouts and interrupts. Full fix for issue #180.
 * Fixed temporary file leaks.
 * Fixed parsing of unquoted bare names in TPTP ouput.
 
