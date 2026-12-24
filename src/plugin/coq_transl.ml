@@ -311,13 +311,13 @@ let get_axioms lst =
   let bundles = problem_bundles lst in
   let axioms = compose_axioms (coq_axioms :: List.map snd bundles) in
   if !Coq_convert.converted_literal then
-    (* the goal and the hypotheses first *)
     let (local, global) =
       List.partition
         (fun (name, _) -> name = List.hd lst || is_local_hypothesis name)
         bundles
     in
-    Transl_literals.facts (List.concat_map snd (local @ global)) @ axioms
+    let formulas = List.concat_map snd in
+    Transl_literals.facts ~local:(formulas local) (formulas global) @ axioms
   else
     axioms
 

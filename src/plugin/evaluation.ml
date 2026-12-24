@@ -10,6 +10,8 @@ type value =
   | Data of Names.constructor * value Lazy.t list
   | Elements of value Lazy.t Parray.t
   | Function of (value Lazy.t -> value)
+  | Family of Names.GlobRef.t * value Lazy.t list
+  | Product of value Lazy.t * value Lazy.t
   | Term of coqterm
 
 exception No_value
@@ -36,10 +38,11 @@ let tick n =
    number of changes between it and the version used last, which is not counted.
    A problem that alternates between versions may take seconds. *)
 let max_problem_steps = 1000000
-let max_steps = max_problem_steps / 10
 
+(* An evaluation gets a part of the steps left, so that none are left without
+   any. *)
 let bounded f =
-  let given = min max_steps !problem_steps in
+  let given = !problem_steps / 10 in
   steps := given;
   let finish () = problem_steps := !problem_steps - (given - !steps) in
   Fun.protect ~finally:finish f
@@ -57,15 +60,20 @@ let rec to_term = function
      tick 1;
      mk_long_app (Const (Hhutils.get_global_name (Names.GlobRef.ConstructRef c)))
        (List.map (fun arg -> to_term (Lazy.force arg)) args)
+  | Family (r, args) ->
+     tick 1;
+     mk_long_app (Const (Hhutils.get_global_name r))
+       (List.map (fun arg -> to_term (Lazy.force arg)) args)
   | Term tm -> tick (term_size tm); tm
-  | Elements _ | Function _ -> raise No_value
+  | Elements _ | Function _ | Product _ -> raise No_value
 
 let apply f arg =
   match f with
   | Function f -> f arg
   | Data (c, args) -> Data (c, args @ [arg])
+  | Family (r, args) -> Family (r, args @ [arg])
   | Term tm -> Term (App (tm, to_term (Lazy.force arg)))
-  | Literal _ | Elements _ -> raise No_value
+  | Literal _ | Elements _ | Product _ -> raise No_value
 
 let literal v =
   match Lazy.force v with Literal v -> v | _ -> raise No_value
@@ -77,6 +85,9 @@ let elements v = match Lazy.force v with Elements a -> a | _ -> raise No_value
 (* The steps for making an array or a string, of which the time of one step
    fills about 8 elements. *)
 let tick_length length = tick (Uint63.to_int_min length max_int / 8)
+
+(* The value of a variable for which there is none. *)
+let stuck = lazy (raise No_value)
 
 let env = ref Environ.empty_env
 let sigma = ref Evd.empty
@@ -94,7 +105,9 @@ let rec eval vars t =
      Array.fold_left (fun f arg -> apply f (lazy (eval vars arg))) (eval vars f) args
   | Constr.Construct (c, _) -> Data (c, [])
   | Constr.Const (c, _) -> constant c
-  | Constr.Ind (ind, _) -> Term (Const (Hhutils.get_ind_name ind))
+  | Constr.Ind (ind, _) -> Family (Names.GlobRef.IndRef ind, [])
+  | Constr.Prod (_, t, t') ->
+     Product (lazy (eval vars t), lazy (eval (stuck :: vars) t'))
   | Constr.Case (ci, _, _, _, _, t, branches) ->
      begin match eval vars t with
      | Data ((ind, i), args)
@@ -134,7 +147,8 @@ and constant c =
      let v =
        lazy
          (match cb.const_body with
-          | _ when Term.isArity cb.const_type -> Term (Const (constant_name c))
+          | _ when Term.isArity cb.const_type ->
+             Family (Names.GlobRef.ConstRef c, [])
           | Declarations.Def t -> eval [] t
           | Declarations.Primitive op -> primitive op (CPrimitives.arity op) []
           | _ -> raise No_value)
@@ -180,6 +194,64 @@ and primitive op n args =
        with
        | Some t -> eval [] (EConstr.Unsafe.to_constr t)
        | None -> raise No_value
+
+let is_prop (_, mip) = Sorts.is_prop mip.Declarations.mind_sort
+
+(* Whether two values are the same.  Only data can be told to differ: proofs may
+   be the same, by proof irrelevance or by an axiom, and so may the values of an
+   inductive that is a proposition at some sort.  A constructor without all its
+   arguments is a function. *)
+let rec same v v' =
+  tick 1;
+  match Lazy.force v, Lazy.force v' with
+  | Literal v, Literal v' -> Constr.equal v v'
+  | Data (((ind, i) as c), args), Data (c', args') ->
+     let (mib, mip) = Inductive.lookup_mind_specif !env ind in
+     let args = Hhlib.drop mib.mind_nparams args in
+     let args' = Hhlib.drop mib.mind_nparams args' in
+     let is_data =
+       match mip.mind_sort with
+       | Sorts.Set | Sorts.Type _ ->
+          List.length args = mip.mind_consnrealargs.(i - 1)
+       | _ -> false
+     in
+     Names.Construct.CanOrd.equal c c' && CList.for_all2eq same args args'
+     || (not is_data && raise No_value)
+  | _ -> raise No_value
+
+let rec holds v =
+  tick 1;
+  match v with
+  | Product (v, v') -> not (holds (Lazy.force v)) || holds (Lazy.force v')
+  | Family (Names.GlobRef.ConstRef c, args) ->
+     begin match (Environ.lookup_constant c !env).const_body with
+     | Declarations.Def t -> holds (List.fold_left apply (eval [] t) args)
+     | _ -> raise No_value
+     end
+  | Family (Names.GlobRef.IndRef ind, args) ->
+     let ((mib, mip) as spec) = Inductive.lookup_mind_specif !env ind in
+     if not (is_prop spec)
+        || List.length args <> mib.mind_nparams + mip.mind_nrealargs
+     then
+       raise No_value;
+     let params = Hhlib.take mib.mind_nparams args in
+     let indices = Hhlib.drop mib.mind_nparams args in
+     (* Whether a constructor of the type [t] proves the proposition: its
+        premises hold and it has the same indices. *)
+     let rec applies vars params t =
+       match Constr.kind t, params with
+       | Constr.Prod (_, _, t), param :: params -> applies (param :: vars) params t
+       | Constr.Prod (_, t, t'), [] ->
+          holds (eval vars t) && applies (stuck :: vars) [] t'
+       | Constr.LetIn (_, v, _, t), _ ->
+          applies (lazy (eval vars v) :: vars) params t
+       | _ ->
+          let (_, args) = Constr.decompose_app_list t in
+          CList.for_all2eq (fun t index -> same (lazy (eval vars t)) index)
+            (Hhlib.drop mib.mind_nparams args) indices
+     in
+     Array.exists (applies [] params) mip.mind_user_lc
+  | _ -> raise No_value
 
 let reset () =
   env := Global.env ();

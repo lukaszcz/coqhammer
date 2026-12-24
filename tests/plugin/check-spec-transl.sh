@@ -220,6 +220,10 @@ lacks rel_ax.p "an operation on two variables is not evaluated at all literals" 
 holds to_Z_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
   "a definition below a predicate equals its value where a term matches" \
   '{Corelib.Numbers.Cyclic.Int63.Uint63Axioms.to_Z_$a1}({$int_3}) = {Corelib.Numbers.BinNums.Zpos_$a1}({Corelib.Numbers.BinNums.xI_$a1}({Corelib.Numbers.BinNums.xH}))'
+has to_Z_ax.p "a predicate that holds at the values is stated" 'LITERAL_[0-9]+., axiom, \(*[A-Za-z0-9_]*lt___24a2'
+has false_ax.p "a predicate that fails at the values is denied" 'LITERAL_[0-9]+., axiom, \(*~ *\(*[A-Za-z0-9_]*lt___24a2'
+lacks false_ax.p "a predicate at an unknown value is left alone" 'LITERAL.*unknown'
+lacks same_ax.p "different proofs and functions are not said to differ" 'LITERAL.*same__'
 holds def_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
   "a definition on integers equals its value" \
   '{M.digits_$a1}({$int_4}) = {N.cons_$a3}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}, {$int_5}, {N.nil_$a1}({Corelib.Numbers.Cyclic.Int63.PrimInt63.int}))' \
@@ -240,8 +244,11 @@ has box_ax.p "a variable for a type gets a value with the others" 'LITERAL.*diff
 has part_ax.p "a record is evaluated where its parameter leaves nothing out" 'LITERAL.*top.*false.* = c_24int__3\)'
 lacks part_ax.p "a record is not evaluated where its parameter leaves a proof out" 'LITERAL.*top.*true'
 lacks part_ax.p "a variable for a proposition gets no value" 'LITERAL.*diff'
+lacks neg_ax.p "a record is not evaluated where its parameter has another value" 'LITERAL.*top'
 lacks proof_box_ax.p "nor does one without a guard" 'LITERAL.*diff'
 lacks name_ax.p "a variable gets no value from another one with its name" 'LITERAL.*total'
+has guess.p "a predicate in a hypothesis is evaluated at a guess, beside a lemma with ever new uses" \
+  'LITERAL_[0-9]+., axiom, \(*[A-Za-z0-9_]*lt___24a2.*xO.*xI'
 # A family with its indices in the definition of its arity.
 has d_len.out "a match on a family with hidden indices has its equations" \
   '^\$_def_%Mlen\$star_step: '
@@ -259,9 +266,9 @@ has evar_function.p "an evar that becomes a function may be constant" "$constant
 lacks evar_own_function.p "only an evar that becomes a function gets constant functions" "$constant"
 has evar_type.p "an evar is quantified before one whose type mentions it, which may have no value" \
   "$value\\?\\[(V[^]]*)\\]:\\([^ ]* & \\?\\[(V[^]]*)\\]:\\([^ ]*vec___24t\\([^ ]*,\\2,\\3\\)"
-has evar_proof.p "a proof evar is assumed" "conjecture, \\(p\\([^ ]*lt[^ ]*,cn\\)\\) => .*$E\\("
+has evar_proof.p "a proof evar is assumed" "conjecture, \\((p\\()?[^ ]*lt[^ ]*,cn\\)+ => .*$E\\("
 has evar_instance.p "a proof evar at another evar is not assumed" \
-  "$value\\?\\[(V[^]]*)\\]:\\([^ ]* & \\(p\\([^ ]*lt[^ ]*,\\2\\)\\) & .*$E\\("
+  "$value\\?\\[(V[^]]*)\\]:\\([^ ]* & \\((p\\()?[^ ]*lt[^ ]*,\\2\\)+ & .*$E\\("
 # A family whose arity is a definition outside the known ones.
 has sj.p "a family with a defined arity translates" "^fof\\('_HAMMER_GOAL', conjecture,"
 # A type that reaches itself through the variable of a let: the guard of the

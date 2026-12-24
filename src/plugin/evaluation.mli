@@ -8,6 +8,9 @@ type value =
   (* a constructor applied to its parameters and arguments *)
   | Elements of value Lazy.t Parray.t
   | Function of (value Lazy.t -> value)
+  | Family of Names.GlobRef.t * value Lazy.t list
+  (* a type or a proposition with a name, which is not unfolded, applied *)
+  | Product of value Lazy.t * value Lazy.t
   | Term of coqterm
   (* a type, or a term about which nothing is known *)
 
@@ -26,6 +29,14 @@ val bounded : (unit -> 'a) -> 'a
 
 val constant : Names.Constant.t -> value
 val apply : value -> value Lazy.t -> value
+
+(* Whether a proposition has a proof.  This is decided for a defined one by what
+   it unfolds to; for an implication by its parts; and for an inductive one by
+   its constructors, of which one must have premises that hold and the same
+   indices, which must be data.  So equations and connectives need no rules of
+   their own.  There is no answer where it depends on a variable, as the premise
+   [le n m] of [le_S], or on an axiom. *)
+val holds : value -> bool
 
 (* The term for a value.  An array has none. *)
 val to_term : value -> coqterm

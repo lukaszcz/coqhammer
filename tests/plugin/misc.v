@@ -164,15 +164,26 @@ Goal forall A : Prop, (forall x, P x -> Q (add x 1)) ->
 Proof. hammer. Qed.
 
 (* The literals reach the operation through another lemma, or the variables are
-   arguments of a [let] or the parameter of a record. *)
+   arguments of a constructor or of a [let], or the parameter of a record. *)
 Parameter D : int -> int -> Prop.
 Goal (forall x y, D x y -> R x y) -> (forall x y, ltb y x = true -> D x y) -> R 4 2.
 Proof. hammer. Qed.
+Goal (forall x y, ltb (fst (x, y)) 9 = true -> R x y) -> R 2 3. Proof. hammer. Qed.
 Goal (forall x y, (let z := add x y in ltb z 9 = true) -> R x y) -> R 2 3.
 Proof. hammer. Qed.
 Record cfg (n : int) := Cfg { width : int; height : int }.
 Parameter ok : forall n, cfg n -> Prop.
 Goal (forall n c, ltb (mul n (width n c)) 99 = true -> ok n c) -> ok 3 (Cfg 3 4 5).
+Proof. hammer. Qed.
+
+(* What is applied to the value of an operation is evaluated as well. *)
+Import Uint63Axioms.
+Local Open Scope Z_scope.
+Parameter T : Z -> Prop.
+Goal (forall x y, to_Z x + to_Z y < wB -> R x y) -> R 2 3. Proof. hammer. Qed.
+Goal (forall x y, ~ to_Z x <= to_Z y -> R x y) -> R 3 2. Proof. hammer. Qed.
+Goal (forall x y, T (to_Z x * to_Z y) -> R x y) ->
+  (forall z, z + 1 < 8 -> T z) -> R 2 3.
 Proof. hammer. Qed.
 End Instances.
 

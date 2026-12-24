@@ -237,7 +237,8 @@ Redirect "spec_transl.d/d_q_case" Hammer_transl "q_case".
    operation on literals equals its value, while there is room to write it.  So
    does a definition with an argument or a value of a primitive type, unless it
    is stuck or takes too many steps.  One variable may take any literal, and the
-   others those with which a term of the axiom is one of the problem. *)
+   others those with which a term of the axiom is one of the problem.  Other
+   functions and predicates are evaluated at the values of the operations. *)
 Section Primitive.
   Import PrimArray PrimFloat PrimString PrimInt63 Uint63Axioms.
   Definition arr (n : nat) := [| [| n; 0 | 0 |] | [| | n |] |]%array.
@@ -253,6 +254,19 @@ Section Primitive.
   Parameter rel : int -> int -> Prop.
   Axiom rel_ax : (forall x y, ltb x y = true -> rel x y) -> rel 2 3 -> rel 4 5.
   Axiom to_Z_ax : (forall x y, BinNums.IntDef.Z.lt (to_Z x) (to_Z y) -> rel x y) -> rel 2 3.
+  Axiom false_ax : (forall x y, BinNums.IntDef.Z.lt (to_Z x) (to_Z y) -> rel x y) ->
+    BinNums.IntDef.Z.lt (to_Z 1) (to_Z unknown) -> rel 5 4.
+  (* Two proofs may be the same, and so may functions. *)
+  Definition some (n : nat) : exists m : nat, True := ex_intro _ n I.
+  Definition same_proof (x : int) := (if ltb x 5 then some 1 else some 2) = some 2.
+  Inductive smark : SProp := smark1 | smark2.
+  Record smarked := { sat : int; smark_of : smark }.
+  Definition same_smark (x : int) := Build_smarked x smark1 = Build_smarked x smark2.
+  #[universes(polymorphic)] Inductive mark@{s;u} : Type@{s;u} := mark1 | mark2.
+  Record marked := { at_ : int; mark_of : mark@{SProp;Set} }.
+  Definition same_mark (x : int) := Build_marked x mark1 = Build_marked x mark2.
+  Definition same_part (x : int) := (if ltb x 5 then @inl False False else inr) = inr.
+  Axiom same_ax : same_proof 3 -> same_smark 3 -> same_mark 3 -> same_part 3 -> rel 2 3.
   Definition max := max_length.
   Definition digits (x : int) := cons (add x 1%uint63) nil.
   Definition stuck (x : int) := add x unknown.
@@ -297,6 +311,8 @@ Section Primitive.
   Axiom part_ax : (forall b (p : part b), on _ p -> on _ (top b p 3)) ->
     on (part true) (mk_part true leaf I) -> on (part false) (mk_part false leaf 0) ->
     forall (B : Prop) (b : B), (on B b -> lit (diff B (mk_box B b 3 7)) 1%float "") -> on nat 0.
+  Axiom neg_ax : (forall b (p : part (negb b)), on _ b -> on _ p -> on _ (top (negb b) p 3)) ->
+    on _ false -> on _ (mk_part false leaf 0) -> on nat 0.
   Parameter keyed : Type -> int -> Prop.
   Axiom proof_box_ax : (forall (B : Prop) (b : B) (c : bool) x,
       if c then keyed B x -> on int (diff B (mk_box B b x 7)) else True) ->
@@ -321,6 +337,11 @@ Section Primitive.
             | S ?n => let y := fresh in refine (let y := add x x in _); sum n y
             end
           in sum 30 (add unknown 1)).
+  (* A hypothesis with a use at each term that it gives leaves room for a guess
+     in another one. *)
+  Goal forall K : int -> Prop, (forall x, K x -> K (add x 1)) -> K 3%uint63 ->
+    (forall x, BinNums.IntDef.Z.lt (to_Z 8) (to_Z (mul x x)) -> on nat 0) -> on nat 0.
+  Proof. intros K h1 h2 h3. hammer_dump "guess.p". Abort.
 End Primitive.
 Hammer_dump_transl "arr" "arr.p".
 Hammer_dump_transl "lit_ax" "lit_ax.p".
@@ -328,6 +349,8 @@ Hammer_dump_transl "op_ax" "op_ax.p".
 Hammer_dump_transl "inst_ax" "inst_ax.p".
 Hammer_dump_transl "rel_ax" "rel_ax.p".
 Hammer_dump_transl "to_Z_ax" "to_Z_ax.p".
+Hammer_dump_transl "false_ax" "false_ax.p".
+Hammer_dump_transl "same_ax" "same_ax.p".
 Hammer_dump_transl "def_ax" "def_ax.p".
 Hammer_dump_transl "cat_ax" "cat_ax.p".
 Hammer_dump_transl "record_ax" "record_ax.p".
@@ -338,6 +361,7 @@ Hammer_dump_transl "cfg_ax" "cfg_ax.p".
 Hammer_dump_transl "opt_ax" "opt_ax.p".
 Hammer_dump_transl "box_ax" "box_ax.p".
 Hammer_dump_transl "part_ax" "part_ax.p".
+Hammer_dump_transl "neg_ax" "neg_ax.p".
 Hammer_dump_transl "proof_box_ax" "proof_box_ax.p".
 Hammer_dump_transl "name_ax" "name_ax.p".
 Timeout 20 Hammer_dump_transl "grow_ax" "grow_ax.p".

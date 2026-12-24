@@ -42,6 +42,8 @@ type problem = {
   literals : (coqterm * string) list;
   literal_type : coqterm -> string option;
   is_operation : string -> bool;
+  is_definition : string -> bool;
+  is_value : string -> bool;
   waiting : (coqterm, occurrence) Hashtbl.t;
   (* the initial terms by their heads *)
   targets : (coqterm, targets) Hashtbl.t;
@@ -77,10 +79,12 @@ let rec is_closed = function
 
 let is_seed term = is_computed term && List.for_all is_closed term.args
 
-let create ~targets ~literals ~literal_type ~is_operation =
+let create ~targets ~literals ~literal_type ~is_operation ~is_definition
+      ~is_value =
   let waiting = Hashtbl.create 1024 in
   List.iter (fun term -> Hashtbl.add waiting term.head term) targets;
-  { literals; literal_type; is_operation; waiting; targets = Hashtbl.create 64;
+  { literals; literal_type; is_operation; is_definition; is_value; waiting;
+    targets = Hashtbl.create 64;
     recent = index (List.filter is_seed targets); known = Table.create 64 }
 
 (* Whether a match with [tm] may give a value to a variable. *)
@@ -170,6 +174,9 @@ let match_occurrence problem places solution occurrence target =
     | (Var x, []), _ -> bind solution x tm
     | (Const name, _), _ when problem.is_operation name -> Some solution
     | (hd, args), (hd', args') when hd = hd' -> match_terms solution args args'
+    | (Const name, _), (Const name', _)
+         when problem.is_definition name && problem.is_value name' ->
+       Some solution
     | _ -> None
   and match_terms solution open_tms tms =
     match open_tms, tms with

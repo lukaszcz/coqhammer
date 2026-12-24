@@ -1,7 +1,8 @@
 (* What a problem states of its primitive literals: the values of the primitive
-   operations, and of the functions defined with them, at these literals, their
-   types, and that they differ.  A problem may have thousands of literals, as
-   those of an array, and a short term may have a long value, so values are
+   operations, and of the functions defined with them, at these literals, those
+   of other functions and the truth of predicates at these values, the types of
+   the literals, and that they differ.  A problem may have thousands of literals,
+   as those of an array, and a short term may have a long value, so values are
    stated only while there is room in proportion to the size of the problem. *)
 
 open Coqterms
@@ -50,16 +51,24 @@ let argument_types ty =
   in
   (List.mapi (fun i (_, ty) -> argument_type i ty) (List.rev args), result)
 
+let is_primitive = function Primitive _ -> true | _ -> false
+
 (* What the constant [name] of the translation stands for. *)
 type head =
   | Value of Constr.t
   | Type of argument_type list * string option
   (* with its name if it is primitive *)
   | Constructor of Names.constructor * argument_type list
-  | Operation of Names.Constant.t * argument_type list
-  (* a primitive operation, or a definition with an argument or a value of a
-     primitive type *)
+  | Definition of definition
   | Unknown
+
+(* A primitive operation, or a definition of a function or of a predicate. *)
+and definition = {
+  constant : Names.Constant.t;
+  types : argument_type list;
+  is_operation : bool;
+  (* whether it is a function with an argument or a value of a primitive type *)
+}
 
 let head name =
   match Coq_convert.literal_value name with
@@ -76,14 +85,18 @@ let head name =
     | Names.GlobRef.ConstRef c ->
        let cb = Environ.lookup_constant c (Global.env ()) in
        let (types, result) = argument_types cb.const_type in
-       let is_primitive = function Primitive _ -> true | _ -> false in
+       let is_predicate = Constr.equal result Constr.mkProp in
        begin match cb.const_body with
+       | Declarations.Def _ | Declarations.Primitive _
+            when is_predicate || not (Term.isArity cb.const_type) ->
+          Definition
+            { constant = c; types;
+              is_operation =
+                not is_predicate
+                && (Option.has_some (primitive_type result)
+                    || List.exists is_primitive types) }
        | _ when Term.isArity cb.const_type ->
           Type (types, primitive_type (Constr.UnsafeMonomorphic.mkConst c))
-       | Declarations.Def _ | Declarations.Primitive _
-            when Option.has_some (primitive_type result)
-                 || List.exists is_primitive types ->
-          Operation (c, types)
        | _ -> Unknown
        end
     | _ -> Unknown
@@ -106,6 +119,10 @@ type reading = {
   (* whether it is the Rocq term, with no argument left out or replaced by the
      translation; the value is right only for such a term *)
   value : value option;
+  (* the value, unless the term has none, or is a definition applied to nothing
+     computed from a literal *)
+  argument : value Lazy.t;
+  (* what an application evaluates for the term *)
   is_computed : bool;
   (* whether a literal or a value computed from one is in the term *)
   variables : (string * string option) list option;
@@ -126,6 +143,8 @@ type pattern = {
 
 type axiom = {
   number : int;
+  is_local : bool;
+  (* whether it is the goal or a hypothesis *)
   mutable occurrences : Matching.occurrence list;
   mutable patterns : pattern list;
   mutable unsorted : string list;
@@ -136,8 +155,9 @@ type axiom = {
   (* the room for the facts of the second and further uses of the axiom *)
 }
 
-let new_axiom ?(computed = []) number own_room =
-  { number; occurrences = []; patterns = []; unsorted = []; computed; own_room }
+let new_axiom ?(computed = []) ~is_local number own_room =
+  { number; is_local; occurrences = []; patterns = []; unsorted = []; computed;
+    own_room }
 
 (* A pattern in the search for the values of its variables. *)
 type search = {
@@ -233,7 +253,7 @@ let full = ref false
 let used = ref []
 let is_used = Hashtbl.create 64
 (* the axiom that is read *)
-let current = ref (new_axiom 0 0)
+let current = ref (new_axiom ~is_local:true 0 0)
 
 let reset () =
   Evaluation.reset ();
@@ -312,10 +332,12 @@ let occur ctx head args =
   end
 
 let unknown ?(is_computed = false) exact term =
-  { term; exact; value = None; is_computed; variables = None }
+  { term; exact; value = None; argument = Lazy.from_val (Term term);
+    is_computed; variables = None }
 
 let known exact term value is_computed variables =
-  { term; exact; value = Some value; is_computed; variables }
+  { term; exact; value = Some value; argument = Lazy.from_val value;
+    is_computed; variables }
 
 let yes = Lazy.from_val true
 let no = Lazy.from_val false
@@ -327,8 +349,6 @@ let all_variables args =
        | Some vars, Some vars' -> Some (List.fold_left add_variable vars vars')
        | _ -> None)
     (Some []) args
-
-let argument arg = Lazy.from_val (Option.default (Term arg.term) arg.value)
 
 let has_computed args = List.exists (fun arg -> arg.is_computed) args
 
@@ -399,15 +419,22 @@ and visit_app ctx name head args =
   | Constructor (c, types) ->
      List.iter (use ctx) args;
      let args = type_arguments ctx types args in
-     known exact term (Data (c, List.map argument args))
+     known exact term (Data (c, List.map (fun arg -> arg.argument) args))
        is_computed (all_variables args)
-  | Operation (c, types) when Lazy.force exact ->
-     begin match Matching.Table.find_opt results term with
-     | Some result -> result
-     | None -> operate ctx c types ~is_computed term args
-     end
-  | Operation (_, types) ->
-     delay ctx types (unknown ~is_computed exact term) args
+  | Definition definition when definition.is_operation || is_computed ->
+     if not (Lazy.force exact) then
+       delay ctx name definition (unknown ~is_computed exact term) args
+     else
+       begin match Matching.Table.find_opt results term with
+       | Some result -> result
+       | None -> operate ctx name definition ~is_computed term args
+       end
+  | Definition definition ->
+     let argument =
+       lazy (if Lazy.force exact then apply_definition definition args
+             else Term term)
+     in
+     delay ctx name definition { (unknown exact term) with argument } args
   | Unknown ->
      occur ctx (Const name) args;
      List.iter (use ctx) args;
@@ -432,38 +459,56 @@ and visit_let ctx name args =
      result
   | None -> folded
 
-and operate ctx c types ~is_computed term args =
-  let variables = all_variables (type_arguments ctx types args) in
-  let evaluate () =
-    let v =
-      List.fold_left (fun f arg -> apply f (argument arg)) (constant c) args
-    in
-    (v, try Some (to_term v) with No_value -> None)
+and apply_definition definition args =
+  List.fold_left (fun f arg -> apply f arg.argument)
+    (constant definition.constant) args
+
+(* The value of a definition, or the truth of a predicate. *)
+and evaluate definition args =
+  match apply_definition definition args with
+  | Family _ | Product _ as v -> `Holds (holds v)
+  | v -> `Value (v, try Some (to_term v) with No_value -> None)
+
+and operate ctx name definition ~is_computed term args =
+  let variables = all_variables (type_arguments ctx definition.types args) in
+  let state fact =
+    let vars = List.map (fun x -> (x, type_any)) (get_free_varnames fact) in
+    equations := mk_long_forall vars fact :: !equations
   in
-  match bounded evaluate with
-  | (Elements _ as v, _) -> known yes term v true variables
-  | (v, tm) ->
+  match bounded (fun () -> evaluate definition args) with
+  | `Holds holds ->
+     occur ctx (Const name) args;
+     List.iter (use ctx) args;
+     let result = known yes term (Term term) true variables in
+     if charge term None then begin
+       state (if holds then term else mk_not term);
+       Matching.Table.add results term result
+     end;
+     result
+  | `Value ((Elements _ as v), _) -> known yes term v true variables
+  | `Value (v, tm) ->
      List.iter (use ctx) args;
      let fits = charge term tm in
      begin match Option.map (visit ctx) (if fits then tm else None) with
      | Some ({ exact = lazy true; term = tm; _ } as result) ->
         let result = { result with is_computed = true } in
-        let eq = mk_eq term tm in
-        let vars = List.map (fun x -> (x, type_any)) (get_free_varnames eq) in
-        equations := mk_long_forall vars eq :: !equations;
+        state (mk_eq term tm);
         Matching.Table.add results term result;
         result
      | _ -> known yes term v true variables
      end
   | exception No_value ->
-     let result = delay ctx types (unknown ~is_computed yes term) args in
+     let result =
+       delay ctx name definition (unknown ~is_computed yes term) args
+     in
      if result.variables = Some [] then { result with variables = None }
      else result
 
-(* The reading [reading] of an operation that is not evaluated, but may have a
-   value where its variables have one. *)
-and delay ctx types reading args =
-  let args = type_arguments ctx types args in
+(* The reading [reading] of a definition that is not evaluated, but may have a
+   value where its variables have one or as an argument. *)
+and delay ctx name definition reading args =
+  if not definition.is_operation then occur ctx (Const name) args;
+  let args = type_arguments ctx definition.types args in
   let variables = all_variables args in
   List.iter (use ctx) args;
   { reading with variables }
@@ -496,15 +541,22 @@ and type_arguments ctx types args =
        | _ -> arg)
     args
 
-(* Reads the axioms, each with twice its size as room, since an equation repeats
-   an operation of the problem before it gives the value.  Matches give values
-   to the variables by their names, so no two of them have the same. *)
-let read_axioms axioms =
+let is_operation name =
+  match head name with
+  | Definition { is_operation; _ } -> is_operation
+  | _ -> false
+
+(* Reads the axioms, the local ones first, each with twice its size as room,
+   since an equation repeats an operation of the problem before it gives the
+   value.  Matches give values to the variables by their names, so no two of
+   them have the same. *)
+let read_axioms ~local global =
   let axioms =
-    List.mapi
-      (fun i (_, ax) ->
-         (refresh_bvars ax, new_axiom i (2 * written_size 1 ax)))
-      axioms
+    List.map (fun (_, ax) -> (true, refresh_bvars ax)) local
+    @ List.map (fun (_, ax) -> (false, refresh_bvars ax)) global
+    |> List.mapi
+         (fun i (is_local, ax) ->
+            (ax, new_axiom ~is_local i (2 * written_size 1 ax)))
   in
   room := List.fold_left (fun n (_, axiom) -> n + axiom.own_room) 0 axioms;
   List.map
@@ -522,9 +574,12 @@ let searches axioms =
       ~targets:
         (List.concat_map (fun axiom -> List.rev axiom.occurrences) axioms)
       ~literals:(List.rev !used)
-      ~literal_type:(Hashtbl.find_opt literals)
-      ~is_operation:
-        (fun name -> match head name with Operation _ -> true | _ -> false)
+      ~literal_type:(Hashtbl.find_opt literals) ~is_operation
+      ~is_definition:
+        (fun name -> match head name with Definition _ -> true | _ -> false)
+      ~is_value:
+        (fun name ->
+           match head name with Value _ | Constructor _ -> true | _ -> false)
   in
   (* the terms with variables of each axiom, with these variables *)
   let open_terms =
@@ -580,7 +635,9 @@ let searches axioms =
 (* Evaluates the pattern at a solution, and then [terms] of the axiom, if there
    is room.  Returns the terms there. *)
 let instantiate terms { axiom; pattern; _ } { Matching.values; computed } =
-  let instance = new_axiom ~computed axiom.number 0 in
+  let instance =
+    new_axiom ~computed ~is_local:axiom.is_local axiom.number 0
+  in
   let terms =
     Option.List.cons pattern.operation
       (List.map (fun { Matching.head; args; _ } -> mk_long_app head args) terms)
@@ -609,15 +666,26 @@ let use_again ({ axiom; _ } as search) solution =
   terms
 
 (* Whether a variable may be guessed.  The same operation of one variable has
-   the same instances at the literals in every axiom, and is guessed once. *)
-let can_guess { pattern; _ } =
+   the same instances at the literals in every axiom, and is guessed once.  The
+   lemmas have many definitions that are not operations.  These would take the
+   steps and the room, and are guessed only in the goal and the hypotheses. *)
+let can_guess { axiom; pattern; _ } =
   match pattern with
-  | { operation = Some operation; needed = [(x, _)]; needs_literal = false;
-      _ } ->
-     let key = simple_substs [(x, Var "")] operation in
-     not (Matching.Table.mem guessed key)
-     && (Matching.Table.add guessed key (); true)
-  | { operation; needs_literal; _ } -> operation <> None && not needs_literal
+  | { operation = Some operation; needed; needs_literal = false; _ } ->
+     let is_operation =
+       match flatten_app operation with
+       | Const name, _ -> is_operation name
+       | _ -> false
+     in
+     (is_operation || axiom.is_local) &&
+       begin match needed with
+       | [(x, _)] ->
+          let key = simple_substs [(x, Var "")] operation in
+          not (Matching.Table.mem guessed key)
+          && (Matching.Table.add guessed key (); true)
+       | _ -> true
+       end
+  | _ -> false
 
 (* Tries one match or takes one instance of each search in turn, until there is
    no room for the next instance, so that no axiom takes all the room.  Returns
@@ -667,15 +735,20 @@ let literal_facts () =
   List.map (fun (ty, tm) -> mk_hastype tm (Const(ty))) typed
   @ List.concat_map distinct (List.sort_uniq String.compare (List.map fst typed))
 
-(* The facts about the literals in [axioms].  The first of them are the first to
-   get room.  A prover can use [forall x y, ltb x y = true -> R x y] for [R 2 3]
-   only if it has the value of [ltb 2 3], a term that is not in the problem.
-   Therefore the operations of an axiom are evaluated also at the values of its
-   variables at which it is of use, see [Matching]. *)
-let facts axioms =
+(* The facts about the literals in the goal and the hypotheses, which are the
+   first to get room, and in the other axioms.  A prover can use
+   [forall x y, ltb x y = true -> R x y] for [R 2 3] only if it has the value of
+   [ltb 2 3], a term that is not in the problem.  Therefore the operations of an
+   axiom are evaluated also at the values of its variables at which it is of
+   use, see [Matching].
+   The value of an operation is often an argument of a function that is not one,
+   as in [Z.lt (to_Z x) (to_Z y)].  So any definition is evaluated at what was
+   computed from a literal.  A problem may as well have [Z.lt 2 3] itself, but
+   no literal is there, and the lemmas on [Z.lt] are for that. *)
+let facts ~local global =
   reset ();
-  List.iter add_let_definition axioms;
-  let axioms = read_axioms axioms in
+  List.iter add_let_definition (local @ global);
+  let axioms = read_axioms ~local global in
   let size = List.fold_left (fun n axiom -> n + axiom.own_room) 0 axioms in
   let (problem, searches, searches_with) = searches axioms in
   let all_searches = List.concat (Array.to_list searches) in

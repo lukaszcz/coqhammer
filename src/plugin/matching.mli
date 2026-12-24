@@ -40,14 +40,16 @@ type solution = {
 type problem
 
 (* A problem in which any of [literals] may be taken for a variable of its type.
-   [literal_type] gives the type of a term if that is a literal, and
-   [is_operation] tells the operations, which match any term.  The terms to
-   match with, [targets], are tried in their order.  No variable is bound in two
-   axioms or twice in one. *)
+   [literal_type] gives the type of a term if that is a literal.  A primitive
+   operation, told by [is_operation], matches any term, and another definition
+   also any term with a head that [is_value] tells to be that of a value.  The
+   terms to match with, [targets], are tried in their order.  No variable is
+   bound in two axioms or twice in one. *)
 val create :
   targets:occurrence list -> literals:(coqterm * string) list ->
   literal_type:(coqterm -> string option) ->
-  is_operation:(string -> bool) -> problem
+  is_operation:(string -> bool) -> is_definition:(string -> bool) ->
+  is_value:(string -> bool) -> problem
 
 (* The variables with the terms of the axiom that can give each a value. *)
 type places
