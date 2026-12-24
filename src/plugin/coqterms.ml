@@ -107,8 +107,6 @@ let type_any = Const("$Any")
 (***************************************************************************************)
 (* Miscellaneous helper functions *)
 
-let comp f g x = f (g x)
-
 let coqdef_name (name, _, _, _) = name
 let coqdef_value (_, value, _, _) = value
 let coqdef_type (_, _, ty, _) = ty
@@ -126,7 +124,20 @@ let unique_id () =
 
 let reset_unique_id () = unique_id_counter := 0
 
-let refresh_varname name = "var_" ^ name ^ "_" ^ unique_id ()
+(* A fresh name [var_x_n] for the variable [x].  A name [var_x_m] made here
+   before gives [var_x_n] again, not [var_var_x_m_n]. *)
+let refresh_varname name =
+  let is_digit c = c >= '0' && c <= '9' in
+  let base =
+    match String.rindex_opt name '_' with
+    | Some i when i >= 4 && i + 1 < String.length name &&
+                  String.starts_with ~prefix:"var_" name &&
+                  String.for_all is_digit
+                    (String.sub name (i + 1) (String.length name - i - 1)) ->
+        String.sub name 4 (i - 4)
+    | _ -> name
+  in
+  "var_" ^ base ^ "_" ^ unique_id ()
 
 let mk_vars l = List.map (fun (x, _) -> Var(x)) l
 
@@ -464,12 +475,12 @@ let term_fvars_subset names tm =
 let vars_to_ctx = List.rev
 let ctx_to_vars = List.rev
 
-let dsubst ?(fresh = refresh_varname) lst tm =
+let dsubst lst tm =
   let getname x i acc =
     try
       (List.assoc i acc, acc)
     with Not_found ->
-      let name = fresh x
+      let name = refresh_varname x
       in
       (name, (i, name) :: acc)
   in
@@ -480,7 +491,7 @@ let dsubst ?(fresh = refresh_varname) lst tm =
       ((name2, ty, v), List.remove_assoc n acc)
     with Not_found ->
       (* we're in this case if Var(name) does not occur free *)
-      ((fresh name, ty, v), acc)
+      ((refresh_varname name, ty, v), acc)
   in
   let rename_fix_names names n acc =
     let (names2, acc2, _) =
@@ -561,22 +572,6 @@ let rec subst_params formals params tm =
           if var_occurs name tm2 then substvar name param tm2 else tm2
 
 let refresh_bvars = substvar "dummy" (Var("dummy"))
-
-(* [refresh_bvars], but a binder [var_x_n] that [refresh_varname] made of
-   [x] is renamed [var_x_m], not [var_var_x_n_m]: a term refreshed again
-   has the binder names of a term refreshed once. *)
-let refresh_bvars_again =
-  let fresh name =
-    let is_digit c = c >= '0' && c <= '9' in
-    match String.rindex_opt name '_' with
-    | Some i when i >= 4 && i + 1 < String.length name &&
-                  String.starts_with ~prefix:"var_" name &&
-                  String.for_all is_digit
-                    (String.sub name (i + 1) (String.length name - i - 1)) ->
-        refresh_varname (String.sub name 4 (i - 4))
-    | _ -> refresh_varname name
-  in
-  dsubst ~fresh [("dummy", lazy (Var("dummy")))]
 
 (* `simple_subst' assumes that the free variables of `value' cannot be captured *)
 let simple_subst vname value =

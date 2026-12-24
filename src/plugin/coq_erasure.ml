@@ -55,17 +55,19 @@ type arg_info = {
 type ctor_info = {
   ctor_name : string;
   ctor_args : arg_info list;
-  ctor_solved : (int * int) list;
+  ctor_solved : (string * int) list;
   ctor_eqs : index_eqs;
   ctor_index_formals : index_formals;
 }
 
-type memo_class =
-  | MEmpty
-  | MPropSingleton
-  | MSubset of int * int list
-  | MEnum of (string * int list) list
-  | MRegular
+type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
+
+let class_tag = function
+  | CEmpty -> TEmpty
+  | CPropSingleton -> TPropSingleton
+  | CSubset _ -> TSubset
+  | CEnum _ -> TEnum
+  | CRegular -> TRegular
 
 (* The bindings of [ctx] that the classification of an occurrence at [params]
    can read: the free variables of the parameters, closed under the free
@@ -112,7 +114,7 @@ let context_slice ctx params =
    changes: [Coq_transl.reinit], [Coq_transl.remove_def] and
    [Coq_transl.cleanup]. *)
 let memo :
-      ((string * coqterm list * (string * coqterm) list), memo_class) Hashtbl.t =
+      ((string * coqterm list * (string * coqterm) list), class_tag) Hashtbl.t =
   Hashtbl.create 257
 
 (* The answers of [fixpoint_siblings], by the name of the definition. *)
@@ -213,7 +215,6 @@ let term_index_mask ctx index_formals =
 
 type forded_index = {
   ford_arg : string;
-  ford_arg_index : int;
   ford_index_pos : int;
   ford_value : coqterm;
 }
@@ -250,13 +251,6 @@ type fording = {
    a pattern come from the global binder refresh of [constructor_index_data],
    so none of them can capture a free variable of a replacement. *)
 let ford_indices mask replacements args patterns =
-  let find_arg name =
-    let rec find idx = function
-      | [] -> None
-      | (name2, _) :: args2 -> if name = name2 then Some idx else find (idx + 1) args2
-    in
-    find 0 args
-  in
   let rec hlp pos solved eqs seen mask replacements patterns =
     match mask, replacements, patterns with
     | keep :: mask2, value :: replacements2, pattern :: patterns2 ->
@@ -266,21 +260,17 @@ let ford_indices mask replacements args patterns =
         in
         begin match pattern with
         | Var arg_name
-             when keep && not (List.exists (fun s -> s.ford_arg = arg_name) solved) ->
-            begin match find_arg arg_name with
-            | Some arg_idx ->
-                let entry =
-                  { ford_arg = arg_name; ford_arg_index = arg_idx;
-                    ford_index_pos = pos; ford_value = value }
-                in
-                let subst = simple_subst arg_name value in
-                hlp (pos + 1) (entry :: solved)
-                  (List.map (fun (pos2, tm) -> (pos2, subst tm)) eqs)
-                  (value :: List.map subst seen)
-                  mask2 replacements2
-                  (List.map subst patterns2)
-            | None -> residual ()
-            end
+             when keep && List.mem_assoc arg_name args &&
+                  not (List.exists (fun s -> s.ford_arg = arg_name) solved) ->
+            let entry =
+              { ford_arg = arg_name; ford_index_pos = pos; ford_value = value }
+            in
+            let subst = simple_subst arg_name value in
+            hlp (pos + 1) (entry :: solved)
+              (List.map (fun (pos2, tm) -> (pos2, subst tm)) eqs)
+              (value :: List.map subst seen)
+              mask2 replacements2
+              (List.map subst patterns2)
         | _ -> residual ()
         end
     | _ ->
@@ -612,7 +602,7 @@ let read_constructor_afresh cname =
    The options change only where [clear] runs, and within a translation
    [Defhash] gains only the freshly named lifts, which no constructor type
    or definition it unfolds can mention.  Every later call gets a copy with
-   all its binders renamed ([refresh_bvars_again]), since the callers rely
+   all its binders renamed ([refresh_bvars]), since the callers rely
    on binders that are globally fresh at every call ([ford_indices],
    [classify_tagged]).  A reading that raises, only for a missing or
    malformed declaration, is not kept. *)
@@ -630,7 +620,7 @@ let read_constructor cname =
                   result_fields = List.rev fields }
             | _ -> assert false
       in
-      unpack fields_num (refresh_bvars_again reading) []
+      unpack fields_num (refresh_bvars reading) []
   | None ->
       let result = read_constructor_afresh cname in
       Hashtbl.add constructor_readings cname
@@ -688,9 +678,6 @@ let occurrence_indexing ctx indname ty index_formals =
        try Some (indices, informative_index_mask ctx index_formals)
        with e when Hammer_errors.recoverable e -> None)
 
-let arg_at infos idx =
-  try Some (List.find (fun info -> info.arg_index = idx) infos) with Not_found -> None
-
 (* Letouzey's non-recursive-carrier condition applies to the whole inductive
    dependency graph, not just direct self references.  Serialized declarations
    do not retain mutual-block metadata, so follow inductive occurrences through
@@ -714,8 +701,8 @@ let rec carrier_reaches_inductive target visited ty =
             List.exists
               (fun cname ->
                  try
-                   let (_, _, cargs) =
-                     Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
+                   let cargs =
+                     Coq_typing.get_type_args (coqdef_type (Defhash.find cname))
                    in
                    let cparams = Hhlib.take params_num cargs in
                    List.exists
@@ -761,24 +748,20 @@ let rec carrier_reaches_inductive target visited ty =
           List.exists (carrier_reaches_inductive target visited) types ||
           List.exists (carrier_reaches_inductive target visited) bodies
 
-let is_solved ctor info =
-  List.exists (fun (arg_idx, _) -> arg_idx = info.arg_index) ctor.ctor_solved
-
 let residual_informative ctor =
   List.filter
-    (fun info -> not info.arg_is_prop && not (is_solved ctor info))
+    (fun info ->
+       not info.arg_is_prop && not (List.mem_assoc info.arg_name ctor.ctor_solved))
     ctor.ctor_args
 
-let solved_names ctor =
-  List.fold_right
-    (fun (arg_idx, index_pos) acc ->
-       match arg_at ctor.ctor_args arg_idx with
-       | Some info -> (info.arg_name, index_pos) :: acc
-       | None -> raise Not_classifiable)
-    ctor.ctor_solved []
+let arg_telescope = List.map (fun info -> (info.arg_name, info.arg_ty))
 
-let validate_subset indname ctor carrier_idx prop_indices =
-  let infos = ctor.ctor_args in
+let proof_args ctor =
+  arg_telescope (List.filter (fun info -> info.arg_is_prop) ctor.ctor_args)
+
+(* The class of a family whose only constructor [ctor] has the one informative
+   residual argument [carrier]. *)
+let subset_class indname ctor carrier =
   let no_erased_payload_dependencies prop_args =
     let prop_names = List.map fst prop_args in
     List.for_all
@@ -810,117 +793,59 @@ let validate_subset indname ctor carrier_idx prop_indices =
          | _ -> false)
       prop_args
   in
-  match arg_at infos carrier_idx with
-  | Some carrier when residual_informative ctor = [carrier] &&
-                       not (is_sort carrier.arg_ty) &&
-                       not (carrier_reaches_inductive indname [indname] carrier.arg_ty) ->
-      let prop_args =
-        List.fold_right
-          (fun idx acc ->
-             match arg_at infos idx with
-             | Some info when info.arg_is_prop -> (info.arg_name, info.arg_ty) :: acc
-             | _ -> acc)
-          prop_indices []
-      in
-      if List.length prop_args = List.length prop_indices && prop_args <> [] &&
-         no_erased_payload_dependencies prop_args &&
-         not (carrier_heads_a_proof carrier.arg_name prop_args) &&
-         List.for_all
-           (fun (prop_name, _) -> not (var_occurs prop_name carrier.arg_ty))
-           prop_args
-      then
-        CSubset {
-          carrier_idx;
-          carrier_name = carrier.arg_name;
-          subset_args =
-            List.map (fun info -> (info.arg_name, info.arg_ty)) ctor.ctor_args;
-          prop_args;
-          solved = solved_names ctor;
-          index_eqs = ctor.ctor_eqs;
-          index_formals = ctor.ctor_index_formals;
-        }
-      else
-        CRegular
-  | _ -> CRegular
+  let prop_args = proof_args ctor in
+  if prop_args <> [] &&
+     not (is_sort carrier.arg_ty) &&
+     not (carrier_reaches_inductive indname [indname] carrier.arg_ty) &&
+     no_erased_payload_dependencies prop_args &&
+     not (carrier_heads_a_proof carrier.arg_name prop_args) &&
+     List.for_all
+       (fun (prop_name, _) -> not (var_occurs prop_name carrier.arg_ty))
+       prop_args
+  then
+    CSubset {
+      carrier_idx = carrier.arg_index;
+      carrier_name = carrier.arg_name;
+      subset_args = arg_telescope ctor.ctor_args;
+      prop_args;
+      solved = ctor.ctor_solved;
+      index_eqs = ctor.ctor_eqs;
+      index_formals = ctor.ctor_index_formals;
+    }
+  else
+    CRegular
 
-let validate_enum ctor_infos ctor_prop_indices =
-  let find_ctor name =
-    try Some (List.find (fun info -> info.ctor_name = name) ctor_infos) with Not_found -> None
+(* The class of a family whose constructors [ctor_infos], at least one, have no
+   informative residual argument. *)
+let enum_class ctor_infos =
+  let enum_constructor ctor =
+    let enum_payloads = proof_args ctor in
+    if List.exists
+         (fun (_, prop_ty) ->
+            List.exists (fun info -> var_occurs info.arg_name prop_ty) ctor.ctor_args)
+         enum_payloads
+    then
+      None
+    else
+      Some {
+        enum_name = ctor.ctor_name;
+        enum_args = arg_telescope ctor.ctor_args;
+        enum_payloads;
+        enum_solved = ctor.ctor_solved;
+        enum_index_eqs = ctor.ctor_eqs;
+      }
   in
-  let one_ctor (name, prop_indices) =
-    match find_ctor name with
-    | None -> None
-    | Some ctor ->
-        let prop_tys =
-          List.fold_right
-            (fun idx acc ->
-               match arg_at ctor.ctor_args idx with
-               | Some info when info.arg_is_prop -> info.arg_ty :: acc
-               | _ -> acc)
-            prop_indices []
-        in
-        let local_arg_names = List.map (fun info -> info.arg_name) ctor.ctor_args in
-        if List.length prop_tys = List.length prop_indices &&
-           residual_informative ctor = [] &&
-           List.for_all
-             (fun prop_ty ->
-                List.for_all
-                  (fun arg_name -> not (var_occurs arg_name prop_ty))
-                  local_arg_names)
-             prop_tys
-        then
-          Some {
-            enum_name = name;
-            enum_args =
-              List.map (fun info -> (info.arg_name, info.arg_ty)) ctor.ctor_args;
-            enum_payloads =
-              List.map2 (fun idx ty ->
-                  match arg_at ctor.ctor_args idx with
-                  | Some info -> (info.arg_name, ty)
-                  | None -> raise Not_classifiable)
-                prop_indices prop_tys;
-            enum_solved = solved_names ctor;
-            enum_index_eqs = ctor.ctor_eqs;
-          }
-        else
-          None
-  in
-  let rec collect acc = function
-    | [] -> Some (List.rev acc)
-    | h :: t ->
-        begin match one_ctor h with
-        | Some c -> collect (c :: acc) t
-        | None -> None
-        end
-  in
-  match collect [] ctor_prop_indices, ctor_infos with
-  | Some enum_constructors, ctor :: _ ->
+  match Option.List.map enum_constructor ctor_infos with
+  | Some enum_constructors ->
       CEnum {
         enum_constructors;
-        enum_index_formals = ctor.ctor_index_formals;
+        enum_index_formals = (List.hd ctor_infos).ctor_index_formals;
       }
-  | _ -> CRegular
-
-let instantiate_class indname ctor_infos = function
-  | MEmpty -> CEmpty
-  | MPropSingleton ->
-      begin match ctor_infos with
-      | [_] -> CPropSingleton
-      | _ -> CRegular
-      end
-  | MSubset (carrier_idx, prop_indices) ->
-      begin match ctor_infos with
-      | [ctor] -> validate_subset indname ctor carrier_idx prop_indices
-      | _ -> CRegular
-      end
-  | MEnum ctor_prop_indices -> validate_enum ctor_infos ctor_prop_indices
-  | MRegular -> CRegular
+  | None -> CRegular
 
 let constructor_fields_depend_on_params params_num cname =
   try
-    let (_, _, cargs) =
-      Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
-    in
+    let cargs = Coq_typing.get_type_args (coqdef_type (Defhash.find cname)) in
     let param_names = List.map fst (Hhlib.take params_num cargs) in
     List.exists
       (fun (_, ty) -> List.exists (fun name -> var_occurs name ty) param_names)
@@ -928,38 +853,25 @@ let constructor_fields_depend_on_params params_num cname =
   with e when Hammer_errors.recoverable e ->
     true
 
-let classify_shape is_prop_ind has_indices ctor_infos =
+let class_of_constructors indname is_prop_ind has_indices ctor_infos =
   (* Singleton proof matches can be erased, and refinement/enum occurrences
      can be expanded from their residual informative arguments.  Solved
      constructor arguments remain in the retained telescope but are not
      residual data.  Anything not recognized stays on the ordinary path for
      totality. *)
-  let prop_indices ctor =
-    List.fold_right
-      (fun info acc -> if info.arg_is_prop then info.arg_index :: acc else acc)
-      ctor.ctor_args []
-  in
   match ctor_infos with
-  | [] -> MEmpty
+  | [] -> CEmpty
   | [ctor] when is_prop_ind && List.for_all (fun info -> info.arg_is_prop) ctor.ctor_args ->
-      MPropSingleton
-  | _ when has_indices && not opt_dependent_types -> MRegular
-  | _ when is_prop_ind -> MRegular
+      CPropSingleton
+  | _ when is_prop_ind || (has_indices && not opt_dependent_types) -> CRegular
+  | _ when List.for_all (fun ctor -> residual_informative ctor = []) ctor_infos ->
+      enum_class ctor_infos
   | [ctor] ->
-      let informative = residual_informative ctor in
-      let prop_args = prop_indices ctor in
-      begin match informative, prop_args with
-      | [carrier], _ :: _ ->
-          MSubset (carrier.arg_index, prop_args)
-      | [], _ ->
-          MEnum [ctor.ctor_name, prop_args]
-      | _ -> MRegular
+      begin match residual_informative ctor with
+      | [carrier] -> subset_class indname ctor carrier
+      | _ -> CRegular
       end
-  | _ ->
-      if List.for_all (fun ctor -> residual_informative ctor = []) ctor_infos then
-        MEnum (List.map (fun ctor -> (ctor.ctor_name, prop_indices ctor)) ctor_infos)
-      else
-        MRegular
+  | _ -> CRegular
 
 let constructor_info ctx params params_num index_formals cname =
   let patterns, args =
@@ -1012,7 +924,7 @@ let constructor_info ctx params params_num index_formals cname =
   in
   let ctor_solved =
     List.map
-      (fun solved -> (solved.ford_arg_index, solved.ford_index_pos))
+      (fun solved -> (solved.ford_arg, solved.ford_index_pos))
       fording.ford_solved
   in
   let proof_occurs =
@@ -1054,21 +966,16 @@ let classifiable_instance indname params =
   | Some (constrs, params_num, ind_ty, ind_sort) ->
       Some (constrs, params_num, ind_ty, ind_sort, Hhlib.take params_num params)
 
-(* Whether the family of a [classifiable_instance] has indices, and the data
-   of each of its constructors at the occurrence. *)
-let constructor_infos ctx (constrs, params_num, ind_ty, _, params) =
+(* The class of a [classifiable_instance] of [indname] in [ctx], with binders
+   made for this occurrence. *)
+let occurrence_class ctx indname (constrs, params_num, ind_ty, ind_sort, params) =
   let all_formals = Coq_typing.get_type_args ind_ty in
   let index_formals = index_formals_of all_formals params params_num in
-  (List.length all_formals > params_num,
-   List.map
-     (constructor_info ctx params params_num index_formals)
-     constrs)
-
-(* The class of a [classifiable_instance] of [shape], rebuilt against the
-   [constructor_infos] of the occurrence. *)
-let occurrence_class indname (constrs, params_num, _, _, _)
-    (has_indices, ctor_infos) shape =
-  let cls = instantiate_class indname ctor_infos shape in
+  let has_indices = List.length all_formals > params_num in
+  let cls =
+    class_of_constructors indname (is_prop_inductive ind_sort ind_ty) has_indices
+      (List.map (constructor_info ctx params params_num index_formals) constrs)
+  in
   (* Occurrence-level subset collapse must agree with the declaration
      axioms.  Parameter-dependent declarations cannot be classified
      uniformly (a parameter may later be instantiated by [Prop]), so
@@ -1085,15 +992,6 @@ let occurrence_class indname (constrs, params_num, _, _, _)
       CRegular
   | _ -> cls
 
-type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
-
-let class_tag = function
-  | CEmpty -> TEmpty
-  | CPropSingleton -> TPropSingleton
-  | CSubset _ -> TSubset
-  | CEnum _ -> TEnum
-  | CRegular -> TRegular
-
 (* The memo answers the tag of a key, and with it every class but [CSubset]
    and [CEnum], whose record is rebuilt only where it is forced.  The record
    is not memoized: it escapes into emitted terms -- guard expansion
@@ -1109,36 +1007,26 @@ let classify_tagged ctx indname params =
   try
     match classifiable_instance indname params with
     | None -> regular
-    | Some ((_, _, ind_ty, ind_sort, params) as instance) ->
+    | Some ((_, _, _, _, params) as instance) ->
         let key = occurrence_key ctx indname params in
-        let rebuilt shape =
-          lazy (try
-                  occurrence_class indname instance
-                    (constructor_infos ctx instance) shape
-                with Not_classifiable | Failure _ -> CRegular)
-        in
         (* Destructing the constructor telescopes is by far the expensive part
            of the classification, and [classify] runs at every occurrence of
            every premise type.  It is therefore reached only when the memo
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
         begin match Hashtbl.find_opt memo key with
-        | Some MRegular -> regular
-        | Some MEmpty -> (TEmpty, Lazy.from_val CEmpty)
-        | Some MPropSingleton -> (TPropSingleton, Lazy.from_val CPropSingleton)
-        | Some (MSubset _ as shape) -> (TSubset, rebuilt shape)
-        | Some (MEnum _ as shape) -> (TEnum, rebuilt shape)
+        | Some TRegular -> regular
+        | Some TEmpty -> (TEmpty, Lazy.from_val CEmpty)
+        | Some TPropSingleton -> (TPropSingleton, Lazy.from_val CPropSingleton)
+        | Some ((TSubset | TEnum) as tag) ->
+            (tag,
+             lazy (try occurrence_class ctx indname instance
+                   with Not_classifiable | Failure _ -> CRegular))
         | None ->
-            let (has_indices, ctor_infos) as infos =
-              constructor_infos ctx instance
-            in
-            let shape =
-              classify_shape (is_prop_inductive ind_sort ind_ty) has_indices
-                ctor_infos
-            in
-            let cls = occurrence_class indname instance infos shape in
-            Hashtbl.add memo key (if cls = CRegular then MRegular else shape);
-            (class_tag cls, Lazy.from_val cls)
+            let cls = occurrence_class ctx indname instance in
+            let tag = class_tag cls in
+            Hashtbl.add memo key tag;
+            (tag, Lazy.from_val cls)
         end
   with Not_classifiable | Failure _ -> regular
 

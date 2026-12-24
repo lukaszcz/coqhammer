@@ -21,8 +21,13 @@ val begin_problem : hhdef list -> string list -> unit
    translations may state local facts.  It keeps the caches that [reinit]
    keeps. *)
 val reinit_problem : hhdef list -> string list -> unit
-val output_problem : Tptp_out.format -> out_channel -> string (* conjecture name *) ->
-  string list (* dependency names *) -> unit
+
+(* [output_problem_axioms fmt oc name axioms] writes the problem of the
+   conjecture [name] given its axioms with those of its premises
+   ([get_axioms]). *)
+val output_problem_axioms : Tptp_out.format -> out_channel ->
+  string (* conjecture name *) -> fol_axioms -> unit
+
 (* [write_problem] writes the problem to each file, in the format paired with
    it *)
 val write_problem : (Tptp_out.format * string (* file name *)) list ->

@@ -184,14 +184,13 @@ let add_def_axioms ((name, value, ty, srt) as def) =
            end
         else
           begin
-            let skip_refinement_decl = skip_refinement_decl_axioms name in
             (* Structural equations need the telescopes of just their named
                constructors. Exhaustiveness below needs the full inventory. *)
             let available =
               List.mapi (fun ordinal name -> (ordinal, name)) constrs
               |> List.filter (fun (_, name) -> Defhash.mem name)
             in
-            (if skip_refinement_decl then
+            (if skip_refinement_decl_axioms name then
                return ()
              else
                List.fold_left
@@ -199,14 +198,11 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                  (return ()) available) >>
             add_constructor_discrimination name (List.length constrs) available >>
             add_typing_axiom name (declared_type name) >>
-            if skip_refinement_decl then
-              return ()
-            else
-              (* Status quo structural axiom: inversion remains the emitted
-                 exhaustiveness principle; the split/disjunctive-case
-                 interderivability theorem justifies relying on it after the old
-                 packaged case disjunction is no longer emitted. *)
-              add_inverse_and_pattern_rules name ~prop:false
+            (* Status quo structural axiom: inversion remains the emitted
+               exhaustiveness principle; the split/disjunctive-case
+               interderivability theorem justifies relying on it after the old
+               packaged case disjunction is no longer emitted. *)
+            add_inverse_and_pattern_rules name ~prop:false
           end
       end
   | _ ->
@@ -373,9 +369,6 @@ let output_problem_axioms fmt oc name axioms =
        (output_string oc)
        (List.remove_assoc name axioms)
        (name, conjecture)
-
-let output_problem fmt oc name deps =
-  output_problem_axioms fmt oc name (get_axioms (name :: deps))
 
 let write_problem files name deps =
   let axioms = get_axioms (name :: deps) in

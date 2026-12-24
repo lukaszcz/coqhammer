@@ -13,11 +13,11 @@ let () =
           Lam ("y", Var "var_x_7",
                App (App (Var "y", Var "var_x_7"), Var "var_z_3")))
   in
-  match refresh_bvars_again tm with
+  match refresh_bvars tm with
   | Prod (x, SortType, Lam (y, Var x2, App (App (Var y2, Var x3), Var "var_z_3")))
        when x = x2 && x = x3 && y = y2 && x <> "var_x_7" &&
             refreshed_from "x" x && refreshed_from "y" y ->
       print_endline "coqterms binder refresh checks passed"
   | tm2 ->
-      Printf.eprintf "FAIL refresh_bvars_again: got %s\n" (string_of_coqterm tm2);
+      Printf.eprintf "FAIL refresh_bvars: got %s\n" (string_of_coqterm tm2);
       exit 1

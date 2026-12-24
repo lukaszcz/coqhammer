@@ -723,18 +723,8 @@ and emit_prop_case axname vars lhs indname indty params params_num
   in
   if indexing = None then log 2 ("case-index-omitted: " ^ axname);
   let close_fol body =
-    let rec close ctx = function
-      | (name, ty) :: rest ->
-         if Coq_typing.check_prop ctx ty then
-           prop_to_formula ctx ty >>= fun premise ->
-           close ((name, ty) :: ctx) rest >>= fun r ->
-           return (mk_impl premise r)
-         else
-           close ((name, ty) :: ctx) rest >>= fun r ->
-           return (mk_forall name type_any r)
-      | [] -> return body
-    in
-    close [] vars
+    make_fol_forall ~keep_premises:true ~convert_body:(fun _ body -> return body)
+      [] vars body
   in
   let quantify lower args body =
     let rec loop ctx = function
@@ -799,14 +789,6 @@ and case_aux_value vars indname matched_term return_type raw_return_type params_
   let fallback_scrutinee_ty =
     get_case_scrutinee_type indty return_type params_num
   in
-  let scrutinee_ty =
-    if Coq_typing.check_prop ctx fallback_scrutinee_ty then
-      match infer_term_type ctx matched_term with
-      | Some ty -> ty
-      | None -> fallback_scrutinee_ty
-    else
-      fallback_scrutinee_ty
-  in
   (* get_case_scrutinee_type reads the type off the return predicate, so for
      an indexed family it mentions the predicate's own index binders, which
      nothing here binds.  The binder standing for the scrutinee must be typed
@@ -817,16 +799,16 @@ and case_aux_value vars indname matched_term return_type raw_return_type params_
      against a context too short for it. *)
   let is_closed ty = term_fvars_subset (List.map fst vars) ty in
   let scrutinee_ty =
-    if is_closed scrutinee_ty then
-      Some scrutinee_ty
+    if is_closed fallback_scrutinee_ty &&
+       not (Coq_typing.check_prop ctx fallback_scrutinee_ty)
+    then
+      fallback_scrutinee_ty
     else
-      match infer_term_type ctx matched_term with
-      | Some ty when is_closed ty -> Some ty
-      | _ -> None
+      Option.default fallback_scrutinee_ty (infer_term_type ctx matched_term)
   in
-  match scrutinee_ty with
-  | None -> return None
-  | Some scrutinee_ty ->
+  if not (is_closed scrutinee_ty) then
+    return None
+  else
   let scrutinee_is_prop = Coq_typing.check_prop ctx scrutinee_ty in
   let aux_case = Lam(z, scrutinee_ty,
                      Case(indname, Var(z), return_type, raw_return_type,
@@ -870,10 +852,6 @@ and emit_case_link axname vars lhs indname matched_term return_type
 
 and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
-  let dependency_owner =
-    if axname0 = "" then !translation_owner
-    else Atp_names.drop_def_prefix axname0
-  in
   let collapse_prop_singleton vars indname constrs params params_num branches =
     match constrs, branches with
     | [cname], [(n, branch)] ->
@@ -927,10 +905,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
               (* Every emitted case equation relies on the structural theory
                  of its scrutinee, including proposition-valued matches
                  translated as lower/upper bounds. *)
-              Lift_dependencies.record indname;
-              Translation_effects.case_dependency dependency_owner indname;
-              if !translation_owner <> dependency_owner then
-                Translation_effects.case_dependency !translation_owner indname
+              deliver_dependencies [indname]
             in
             if returns_proposition (List.rev vars) return_type
             then
@@ -1000,7 +975,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                  performs from the occurrence indices, so without them the
                  equation is not merely coarse but inconsistent, exactly the
                  hazard the fording comment above describes. *)
-              let regular_case ~collapses_solved_args () =
+              let regular_case ?(collapses_solved_args = false) () =
                 match matched_term with
                 | Var scrutinee when var_occurs scrutinee lhs ->
                    let pruning_data =
@@ -1116,11 +1091,11 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                       Their solved arguments are informative and therefore
                       survive in the translated pattern, so an unforded branch
                       equation stays coarse rather than inconsistent. *)
-                   regular_case ~collapses_solved_args:false ()
+                   regular_case ()
                 | Coq_erasure.CEmpty | Coq_erasure.CPropSingleton | Coq_erasure.CRegular ->
-                   regular_case ~collapses_solved_args:false ()
+                   regular_case ()
               else
-                regular_case ~collapses_solved_args:false ()
+                regular_case ()
             end
          | _ -> internal_error "case scrutinee declaration is not inductive"
        end
@@ -1176,7 +1151,8 @@ and convert ctx tm =
 and convert_bare ctx tm =
   debug 3 (fun () -> print_header "convert" tm ctx);
   match tm with
-  | Quant(op, binder) ->
+  | Quant(op, ((_, ty, _) as binder)) ->
+     assert (ty <> type_any);
      convert_quant ctx op binder prop_to_formula
   | Equal(x, y) ->
      convert_term ctx x >>= fun x1 ->
@@ -1400,7 +1376,6 @@ and convert_bare ctx tm =
       failwith "convert"
 
 and convert_quant ctx op (name, ty, body) convert_body =
-  assert (ty <> type_any);
   let mk = if op = "!" then mk_impl else mk_and in
   if Coq_typing.check_prop ctx ty then
     prop_to_formula ctx ty >>= fun guard ->
@@ -1436,14 +1411,7 @@ and prop_to_formula ctx tm =
   debug 3 (fun () -> print_header "prop_to_formula" tm ctx);
   match tm with
   | Prod(vname, ty1, ty2) ->
-     if Coq_typing.check_prop ctx ty1 then
-       prop_to_formula ctx ty1 >>= fun tm1 ->
-       prop_to_formula ctx (subst_proof vname ty1 ty2) >>= fun tm2 ->
-       return (mk_impl tm1 tm2)
-     else
-       make_guard ((vname, ty1) :: ctx) ty1 (Var(vname)) >>= fun tm1 ->
-       prop_to_formula ((vname, ty1) :: ctx) ty2 >>= fun tm2 ->
-       return (mk_forall vname type_any (mk_impl tm1 tm2))
+     convert_quant ctx "!" (vname, ty1, ty2) prop_to_formula
   | _ ->
      convert_bare ctx tm
 
@@ -1683,8 +1651,7 @@ and make_guarded_forall ctx vars cont =
   binder_guards ctx vars >>= fun (guards, ctx) ->
   cont ctx >>= fun r ->
   return
-    (List.fold_right
-       (fun (name, guard) r -> mk_forall name type_any (mk_impl guard r))
+    (mk_long (fun name guard r -> mk_forall name type_any (mk_impl guard r))
        guards r)
 
 (* The guard of each of the variables [vars] bound after [ctx], in the
@@ -1709,109 +1676,83 @@ and close vars cont =
   if !opt_closure_guards then
     make_guarded_forall [] vars cont
   else
-    let rec hlp ctx vars =
-      match vars with
-      | (name, ty) :: vars2 ->
-         begin
-           hlp ((name, ty) :: ctx) vars2 >>= fun r ->
-           return (mk_forall name type_any r)
-         end
-      | [] ->
-         cont ctx
-    in
-    hlp [] vars
+    cont (vars_to_ctx vars) >>= fun r ->
+    return (mk_long (fun name _ r -> mk_forall name type_any r) vars r)
 
 (* Validate an application by translating it first and reading the actual
    retained spine; syntactic proof tests are only approximations of the
-   conversion path and must never authorize an equation or schema reuse. *)
+   conversion path and must never authorize an equation or schema reuse.  A
+   rejected application contributes neither axioms nor ownership/structural-
+   delivery effects; an accepted one is returned with the structural
+   dependencies it delivered. *)
 and translate_schema_application ctx schema_name schema_ctx subst =
-  let candidate = convert ctx (mk_long_app (Const schema_name) subst) in
+  let (candidate, speculation) =
+    speculate_translation (fun () ->
+      convert ctx (mk_long_app (Const schema_name) subst))
+  in
   match flatten_app (fst candidate) with
   | Const name, args
       when name = schema_name && List.length args = retained_context_arity schema_ctx ->
-     Some candidate
-  | _ -> None
+     commit_speculation speculation;
+     Some (candidate, speculation.spec_dependencies)
+  | _ ->
+     discard_speculation speculation;
+     None
 
 and remove_lambda ctx tm =
   debug 3 (fun () -> print_header "remove_lambda" tm ctx);
-  (* Set when the value returned below names an already-registered lift instead
-     of minting one, so that the dependencies collected on the way are not
-     attributed to that shared symbol; see [with_lift_dependencies]. *)
-  let reuses_lift = ref false in
-  with_lift_dependencies ~reuses_lift (fun () ->
-    let key = Hashing.canonical_key ctx tm in
-    let cctx = Hashing.key_context key
-    and ctm = Hashing.key_term key in
-    (* The link is looked up before the lift minted below registers itself, so
-       that lift cannot match itself.  It is computed once here and shared by
-       both the instance-reuse path and the minting path.  Deferred because an
-       exact cache hit needs no link at all, and the lookup is a registry scan
-       over every lambda lift examined so far: forcing it eagerly would pay
-       that scan once per lambda occurrence instead of once per minted lift.
-       Every path that does need it forces it before anything registers. *)
-    let link = lazy (Hashing.find_lift_link "lam" cctx ctm) in
-    (* When a lambda is a syntactic instance of a schema available in this
-       declaration, applying the schema symbol to the matching substitution
-       names exactly the same Coq term.  Reuse is authorized only after that
-       candidate application has gone through the real conversion path and its
-       retained arity has been checked.  A rejected attempt contributes neither
-       axioms nor ownership/structural-delivery effects. *)
-    let reuse_instance () =
-      match Lazy.force link with
-      | Some link when not link.Hashing.ll_new_is_schema &&
-                       Lift_owners.mem link.Hashing.ll_name !translation_owner &&
-                       binder_erasure_profile cctx ctm =
-                         binder_erasure_profile link.Hashing.ll_ctx link.Hashing.ll_tm ->
-         let schema_key =
-           Hashing.canonical_pair_key link.Hashing.ll_ctx link.Hashing.ll_tm
-         in
-         begin match Hashing.find_key "" coqterm_hash schema_key with
-         | None -> None
-         | Some schema ->
-            let (candidate, speculation) =
-              speculate_translation (fun () ->
-                translate_schema_application cctx link.Hashing.ll_name
-                  link.Hashing.ll_ctx link.Hashing.ll_subst)
-            in
-            begin match candidate with
-            | None ->
-               discard_speculation speculation;
-               None
-            | Some candidate ->
-               commit_speculation speculation;
-               reuses_lift := true;
-               let value = replay schema >> candidate in
-               (* Cache the instance under its own key, so a further occurrence
-                  of the same lambda is an exact hit instead of re-running the
-                  registry scan and the speculative translation -- which would
-                  also make reuse depend on the registry's examination cap.
+  let key = Hashing.canonical_key ctx tm in
+  let cctx = Hashing.key_context key
+  and ctm = Hashing.key_term key in
+  (* The link is looked up before the lift minted below registers itself, so
+     that lift cannot match itself.  It is computed once here and shared by
+     both the instance-reuse path and the minting path.  Deferred because an
+     exact cache hit needs no link at all, and the lookup is a registry scan
+     over every lambda lift examined so far: forcing it eagerly would pay
+     that scan once per lambda occurrence instead of once per minted lift.
+     Every path that does need it forces it before anything registers. *)
+  let link = lazy (Hashing.find_lift_link "lam" cctx ctm) in
+  (* When a lambda is a syntactic instance of a schema available in this
+     declaration, applying the schema symbol to the matching substitution
+     names exactly the same Coq term.  Reuse is authorized only after that
+     candidate application has gone through the real conversion path and its
+     retained arity has been checked ([translate_schema_application]). *)
+  let reuse_instance () =
+    match Lazy.force link with
+    | Some link when not link.Hashing.ll_new_is_schema &&
+                     Lift_owners.mem link.Hashing.ll_name !translation_owner &&
+                     binder_erasure_profile cctx ctm =
+                       binder_erasure_profile link.Hashing.ll_ctx link.Hashing.ll_tm ->
+       let schema_key =
+         Hashing.canonical_pair_key link.Hashing.ll_ctx link.Hashing.ll_tm
+       in
+       Option.bind (Hashing.find_key "" coqterm_hash schema_key) (fun schema ->
+         translate_schema_application cctx link.Hashing.ll_name
+           link.Hashing.ll_ctx link.Hashing.ll_subst
+         |> Option.map (fun (candidate, dependencies) ->
+              let value = replay schema >> candidate in
+              (* Cache the instance under its own key, so a further occurrence
+                 of the same lambda is an exact hit instead of re-running the
+                 registry scan and the speculative translation -- which would
+                 also make reuse depend on the registry's examination cap.
 
-                  Only when the speculation contributed no dependencies: an
-                  exact hit re-translates nothing, so all it can deliver is the
-                  theory recorded for its head symbol.  Since a reusing
-                  occurrence must not extend that symbol's entry, caching an
-                  instance whose arguments did contribute structural
-                  dependencies would silently under-deliver them on replay.
-                  Such instances keep re-speculating per occurrence. *)
-               Some
-                 (rename_lift key
-                    (if speculation.spec_dependencies = [] then
-                       insert_lift "" key value
-                     else value))
-            end
-         end
-      | _ -> None
-    in
-    let reuse =
-      match Hashing.find_key "" coqterm_hash key with
-      | Some entry ->
-         reuses_lift := true;
-         Some (rename_lift key (replay entry))
-      | None -> reuse_instance ()
-    in
-    match reuse with
-    | Some result -> result
-    | None ->
+                 Only when the speculation contributed no dependencies: an
+                 exact hit re-translates nothing, so all it can deliver is the
+                 theory recorded for its head symbol.  Since a reusing
+                 occurrence must not extend that symbol's entry, caching an
+                 instance whose arguments did contribute structural
+                 dependencies would silently under-deliver them on replay.
+                 Such instances keep re-speculating per occurrence. *)
+              rename_lift key
+                (if dependencies = [] then insert_lift "" key value else value)))
+    | _ -> None
+  in
+  let reuse () =
+    match Hashing.find_key "" coqterm_hash key with
+    | Some entry -> Some (rename_lift key (replay entry))
+    | None -> reuse_instance ()
+  in
+  with_lift_dependencies ~reuse (fun () ->
     find_or_insert_lift "" key
       begin fun cctx ctm ->
         let name = Atp_names.lam_name (unique_id ())
@@ -1996,20 +1937,14 @@ and add_link_axiom name cctx ctm link =
      let vars = ctx_to_vars inst_ctx in
      (* Matching is syntactic on unerased terms, so a surviving schema-context
         variable may be instantiated by a proof which conversion drops.  Run
-        the same checked application path used by lambda schema reuse.  Its
-        speculative side axioms and dependency deliveries are retained only if
-        the translated spine has the symbol's real definition arity. *)
-     let (rhs, speculation) =
-       speculate_translation (fun () ->
-         translate_schema_application inst_ctx schema_name schema_ctx link.ll_subst)
-     in
-     begin match rhs with
+        the same checked application path used by lambda schema reuse. *)
+     begin match
+       translate_schema_application inst_ctx schema_name schema_ctx link.ll_subst
+     with
      | None ->
-        discard_speculation speculation;
         Lift_stats.count "link.arg_erasure_mismatch";
         return ()
-     | Some rhs ->
-        commit_speculation speculation;
+     | Some (rhs, _) ->
         (* Built through the same path [add_def_eq_type_axiom] uses, so arity
            and [$HasType] handling are unchanged. *)
         close vars

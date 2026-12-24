@@ -359,14 +359,10 @@ let top_tag tm =
 let registries : (string, lift_registry) Hashtbl.t = Hashtbl.create 8
 
 let get_registry kind =
-  try
-    Hashtbl.find registries kind
-  with Not_found ->
-    let reg = { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0;
-                lr_counters = zero_counters }
-    in
-    Hashtbl.add registries kind reg;
-    reg
+  Hhlib.find_or_add registries kind
+    (fun () ->
+       { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0;
+         lr_counters = zero_counters })
 
 (* The undoings of what was done within the innermost scope of a kind
    ([tentatively]), the latest first; [None] outside every scope of the

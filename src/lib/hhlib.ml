@@ -1,7 +1,5 @@
 module StringSet = Set.Make(String)
 
-let comp f g x = f (g x)
-
 let strset_from_lst lst = List.fold_left (fun a x -> StringSet.add x a) StringSet.empty lst
 
 let mk_pairs lst =

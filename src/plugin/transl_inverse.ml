@@ -325,13 +325,10 @@ let template_stages indname instance =
            Coq_erasure.informative_index_mask (List.rev param_formals) formals
          in
          (* each variable with whether it is a proof *)
-         let rec classify prefix = function
-           | [] -> []
-           | (name, ty) :: rest ->
-              (name, ty, Coq_typing.check_prop prefix ty)
-              :: classify ((name, ty) :: prefix) rest
+         let classified =
+           List.map2 (fun (name, ty) informative -> (name, ty, not informative))
+             vars (Coq_erasure.informative_index_mask [] vars)
          in
-         let classified = classify [] vars in
          let proof_casts () =
            List.fold_left
              (fun sub (name, ty, proof) ->
@@ -439,8 +436,8 @@ let declaration_template indname =
 
 (* Whether the generic inverse of [indname], [Prop]-sorted with [prop], is
    switched on: inversion axioms are on for its sort and it is not [eq].
-   The callers check that every constructor is declared and that a data
-   family is not a subset at the declaration. *)
+   [template_stages] and [optional_scope] check that every constructor is
+   declared and that a data family is not a subset at the declaration. *)
 let inversion_switched_on indname ~prop =
   if prop then
     opt_prop_inversion_axioms &&
@@ -879,9 +876,8 @@ let make_cover indname args =
      in
      let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
      let delivered =
-       let names = Hashtbl.create 64 in
-       List.iter (fun (name, _) -> Hashtbl.replace names name ()) (axioms []);
-       Hashtbl.mem names
+       let names = Hhlib.strset_from_lst (List.map fst (axioms [])) in
+       fun name -> Hhlib.StringSet.mem name names
      in
      (walk_cover ~inverse
         { co_targets = (fun node -> node.nd_targets);

@@ -164,8 +164,6 @@ val is_sort : coqterm -> bool
 type forded_index = {
   ford_arg : string;
   (** Name of the constructor argument this index position solves. *)
-  ford_arg_index : int;
-  (** Its zero-based position in the non-parameter constructor telescope. *)
   ford_index_pos : int;
   (** The zero-based index position that fords it. *)
   ford_value : coqterm;

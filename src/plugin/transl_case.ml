@@ -9,10 +9,10 @@ open Transl_state
 (* Reachability of a branch *)
 
 (* Declared constructor telescopes, keyed on the constructor name and holding
-   what [destruct_type_app] returns for it: the whole declared type evaluated
-   and every binder refreshed.  The rigid-clash recursion asks for the same
-   telescope at every node it visits and at every occurrence it is run over,
-   and the answer is a function of [Defhash] alone.  The names
+   what [Coq_typing.get_type_args] returns for it: the whole declared type
+   evaluated and every binder refreshed.  The rigid-clash recursion asks for
+   the same telescope at every node it visits and at every occurrence it is
+   run over, and the answer is a function of [Defhash] alone.  The names
    [refresh_varname] mints are unique for the life of a translation, so a
    telescope handed out twice is as capture-free as a freshly destructed one. *)
 let constructor_formals_hash : (string, (string * coqterm) list) Hashtbl.t =
@@ -20,11 +20,7 @@ let constructor_formals_hash : (string, (string * coqterm) list) Hashtbl.t =
 
 let constructor_formals cname =
   Hhlib.find_or_add constructor_formals_hash cname
-    (fun () ->
-       let (_, _, cargs) =
-         Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
-       in
-       cargs)
+    (fun () -> Coq_typing.get_type_args (coqdef_type (Defhash.find cname)))
 
 (* Constructor applications are rigid only at constructor heads.  Equal heads
    may still clash in any corresponding informative argument, including
@@ -155,25 +151,19 @@ let subst_proof_args base_ctx args body =
        if Coq_typing.check_prop ctx ty then Some (mk_proof_cast ty) else None)
 
 let refresh_case_args vars args =
-  let refresh_name used name =
-    if List.mem name used then
-      refresh_varname name
-    else
-      name
-  in
-  let subst_renamings renamings tm =
-    List.fold_left
-      (fun tm (name, name2) ->
-         if name = name2 then tm else substvar name (Var name2) tm)
-      tm renamings
-  in
   let rec hlp used renamings acc args =
     match args with
     | [] -> List.rev acc
     | (name, ty) :: args2 ->
-       let name2 = refresh_name used name in
-       let ty2 = subst_renamings renamings ty in
-       hlp (name2 :: used) ((name, name2) :: renamings) ((name2, ty2) :: acc) args2
+       let ty2 = subst_occurring renamings ty in
+       let (name2, renamings) =
+         if List.mem name used then
+           let name2 = refresh_varname name in
+           (name2, (name, Var name2) :: renamings)
+         else
+           (name, renamings)
+       in
+       hlp (name2 :: used) renamings ((name2, ty2) :: acc) args2
   in
   hlp (List.map fst vars) [] [] args
 
@@ -182,13 +172,11 @@ let refresh_case_args vars args =
    index patterns, which must keep referring to the arguments the branch
    now binds. *)
 let refresh_case_terms args0 args tms =
-  List.map
-    (fun tm ->
-       List.fold_left2
-         (fun tm (name, _) (name2, _) ->
-            if name = name2 then tm else substvar name (Var name2) tm)
-         tm args0 args)
-    tms
+  let renamings =
+    List.map2 (fun (name, _) (name2, _) -> (name, Var name2)) args0 args
+    |> List.filter (fun (name, tm) -> tm <> Var name)
+  in
+  List.map (subst_occurring renamings) tms
 
 (* The preparation every case branch shares, whichever equation shape the
    branch ends up in: the constructor telescope is refreshed away from the

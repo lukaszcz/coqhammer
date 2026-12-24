@@ -78,16 +78,19 @@ end
    translation is on trial. *)
 module Translation_effects : sig
   type delivery
-  val case_dependency : string (* owner *) -> string -> unit
   (* makes lambda lifts available to the declaration being translated *)
   val own_lambdas : string list -> unit
 end
 
-(* [with_lift_dependencies ~reuses_lift make] is [make ()], a lift, with its
-   dependencies recorded for its symbol and delivered.  [make] sets
-   [reuses_lift] when the symbol was registered before; the dependencies are
-   then delivered and not recorded. *)
-val with_lift_dependencies : ?reuses_lift:bool ref ->
+(* Delivers the given structural dependencies to the declaration being
+   translated and to the lift being built around it, if any. *)
+val deliver_dependencies : string list -> unit
+
+(* [with_lift_dependencies ~reuse make] is the lift [make ()] with its
+   dependencies recorded for its symbol and delivered, unless [reuse ()] gives
+   a lift whose symbol was registered before: its dependencies are delivered
+   and not recorded. *)
+val with_lift_dependencies : ?reuse:(unit -> coqterm axioms_monad option) ->
   (unit -> coqterm axioms_monad) -> coqterm axioms_monad
 
 (* The dependencies and the effects that a translation held back. *)

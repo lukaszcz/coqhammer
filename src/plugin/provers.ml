@@ -348,29 +348,23 @@ let remove_files files =
     List.iter (fun f -> if Sys.file_exists f then Sys.remove f) files
 
 let call_prover (enabled, pname, fmt, call, extract) base ofname cont =
-  let clean () = remove_files [ofname] in
-  if !enabled then
-    try
+  let log msg =
+    if !Opt.debug_mode || !Opt.gs_mode = 0 then Msg.info msg
+  in
+  let run () =
+    log ("Running " ^ pname ^ "...");
+    if call (base ^ Tptp_out.extension fmt) ofname then
+      Some (extract ofname)
+    else
       begin
-        if !Opt.debug_mode || !Opt.gs_mode = 0 then
-          Msg.info ("Running " ^ pname ^ "...");
-        if call (base ^ Tptp_out.extension fmt) ofname then
-          begin
-            let info = extract ofname in
-            clean ();
-            (pname, info)
-          end
-        else
-          begin
-            if !Opt.debug_mode || !Opt.gs_mode = 0 then
-              Msg.info (pname ^ " failed");
-            clean ();
-            cont ()
-          end
+        log (pname ^ " failed");
+        None
       end
-    with e ->
-      clean ();
-      raise e
+  in
+  if !enabled then
+    match Hhlib.protect (fun () -> remove_files [ofname]) run with
+    | Some info -> (pname, info)
+    | None -> cont ()
   else
     cont ()
 
@@ -437,10 +431,14 @@ let prepare_atp deps1 hyps deps goal =
   name, depnames
 
 let write_atp deps1 hyps deps goal =
-  let problem = lazy (prepare_atp deps1 hyps deps goal) in
+  let problem =
+    lazy
+      (let name, depnames = prepare_atp deps1 hyps deps goal in
+       (name, Coq_transl.get_axioms (name :: depnames)))
+  in
   fun fmt oc ->
-    let name, depnames = Lazy.force problem in
-    Coq_transl.output_problem fmt oc name depnames
+    let name, axioms = Lazy.force problem in
+    Coq_transl.output_problem_axioms fmt oc name axioms
 
 let write_atp_files files deps1 hyps deps goal =
   let name, depnames = prepare_atp deps1 hyps deps goal in
@@ -562,17 +560,14 @@ let command_succeeds cmd =
 let z3_supports_tptp bin =
   let fname = Opt.temp_file "coqhammer-z3-detect" ".p" in
   try
-    let oc = open_out fname in
-    output_string oc "fof(coqhammer_z3_detect, conjecture, $true).\n";
-    close_out oc;
-    let ret = command_succeeds (z3_name bin ^ " " ^ z3_call_args bin fname) in
-    Sys.remove fname;
-    ret
-  with e ->
-    begin
-      try Sys.remove fname with _ -> ()
-    end;
-    if recoverable e then false else raise e
+    Hhlib.protect (fun () -> Sys.remove fname)
+      begin fun () ->
+        let oc = open_out fname in
+        output_string oc "fof(coqhammer_z3_detect, conjecture, $true).\n";
+        close_out oc;
+        command_succeeds (z3_name bin ^ " " ^ z3_call_args bin fname)
+      end
+  with e when recoverable e -> false
 
 let detect_z3 () =
   if command_succeeds "z3_tptp -h" then

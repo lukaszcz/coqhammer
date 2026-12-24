@@ -166,12 +166,7 @@ module Lift_owners = struct
   let clear () = Hashtbl.clear table
   let add names owner =
     let symbols =
-      match Hashtbl.find_opt table owner with
-      | Some symbols -> symbols
-      | None ->
-         let symbols = Hashtbl.create 16 in
-         Hashtbl.add table owner symbols;
-         symbols
+      Hhlib.find_or_add table owner (fun () -> Hashtbl.create 16)
     in
     List.iter (fun name -> Hashtbl.replace symbols name ()) names
   let mem name owner =
@@ -225,8 +220,10 @@ module Translation_effects = struct
     | effects :: _ -> effects := delivery :: !effects
     | [] -> apply delivery
 
-  let case_dependency owner indname =
-    if owner <> "" then record (Case_dependency(owner, indname))
+  (* The declaration being translated depends on [indname]. *)
+  let case_dependency indname =
+    if !translation_owner <> "" then
+      record (Case_dependency(!translation_owner, indname))
 
   (* The declaration being translated owns the lambda lifts [names]. *)
   let own_lambdas names =
@@ -246,7 +243,7 @@ end
 let deliver_dependencies dependencies =
   List.iter
     (fun dependency ->
-       Translation_effects.case_dependency !translation_owner dependency;
+       Translation_effects.case_dependency dependency;
        Lift_dependencies.record dependency)
     dependencies
 
@@ -258,29 +255,26 @@ let collecting_dependencies make =
   let result = Hhlib.with_ref collectors (dependencies :: !collectors) make in
   (result, !dependencies)
 
-(* [make] sets [reuses_lift] when the value it returns reuses a lift symbol
-   that is already registered -- a replayed cache entry, or a schema applied to
-   a matching substitution -- instead of minting one of its own.  The
-   distinction decides who owns the structural theory collected while [make]
-   ran.  When a lift is minted, those dependencies are properties of the lifted
-   term itself and belong to the new symbol permanently.  When a symbol is
-   reused they are properties of THIS occurrence only -- typically of
-   converting the substitution arguments -- and attaching them to the shared
-   symbol would deliver inversion and discrimination theory for inductives the
-   symbol never inspects to every later user of it.
-
-   Either way the occurrence itself needs the union of the symbol's recorded
-   theory and its own dependencies; in the minting case [add] followed by
-   [find] computes exactly that union, so one expression serves both and only
-   the [add] is suppressed on reuse. *)
-let with_lift_dependencies ?reuses_lift make =
-  let (result, dependencies) =
-    collecting_dependencies make
-  in
-  let reused =
-    match reuses_lift with
-    | Some flag -> !flag
-    | None -> false
+(* [reuse ()], if it is given and gives a value, and [make ()] otherwise.  The
+   value of [reuse] reuses a lift symbol that is already registered -- a
+   replayed cache entry, or a schema applied to a matching substitution --
+   instead of minting one of its own.  The distinction decides who owns the
+   structural theory collected while the lift was built.  When a lift is
+   minted, those dependencies are properties of the lifted term itself and
+   belong to the new symbol permanently.  When a symbol is reused they are
+   properties of THIS occurrence only -- typically of converting the
+   substitution arguments -- and attaching them to the shared symbol would
+   deliver inversion and discrimination theory for inductives the symbol never
+   inspects to every later user of it.  Either way the occurrence itself needs
+   the union of the symbol's recorded theory and its own dependencies; in the
+   minting case [add] followed by [find] computes exactly that union, so one
+   expression serves both and only the [add] is suppressed on reuse. *)
+let with_lift_dependencies ?(reuse = fun () -> None) make =
+  let ((reused, result), dependencies) =
+    collecting_dependencies (fun () ->
+      match reuse () with
+      | Some lift -> (true, lift)
+      | None -> (false, make ()))
   in
   let delivered =
     match flatten_app (fst result) with
