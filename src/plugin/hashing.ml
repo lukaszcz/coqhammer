@@ -616,8 +616,7 @@ let find_lift_link kind cctx ctm =
           (match link with Some l when l.ll_new_is_schema -> 1 | _ -> 0) };
   link
 
-(* The counters accumulate over the whole process for the diagnostic; only
-   [reset_counters] clears them. *)
+(* The counters accumulate over the whole process for the diagnostic. *)
 let clear_lifts () =
   Hashtbl.iter
     begin fun _ reg ->
@@ -666,10 +665,9 @@ let check_key_scope ctx tm =
     List.filter (fun name -> not (List.mem_assoc name ctx)) (get_free_varnames tm)
   in
   if escaped <> [] then
-    raise (Hammer_errors.HammerError
-             ("internal translation error: free variables " ^
-              String.concat ", " escaped ^ " escape the context of " ^
-              string_of_coqterm tm))
+    internal_error
+      ("free variables " ^ String.concat ", " escaped ^ " escape the context of " ^
+       string_of_coqterm tm)
 
 let canonical_key ctx tm =
   check_key_scope ctx tm;

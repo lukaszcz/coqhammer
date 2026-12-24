@@ -114,6 +114,18 @@ let add_typing_axiom name ty =
 let skip_refinement_decl_axioms indname =
   opt_dependent_types && Coq_erasure.is_subset_decl indname
 
+(* The closure over [vars] of [body], which [convert_body] translates, with the
+   guards of the variables if [guards] or [opt_closure_guards]. *)
+let quantify ~guards convert_body vars body =
+  if !opt_closure_guards || guards then
+    let rec guarded ctx = function
+      | Quant("!", binder) -> convert_quant ctx "!" binder guarded
+      | tm -> convert_body ctx tm
+    in
+    guarded [] (mk_long_forall vars body)
+  else
+    make_fol_forall ~convert_body [] vars body
+
 let add_injection_axioms params_num constr =
   debug 2 (fun () -> print_endline ("add_injection_axioms: " ^ constr));
   let ty = coqdef_type (Defhash.find constr)
@@ -144,60 +156,29 @@ let add_injection_axioms params_num constr =
     | [] -> Const("$True")
     | conjs -> join_left mk_and conjs
   in
-  let rec hlp arg_index ctx ty1 ty2 args1 args2 conjs =
+  (* The variables, a pair for each argument, are in [vars], the last first. *)
+  let rec add_axiom_for arg_index vars ty1 ty2 args1 args2 conjs =
     match ty1, ty2 with
     | Prod(name1, lty1, value1), Prod(name2, lty2, value2) ->
       let lname1 = refresh_varname name1
       and lname2 = refresh_varname name2
       in
-      let lvalue1 = simple_subst name1 (Var(lname1)) value1
-      and lvalue2 = simple_subst name2 (Var(lname2)) value2
-      in
-      let conjs2 =
-        add_arg_eq (arg_index < params_num) ctx lty1 lname1 lname2 conjs
-      in
-      mk_forall lname1 lty1
-        (mk_forall lname2 lty2
-           (hlp (arg_index + 1) ((lname1, lty1) :: (lname2, lty2) :: ctx)
-              lvalue1 lvalue2 (Var(lname1) :: args1) (Var(lname2) :: args2) conjs2))
+      add_axiom_for (arg_index + 1) ((lname2, lty2) :: (lname1, lty1) :: vars)
+        (simple_subst name1 (Var(lname1)) value1)
+        (simple_subst name2 (Var(lname2)) value2)
+        (Var(lname1) :: args1) (Var(lname2) :: args2)
+        (add_arg_eq (arg_index < params_num) vars lty1 lname1 lname2 conjs)
     | _ ->
-      mk_impl
-        (mk_eq (mk_long_app (Const(constr)) (List.rev args1))
-           (mk_long_app (Const(constr)) (List.rev args2)))
-        (conjoin conjs)
-  in
-  let rec hlp2 arg_index ctx ty1 ty2 args1 args2 conjs =
-    match ty1, ty2 with
-    | Prod(name1, lty1, value1), Prod(name2, lty2, value2) ->
-      let lname1 = refresh_varname name1
-      and lname2 = refresh_varname name2
-      in
-      let lvalue1 = simple_subst name1 (Var(lname1)) value1
-      and lvalue2 = simple_subst name2 (Var(lname2)) value2
-      in
-      let conjs2 =
-        add_arg_eq (arg_index < params_num) ctx lty1 lname1 lname2 conjs
-      in
-      (hlp2 (arg_index + 1) ((lname1, lty1) :: (lname2, lty2) :: ctx)
-         lvalue1 lvalue2 (Var(lname1) :: args1) (Var(lname2) :: args2) conjs2)
-      >>= fun r ->
-      return (mk_forall lname1 type_any (mk_forall lname2 type_any r))
-    | _ ->
-      prop_to_formula ctx
+      quantify ~guards:opt_injectivity_guards prop_to_formula (List.rev vars)
         (mk_impl
            (mk_eq (mk_long_app (Const(constr)) (List.rev args1))
               (mk_long_app (Const(constr)) (List.rev args2)))
-           (conjoin conjs))
+           (conjoin conjs)) >>= fun ax ->
+      add_axiom (mk_axiom (Atp_names.inj_name constr) ax)
   in
   match ty with
   | Prod(_) ->
-     begin
-       if !opt_closure_guards || opt_injectivity_guards then
-         prop_to_formula [] (hlp 0 [] ty ty [] [] [])
-       else
-         hlp2 0 [] ty ty [] [] []
-     end >>= fun ax ->
-     add_axiom (mk_axiom (Atp_names.inj_name constr) ax)
+     add_axiom_for 0 [] ty ty [] [] []
   | _ ->
      return ()
 
@@ -208,16 +189,7 @@ let add_discrimination name num terms =
   if count < 2 then
     return ()
   else
-    let quantify convert_body vars body =
-      if !opt_closure_guards || opt_discrimination_guards then
-        let rec guarded ctx = function
-          | Quant("!", binder) -> convert_quant ctx "!" binder guarded
-          | tm -> convert_body ctx tm
-        in
-        guarded [] (mk_long_forall vars body)
-      else
-        make_fol_forall ~convert_body [] vars body
-    in
+    let quantify = quantify ~guards:opt_discrimination_guards in
     (* Each pair needs one literal. Alternatively, one unary predicate per
        bit of the ordinal separates the images. A model of the pairwise
        disequalities can interpret each bit as the union of the guarded images

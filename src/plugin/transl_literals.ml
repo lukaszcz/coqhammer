@@ -5,6 +5,7 @@
    as those of an array, and a short term may have a long value, so values are
    stated only while there is room in proportion to the size of the problem. *)
 
+open Hammer_lib
 open Coqterms
 open Evaluation
 
@@ -75,14 +76,14 @@ let head name =
   | Some v -> Value v
   | None when is_logop name || Atp_names.is_reserved_name name -> Unknown
   | None ->
-    match Nametab.global_of_path (Libnames.path_of_string name) with
-    | Names.GlobRef.IndRef ind ->
+    match Hhutils.find_global_name name with
+    | Some (Names.GlobRef.IndRef ind) ->
        let (_, mip) = Inductive.lookup_mind_specif (Global.env ()) ind in
        Type (fst (argument_types mip.mind_user_arity), None)
-    | Names.GlobRef.ConstructRef ((ind, i) as c) ->
+    | Some (Names.GlobRef.ConstructRef ((ind, i) as c)) ->
        let (_, mip) = Inductive.lookup_mind_specif (Global.env ()) ind in
        Constructor (c, fst (argument_types mip.mind_user_lc.(i - 1)))
-    | Names.GlobRef.ConstRef c ->
+    | Some (Names.GlobRef.ConstRef c) ->
        let cb = Environ.lookup_constant c (Global.env ()) in
        let (types, result) = argument_types cb.const_type in
        let is_predicate = Constr.equal result Constr.mkProp in
@@ -100,7 +101,6 @@ let head name =
        | _ -> Unknown
        end
     | _ -> Unknown
-    | exception Not_found -> Unknown
 
 (* The length of the names in a term, with each literal counted [copies]
    times. *)
@@ -167,6 +167,13 @@ type search = {
   (* the terms of the axiom that have a variable of the pattern *)
   tried : unit Matching.Table.t;
   (* the values at which it was evaluated *)
+}
+
+(* Where a term is read: the axiom that it is of, and the variables there that
+   are types or propositions. *)
+type context = {
+  source : axiom;
+  sorts : coqcontext;
 }
 
 (* The declaration of the variable [name], bound over [body], if its guard says
@@ -252,11 +259,9 @@ let full = ref false
 (* the literals that occur elsewhere than as a part of an array, last first *)
 let used = ref []
 let is_used = Hashtbl.create 64
-(* the axiom that is read *)
-let current = ref (new_axiom ~is_local:true 0 0)
 
-let reset () =
-  Evaluation.reset ();
+let clear () =
+  Evaluation.clear ();
   Hashtbl.reset heads;
   Hashtbl.reset literals;
   Hashtbl.reset lets;
@@ -284,16 +289,14 @@ let add_let_definition (name, ax) =
   if Atp_names.(is_let_name (drop_def_prefix name)) then add ax
 
 let head name =
-  match Hashtbl.find_opt heads name with
-  | Some head -> head
-  | None ->
-     let head = head name in
-     Hashtbl.add heads name head;
-     begin match head with
-     | Value v -> Hashtbl.add literals (Const name) (literal_type v)
-     | _ -> ()
-     end;
-     head
+  Hhlib.find_or_add heads name
+    (fun () ->
+       let head = head name in
+       begin match head with
+       | Value v -> Hashtbl.add literals (Const name) (literal_type v)
+       | _ -> ()
+       end;
+       head)
 
 let use ctx = function
   | { value = Some (Literal v); term = Const _ as tm; _ } ->
@@ -305,12 +308,12 @@ let use ctx = function
       is_computed; _ } ->
      if not (Matching.Table.mem patterns term) then begin
        Matching.Table.add patterns term ();
-       !current.patterns <-
-         { operation = Some term; needed; types = ctx;
+       ctx.source.patterns <-
+         { operation = Some term; needed; types = ctx.sorts;
            needs_literal =
              not is_computed
              && List.for_all (fun (_, ty) -> ty = None) needed }
-         :: !current.patterns
+         :: ctx.source.patterns
      end
   | _ -> ()
 
@@ -324,11 +327,11 @@ let occur ctx head args =
   if args <> [] && not is_connective then begin
     let terms = List.map (fun arg -> arg.term) in
     let all_terms = terms args in
-    !current.occurrences <-
-      { head; args = all_terms; types = ctx;
+    ctx.source.occurrences <-
+      { head; args = all_terms; types = ctx.sorts;
         computed = terms (List.filter (fun arg -> arg.is_computed) args);
         size = lazy (term_size (mk_long_app head all_terms)) }
-      :: !current.occurrences
+      :: ctx.source.occurrences
   end
 
 let unknown ?(is_computed = false) exact term =
@@ -366,7 +369,7 @@ let charge term tm =
   pay (written_size 1 term + Option.cata (written_size copies) 0 tm)
 
 (* The reading of [tm] and of its subterms.  States the values of the
-   operations.  [ctx] has the variables that are types or propositions. *)
+   operations. *)
 let rec visit ctx tm =
   match tm with
   | Const _ | App _ ->
@@ -387,14 +390,14 @@ let rec visit ctx tm =
      use ctx (visit ctx y);
      unknown no tm
   | Quant(_, (name, _, body)) ->
-     let ctx = sort_variable name body @ ctx in
+     let ctx = { ctx with sorts = sort_variable name body @ ctx.sorts } in
      use ctx (visit ctx body);
      unknown no tm
   | Var x ->
      (* No value depends on a type. *)
      { (unknown yes tm) with
        variables =
-         if List.assoc_opt x ctx = Some SortType then Some [] else None }
+         if List.assoc_opt x ctx.sorts = Some SortType then Some [] else None }
   | _ -> unknown no tm
 
 and visit_app ctx name head args =
@@ -402,10 +405,10 @@ and visit_app ctx name head args =
   let term = mk_long_app (Const name) terms in
   let exact =
     lazy (List.for_all (fun arg -> Lazy.force arg.exact) args
-          && Coq_erasure.keeps_arguments ctx name terms)
+          && Coq_erasure.keeps_arguments ctx.sorts name terms)
   in
   let is_computed =
-    has_computed args || List.mem term !current.computed
+    has_computed args || List.mem term ctx.source.computed
   in
   (* A constructor says nothing about the value of a variable in it, and the
      value of an operation is stated. *)
@@ -531,10 +534,10 @@ and type_arguments ctx types args =
        match arg with
        | { term = Var x; _ } ->
           let ty = List.nth_opt types i in
-          if List.mem_assoc x ctx then
+          if List.mem_assoc x ctx.sorts then
             arg
           else if ty = Some Sort then begin
-            !current.unsorted <- x :: !current.unsorted;
+            ctx.source.unsorted <- x :: ctx.source.unsorted;
             arg
           end else
             { arg with variables = Some [(x, Option.bind ty primitive_type)] }
@@ -561,8 +564,8 @@ let read_axioms ~local global =
   room := List.fold_left (fun n (_, axiom) -> n + axiom.own_room) 0 axioms;
   List.map
     (fun (formula, axiom) ->
-       current := axiom;
-       use [] (visit [] formula);
+       let ctx = { source = axiom; sorts = [] } in
+       use ctx (visit ctx formula);
        axiom)
     axioms
 
@@ -643,10 +646,10 @@ let instantiate terms { axiom; pattern; _ } { Matching.values; computed } =
       (List.map (fun { Matching.head; args; _ } -> mk_long_app head args) terms)
   in
   let instance_size = instance_size values in
-  current := instance;
+  let ctx = { source = instance; sorts = pattern.types } in
   if pay (List.fold_left (fun n tm -> n + instance_size tm) 0 terms) then
     List.iter
-      (fun tm -> ignore (visit pattern.types (simple_substs values tm)))
+      (fun tm -> ignore (visit ctx (simple_substs values tm)))
       terms;
   instance.occurrences
 
@@ -746,7 +749,8 @@ let literal_facts () =
    computed from a literal.  A problem may as well have [Z.lt 2 3] itself, but
    no literal is there, and the lemmas on [Z.lt] are for that. *)
 let facts ~local global =
-  reset ();
+  clear ();
+  Evaluation.reset ();
   List.iter add_let_definition (local @ global);
   let axioms = read_axioms ~local global in
   let size = List.fold_left (fun n axiom -> n + axiom.own_room) 0 axioms in

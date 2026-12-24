@@ -50,15 +50,13 @@ let find_def name =
   try Some (Defhash.find name) with e when Hammer_errors.recoverable e -> None
 
 let is_constructor name =
-  match Hashtbl.find_opt constructor_hash name with
-  | Some b -> b
-  | None ->
-     let rec target ty =
-       match ty with
-       | Prod(_, _, ty2) -> target ty2
-       | _ -> ty
-     in
-     let b =
+  let rec target ty =
+    match ty with
+    | Prod(_, _, ty2) -> target ty2
+    | _ -> ty
+  in
+  Hhlib.find_or_add constructor_hash name
+    (fun () ->
        match find_def name with
        | Some (_, Const c, ty, _) when c = name ->
           begin match flatten_app (target ty) with
@@ -69,10 +67,7 @@ let is_constructor name =
              end
           | _ -> false
           end
-       | _ -> false
-     in
-     Hashtbl.add constructor_hash name b;
-     b
+       | _ -> false)
 
 let clear_constructor_hash () = Hashtbl.clear constructor_hash
 
@@ -338,6 +333,12 @@ let check_prop ctx tm =
   | App(Const("~"), _) -> true
   | App(App(Const(c), _), _) when is_bin_logop c -> true
   | _ -> check_prop [] ctx tm
+
+let is_prop ctx ty =
+  try check_prop ctx ty with e when Hammer_errors.recoverable e -> false
+
+let is_informative ctx ty =
+  try not (check_prop ctx ty) with e when Hammer_errors.recoverable e -> false
 
 let check_proof_var ctx name =
   let rec pom ctx2 =

@@ -23,6 +23,9 @@ val constant_name : Names.Constant.t -> string
 (* Starts a new problem, with the steps for all its evaluations. *)
 val reset : unit -> unit
 
+(* Forgets the environment and the values of the last problem. *)
+val clear : unit -> unit
+
 (* Runs an evaluation with the steps of one.  The functions below have to be
    called in it, also through the values that they return. *)
 val bounded : (unit -> 'a) -> 'a

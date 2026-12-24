@@ -21,6 +21,10 @@ fail() { echo "fake_provers assertion FAILED: $*" >&2; status=1; }
 tactic() {
   awk -v b="begin $1" '$0 == b { on = 1 } on && /^Replace the hammer tactic with:/ { getline; print; exit }' "$out"
 }
+# The output from the line "begin <lemma>" on, or up to the line $2.
+section() {
+  awk -v b="begin $1" -v e="${2:-}" '$0 == b { on = 1 } e != "" && $0 == e { on = 0 } on' "$out"
+}
 
 calls=$(wc -l < "$tmp/argv")
 [ "$calls" -eq "$(wc -w <<< "$outputs")" ] || fail "$calls prover calls"
@@ -31,15 +35,15 @@ grep -Eq '^cvc5 .*--trigger-sel=max .*\.smt2$' "$tmp/argv" || fail "the CVC5 max
 [[ $(tactic minimize_fallback) == *use:*Nat.add_comm* ]] ||
   fail "minimize_fallback: $(tactic minimize_fallback)"
 [[ $(tactic dep_goal) == *"dep: on"* ]] || fail "dep_goal: $(tactic dep_goal)"
-! awk '/^begin dep_goal/ { on = 1 } /^end dep_goal/ { on = 0 } on' "$out" |
+! section dep_goal "end dep_goal" |
   grep -qF "Trying reconstruction batch 4" || fail "dep_goal: the dep: on batch is late"
-! awk '/^begin first_batch_on_each/ { on = 1 } on' "$out" | sed '/^Tactic .* succeeded/q' |
+! section first_batch_on_each | sed '/^Tactic .* succeeded/q' |
   grep -qF "Trying reconstruction batch 2" || fail "first_batch_on_each: a later batch came first"
 retry_message="Proof reconstruction failed for this ATP proof; trying another ATP proof..."
 [ "$(grep -cF "$retry_message" "$out")" -eq 4 ] || fail "four retries"
-awk '/^begin no_retry/ { on = 1 } /^begin retry/ { on = 0 } on' "$out" |
+section no_retry "begin retry" |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "no_retry message"
-awk '/^begin unproved/ { on = 1 } on' "$out" |
+section unproved |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "retry_unproved message"
 ! kill "$(cat "$tmp/state/hang")" 2>/dev/null || fail "interrupted: a prover is left running"
 values=$(grep "^Current value of Hammer" "$out")

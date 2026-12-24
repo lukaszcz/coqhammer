@@ -71,19 +71,12 @@ let strip_dollar_suffix s =
   with Not_found -> s
 
 (* The type a case axiom is about, with any number of $_case_ prefixes peeled
-   off, or "$none" when the name carries no subject. *)
-let case_name_subject s =
-  let rec peel s =
-    if Hhlib.string_begins_with s case_prefix then
-      peel (Hhlib.drop_prefix s case_prefix)
-    else
-      s
-  in
-  let s = peel s in
-  try
-    let i = String.index s '$' in
-    if i > 0 then String.sub s 0 i else "$none"
-  with Not_found -> "$none"
+   off; a reserved name when the axiom has no subject. *)
+let rec case_name_subject s =
+  if Hhlib.string_begins_with s case_prefix then
+    case_name_subject (Hhlib.drop_prefix s case_prefix)
+  else
+    strip_dollar_suffix s
 
 (* Keep the names carrying [prefix], strip it, and recover what each one is
    about with [subject], which may reject the name. *)
@@ -158,15 +151,6 @@ let get_owners lst =
         @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
             (get_hinvs lst)))
 
-let get_constructor_code_types lst =
-  prefixed_subjects ctor_code_prefix
-    (fun s ->
-       match String.index_opt s '$' with
-       | Some stop when 0 < stop && stop + 1 < String.length s ->
-          Some (String.sub s 0 stop)
-       | _ -> None)
-    lst
-
 let get_types ~head lst =
   let first_type s =
     Option.map (fun stop -> String.sub s 0 stop) (String.index_opt s '$')
@@ -179,5 +163,5 @@ let get_types ~head lst =
   in
   remove_duplicates
     (drop_reserved
-       (get_constructor_code_types lst
+       (prefixed_subjects ctor_code_prefix first_type lst
         @ List.filter_map head subjects))

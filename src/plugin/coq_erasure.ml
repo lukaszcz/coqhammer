@@ -164,8 +164,7 @@ let complete_inductive constrs = List.for_all Defhash.mem constrs
    unexplained internal bug. *)
 let constructor_def cname =
   try Defhash.find cname with Failure _ ->
-    raise (Hammer_errors.HammerError
-             ("internal translation error: missing constructor declaration: " ^ cname))
+    internal_error ("missing constructor declaration: " ^ cname)
 
 let rec telescope_length = function
   | Prod (_, _, body) -> 1 + telescope_length body
@@ -371,12 +370,7 @@ let fixpoint_siblings name =
   in
   if not !opt_mutual_fixpoints then []
   else
-    match Hashtbl.find_opt fixpoint_siblings_memo name with
-    | Some siblings -> siblings
-    | None ->
-       let siblings = find () in
-       Hashtbl.add fixpoint_siblings_memo name siblings;
-       siblings
+    Hhlib.find_or_add fixpoint_siblings_memo name find
 
 (* The result type of a constructor ([read_constructor]): its head (the
    inductive, or the whole [Equal (a, b)] for the lowered equality), its
@@ -459,8 +453,7 @@ let split_arity n ty =
 (* [term_index_mask] at one position; a type [check_prop] cannot decide
    holds no term. *)
 let is_term_position ctx ty =
-  (try not (Coq_typing.check_prop ctx ty)
-   with e when Hammer_errors.recoverable e -> false) && not (is_sort ty)
+  Coq_typing.is_informative ctx ty && not (is_sort ty)
 
 (* Whether the translation lifts [tm] itself, at a term position, to a symbol
    of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
@@ -1167,27 +1160,22 @@ let is_erasable_instance ctx indname params =
    [get_type_args] refreshes the formals, so that no two calls would share a
    key of [memo]. *)
 let is_subset_decl indname =
-  match Hashtbl.find_opt subset_decls indname with
-  | Some answer -> answer
-  | None ->
-      let answer =
-        match get_inductive indname with
-        | Some (constrs, params_num, ind_ty, _)
-             when not (List.exists
-                         (constructor_fields_depend_on_params params_num)
-                         constrs) ->
-            begin try
-              let formals =
-                Hhlib.take params_num (Coq_typing.get_type_args ind_ty)
-              in
-              fst (classify_tagged (List.rev formals) indname
-                     (mk_vars formals)) = TSubset
-            with Failure _ -> false
-            end
-        | _ -> false
-      in
-      Hashtbl.add subset_decls indname answer;
-      answer
+  Hhlib.find_or_add subset_decls indname
+    (fun () ->
+       match get_inductive indname with
+       | Some (constrs, params_num, ind_ty, _)
+            when not (List.exists
+                        (constructor_fields_depend_on_params params_num)
+                        constrs) ->
+           begin try
+             let formals =
+               Hhlib.take params_num (Coq_typing.get_type_args ind_ty)
+             in
+             fst (classify_tagged (List.rev formals) indname
+                    (mk_vars formals)) = TSubset
+           with Failure _ -> false
+           end
+       | _ -> false)
 
 (* The inductive is read from the name term of the constructor's source in
    [Defhash], which is never delayed, so that asking it does not force the
@@ -1295,13 +1283,13 @@ let family_argument_mask ctx family args =
 (* Whether no reduction of Rocq unfolds the constant or the hypothesis [name].
    The value of another one may be missing from [Defhash]. *)
 let is_irreducible name =
-  match Nametab.global_of_path (Libnames.path_of_string name) with
-  | Names.GlobRef.ConstRef c ->
+  match Hhutils.find_global_name name with
+  | Some (Names.GlobRef.ConstRef c) ->
       begin match (Environ.lookup_constant c (Global.env ())).const_body with
       | Declarations.(Undef _ | OpaqueDef _ | Primitive _) -> true
       | _ -> false
       end
-  | _ | exception Not_found ->
+  | _ ->
       (* Only a hypothesis of the goal is a [$Const] here, not the variable of a
          section, which may have a value that [Defhash] lacks. *)
       match Defhash.source name with
@@ -1309,18 +1297,13 @@ let is_irreducible name =
       | _ -> false
 
 let argument_telescope name =
-  match Hashtbl.find_opt telescopes name with
-  | Some telescope -> telescope
-  | None ->
-      let telescope =
-        Option.map
-          (fun def ->
-             let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
-             formals @ [("", target)])
-          (Coq_typing.find_def name)
-      in
-      Hashtbl.add telescopes name telescope;
-      telescope
+  Hhlib.find_or_add telescopes name
+    (fun () ->
+       Option.map
+         (fun def ->
+            let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
+            formals @ [("", target)])
+         (Coq_typing.find_def name))
 
 (* The kernel declaration of the mutual block of the inductive [indname]. *)
 let kernel_block indname =
@@ -1357,12 +1340,7 @@ let is_relevant_parameter indname i =
 (* Whether a term of type [ty] in [ctx] is certainly neither a proof nor an
    element of a subset, nor a function that takes or returns one. *)
 let rec is_plain_data ctx ty =
-  match Hashtbl.find_opt plain_types (ctx, ty) with
-  | Some plain -> plain
-  | None ->
-      let plain = compute_plain_data ctx ty in
-      Hashtbl.add plain_types (ctx, ty) plain;
-      plain
+  Hhlib.find_or_add plain_types (ctx, ty) (fun () -> compute_plain_data ctx ty)
 
 and compute_plain_data ctx ty =
   let exhausted = ref false in

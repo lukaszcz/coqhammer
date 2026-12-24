@@ -3,6 +3,10 @@ open Hammer_lib
 open Coq_transl_opts
 open Hhlib
 
+(* Raises the error of a broken invariant of the translation. *)
+let internal_error msg =
+  raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
+
 type coqfixtype = CoqFix | CoqCoFix
 
 type coqterm =
@@ -65,9 +69,7 @@ let compose_axioms bundles =
                duplicates this is here to tolerate are almost always the same
                object; the structural comparison then never has to walk them. *)
             if formula2 != formula && formula2 <> formula then
-              raise (Hammer_errors.HammerError
-                       ("internal translation error: axiom name collision for " ^
-                        name));
+              internal_error ("axiom name collision for " ^ name);
             consume tail
          | tail -> tail
        in

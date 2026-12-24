@@ -143,6 +143,16 @@ let rec sfold f sep = function
   | [e] -> f e
   | h :: t -> f h ^ sep ^ sfold f sep t
 
+(* The value of [key] in [table], which is [make ()] added there if it has
+   none. *)
+let find_or_add table key make =
+  match Hashtbl.find_opt table key with
+  | Some value -> value
+  | None ->
+     let value = make () in
+     Hashtbl.add table key value;
+     value
+
 module type Memo =
   sig
     type key

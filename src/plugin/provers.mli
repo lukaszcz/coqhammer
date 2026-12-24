@@ -4,14 +4,16 @@ open Hh_term
    of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
    subject of a prefixed name is what follows the prefix, without the
    suffix ($...) of a split axiom.  No field but [hinvs] holds a name
-   Atp_names reserves.  Every list but [deps] is sorted, without
-   duplicates. *)
+   Atp_names reserves.  Every list but [deps] and [inversions] is sorted,
+   and none but [deps] has duplicates. *)
 type atp_info = {
   deps : string list; (* bare names, hypotheses included *)
   defs : string list; (* subjects of $_def_ *)
   typings : string list; (* subjects of $_typeof_ *)
   cases : string list; (* suffixed subjects of $_case_, every such prefix peeled *)
-  inversions : string list; (* [inversion_premises] and the families of [hinvs] *)
+  (* [inversion_premises] and the mutual blocks of the families of [hinvs]
+     (Atp_names.inversion_hints) *)
+  inversions : string list;
   (* (co)inductive types: of the $_ctor_code_ axioms, and the heads of the
      target types (in Defhash) of the subjects of $_inversion_, $_inj_,
      $_discrim_ and $_case_ *)

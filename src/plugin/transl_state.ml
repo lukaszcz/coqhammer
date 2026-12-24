@@ -6,10 +6,6 @@ open Hammer_lib
 open Coqterms
 open Coq_transl_opts
 
-(* Raises the error of a broken invariant of the translation. *)
-let internal_error msg =
-  raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
-
 (***************************************************************************************)
 (* Axioms monad *)
 

@@ -198,10 +198,12 @@ let is_self_projection env c b =
   | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
   | _ -> false
 
+let encode env sigma t = hhterm_of (without_projections env sigma t)
+
 (* A value that cannot be read, such as an array that [array_term] refuses, is
    treated as that of an axiom. *)
 let hhvalue_of env sigma b =
-  try hhterm_of (without_projections env sigma b)
+  try encode env sigma b
   with e when recoverable e -> mk_id "$Axiom"
 
 (* only for constants *)
@@ -220,7 +222,7 @@ let hhproof_of env sigma c =
   | exception Not_found -> mk_id "$Axiom"
   end
 
-let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
+let hhdef_of_global env sigma glob_ref : Hh_term.hhdef =
   let glob_ref = Globnames.canonical_gr glob_ref in
   let ty = fst (Typeops.type_of_global_in_context env glob_ref) in
   let kind = get_type_of env sigma ty in
@@ -230,35 +232,22 @@ let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
     | Names.GlobRef.ConstructRef cstr -> hhterm_of_construct cstr
     | Names.GlobRef.VarRef v -> hhterm_of_var v
   in
-  let filename_aux = match glob_ref with
-    | Names.GlobRef.ConstRef c -> Constant.to_string c
-    | Names.GlobRef.IndRef i   -> MutInd.to_string (fst i)
-    | Names.GlobRef.ConstructRef cstr -> MutInd.to_string ((Hhlib.comp fst fst) cstr)
-    | Names.GlobRef.VarRef v -> Id.to_string v
-  in
   let term = match glob_ref with
     | Names.GlobRef.ConstRef c -> Hh_term.delay_hhterm (fun () -> hhproof_of env sigma c)
     | Names.GlobRef.IndRef i ->
        Hh_term.delay_hhterm
          (fun () ->
            let mip = snd (Inductive.lookup_mind_specif env i) in
-           hhterm_of (without_projections env sigma
-                        (Term.mkArity (mip.mind_arity_ctxt, mip.mind_sort))))
+           encode env sigma (Term.mkArity (mip.mind_arity_ctxt, mip.mind_sort)))
     | _ -> Hh_term.delay_hhterm (fun () -> mk_id "$Axiom")
   in
   let opaque = match glob_ref with
     | Names.GlobRef.ConstRef c -> Declareops.is_opaque (Global.lookup_constant c)
     | _ -> true
   in
-  let filename =
-     let l = Str.split (Str.regexp "\\.") filename_aux in
-     Filename.dirname (String.concat "/" l)
-  in
-  (filename,
-   (const, opaque, hhterm_of kind,
-    Hh_term.delay_hhterm
-      (fun () -> hhterm_of (without_projections env sigma ty)),
-    term))
+  (const, opaque, hhterm_of kind,
+   Hh_term.delay_hhterm (fun () -> encode env sigma ty),
+   term)
 
 let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   let kind = get_type_of env sigma ty in
@@ -273,8 +262,7 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
     | None -> true
   in
   (mk_comb(mk_id "$Const", mk_id (Id.to_string id)), opaque, hhterm_of kind,
-   Hh_term.delay_hhterm
-     (fun () -> hhterm_of (without_projections env sigma ty)),
+   Hh_term.delay_hhterm (fun () -> encode env sigma ty),
    body)
 
 let hhdef_of_goal env sigma concl =
@@ -282,8 +270,8 @@ let hhdef_of_goal env sigma concl =
    true,
    mk_comb(mk_id "$Sort", mk_id "$Prop"),
    Hh_term.delay_hhterm (fun () ->
-     hhterm_of (without_projections env sigma
-                  (EConstr.to_constr ~abort_on_undefined_evars:false sigma concl))),
+     encode env sigma
+       (EConstr.to_constr ~abort_on_undefined_evars:false sigma concl)),
    Hh_term.delay_hhterm (fun () -> mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL")))
 
 let decls_of gl ids =
@@ -346,8 +334,7 @@ let goal_with evar_ids env sigma gl =
   else
     quantified_goal env sigma (decls_of gl evar_ids) concl
 
-let my_search env =
-  let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in
+let my_search () =
   let ans = ref [] in
   let filter_modules glob_ref =
     Opt.FilterSet.for_all (fun m -> not (Utils.match_globref m glob_ref))
@@ -362,24 +349,16 @@ let my_search env =
     filter_modules glob_ref
   in
   let iter glob_ref kind env sigma typ =
-    if filter glob_ref kind env sigma typ then save_in_list ans glob_ref env sigma typ
+    if filter glob_ref kind env sigma typ then ans := glob_ref :: !ans
   in
   let env = Global.env () in
-  let sigma = Evd.from_env env in
-  let () = Search.generic_search env sigma iter in
-  List.filter
-    begin fun glob_ref ->
-      catch_errors
-        (fun () ->
-           ignore (Typeops.type_of_global_in_context env glob_ref); true)
-        (fun _ -> false)
-    end
-    (List.rev !ans)
+  Search.generic_search env (Evd.from_env env) iter;
+  List.rev !ans
 
 let unique_hhdefs hhdefs =
   let hash = Hashtbl.create 128 in
   List.filter
-    begin fun (_, def) ->
+    begin fun def ->
       let name = Hh_term.get_hhdef_name def in
       if Hashtbl.mem hash name then
         false
@@ -392,12 +371,12 @@ let unique_hhdefs hhdefs =
     hhdefs
 
 let get_defs env sigma : Hh_term.hhdef list =
-  List.map snd (unique_hhdefs
-                  (List.filter_map
-                     (fun r ->
-                        try Some (hhdef_of_global env sigma r)
-                        with e when recoverable e -> None)
-                     (my_search env)))
+  unique_hhdefs
+    (List.filter_map
+       (fun r ->
+          try Some (hhdef_of_global env sigma r)
+          with e when recoverable e -> None)
+       (my_search ()))
 
 (* The three views of a goal every entry point below starts from.  Building the
    selection context from them is left to the caller: it reads the filtering
@@ -431,7 +410,7 @@ let get_given_lemmas env sigma l : Hh_term.hhdef list =
       raise (HammerError ("Lemma " ^ Utils.constr_to_string sigma c ^
                             " cannot be used: " ^ Pp.string_of_ppcmds (CErrors.print e)))
   in
-  List.map snd (unique_hhdefs (List.map get_lemma l))
+  unique_hhdefs (List.map get_lemma l)
 
 let ltac_timeout tm tac (args: Tacinterp.Value.t list) =
   Hhpartac.ptimeout tm (Utils.ltac_eval tac args)
@@ -461,14 +440,6 @@ let mk_lst_str pref lst =
 let is_hyp_name env s =
   Id.is_valid s && Environ.mem_named (Id.of_string s) env
 
-(* [hints] extended by Atp_names.inversion_hints with the mutual blocks of
-   the families of the local facts of [info], read from the kernel. *)
-let block_hints info hints =
-  let block s =
-    try Coq_erasure.mutual_block s with Not_found | Failure _ -> []
-  in
-  Atp_names.inversion_hints ~block info.Provers.hinvs hints
-
 let get_tac_args env info =
   let is_hyp = is_hyp_name env in
   (* A hypothesis name is local only: neither resolved as a global nor
@@ -480,9 +451,7 @@ let get_tac_args env info =
     if !Opt.owner_retention then List.filter is_hyp info.Provers.owners else []
   in
   let inverts =
-    block_hints info
-      (Hhlib.sort_uniq Stdlib.compare
-         (info.Provers.inversions @ info.Provers.cases))
+    Hhlib.sort_uniq Stdlib.compare (info.Provers.inversions @ info.Provers.cases)
   in
   let locate s =
     try
@@ -519,11 +488,7 @@ let hyps_to_clear env sigma gl evar_ids used_ids =
       Evar_goal.needed_hyps env sigma (List.fold_right Id.Set.add used_ids evar_ids)
         (Proofview.Goal.concl gl)
     in
-    let section_ids =
-      List.fold_right
-        (fun d -> Id.Set.add (Named.Declaration.get_id d))
-        (Environ.named_context (Global.env ())) Id.Set.empty
-    in
+    let section_ids = Termops.vars_of_env (Global.env ()) in
     List.filter_map
       begin fun decl ->
         let id = Named.Declaration.get_id decl in
@@ -694,231 +659,29 @@ let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch
     Generalize.generalize deps <*>
       Tacticals.tclDO (List.length deps) (Tactics.intro_move None Logic.MoveFirst)
   in
-  let rhauto =
-    usolve (use_deps <*> sauto (mkopts (hauto_s_opts ())))
-  and rqauto =
-    usolve (use_deps <*> sauto (mkopts (qauto_s_opts ())))
-  and rhlqauto =
-    usolve (use_deps <*> sauto (mkopts
-                                  (set_quick_opts true
-                                     (set_eager_opts false (hauto_s_opts ())))))
-  and rsauto =
-    usolve (use_deps <*> sauto (mkopts (default_s_opts ())))
-  and rhcrush =
-    usolve (use_deps <*> scrush (mkopts (hauto_s_opts ())))
-  and rhfcrush =
-    usolve (use_deps <*> fcrush (mkopts (hauto_s_opts ())))
-  and rqblast =
-    usolve (use_deps <*> qblast (mkopts (default_s_opts ())))
-  and rhecrush =
-    usolve (use_deps <*> ecrush (mkopts (hauto_s_opts ())))
-  and rlhauto =
-    usolve (use_deps <*> sauto (mkopts (set_eager_opts false (hauto_s_opts ()))))
-  and rhauto_l_nodrew =
-    usolve (use_deps <*> sauto (mkopts
-                                  { (set_eager_opts false (hauto_s_opts ())) with
-                                    s_directed_rewriting = false}))
-  and rhdauto6_lq =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_limit = 6; s_depth_cost_model = true }))
-  and rhdauto6_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_limit = 6; s_depth_cost_model = true;
-                     s_directed_rewriting = false }))
-  and rhdauto4 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (hauto_s_opts ()) with
-                     s_limit = 4; s_depth_cost_model = true }))
-  and rlqdauto4 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_eager_opts false (qauto_s_opts ())) with
-                     s_limit = 4; s_depth_cost_model = true }))
-  and rlqdauto4_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_eager_opts false (qauto_s_opts ())) with
-                     s_limit = 4; s_depth_cost_model = true;
-                     s_directed_rewriting = false }))
-  and rhbauto =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_brefl_opts true (hauto_s_opts ()))))
-  and rhbauto_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_brefl_opts true (hauto_s_opts ())) with
-                     s_directed_rewriting = false }))
-  and rhbauto_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_rew_opts false
-                      (set_brefl_opts true (hauto_s_opts ())))))
-  and rhauto_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts { (hauto_s_opts ()) with s_directed_rewriting = false }))
-  and rhfcrush_nodrew =
-    usolve (use_deps <*>
-              fcrush
-                (mkopts { (hauto_s_opts ()) with s_directed_rewriting = false }))
-  and rhauto_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_rew_opts false (hauto_s_opts ()))))
-  and rhauto_lq_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_quick_opts true
-                      (set_eager_opts false
-                         (set_rew_opts false (hauto_s_opts ()))))))
-  and rhauto_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false
-                           (hauto_s_opts ()))) with
-                     s_directed_rewriting = false}))
-  and rhbauto_lq =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_quick_opts true
-                      (set_eager_opts false
-                         (set_brefl_opts true (hauto_s_opts ()))))))
-  and rhbauto_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false
-                           (set_brefl_opts true (hauto_s_opts ())))) with
-                     s_directed_rewriting = false }))
-  and rhdauto_lq_dep =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_dep_opts true
-                      (set_quick_opts true
-                         (set_eager_opts false (hauto_s_opts ()))))))
-  and rhauto_dep =
-    usolve (use_deps <*>
-              sauto (mkopts (set_dep_opts true (hauto_s_opts ()))))
-  and rsdauto_lq_dep =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_dep_opts true
-                      (set_quick_opts true
-                         (set_eager_opts false (default_s_opts ()))))))
-  and rsauto_dep =
-    usolve (use_deps <*>
-              sauto (mkopts (set_dep_opts true (default_s_opts ()))))
-  and rhbfcrush =
-    usolve (use_deps <*> fcrush (mkopts (set_brefl_opts true (hauto_s_opts ()))))
-  and rhbfcrush_nodrew =
-    usolve (use_deps <*> fcrush (mkopts
-                                   { (set_brefl_opts true (hauto_s_opts ())) with
-                                     s_directed_rewriting = false }))
-  and rheauto =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_exhaustive = true; s_limit = 2; s_depth_cost_model = true }))
-  and rhbauto4000 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_brefl_opts true (hauto_s_opts ())) with
-                     s_limit = 4000 }))
-  and reauto =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Tacticals.tclSOLVE [ Eauto.gen_eauto [] (Some []) ])
-  and rcongruence =
-    usolve (use_deps <*> scongruence (mkopts (default_s_opts ())))
-  and rfirstorder =
-    usolve (use_deps <*> sfirstorder (mkopts (default_s_opts ())))
-  and rtrivial =
-    usolve (use_deps <*> strivial (mkopts (default_s_opts ())))
-  and rreasy () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrreasy" [])
-  and rrsimple () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrsimple" [])
-  and rrcrush () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrcrush" [])
-  and rryelles4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryelles4" [])
-  and rryelles6 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryelles6" [])
-  and rrhreconstr4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhreconstr4" [])
-  and rrhreconstr6 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhreconstr6" [])
-  and rryreconstr () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryreconstr" [])
-  and rrblast () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrblast" [])
-  and rrscrush () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrscrush" [])
-  and rrhrauto4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhrauto4" [])
-  and rrexhaustive1 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrexhaustive1" [])
-  in
+  let reconstr tac opts = usolve (use_deps <*> tac (mkopts opts)) in
+  let hauto = hauto_s_opts () and qauto = qauto_s_opts ()
+  and default = default_s_opts () in
+  let lazily opts = set_eager_opts false opts in
+  let quick opts = set_quick_opts true (lazily opts) in
+  let brefl opts = set_brefl_opts true opts in
+  let dep opts = set_dep_opts true opts in
+  let no_rew opts = set_rew_opts false opts in
+  let no_drew opts = { opts with s_directed_rewriting = false } in
+  let depth n opts = { opts with s_limit = n; s_depth_cost_model = true } in
   let pretactics =
-    [ (reauto, "srun (eauto)"); (rcongruence, "scongruence");
-      (rtrivial, "strivial"); (rfirstorder, "sfirstorder") ]
+    [ (usolve (use_deps <*> sinit (mkopts hauto) <*>
+                 Tacticals.tclSOLVE [ Eauto.gen_eauto [] (Some []) ]),
+       "srun (eauto)");
+      (reconstr scongruence default, "scongruence");
+      (reconstr strivial default, "strivial");
+      (reconstr sfirstorder default, "sfirstorder") ]
   in
   let dep_batch =
-    [ (rhdauto_lq_dep, "hauto lq: on dep: on");
-      (rhauto_dep, "hauto dep: on");
-      (rsdauto_lq_dep, "sauto lq: on dep: on");
-      (rsauto_dep, "sauto dep: on") ]
+    [ (reconstr sauto (dep (quick hauto)), "hauto lq: on dep: on");
+      (reconstr sauto (dep hauto), "hauto dep: on");
+      (reconstr sauto (dep (quick default)), "sauto lq: on dep: on");
+      (reconstr sauto (dep default), "sauto dep: on") ]
   in
   (* The first batch runs next to the provers and proves most of what can be
      proved.  The later ones are wider: the time they take is mostly that of
@@ -927,60 +690,62 @@ let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch
      directed rewriting, which gets in the way with a premise [v = c (f v)],
      and [sauto] with its own defaults.  The dep: on tactics may introduce UIP,
      so they come last unless the goal may need them. *)
+  let first =
+    [ (reconstr sauto hauto, "hauto");
+      (reconstr sauto qauto, "qauto");
+      (reconstr fcrush hauto, "hfcrush");
+      (reconstr sauto (quick hauto), "hauto lq: on") ]
+  and second =
+    [ (reconstr sauto default, "sauto");
+      (reconstr sauto (no_drew hauto), "hauto drew: off");
+      (reconstr fcrush (no_drew hauto), "hfcrush drew: off");
+      (reconstr sauto (no_drew (lazily hauto)), "hauto l: on drew: off");
+      (reconstr sauto (no_drew (quick hauto)), "hauto lq: on drew: off");
+      (reconstr sauto (no_drew (depth 4 (lazily qauto))),
+       "qauto depth: 4 l: on drew: off");
+      (reconstr sauto (no_drew (depth 6 (quick hauto))),
+       "hauto depth: 6 lq: on drew: off");
+      (reconstr sauto (no_drew (brefl hauto)), "hauto brefl: on drew: off") ]
+  and others =
+    [ [ (reconstr scrush hauto, "hcrush");
+        (reconstr sauto (brefl hauto), "hauto brefl: on");
+        (reconstr ecrush hauto, "hecrush");
+        (reconstr sauto (depth 6 (quick hauto)), "hauto depth: 6 lq: on");
+        (reconstr sauto (depth 4 (lazily qauto)), "qauto depth: 4 l: on");
+        (reconstr qblast default, "qblast");
+        (reconstr sauto (lazily hauto), "hauto l: on");
+        (reconstr sauto (depth 4 hauto), "hauto depth: 4") ];
+      [ (reconstr sauto (quick (brefl hauto)), "hauto brefl: on lq: on");
+        (reconstr fcrush (brefl hauto), "hfcrush brefl: on");
+        (reconstr sauto { (depth 2 (quick hauto)) with s_exhaustive = true },
+         "hauto depth: 2 lq: on exh: on");
+        (reconstr sauto { (brefl hauto) with s_limit = 4000 },
+         "hauto limit: 4000 brefl: on");
+        (reconstr sauto (no_rew hauto), "hauto rew: off");
+        (reconstr sauto (quick (no_rew hauto)), "hauto lq: on rew: off");
+        (reconstr sauto (no_drew (quick (brefl hauto))),
+         "hauto brefl: on lq: on drew: off");
+        (reconstr fcrush (no_drew (brefl hauto)), "hfcrush brefl: on drew: off");
+        (reconstr sauto (no_rew (brefl hauto)), "hauto brefl: on rew: off") ] ]
+  in
   let tactics needs_dep =
-    let first =
-      [ (rhauto, "hauto");
-        (rqauto, "qauto");
-        (rhfcrush, "hfcrush");
-        (rhlqauto, "hauto lq: on") ]
-    and second =
-      [ (rsauto, "sauto");
-        (rhauto_nodrew, "hauto drew: off");
-        (rhfcrush_nodrew, "hfcrush drew: off");
-        (rhauto_l_nodrew, "hauto l: on drew: off");
-        (rhauto_lq_nodrew, "hauto lq: on drew: off");
-        (rlqdauto4_nodrew, "qauto depth: 4 l: on drew: off");
-        (rhdauto6_lq_nodrew, "hauto depth: 6 lq: on drew: off");
-        (rhbauto_nodrew, "hauto brefl: on drew: off") ]
-    and others =
-      [ [ (rhcrush, "hcrush");
-          (rhbauto, "hauto brefl: on");
-          (rhecrush, "hecrush");
-          (rhdauto6_lq, "hauto depth: 6 lq: on");
-          (rlqdauto4, "qauto depth: 4 l: on");
-          (rqblast, "qblast");
-          (rlhauto, "hauto l: on");
-          (rhdauto4, "hauto depth: 4") ];
-        [ (rhbauto_lq, "hauto brefl: on lq: on");
-          (rhbfcrush, "hfcrush brefl: on");
-          (rheauto, "hauto depth: 2 lq: on exh: on");
-          (rhbauto4000, "hauto limit: 4000 brefl: on");
-          (rhauto_norew, "hauto rew: off");
-          (rhauto_lq_norew, "hauto lq: on rew: off");
-          (rhbauto_lq_nodrew, "hauto brefl: on lq: on drew: off");
-          (rhbfcrush_nodrew, "hfcrush brefl: on drew: off");
-          (rhbauto_norew, "hauto brefl: on rew: off") ] ]
-    in
     if needs_dep then
       first :: second :: dep_batch :: others
     else
       first :: second :: others @ [ dep_batch ]
   in
   let legacy =
+    let reconstr_tac name =
+      (usolve (use_deps <*> sinit (mkopts hauto) <*>
+                 Utils.ltac_apply ("Reconstr.q" ^ name) []),
+       "srun (Reconstr." ^ name ^ ")")
+    in
     catch_errors
       begin fun () ->
-        [ [ (rreasy (), "srun (Reconstr.rreasy)");
-            (rrsimple (), "srun (Reconstr.rrsimple)");
-            (rrcrush (), "srun (Reconstr.rrcrush)");
-            (rryelles4 (), "srun (Reconstr.rryelles4)") ];
-          [ (rrblast (), "srun (Reconstr.rrblast)");
-            (rrscrush (), "srun (Reconstr.rrscrush)");
-            (rryreconstr (), "srun (Reconstr.rryreconstr)");
-            (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
-          [ (rryelles6 (), "srun (Reconstr.rryelles6)");
-            (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
-            (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
-            (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
+        List.map (List.map reconstr_tac)
+          [ [ "rreasy"; "rrsimple"; "rrcrush"; "rryelles4" ];
+            [ "rrblast"; "rrscrush"; "rryreconstr"; "rrhreconstr4" ];
+            [ "rryelles6"; "rrhreconstr6"; "rrhrauto4"; "rrexhaustive1" ] ]
       end
       (fun _ -> [])
   in
@@ -1032,12 +797,7 @@ let report_success pname info hyps deps goal =
     else
       info
   in
-  let msg =
-    Provers.prn_atp_info
-      { info with
-        Provers.inversions =
-          block_hints info info.Provers.inversions }
-  in
+  let msg = Provers.prn_atp_info info in
   if msg <> "" then
     Msg.info msg;
   info
@@ -1205,7 +965,8 @@ let dump_deps ctx hyps goal =
 (* With GSMode 0 the provers run in the parent, so the batch is the one proof
    they found and there are no slots to exclude: [retry_available] is
    false. *)
-let no_slot pname info =
+let run_in_parent deps1 hyps deps goal =
+  let (pname, info) = Provers.predict deps1 hyps deps goal in
   let proof = ref (Some (0, pname, info)) in
   { next = (fun () -> let ret = !proof in proof := None; ret);
     ready = (fun () -> []);
@@ -1228,9 +989,7 @@ let do_predict ctx slots hyps deps goal =
     let clean () = Features.clean fname in
     run_gs_provers hyps deps goal clean seq
   else (* Opts.gs_mode = 0 *)
-    let deps1 = Features.predict ctx hyps goal in
-    let (pname, info) = Provers.predict deps1 hyps deps goal in
-    no_slot pname info
+    run_in_parent (Features.predict ctx hyps goal) hyps deps goal
 
 let do_choice slots hyps deps goal lems =
   (* ATP premises are selected from [deps], so append any requested lemmas
@@ -1252,8 +1011,7 @@ let do_choice slots hyps deps goal lems =
     in
     run_gs_provers hyps deps goal (fun () -> ()) seq
   else (* Opts.gs_mode = 0 *)
-    let (pname, info) = Provers.predict deps1 hyps deps goal in
-    no_slot pname info
+    run_in_parent deps1 hyps deps goal
 
 let try_sauto () =
   if !Opt.sauto_timelimit = 0 then
@@ -1288,21 +1046,24 @@ let hammer_main_tac env sigma gl mode =
     Evar_goal.expand_applied_evars env sigma (decls_of gl evar_ids)
       (Proofview.Goal.concl gl)
   in
-  (* Both take the slots already tried. *)
+  (* Both functions take the slots already tried. *)
+  let on_slots schedule run =
+    let slots = remaining_slots schedule in
+    ((fun tried -> run (slots tried)),
+     (fun tried -> not (List.is_empty (slots tried))))
+  in
   let (run_provers, slots_remain) =
     match mode with
     | Prediction ->
        let ctx = make_extraction_ctx hyps defs goal in
-       let slots = remaining_slots greedy_predictor_sequence in
-       ((fun tried -> do_predict ctx (slots tried) hyps defs goal),
-        (fun tried -> not (List.is_empty (slots tried))))
+       on_slots greedy_predictor_sequence
+         (fun slots -> do_predict ctx slots hyps defs goal)
     | Choice glems ->
-       let slots = remaining_slots choice_prover_sequence in
-       ((fun tried ->
-          (* An empty lemma list is allowed: then the premises are the
-             definitions directly referenced by the goal or the hypotheses. *)
-          do_choice (slots tried) hyps defs goal (get_given_lemmas env sigma glems)),
-        (fun tried -> not (List.is_empty (slots tried))))
+       (* An empty lemma list is allowed: then the premises are the
+          definitions directly referenced by the goal or the hypotheses. *)
+       on_slots choice_prover_sequence
+         (fun slots ->
+            do_choice slots hyps defs goal (get_given_lemmas env sigma glems))
   in
   let reconstruction_failure_msg =
     "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
@@ -1486,16 +1247,12 @@ let hammer_tac mode =
           if not !provers_detected then
             begin
               Msg.info "Detecting provers...";
-              if not (Provers.detect ()) then
-                Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
-              else
-                begin
-                  provers_detected := true;
-                  hammer_main_tac env sigma gl mode
-                end
-            end
-          else
+              provers_detected := Provers.detect ()
+            end;
+          if !provers_detected then
             hammer_main_tac env sigma gl mode
+          else
+            Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
         end
       end
     end
@@ -1537,41 +1294,44 @@ let hammer_features_tac () =
       Tacticals.tclIDTAC
     end
 
-let hammer_print name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
+(* Applies [f] to the definition of the global [name]. *)
+let with_global_def name f =
+  let env = Global.env () in
+  let sigma = Evd.from_env env in
   try
-    let glob = Utils.get_global name in
-    let (_, (const, opaque, kind, ty, trm)) = hhdef_of_global env sigma glob in
-    Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
-    Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
-    Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));
-    Msg.notice (" : " ^ Hh_term.string_of_hhterm kind);
-    if opaque then Msg.notice ("(opaque)")
+    f env sigma (hhdef_of_global env sigma (Utils.get_global name))
   with Not_found ->
     Msg.error ("Not found: " ^ name)
 
-let hammer_transl name0 =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name0 in
-    let (_, def) = hhdef_of_global env sigma glob in
-    let name = Hh_term.get_hhdef_name def in
-    Coq_transl.remove_def name;
-    Coq_transl.reinit (get_defs env sigma);
-    List.iter
-      begin fun (n, a) ->
-        if not (Hhlib.string_begins_with n "_HAMMER_") then
-          Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
-      end
-      (Coq_transl.translate name)
-  with Not_found ->
-    Msg.error ("Not found: " ^ name0)
+let hammer_print name =
+  with_global_def name
+    begin fun _ _ (const, opaque, kind, ty, trm) ->
+      Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
+      Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
+      Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));
+      Msg.notice (" : " ^ Hh_term.string_of_hhterm kind);
+      if opaque then Msg.notice ("(opaque)")
+    end
+
+let print_axioms axioms =
+  List.iter
+    (fun (n, a) -> Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a))
+    axioms
+
+let hammer_transl name =
+  with_global_def name
+    begin fun env sigma def ->
+      let name = Hh_term.get_hhdef_name def in
+      Coq_transl.remove_def name;
+      Coq_transl.reinit (get_defs env sigma);
+      print_axioms (Coq_transl.translate name)
+    end
 
 (* Report how many speculative schema-application candidates were rejected
    after having produced dependency or ownership effects, and how many such
    effects were discarded with them. *)
 let hammer_speculation_stats () =
-  let rejected, effects = Coq_transl.speculation_stats () in
+  let rejected, effects = Transl_state.speculation_stats () in
   Msg.notice
     (Printf.sprintf "rejected_schema_candidates_with_effects=%d discarded_effects=%d"
        rejected effects)
@@ -1580,25 +1340,22 @@ let hammer_speculation_stats () =
    translation caches.  Unlike [hammer_dump], this diagnostic performs no
    premise selection; it is useful for checking that metadata replayed from a
    prior owner's structural cache hit is attached to the current owner alone. *)
-let hammer_dump_transl name0 fname =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name0 in
-    let (_, def) = hhdef_of_global env sigma glob in
-    let name = Hh_term.get_hhdef_name def in
-    Coq_transl.reinit (get_defs env sigma);
-    Coq_transl.retranslate [name];
-    let oc = open_out (Opt.resolve_dump_path fname) in
-    Fun.protect ~finally:(fun () -> close_out_noerr oc)
-      begin fun () ->
-        Tptp_out.write_fol_problem (Tptp_out.format_of_file fname) (output_string oc)
-          (Coq_transl.get_axioms [name])
-          ("_HAMMER_DIAGNOSTIC",
-           Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
-        flush oc
-      end
-  with Not_found ->
-    Msg.error ("Not found: " ^ name0)
+let hammer_dump_transl name fname =
+  with_global_def name
+    begin fun env sigma def ->
+      let name = Hh_term.get_hhdef_name def in
+      Coq_transl.reinit (get_defs env sigma);
+      Coq_transl.retranslate [name];
+      let oc = open_out (Opt.resolve_dump_path fname) in
+      Fun.protect ~finally:(fun () -> close_out_noerr oc)
+        begin fun () ->
+          Tptp_out.write_fol_problem (Tptp_out.format_of_file fname) (output_string oc)
+            (Coq_transl.get_axioms [name])
+            ("_HAMMER_DIAGNOSTIC",
+             Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
+          flush oc
+        end
+    end
 
 let hammer_transl_tac () =
   try_goal_tactic
@@ -1611,11 +1368,7 @@ let hammer_transl_tac () =
       List.iter (fun d -> Coq_transl.remove_def (Hh_term.get_hhdef_name d)) hyps;
       Coq_transl.reinit_problem (goal :: hyps @ defs)
         (List.map Hh_term.get_hhdef_name hyps);
-      List.iter
-        begin fun (n, a) ->
-          Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
-        end
-        (Coq_transl.translate name);
+      print_axioms (Coq_transl.translate name);
       Tacticals.tclIDTAC
     end
 
@@ -1637,23 +1390,13 @@ let hammer_dump fname ~pstate =
   let _, _, () = Proof.run_tactic (Global.env ()) (hammer_dump_tac fname) proof in
   ()
 
-let hammer_features name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name in
-    let (_, def) = hhdef_of_global env sigma glob in
-    Msg.notice (Hhlib.sfold (fun x -> x) ", " (Features.get_def_features def))
-  with Not_found ->
-    Msg.error ("Not found: " ^ name)
+let print_features features_of name =
+  with_global_def name
+    (fun _ _ def -> Msg.notice (Hhlib.sfold (fun x -> x) ", " (features_of def)))
 
-let hammer_features_cached name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name in
-    let (_, def) = hhdef_of_global env sigma glob in
-    Msg.notice (Hhlib.sfold (fun x -> x) ", " (Features.get_def_features_cached def))
-  with Not_found ->
-    Msg.error ("Not found: " ^ name)
+let hammer_features = print_features Features.get_def_features
+
+let hammer_features_cached = print_features Features.get_def_features_cached
 
 let hammer_objects () =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in

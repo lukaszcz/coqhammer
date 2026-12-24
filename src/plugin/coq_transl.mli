@@ -21,7 +21,6 @@ val begin_problem : hhdef list -> string list -> unit
    translations may state local facts.  It keeps the caches that [reinit]
    keeps. *)
 val reinit_problem : hhdef list -> string list -> unit
-val speculation_stats : unit -> int * int
 val output_problem : Tptp_out.format -> out_channel -> string (* conjecture name *) ->
   string list (* dependency names *) -> unit
 (* [write_problem] writes the problem to each file, in the format paired with

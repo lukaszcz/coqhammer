@@ -127,11 +127,17 @@ let type_head s =
     None
 
 let get_atp_info names =
+  let hinvs = get_hinvs names in
+  (* read from the kernel *)
+  let block s =
+    try Coq_erasure.mutual_block s with Not_found | Failure _ -> []
+  in
   { deps = get_deps names; defs = get_defs names; typings = get_typings names;
-    cases = get_cases names; inversions = get_inversions names;
+    cases = get_cases names;
+    inversions = inversion_hints ~block hinvs (get_inversions names);
     types = get_types ~head:type_head names; owners = get_owners names;
     inversion_premises = get_inversion_premises names;
-    hinvs = get_hinvs names }
+    hinvs }
 
 let prn_atp_info info =
   let drop_prefixes x =
@@ -212,40 +218,40 @@ let call_eprover infile outfile =
   in
   invoke_prover "eprover" cmd outfile
 
-let extract_eprover_data outfile =
+(* What the proof in [outfile] used, where [read] reads the names of its
+   premises. *)
+let extract_data pname read outfile =
   try
-    let ic = open_in outfile
-    in
-    let names =
-      Fun.protect ~finally:(fun () -> close_in_noerr ic)
-        begin fun () ->
-          let rec pom acc =
-            try
-              let ln = input_line ic in
-              let c = String.get ln 0 in
-              if c = '#' || c = '%' then
-                pom acc
-              else if String.sub ln ((String.index ln ',') + 2) 5 = "axiom" then
-                pom (axiom_name_of_line ln :: acc)
-              else
-                pom acc
-            with
-            | End_of_file ->
-               acc
-            (* One unreadable name must not discard the rest of a found proof. *)
-            | Not_found | Invalid_argument(_) ->
-               pom acc
-          in
-          pom []
-        end
-    in
-    get_atp_info names
+    let ic = open_in outfile in
+    get_atp_info
+      (Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> read ic))
   with
   | Parse_error ln ->
      raise (HammerError
-              ("Failed to parse a premise name in EProver output: " ^ ln))
+              ("Failed to parse a premise name in " ^ pname ^ " output: " ^ ln))
   | _ ->
-    raise (HammerError "Failed to extract EProver data")
+     raise (HammerError ("Failed to extract " ^ pname ^ " data"))
+
+(* The names in the lines of a proof on which [is_premise] holds. *)
+let read_proof is_premise ic =
+  let rec read acc =
+    match
+      let ln = input_line ic in
+      if is_premise ln then axiom_name_of_line ln :: acc else acc
+    with
+    | acc -> read acc
+    | exception End_of_file -> acc
+    (* One unreadable name must not discard the rest of a found proof. *)
+    | exception (Not_found | Invalid_argument _) -> read acc
+  in
+  read []
+
+let extract_eprover_data =
+  extract_data "EProver"
+    (read_proof
+       (fun ln ->
+          ln.[0] <> '#' && ln.[0] <> '%' &&
+            String.sub ln (String.index ln ',' + 2) 5 = "axiom"))
 
 type z3_binary = Z3Tptp | Z3
 
@@ -272,26 +278,14 @@ let call_z3 infile outfile =
   in
   invoke_prover (z3_name bin) cmd outfile
 
-let extract_z3_data outfile =
-  try
-    let ic = open_in outfile
-    in
-    let names =
-      Fun.protect ~finally:(fun () -> close_in_noerr ic)
-        begin fun () ->
-          ignore (input_line ic);
-          let ln = String.trim (input_line ic) in
-          let s = String.sub ln 13 (String.length ln - 2 - 13) in
-          List.map decode_thm_name (Str.split (Str.regexp "'| |'") s)
-        end
-    in
-    get_atp_info names
-  with
-  | Parse_error ln ->
-     raise (HammerError
-              ("Failed to parse a premise name in Z3 output: " ^ ln))
-  | _ ->
-    raise (HammerError "Failed to extract Z3 data")
+let extract_z3_data =
+  extract_data "Z3"
+    begin fun ic ->
+      ignore (input_line ic);
+      let ln = String.trim (input_line ic) in
+      let s = String.sub ln 13 (String.length ln - 2 - 13) in
+      List.map decode_thm_name (Str.split (Str.regexp "'| |'") s)
+    end
 
 let call_vampire infile outfile =
   let tmt = string_of_int !Opt.atp_timelimit in
@@ -301,40 +295,8 @@ let call_vampire infile outfile =
   in
   invoke_prover "vampire" cmd outfile
 
-let extract_vampire_data outfile =
-  try
-    let ic = open_in outfile
-    in
-    let names =
-      Fun.protect ~finally:(fun () -> close_in_noerr ic)
-        begin fun () ->
-          let rec pom acc =
-            try
-              let ln = input_line ic in
-              if String.get ln 0 = '%' then
-                pom acc
-              else
-                let name = axiom_name_of_line ln in
-                if name <> "HAMMER_GOAL" then
-                  pom (name :: acc)
-                else
-                  pom acc
-            with
-            | End_of_file ->
-               acc
-            | Not_found | Invalid_argument(_) ->
-               pom acc
-          in
-          pom []
-        end
-    in
-    get_atp_info names
-  with
-  | Parse_error ln ->
-     raise (HammerError
-              ("Failed to parse a premise name in Vampire output: " ^ ln))
-  | _ ->
-    raise (HammerError "Failed to extract Vampire data")
+let extract_vampire_data =
+  extract_data "Vampire" (read_proof (fun ln -> ln.[0] <> '%'))
 
 (* cvc5's --tlimit aborts it with a core dump; --tlimit-per answers unknown
    instead, but can be overrun, so htimeout is the real bound.  [opts] are
@@ -349,27 +311,16 @@ let call_cvc5 opts infile outfile =
   invoke_prover ~proved:"^unsat$" "cvc5" cmd outfile
 
 (* The unsat core is the block of names from the first line ( to the line ) *)
-let extract_cvc5_data outfile =
-  try
-    let ic = open_in outfile in
-    let names =
-      Fun.protect ~finally:(fun () -> close_in_noerr ic)
-        begin fun () ->
-          while String.trim (input_line ic) <> "(" do () done;
-          let rec pom acc =
-            let ln = String.trim (input_line ic) in
-            if ln = ")" then acc else pom (core_atom_of_line ln :: acc)
-          in
-          pom []
-        end
-    in
-    get_atp_info names
-  with
-  | Parse_error ln ->
-     raise (HammerError
-              ("Failed to parse a premise name in CVC5 output: " ^ ln))
-  | _ ->
-    raise (HammerError "Failed to extract CVC5 data")
+let extract_cvc5_data =
+  extract_data "CVC5"
+    begin fun ic ->
+      while String.trim (input_line ic) <> "(" do () done;
+      let rec read acc =
+        let ln = String.trim (input_line ic) in
+        if ln = ")" then acc else read (core_atom_of_line ln :: acc)
+      in
+      read []
+    end
 
 (******************************************************************************)
 
@@ -431,6 +382,12 @@ let call_provers provers base ofname =
   in
   pom provers
 
+(* The first proof that one of [jobs] finds in [time]. *)
+let first_proof time jobs =
+  match Parallel.run_parallel time jobs with
+  | None -> raise (HammerFailure "ATPs failed to find a proof")
+  | Some proof -> proof
+
 let call_provers_par provers base ofname =
   (* Allocate the debug log in the parent so that the forked workers
      below all append to the same file. *)
@@ -443,20 +400,12 @@ let call_provers_par provers base ofname =
       end
       provers
   in
-  let time = float_of_int !Opt.atp_timelimit
-  in
-  match Parallel.run_parallel time jobs with
-  | None -> raise (HammerFailure "ATPs failed to find a proof")
-  | Some x -> x
+  first_proof (float_of_int !Opt.atp_timelimit) jobs
 
 (* [call_provers] in a child, so that an interrupt stops the prover.  Each
    prover keeps its own time limit. *)
 let call_provers_seq provers base ofname =
-  match
-    Parallel.run_parallel infinity [fun _ -> call_provers provers base ofname]
-  with
-  | None -> raise (HammerFailure "ATPs failed to find a proof")
-  | Some x -> x
+  first_proof infinity [fun _ -> call_provers provers base ofname]
 
 (******************************************************************************)
 (* Main functions *)
@@ -589,29 +538,16 @@ let predict ?only deps1 hyps deps goal =
 
 (******************************************************************************)
 
-let detect_eprover () =
-  if Parallel.command "eprover --version 2>&1 >/dev/null" = 0 then
+let detect_prover name binary enabled =
+  if Parallel.command (binary ^ " --version 2>&1 >/dev/null") = 0 then
     begin
-      Msg.info "Eprover found";
+      Msg.info (name ^ " found");
       true
     end
   else
     begin
-      Msg.info "Eprover not found";
-      Opt.eprover_enabled := false;
-      false
-    end
-
-let detect_vampire () =
-  if Parallel.command "vampire --version 2>&1 >/dev/null" = 0 then
-    begin
-      Msg.info "Vampire found";
-      true
-    end
-  else
-    begin
-      Msg.info "Vampire not found";
-      Opt.vampire_enabled := false;
+      Msg.info (name ^ " not found");
+      enabled := false;
       false
     end
 
@@ -624,12 +560,9 @@ let z3_supports_tptp bin =
     let oc = open_out fname in
     output_string oc "fof(coqhammer_z3_detect, conjecture, $true).\n";
     close_out oc;
-    let ret =
-      Parallel.command
-        (z3_name bin ^ " " ^ z3_call_args bin fname ^ " >/dev/null 2>&1")
-    in
+    let ret = command_succeeds (z3_name bin ^ " " ^ z3_call_args bin fname) in
     Sys.remove fname;
-    ret = 0
+    ret
   with e ->
     begin
       try Sys.remove fname with _ -> ()
@@ -656,23 +589,10 @@ let detect_z3 () =
       false
     end
 
-let detect_cvc5 () =
-  if Parallel.command "cvc5 --version 2>&1 >/dev/null" = 0 then
-    begin
-      Msg.info "CVC5 found";
-      true
-    end
-  else
-    begin
-      Msg.info "CVC5 not found";
-      Opt.cvc5_enabled := false;
-      false
-    end
-
 let detect () =
-  let b1 = detect_eprover ()
-  and b2 = detect_vampire ()
+  let b1 = detect_prover "Eprover" "eprover" Opt.eprover_enabled
+  and b2 = detect_prover "Vampire" "vampire" Opt.vampire_enabled
   and b3 = detect_z3 ()
-  and b4 = detect_cvc5 ()
+  and b4 = detect_prover "CVC5" "cvc5" Opt.cvc5_enabled
   in
   b1 || b2 || b3 || b4

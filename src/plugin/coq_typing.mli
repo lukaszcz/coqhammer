@@ -16,7 +16,14 @@ val find_def : string -> coqdef option
 val is_constructor : string -> bool
 val clear_constructor_hash : unit -> unit
 
+(* Whether a type is a proposition; fails where it cannot tell. *)
 val check_prop : coqcontext -> coqterm -> bool
+
+(* Whether a type is known to be a proposition, and whether it is known not to be
+   one. *)
+val is_prop : coqcontext -> coqterm -> bool
+val is_informative : coqcontext -> coqterm -> bool
+
 val check_proof_var : coqcontext -> string (* variable name *) -> bool
 val check_type_target_is_prop : coqterm (* type *) -> bool
 val check_type_target_is_type : coqterm (* type *) -> bool

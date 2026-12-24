@@ -17,12 +17,6 @@ let is_proof_var ctx name =
   try Coq_typing.check_proof_var ctx name
   with e when Hammer_errors.recoverable e -> false
 
-(* [Coq_typing.check_prop], a type that it cannot classify being no
-   proposition. *)
-let is_prop ctx ty =
-  try Coq_typing.check_prop ctx ty
-  with e when Hammer_errors.recoverable e -> false
-
 (* Whether [convert_term] converts [tm] in [ctx] to the erased proof: a proof
    variable, or a full application, possibly to more arguments, of
    [eq_refl], [eq_trans], [eq_sym] or [JMeq_refl]. *)
@@ -249,7 +243,7 @@ let record_type_lift_shape eligible cctx cty =
       else
         match cty with
         | Prod(vname, ty1, ty2) ->
-           if is_prop cctx ty1 then
+           if Coq_typing.is_prop cctx ty1 then
              "prop_domain"
            else if not (var_occurs vname ty2) then
              (* a non-dependent non-Prop-domain product which the eligibility
@@ -289,7 +283,7 @@ let binder_erasure_profile ctx tm =
   let rec collect ctx tm acc =
     match tm with
     | Lam(vname, ty, body) ->
-       collect ((vname, ty) :: ctx) body (is_prop ctx ty :: acc)
+       collect ((vname, ty) :: ctx) body (Coq_typing.is_prop ctx ty :: acc)
     | _ -> List.rev acc
   in
   collect ctx tm []
@@ -339,12 +333,6 @@ let is_wf_fix_f_constant name = Coq_stdnames.is_init_wf "Fix_F" name
 let is_program_fix_sub_constant name = Coq_stdnames.is_program_wf "Fix_sub" name
 
 let is_program_fix_f_sub_constant name = Coq_stdnames.is_program_wf "Fix_F_sub" name
-
-let specif_constant basename =
-  let core = "Corelib.Init.Specif." ^ basename
-  and coq = "Coq.Init.Specif." ^ basename
-  and stdlib = "Stdlib.Init.Specif." ^ basename in
-  if Defhash.mem core then core else if Defhash.mem coq then coq else stdlib
 
 let erase_false_rect_type_arg ctx tm =
   if opt_dependent_types then
@@ -473,21 +461,12 @@ let definition_bundles = Hashtbl.create 17
 (* The following mutually recursively defined functions return
    (coqterm axioms_monad) or (unit axioms_monad). *)
 
-let rec emit_definition_equation ?premise axname name fvars lvars body =
+let rec emit_definition_equation axname name fvars lvars body =
   let vars = fvars @ lvars in
   let lhs = mk_long_app (Const(name)) (mk_vars vars) in
   let body_is_prop = Coq_typing.check_prop (List.rev vars) body in
   let mk_eqv ctx =
-    let mk_eqv =
-      if Coq_typing.check_prop ctx body then
-        mk_equiv
-      else
-        mk_eq
-    in
-    let eqv = mk_eqv lhs body in
-    match premise with
-    | Some prem -> mk_impl prem eqv
-    | None -> eqv
+    (if Coq_typing.check_prop ctx body then mk_equiv else mk_eq) lhs body
   in
   (* the equivalence and the term equation are closed the same way; each call
      builds its own computation, since binding one twice would run it twice *)
@@ -498,7 +477,7 @@ let rec emit_definition_equation ?premise axname name fvars lvars body =
          the erased PI premises (Fix_eq), and semantically describe a total
          extension outside those premises; the consistency canaries check this
          load-bearing path. *)
-      make_fol_forall_keep_prop_premises [] vars (mk_body (List.rev vars))
+      make_fol_forall ~keep_premises:true [] vars (mk_body (List.rev vars))
     else
       close fvars
         begin fun ctx ->
@@ -511,12 +490,9 @@ let rec emit_definition_equation ?premise axname name fvars lvars body =
   in
   (* A transparent Prop-valued definition with an atomic body also occurs in
      term position, where the equivalence identifies nothing; see
-     `opt_prop_def_term_eqs'.  A premised or WF-marked equation is not a
-     conversion, so it gets no term-level counterpart. *)
-  let term_eq =
-    premise = None && not !wf_mark && body_is_prop &&
-    has_term_equation body
-  in
+     `opt_prop_def_term_eqs'.  A WF-marked equation is not a conversion, so
+     it gets no term-level counterpart. *)
+  let term_eq = not !wf_mark && body_is_prop && has_term_equation body in
   close_formula mk_eqv
   >>=
   (fun tm -> add_axiom (mk_axiom axname tm))
@@ -574,17 +550,21 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
         let yname = refresh_varname "wfarg" in
         let zname = refresh_varname "wfarg" in
         let subset_pred = Lam(zname, a_ty, mk_long_app rel [ Var(zname); x ]) in
-        let proj1_sig = specif_constant "proj1_sig" in
+        let proj1_sig = Hhutils.lib_ref_name "core.sig.proj1" in
         let rec_arg = mk_long_app (Const(proj1_sig)) [ a_ty; subset_pred; Var(yname) ] in
         let rec_fun = Lam(yname, type_any, mk_long_app (Const(helper_name)) [ rec_arg ]) in
         Some(lvars, program_wf_simpl (mk_long_app f [ x; rec_fun ]))
       in
+      (* the type, the relation and the function of the recursion, and the
+         arguments after these *)
       let program_fix_sub_components tm =
         match flatten_app tm with
-        | Const cname, args when is_program_fix_sub_constant cname && List.length args >= 5 ->
-           Some(List.nth args 0, List.nth args 1, List.nth args 4)
-        | Const cname, args when is_program_fix_f_sub_constant cname && List.length args >= 4 ->
-           Some(List.nth args 0, List.nth args 1, List.nth args 3)
+        | Const cname, a_ty :: rel :: _ :: _ :: f :: rest
+             when is_program_fix_sub_constant cname ->
+           Some(a_ty, rel, f, rest)
+        | Const cname, a_ty :: rel :: _ :: f :: rest
+             when is_program_fix_f_sub_constant cname ->
+           Some(a_ty, rel, f, rest)
         | _ -> None
       in
       try
@@ -593,32 +573,11 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
            begin
              try
                match program_fix_sub_components (coqdef_value (Defhash.find helper_name)) with
-               | Some(a_ty, rel, f) -> build_program_sub helper_name a_ty rel f x
+               | Some(a_ty, rel, f, _) -> build_program_sub helper_name a_ty rel f x
                | None -> None
              with e when Hammer_errors.recoverable e -> None
            end
-        | Const cname, args when is_program_fix_sub_constant cname && List.length args >= 6 ->
-           let a_ty = List.nth args 0
-           and rel = List.nth args 1
-           and f = List.nth args 4
-           and x = List.nth args 5
-           in
-           build_program_sub name a_ty rel f x
-        | Const cname, args when is_program_fix_f_sub_constant cname && List.length args >= 5 ->
-           let a_ty = List.nth args 0
-           and rel = List.nth args 1
-           and f = List.nth args 3
-           and x = List.nth args 4
-           in
-           build_program_sub name a_ty rel f x
-        | _ ->
-        match flatten_app tm with
-        | Const cname, args when is_wf_fix_constant cname && List.length args >= 5 ->
-           let a_ty = List.nth args 0
-           and rel = List.nth args 1
-           and f = List.nth args 4
-           and rest = Hhlib.drop 5 args
-           in
+        | Const cname, a_ty :: rel :: _ :: _ :: f :: rest when is_wf_fix_constant cname ->
            begin match rest with
            | [] ->
               let xname = refresh_varname "wfarg" in
@@ -627,14 +586,12 @@ and lambda_lifting ?siblings wf_fix_names axname name fvars lvars1 tm =
               build a_ty rel f x lvars
            | _ -> None
            end
-        | Const cname, args when is_wf_fix_f_constant cname && List.length args >= 6 ->
-           let a_ty = List.nth args 0
-           and rel = List.nth args 1
-           and f = List.nth args 3
-           and x = List.nth args 4
-           in
+        | Const cname, a_ty :: rel :: _ :: f :: x :: _ :: _ when is_wf_fix_f_constant cname ->
            build a_ty rel f x lvars
-        | _ -> None
+        | _ ->
+           match program_fix_sub_components tm with
+           | Some(a_ty, rel, f, x :: _) -> build_program_sub name a_ty rel f x
+           | _ -> None
       with e when Hammer_errors.recoverable e -> None
   in
   match wf_recursion_equation body2 with
@@ -726,13 +683,8 @@ and fix_lifting ?(siblings = []) wf_fix_names axname dname fvars lvars tm =
   | _ ->
       failwith "fix_lifting"
 
-and emit_case_equation ?premise axname vars lhs rhs is_prop =
+and emit_case_equation axname vars lhs rhs is_prop =
   let mk_eqv = if is_prop then mk_equiv lhs rhs else mk_eq lhs rhs in
-  let mk_eqv =
-    match premise with
-    | Some prem -> mk_impl prem mk_eqv
-    | None -> mk_eqv
-  in
   (* Split equations carry only computation.  Constructor-pattern equations
      need no guards, and inversion axioms still provide exhaustiveness after
      the old packaged case split is dropped.  When ClosureGuards is enabled
@@ -743,7 +695,7 @@ and emit_case_equation ?premise axname vars lhs rhs is_prop =
          total-extension model outside the erased PI premises, not as
          unconditional delta-unfolding; Fix_eq justifies only the premised
          form and the canaries guard consistency. *)
-      make_fol_forall_keep_prop_premises [] vars mk_eqv
+      make_fol_forall ~keep_premises:true [] vars mk_eqv
     else if !opt_closure_guards then
       close vars (fun ctx -> prop_to_formula ctx mk_eqv)
     else
@@ -751,40 +703,27 @@ and emit_case_equation ?premise axname vars lhs rhs is_prop =
   end >>= fun r ->
   add_axiom (mk_axiom axname r)
 
-and emit_case_leaf ?premise axname vars lhs body =
+and emit_case_leaf axname vars lhs body =
   let ctx = List.rev vars in
-  emit_case_equation ?premise axname vars lhs body (Coq_typing.check_prop ctx body)
+  emit_case_equation axname vars lhs body (Coq_typing.check_prop ctx body)
 
 (* A propositional match denotes a formula, not a program value.  Its
    lifted predicate is bounded from below by all branches and from above
    by one constructor branch; the inhabitation guard keeps both bounds
    vacuous on junk values and empty propositions. *)
 and emit_prop_case axname vars lhs indname indty params params_num
-    constrs matched_term branches =
+    constrs scrutinee branches =
   let ctx = List.rev vars in
-  let scrutinee, scrutinee_ty =
-    match matched_term with
-    | Var name ->
-       begin try (name, List.assoc name vars) with Not_found ->
-         internal_error "case scrutinee is not in scope"
-       end
-    | _ -> internal_error "propositional case was not normalized"
+  let scrutinee_ty =
+    try List.assoc scrutinee vars with Not_found ->
+      internal_error "case scrutinee is not in scope"
   in
   let index_formals = case_index_formals indty params params_num in
   let indexing =
     Coq_erasure.occurrence_indexing ctx indname scrutinee_ty
       (lazy index_formals)
   in
-  let () =
-    match indexing with
-    | None -> log 2 ("case-index-omitted: " ^ axname)
-    | Some _ -> ()
-  in
-  let actual_indices =
-    match indexing with None -> None | Some (indices, _) -> Some indices
-  and informative =
-    match indexing with None -> [] | Some (_, informative) -> informative
-  in
+  if indexing = None then log 2 ("case-index-omitted: " ^ axname);
   let close_fol body =
     let rec close ctx = function
       | (name, ty) :: rest ->
@@ -816,7 +755,7 @@ and emit_prop_case axname vars lhs indname indty params params_num
     loop ctx args
   in
   let one_branch cname =
-    let indices = match actual_indices with None -> [] | Some indices -> indices in
+    let (indices, informative) = Option.default ([], []) indexing in
     let (args, patterns, pattern, body) =
       prepare_case_branch vars indname params params_num constrs branches
         indices informative cname
@@ -825,9 +764,9 @@ and emit_prop_case axname vars lhs indname indty params params_num
     prop_to_formula (List.rev (vars @ args)) (mk_eq (Var scrutinee) pattern)
     >>= fun scrutinee_formula ->
     let index =
-      match actual_indices with
+      match indexing with
       | None -> None
-      | Some indices ->
+      | Some _ ->
          constructor_index_condition index_formals informative indices patterns
     in
     begin match index with
@@ -920,7 +859,7 @@ and case_aux_value vars indname matched_term return_type raw_return_type params_
    [case_aux_value] declines when the scrutinee's type cannot be closed over
    [vars]; every other case omission is logged, so log that one too rather
    than let the equation disappear with nothing in the dump to point at. *)
-and emit_case_link ?premise axname vars lhs indname matched_term return_type
+and emit_case_link axname vars lhs indname matched_term return_type
     raw_return_type params_num branches indty is_prop =
   case_aux_value vars indname matched_term return_type raw_return_type
     params_num branches indty
@@ -929,7 +868,7 @@ and emit_case_link ?premise axname vars lhs indname matched_term return_type
      log 2 ("case-axiom-omitted: unresolved-scrutinee-type " ^ axname ^
             " (" ^ indname ^ ")");
      return ()
-  | Some rhs -> emit_case_equation ?premise (Atp_names.suffixed axname "link") vars lhs rhs is_prop
+  | Some rhs -> emit_case_equation (Atp_names.suffixed axname "link") vars lhs rhs is_prop
 
 and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
   debug 3 (fun () -> print_header "case_lifting" tm (fvars @ lvars));
@@ -950,16 +889,12 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
          let body = simpl (mk_long_app branch (mk_vars args)) in
          let body = subst_proof_args (List.rev vars) args body in
          if wf_fix_names <> [] && is_acc_ind indname && term_mentions_const wf_fix_names body then
-           begin
-             (* WF guardrail: erasing an Acc proof on a recursive path would
-                produce the forbidden unconditional WF-unfolding equation.
-                Fix_eq justifies only the premised equation, and the total-
-                extension model accounts for values outside the premise. *)
-             wf_mark := true;
-             Some body
-           end
-         else
-           Some body
+           (* WF guardrail: erasing an Acc proof on a recursive path would
+              produce the forbidden unconditional WF-unfolding equation.
+              Fix_eq justifies only the premised equation, and the total-
+              extension model accounts for values outside the premise. *)
+           wf_mark := true;
+         body
     | _ -> internal_error "propositional singleton has an unexpected constructor shape"
   in
   (* Termination follows the structure of the generated statement: first the
@@ -967,7 +902,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
      count.  Non-variable scrutinees are replaced by fresh variables in
      hash-consed auxiliary cases; the remaining branches recurse into proper
      bodies or delegate to value translation. *)
-  let rec compile_case ?premise lhs vars axname body =
+  let rec compile_case lhs vars axname body =
     match simpl body with
     | Case(indname, matched_term, return_type, raw_return_type, params_num, branches) as case_body ->
        let df =
@@ -1011,11 +946,11 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
               else begin
                 record_case_dependency ();
                 match matched_term with
-                | Var _ ->
+                | Var scrutinee ->
                    emit_prop_case axname vars lhs indname indty params params_num
-                     constrs matched_term branches
+                     constrs scrutinee branches
                 | _ ->
-                   emit_case_link ?premise axname vars lhs indname matched_term
+                   emit_case_link axname vars lhs indname matched_term
                      return_type raw_return_type params_num branches indty true
               end
             else if Coq_typing.check_type_target_is_prop indty then
@@ -1037,19 +972,15 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                         Its lifted denotation is intentionally unconstrained. *)
                      return ()
                   | Coq_erasure.CPropSingleton ->
-                     begin
-                       match collapse_prop_singleton vars indname constrs params params_num branches with
-                       | None ->
-                          (* The WF-recursion ablation deliberately omits this
-                             equation; it never substitutes an opaque value. *)
-                          return ()
-                       | Some body2 ->
-                          record_case_dependency ();
-                          (* Singleton elimination is proof-irrelevant: the
-                             unique branch is the value for every inhabitant,
-                             so the equation needs no premise. *)
-                          compile_case ?premise lhs vars axname body2
-                     end
+                     let body2 =
+                       collapse_prop_singleton vars indname constrs params
+                         params_num branches
+                     in
+                     record_case_dependency ();
+                     (* Singleton elimination is proof-irrelevant: the unique
+                        branch is the value for every inhabitant, so the
+                        equation needs no premise. *)
+                     compile_case lhs vars axname body2
                   | Coq_erasure.CRegular | Coq_erasure.CSubset _ | Coq_erasure.CEnum _ ->
                      internal_error
                        ("informative elimination from a non-singleton proposition " ^
@@ -1058,7 +989,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                 end
                 | _ ->
                    record_case_dependency ();
-                   emit_case_link ?premise axname vars lhs indname matched_term
+                   emit_case_link axname vars lhs indname matched_term
                      return_type raw_return_type params_num branches indty false
               end
             else begin
@@ -1105,11 +1036,6 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                             axname ^ " (" ^ indname ^ ")");
                      return ()
                    end else
-                   let branch_indices =
-                     match pruning_data with
-                     | None -> ([], [])
-                     | Some data -> data
-                   in
                    let branch_clashes patterns =
                      match pruning_data with
                      | None -> false
@@ -1133,7 +1059,9 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                    in
                    let vars_before, vars_after = split_scrutinee [] vars in
                    let prepare_branch cname =
-                     let (indices, informative) = branch_indices in
+                     let (indices, informative) =
+                       Option.default ([], []) pruning_data
+                     in
                      let (args, patterns, pattern, branch_body) =
                        prepare_case_branch vars indname params params_num constrs
                          branches indices informative cname
@@ -1160,10 +1088,10 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                    in
                    iterM
                      (fun (_, lhs2, vars2, axname2, body2) ->
-                        compile_case ?premise lhs2 vars2 axname2 body2)
+                        compile_case lhs2 vars2 axname2 body2)
                      prepared
                 | _ ->
-                   emit_case_link ?premise axname vars lhs indname matched_term
+                   emit_case_link axname vars lhs indname matched_term
                      return_type raw_return_type params_num branches indty
                      (Coq_typing.check_prop (List.rev vars) case_body)
               in
@@ -1174,7 +1102,7 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
                 | Coq_erasure.CSubset {
                     carrier_idx; subset_args; index_formals = []; _
                   } ->
-                   compile_case ?premise lhs vars axname
+                   compile_case lhs vars axname
                      (collapse_subset_case ~matched_term ~vars ~constrs ~branches
                         subset_args carrier_idx)
                 | Coq_erasure.CSubset { solved; _ } ->
@@ -1200,15 +1128,15 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
        end
     | Lam(vname, vtype, body2) ->
        if Coq_typing.check_prop (List.rev vars) vtype then
-         compile_case ?premise lhs vars axname (subst_proof vname vtype body2)
+         compile_case lhs vars axname (subst_proof vname vtype body2)
        else
-         compile_case ?premise (App(lhs, Var(vname))) (vars @ [ (vname, vtype) ]) axname body2
+         compile_case (App(lhs, Var(vname))) (vars @ [ (vname, vtype) ]) axname body2
     | Fix(_) as fix_body ->
        (* The right-hand side is the ordinary value translation of the inner
           fix, reusing the existing fix_lifting machinery. *)
-       emit_case_leaf ?premise axname vars lhs fix_body
+       emit_case_leaf axname vars lhs fix_body
     | body2 ->
-       emit_case_leaf ?premise axname vars lhs body2
+       emit_case_leaf axname vars lhs body2
   in
   match tm with
   | Cast(Const("$Proof"), _) | Const("$Proof") ->
@@ -1288,8 +1216,8 @@ and convert_bare ctx tm =
       let subset_constructor_spine () =
         let align_actuals cargs args =
           let is_prop_formal formals actuals ty =
-            try Coq_typing.check_prop ctx (simpl (subst_params (List.rev formals) (List.rev actuals) ty))
-            with e when Hammer_errors.recoverable e -> false
+            Coq_typing.is_prop ctx
+              (simpl (subst_params (List.rev formals) (List.rev actuals) ty))
           in
           let required_nonprop_count formals actuals rest_formals =
             let rec count formals actuals acc = function
@@ -1307,7 +1235,7 @@ and convert_bare ctx tm =
             | [] -> (List.rev actuals, rest_args)
             | (formal_name, formal_ty) :: formals2 ->
                let formal_ty = simpl (subst_params (List.rev formals) (List.rev actuals) formal_ty) in
-               let formal_is_prop = is_prop ctx formal_ty in
+               let formal_is_prop = Coq_typing.is_prop ctx formal_ty in
                begin match rest_args with
                | arg :: args2 ->
                   if formal_is_prop &&
@@ -1728,35 +1656,23 @@ and type_to_guard ctx ty x =
   | _ ->
      guard_leaf ctx ty x
 
-and make_fol_forall ?(convert_body=prop_to_formula) ctx vars tm =
-  let rec hlp ctx vars tm =
-    match vars with
-    | (name, ty) :: vars2 ->
-      if Coq_typing.check_prop ctx ty then
-        hlp ((name, ty) :: ctx) vars2 (subst_proof name ty tm)
-      else
-        hlp ((name, ty) :: ctx) vars2 tm >>= fun r ->
-        return (mk_forall name type_any r)
-    | [] ->
-      convert_body ctx tm
-  in
-  hlp ctx vars tm
-
-and make_fol_forall_keep_prop_premises ctx vars tm =
-  let rec hlp ctx vars tm =
-    match vars with
-    | (name, ty) :: vars2 ->
-       if Coq_typing.check_prop ctx ty then
-         prop_to_formula ctx ty >>= fun premise ->
-         hlp ((name, ty) :: ctx) vars2 (subst_proof name ty tm) >>= fun r ->
-         return (mk_impl premise r)
-       else
-         hlp ((name, ty) :: ctx) vars2 tm >>= fun r ->
-         return (mk_forall name type_any r)
-    | [] ->
-       prop_to_formula ctx tm
-  in
-  hlp ctx vars tm
+(* With [keep_premises], a variable that is a proof leaves its proposition as a
+   premise. *)
+and make_fol_forall ?(convert_body=prop_to_formula) ?(keep_premises=false) ctx vars tm =
+  match vars with
+  | (name, ty) :: vars ->
+     let close = make_fol_forall ~convert_body ~keep_premises ((name, ty) :: ctx) vars in
+     if not (Coq_typing.check_prop ctx ty) then
+       close tm >>= fun r ->
+       return (mk_forall name type_any r)
+     else if keep_premises then
+       prop_to_formula ctx ty >>= fun premise ->
+       close (subst_proof name ty tm) >>= fun r ->
+       return (mk_impl premise r)
+     else
+       close (subst_proof name ty tm)
+  | [] ->
+     convert_body ctx tm
 
 and make_guarded_forall ctx vars cont =
   binder_guards ctx vars >>= fun (guards, ctx) ->
@@ -2243,27 +2159,8 @@ and add_def_eq_axiom (name, value, ty, srt) =
      fix_lifting ~siblings:(siblings ()) [] axname name [] [] value >>
      return ()
   | Case _ ->
-     case_lifting [] axname name [] [] value >>= fun replacement ->
-     begin
-       match replacement with
-       | Const(c) when c = name ->
-          return ()
-       | _ ->
-          (* Anonymous occurrences are lifted to a dependency-applied symbol.
-             Named definitions normally return [name] after emitting their
-             equations; this bridge is retained for the remaining value forms. *)
-          begin
-            match ty with
-            | SortProp ->
-               prop_to_formula [] replacement >>= fun r ->
-               add_axiom (mk_axiom axname (mk_equiv (Const(name)) r))
-            | SortType | SortSet ->
-               add_def_eq_type_axiom axname name [] replacement
-            | _ ->
-               convert [] replacement >>= fun r ->
-               add_axiom (mk_axiom axname (mk_eq (Const(name)) r))
-          end
-     end
+     case_lifting [] axname name [] [] value >>
+     return ()
   | Const c when c = name ->
      return ()
   | _ ->

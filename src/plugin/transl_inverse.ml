@@ -273,9 +273,11 @@ let template_branch block ctx ~data ~index_mask params
    template from them, with no branch or with every branch.  [ts_build] is
    run once, since it reuses the names the first stage drew. *)
 type template_stages = {
-  ts_data : bool;
   ts_empty : bool;
-  ts_nullary : bool;
+  ts_states_nothing : bool;
+  (* whether the inverse states nothing of the constructors: that of a
+     [Prop]-sorted family with no parameter and no index, which is built from
+     the outer part alone ([add_inversion_axioms]) *)
   ts_build : branches:bool -> Spec_rules.template axioms_monad;
 }
 
@@ -394,8 +396,8 @@ let template_stages indname instance =
                  (Hhlib.drop nparams translated);
              tm_subject; tm_atom; tm_branches }
        in
-       Some { ts_data = data; ts_empty = constrs = []; ts_nullary = args = [];
-              ts_build = build }
+       Some { ts_empty = constrs = [];
+              ts_states_nothing = not data && args = []; ts_build = build }
 
 (* The template of the inverse of [indname] at the instance that [instance]
    gives, with the branches of all its constructors ([template_stages]). *)
@@ -537,18 +539,12 @@ let inverse_rule tm alternatives =
   Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
     (Spec_rules.inverse_consequent alternatives)
 
-(* Whether the generic inverse of the family of the stages [stages] states
-   nothing of its constructors, read from the first stage: a [Prop]-sorted
-   family with no parameter and no index, whose inverse is built from the
-   outer part alone ([add_inversion_axioms]). *)
-let inverse_states_nothing stages = not stages.ts_data && stages.ts_nullary
-
 (* The formula of the generic inverse from its template [tm]: one empty
-   alternative where [inverse_states_nothing], and otherwise those of the
+   alternative where [ts_states_nothing], and otherwise those of the
    branches. *)
 let inverse_formula stages tm =
   inverse_rule tm
-    (if inverse_states_nothing stages then
+    (if stages.ts_states_nothing then
        [{ Spec_rules.alt_links = []; alt_equations = []; alt_recursive = [] }]
      else
        inverse_alternatives tm)
@@ -956,7 +952,7 @@ let add_inversion_axioms indname =
   in
   match template_stages indname declaration_instance with
   | None | Some { ts_empty = true; _ } -> return ()
-  | Some stages when inverse_states_nothing stages ->
+  | Some stages when stages.ts_states_nothing ->
      stages.ts_build ~branches:false >>= axiom stages
   | Some stages ->
      cached_template indname (fun () ->

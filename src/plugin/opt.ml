@@ -12,6 +12,20 @@ let int_option ?(min = 0) key default =
       optwrite=(fun v -> value := Option.cata (max min) default v)};
   value
 
+(* Declares the boolean option [Hammer <key>] reading and writing [r]. *)
+let declare_hammer_flag key r =
+  declare_bool_option
+    { optdepr=None;
+      optstage = Interp;
+      optkey=["Hammer"; key];
+      optread=(fun () -> !r);
+      optwrite=(fun b -> r := b)}
+
+let bool_option key default =
+  let value = ref default in
+  declare_hammer_flag key value;
+  value
+
 let predictions_num = int_option ~min:16 "Predictions" 1024
 
 let definition_premises = int_option "DefinitionPremises" 32
@@ -30,53 +44,13 @@ let minimize_threshold = int_option "MinimizationThreshold" 8
 
 let gs_mode = int_option "GSMode" 8
 
-let eprover_enabled = ref true
+let eprover_enabled = bool_option "Eprover" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Eprover"];
-      optread=(fun () -> !eprover_enabled);
-      optwrite=(fun b -> eprover_enabled := b)}
-  in
-  declare_bool_option gdopt
+let vampire_enabled = bool_option "Vampire" true
 
-let vampire_enabled = ref true
+let z3_enabled = bool_option "Z3" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Vampire"];
-      optread=(fun () -> !vampire_enabled);
-      optwrite=(fun b -> vampire_enabled := b)}
-  in
-  declare_bool_option gdopt
-
-let z3_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Z3"];
-      optread=(fun () -> !z3_enabled);
-      optwrite=(fun b -> z3_enabled := b)}
-  in
-  declare_bool_option gdopt
-
-let cvc5_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"CVC5"];
-      optread=(fun () -> !cvc5_enabled);
-      optwrite=(fun b -> cvc5_enabled := b)}
-  in
-  declare_bool_option gdopt
+let cvc5_enabled = bool_option "CVC5" true
 
 (* CVC5 replaced CVC4: the old name still controls the SMT prover, so that
    scripts which disable it keep doing so. *)
@@ -120,29 +94,9 @@ let _ =
   in
   declare_string_option gdopt
 
-let parallel_mode = ref true
+let parallel_mode = bool_option "Parallel" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Parallel"];
-      optread=(fun () -> !parallel_mode);
-      optwrite=(fun b -> parallel_mode := b)}
-  in
-  declare_bool_option gdopt
-
-let debug_mode = ref false
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Debug"];
-      optread=(fun () -> !debug_mode);
-      optwrite=(fun b -> debug_mode := b)}
-  in
-  declare_bool_option gdopt
+let debug_mode = bool_option "Debug" false
 
 (* Target directory for the files written by [Hammer_dump]. Unset by
    default, in which case COQHAMMER_DUMP_DIR may redirect relative dump
@@ -370,15 +324,6 @@ let stderr_redirect () =
   else
     "2>/dev/null"
 
-(* Declares the boolean option [Hammer <key>] reading and writing [r]. *)
-let declare_hammer_flag key r =
-  declare_bool_option
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer"; key];
-      optread=(fun () -> !r);
-      optwrite=(fun b -> r := b)}
-
 let () =
   let open Coq_transl_opts in
   declare_hammer_flag "ClosureGuards" opt_closure_guards;
@@ -391,73 +336,21 @@ let () =
   declare_hammer_flag "DataPatternRules" opt_data_pattern_rules;
   declare_hammer_flag "LocalFacts" opt_local_facts
 
-let filter_program = ref true
+let filter_program = bool_option "FilterProgram" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterProgram"];
-      optread=(fun () -> !filter_program);
-      optwrite=(fun b -> filter_program := b)}
-  in
-  declare_bool_option gdopt
+let filter_classes = bool_option "FilterClasses" true
 
-let filter_classes = ref true
+let filter_hurkens = bool_option "FilterHurkens" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterClasses"];
-      optread=(fun () -> !filter_classes);
-      optwrite=(fun b -> filter_classes := b)}
-  in
-  declare_bool_option gdopt
+let search_blacklist = bool_option "Blacklist" true
 
-let filter_hurkens = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterHurkens"];
-      optread=(fun () -> !filter_hurkens);
-      optwrite=(fun b -> filter_hurkens := b)}
-  in
-  declare_bool_option gdopt
-
-let search_blacklist = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Blacklist"];
-      optread=(fun () -> !search_blacklist);
-      optwrite=(fun b -> search_blacklist := b)}
-  in
-  declare_bool_option gdopt
-
-let clear_unused = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ClearUnused"];
-      optread=(fun () -> !clear_unused);
-      optwrite=(fun b -> clear_unused := b)}
-  in
-  declare_bool_option gdopt
+let clear_unused = bool_option "ClearUnused" true
 
 (* When the context is cleared before reconstruction, also keep the
    hypotheses that own an axiom of the ATP core (Atp_names.get_owners), not
    only those it uses as dependencies and what they and the goal depend
    on. *)
-let owner_retention = ref true
-
-let () = declare_hammer_flag "OwnerRetention" owner_retention
+let owner_retention = bool_option "OwnerRetention" true
 
 module FilterSet = Set.Make(Names.ModPath)
 

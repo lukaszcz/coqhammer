@@ -253,6 +253,11 @@ let rec holds v =
      Array.exists (applies [] params) mip.mind_user_lc
   | _ -> raise No_value
 
+let clear () =
+  env := Environ.empty_env;
+  sigma := Evd.empty;
+  constants := Names.Cmap_env.empty
+
 let reset () =
   env := Global.env ();
   sigma := Evd.from_env !env;

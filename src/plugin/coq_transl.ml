@@ -350,6 +350,7 @@ let cleanup () =
   Axhash.clear ();
   Coq_convert.clear ();
   Transl_terms.clear_problem ();
+  Transl_literals.clear ();
   Transl_state.clear_problem ()
 
 let reinit_problem defs hyps =
@@ -388,4 +389,3 @@ let write_problem files name deps =
     end
     files
 
-let speculation_stats = Transl_state.speculation_stats

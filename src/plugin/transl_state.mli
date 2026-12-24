@@ -4,9 +4,6 @@
 
 open Coqterms
 
-(* Raises the error of a broken invariant of the translation. *)
-val internal_error : string -> 'a
-
 (* A value with the function that prepends its axioms to a list. *)
 type 'a axioms_monad = 'a * (fol_axioms -> fol_axioms)
 

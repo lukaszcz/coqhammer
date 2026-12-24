@@ -36,10 +36,11 @@ val make_guard : coqcontext -> coqterm -> coqterm -> coqterm axioms_monad
 val type_to_guard : coqcontext -> coqterm -> coqterm -> coqterm axioms_monad
 
 (* The universal closure of a proposition over variables, with no guards.  A
-   variable that is a proof is erased from the proposition and leaves no
-   premise. *)
+   variable that is a proof is erased from the proposition, and leaves the
+   proposition that it proves as a premise only with [keep_premises]. *)
 val make_fol_forall :
   ?convert_body:(coqcontext -> coqterm -> coqterm axioms_monad) ->
+  ?keep_premises:bool ->
   coqcontext -> (string * coqterm) list -> coqterm -> coqterm axioms_monad
 
 (* The guard of each of the variables bound after the context, and the

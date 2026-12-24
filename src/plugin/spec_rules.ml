@@ -286,12 +286,8 @@ let read_unfolded replacements memo rd p =
     match Hashtbl.find_opt replacements t with
     | None -> rd.rd_stuck t
     | Some (_, u) ->
-       match Hashtbl.find_opt memo t with
-       | Some v -> v
-       | None ->
-          let v = read_pat { rd with rd_stuck = stuck } u in
-          Hashtbl.add memo t v;
-          v
+       Hhlib.find_or_add memo t
+         (fun () -> read_pat { rd with rd_stuck = stuck } u)
   in
   read_pat { rd with rd_stuck = stuck } p
 
@@ -1236,14 +1232,7 @@ let rename_names rename =
    cover. *)
 let refresh_cover cover =
   let renaming = Hashtbl.create 16 in
-  let rename x =
-    match Hashtbl.find_opt renaming x with
-    | Some y -> y
-    | None ->
-       let y = refresh_varname x in
-       Hashtbl.add renaming x y;
-       y
-  in
+  let rename x = Hhlib.find_or_add renaming x (fun () -> refresh_varname x) in
   let term = rename_names rename in
   List.map
     (fun lf ->

@@ -88,12 +88,16 @@ let rec fixpoint_block tm =
            fun j -> Comb(Comb(head, Id (string_of_int j)), block)))
        (dest_fix tm)
 
+(* Whether [name] is the logical constant [logic] at a place where
+   [to_coqterm] converts it to a connective. *)
+let lowers logic name =
+  not !preserving_case_predicate && name = Lazy.force logic
+
 (* Whether [to_coqterm] converts the inductive [name] to the equality [=]
    of the translation: Leibniz equality outside a case predicate, when
    [opt_translate_eq] is set. *)
 let lowered_to_equation name =
-  not !preserving_case_predicate && opt_translate_eq
-  && name = Lazy.force logic_eq
+  opt_translate_eq && lowers logic_eq name
 
 (* A primitive literal is a constant named by its value, the same at each
    occurrence.  Distinct values have distinct names: 17 digits determine a
@@ -132,27 +136,27 @@ let clear () = converted_literal := false
 let rec to_coqterm tm =
   match tm with
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_True ->
+      when lowers logic_True name ->
     Const("$True")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_False ->
+      when lowers logic_False name ->
     Const("$False")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_and ->
+      when lowers logic_and name ->
     Const("&")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_or ->
+      when lowers logic_or name ->
     Const("|")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_not ->
+      when lowers logic_not name ->
     Const("~")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_iff ->
+      when lowers logic_iff name ->
     Const("<=>")
 
   | Comb(Comb(Id "$Ind", Id name), _) when lowered_to_equation name ->
@@ -161,21 +165,21 @@ let rec to_coqterm tm =
   | Comb(Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _)),
          Comb(Comb(Id "$ConstrArray", _),
               Comb(Comb(Comb(Id "$Lambda", Comb(Id "$Name", Id varname)), vartype), body)))
-      when not !preserving_case_predicate && name = Lazy.force logic_ex ->
+      when lowers logic_ex name ->
     Quant("?", (varname, to_coqterm vartype, to_coqterm body))
 
   | Comb(Comb(Id "$App", Comb(Id "$Const", Id name)),
          Comb(Comb(Id "$ConstrArray", _),
               Comb(Comb(Comb(Id "$Lambda", Comb(Id "$Name", Id varname)), vartype), body)))
-      when not !preserving_case_predicate && name = Lazy.force logic_all ->
+      when lowers logic_all name ->
     Quant("!", (varname, to_coqterm vartype, to_coqterm body))
 
   | Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _))
-      when not !preserving_case_predicate && name = Lazy.force logic_ex ->
+      when lowers logic_ex name ->
     Const("?")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_all ->
+      when lowers logic_all name ->
     Const("!")
 
   | Comb(Id "$Rel", Id num) ->

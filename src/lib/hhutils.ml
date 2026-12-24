@@ -53,6 +53,10 @@ let get_const s =
 let get_global_name gr =
   Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr gr))
 
+let find_global_name name =
+  try Some (Nametab.global_of_path (Libnames.path_of_string name))
+  with Not_found -> None
+
 let get_ind_name ind = get_global_name (Names.GlobRef.IndRef ind)
 
 (* Canonical name of a global registered with the Register vernacular

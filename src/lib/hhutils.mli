@@ -22,6 +22,9 @@ val get_const : string -> Constant.t
 
 val get_global_name : GlobRef.t -> string
 
+(* The global with a name that [get_global_name] gives. *)
+val find_global_name : string -> GlobRef.t option
+
 val get_ind_name : inductive -> string
 
 val lib_ref_name : string -> string

@@ -13,3 +13,6 @@ open Coqterms
    size of the facts is linear in that of the axioms, of which [local] get room
    first. *)
 val facts : local:fol_axioms -> fol_axioms -> fol_axioms
+
+(* Forgets the literals and the values of the last problem. *)
+val clear : unit -> unit

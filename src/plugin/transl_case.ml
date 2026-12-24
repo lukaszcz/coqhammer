@@ -19,14 +19,12 @@ let constructor_formals_hash : (string, (string * coqterm) list) Hashtbl.t =
   Hashtbl.create 257
 
 let constructor_formals cname =
-  match Hashtbl.find_opt constructor_formals_hash cname with
-  | Some formals -> formals
-  | None ->
-     let (_, _, cargs) =
-       Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
-     in
-     Hashtbl.add constructor_formals_hash cname cargs;
-     cargs
+  Hhlib.find_or_add constructor_formals_hash cname
+    (fun () ->
+       let (_, _, cargs) =
+         Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
+       in
+       cargs)
 
 (* Constructor applications are rigid only at constructor heads.  Equal heads
    may still clash in any corresponding informative argument, including
@@ -64,9 +62,7 @@ let rigid_clash ctx u t =
            | _ -> true
   in
   let is_informative ty =
-    sort_is_available ty &&
-      (try not (Coq_typing.check_prop ctx ty)
-       with e when Hammer_errors.recoverable e -> false)
+    sort_is_available ty && Coq_typing.is_informative ctx ty
   in
   let rec clash u t =
     match flatten_app (Coq_erasure.budgeted_whnf u),
@@ -388,11 +384,6 @@ let program_wf_simpl tm =
       "proj1_sig", "exist", 2;
       "proj2_sig", "exist", 3 ]
   in
-  let rebuild_app head args =
-    match args with
-    | [] -> head
-    | _ -> mk_long_app head args
-  in
   let rec simpl_rec tm =
     let tm =
       match tm with
@@ -432,7 +423,7 @@ let program_wf_simpl tm =
               with Not_found ->
                 tm
             end
-         | head, args -> rebuild_app head args
+         | _ -> tm
        end
   in
   simpl_rec tm
