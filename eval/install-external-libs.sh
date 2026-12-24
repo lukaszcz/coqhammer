@@ -3,7 +3,7 @@
 # the active opam switch, and build the Coq-Equations checkout that the
 # equations-examples corpus reads.
 #
-# Corpora and what they need (see run-confirmation-grid.sh):
+# Corpora and what they need:
 #   stdpp             -> rocq-stdpp        (installed into the switch)
 #   color-vector      -> rocq-color        (installed into the switch)
 #   external-equations-> rocq-equations    (installed into the switch)
@@ -218,4 +218,4 @@ fi
 run sh -c 'cd "$1" && opam exec -- dune build --root . examples' sh "$checkout"
 
 log "done."
-log "External corpora ready. Run the grid with:  ./evaluate.sh confirmation"
+log "External corpora ready. Prepare one with ./prepare-corpus.sh."

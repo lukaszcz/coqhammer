@@ -152,7 +152,7 @@ run_config current
 expect_counts "current with dependent types off" 3 3 absent
 
 # A prefix whose artifact still emits the dependent-only equations is a stale
-# build, not an off baseline: the rebuild must fail rather than leave the grids
+# build, not an off baseline: the rebuild must fail rather than leave an evaluation
 # attributing the current translation to it.
 if (cd "$repo" && STALE_DEPENDENT_ARTIFACT=1 ./eval/rebuild-config.sh \
       dependent-types-off >/dev/null 2>&1); then

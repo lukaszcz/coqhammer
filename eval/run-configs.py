@@ -42,12 +42,18 @@ configurations counts for each) and the median CPU seconds of each on the
 outputs that both prove (status Theorem or ContradictoryAxioms).
 --summarize prints the summary of a runs.tsv.
 
-A failed step stops the run with the output of the failing command; a rerun
-into the same OUT starts again.  An OUT with anything else in it than a run
-writes is refused.
+A failed step stops the run with the output of the failing command.  The same
+command continues a run that failed or was interrupted: it keeps the problems
+of each configuration, the prover runs, the replays and the rounds that are
+complete.  OUT/run.txt holds the commit of this checkout and the options of
+the run, and a rerun with another commit or other options (but for --jobs and
+--compare) starts again.  Nothing else is compared: remove OUT after a change
+of the corpus or of the installed plugin at the same commit.  An OUT with
+anything else in it than a run writes is refused.
 
 Example, the defaults against seven switches of the plugin unset:
 
+  make -C tools
   mkdir /tmp/lists
   ./prepare-corpus.sh stdlib-regression --modules Lists --work-dir /tmp/lists
   { echo defaults; printf unset; for switch in InversionGuardOmission \\
@@ -62,7 +68,6 @@ import argparse
 import concurrent.futures
 import csv
 import glob
-import hashlib
 import os
 import random
 import re
@@ -84,7 +89,7 @@ BINARIES = {"eprover": ["eprover"], "vampire": ["vampire", "htimeout"],
 COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
            "cpu_seconds", "reconstructed"]
 # The entries of the output directory of a run.
-OUTPUTS = {"corpus", "configs", "rounds", "runs.tsv", "summary.txt"}
+OUTPUTS = {"run.txt", "corpus", "configs", "rounds", "runs.tsv", "runs.tsv.new", "summary.txt"}
 # The limit of the compilation of one file, and what a compilation in the mode
 # reconstr gets in addition for each output it replays: twice the longest one
 # replay takes, 2 * (1 + 8 * 5 + 5) = 92 seconds.  The replay runs the batch
@@ -220,72 +225,80 @@ def problem_suffix(prover):
 
 
 def generate(config, out, cells, provers, jobs):
-    """The problems of the goals under CONFIG, in OUT/configs/NAME/cells/CELL:
-    the sha256 of each by (goal, cell, suffix)."""
-    print(f"generating {config.name}", flush=True)
+    """Make the problems of the goals under CONFIG, in
+    OUT/configs/NAME/cells/CELL, unless an earlier run made them."""
     work = out / "configs" / config.name
+    if (work / "cells").is_dir():
+        return
+    print(f"generating {config.name}", flush=True)
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(out / "corpus", work)
     if config.vernacular:
         run([sys.executable, EVAL / "tools" / "insert-committed-preamble.py", work / "problems"],
             env=dict(config.env, COQHAMMER_HOOK_PREAMBLE=config.vernacular))
     make(work, "gen-atp", "atp", jobs, COMPILE_SECONDS, config.env)
-    digests = {}
     made = sorted(path.name for path in (work / "atp" / "problems").glob("*"))
+    (work / "atp" / "cells").mkdir()
     for cell in cells:
-        (work / "cells" / cell).parent.mkdir(exist_ok=True)
         generated = work / "atp" / "problems" / cell
         if not any(generated.glob("*.p")):
             fail(f"no problem of the cell {cell} under {config.name}; the hook made: {' '.join(made)}")
-        generated.rename(work / "cells" / cell)
-        for path in (work / "cells" / cell).glob("*.p"):
-            for suffix in dict.fromkeys(map(problem_suffix, provers)):
-                problem = path.with_suffix(suffix)
-                if not problem.is_file():
-                    fail(f"missing problem {problem} under {config.name}")
-                digests[path.stem, cell, suffix] = hashlib.sha256(problem.read_bytes()).hexdigest()
+        for path in generated.glob("*.p"):
+            for suffix in set(map(problem_suffix, provers)):
+                if not path.with_suffix(suffix).is_file():
+                    fail(f"missing problem {path.with_suffix(suffix)} under {config.name}")
+        generated.rename(work / "atp" / "cells" / cell)
+    # Last, so that cells/ is there only when it is complete.
+    (work / "atp" / "cells").rename(work / "cells")
     shutil.rmtree(work / "atp")
-    return digests
 
 
 # --------------------------------------------------------------------------
 # The rounds
 
 def prove(work, prover, goal, atp_time):
-    """Run PROVER on the goal with the rule of eval/atp/Makefile: its SZS
-    status and its CPU seconds."""
+    """Run PROVER on the goal with the rule of eval/atp/Makefile, unless an
+    earlier run did: its SZS status and its CPU seconds."""
     problem = work / "i" / "f" / f"{goal}{problem_suffix(prover)}"
     output = work / "o" / prover / f"{goal}.p"
     timing = work / "t" / prover / f"{goal}.time"
     timing.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(
-        ["/usr/bin/time", "-f", "%U %S %e", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
-         f"TIM={atp_time}", "FFILES=", f"o/{prover}/{goal}.p"],
-        cwd=work, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if not output.is_file():
-        fail(f"no output of {prover} for {problem}:\n{result.stdout}")
+    log = ""
+    # The timing is written once the prover is done, so the output is complete
+    # when there is one.
+    if not (output.is_file() and timing.is_file() and timing.stat().st_size > 0):
+        output.unlink(missing_ok=True)
+        # In a session of its own, a prover does not get the Ctrl-C that stops
+        # the run, which would cut its output short: it ends by its limit.
+        log = subprocess.run(
+            ["/usr/bin/time", "-f", "%U %S %e", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
+             f"TIM={atp_time}", "FFILES=", f"o/{prover}/{goal}.p"], cwd=work, text=True, errors="replace",
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True).stdout
+        if not output.is_file():
+            fail(f"no output of {prover} for {problem}:\n{log}")
     status = SZS.search(output.read_text(errors="replace"))
     user, system, elapsed = map(float, timing.read_text().splitlines()[-1].split())
     # htimeout dies with the prover that it kills, so nothing collects the CPU
     # time of such a run and the user and system times are 0.
     cpu = user + system if status else elapsed
-    return (status.group(1) if status else "none"), cpu, result.stdout
+    return (status.group(1) if status else "none"), cpu, log
 
 
-def run_round(number, configs, goal_names, digests, goal_file, args, out):
+def run_round(number, configs, goal_names, goal_file, args, out):
     """Round NUMBER: run the provers, replay the proofs, and return the rows."""
     shift = (number - 1) % len(configs)
     order = configs[shift:] + configs[:shift]
     groups = []
     for cell in args.cells:
         for goal in sorted(goal_names):
-            for prover in args.provers:
+            for suffix in set(map(problem_suffix, args.provers)):
                 tied = defaultdict(list)
                 for config in order:
-                    digest = digests[config.name].get((goal, cell, problem_suffix(prover)))
-                    if digest is not None:
-                        tied[digest].append(config.name)
-                groups.extend((cell, goal, prover, members) for members in tied.values())
+                    problem = out / "configs" / config.name / "cells" / cell / f"{goal}{suffix}"
+                    if problem.is_file():
+                        tied[problem.read_bytes()].append(config.name)
+                groups.extend((cell, goal, prover, members) for members in tied.values()
+                              for prover in args.provers if problem_suffix(prover) == suffix)
     names = [config.name for config in order]
     jobs = sorted(((names.index(members[0]), args.cells.index(cell), args.provers.index(prover), goal),
                    cell, goal, prover, members)
@@ -297,7 +310,8 @@ def run_round(number, configs, goal_names, digests, goal_file, args, out):
         for name in names:
             work = out / "rounds" / f"r{number}" / name / cell / "i"
             work.mkdir(parents=True, exist_ok=True)
-            (work / "f").symlink_to(out / "configs" / name / "cells" / cell)
+            if not (work / "f").is_symlink():
+                (work / "f").symlink_to(out / "configs" / name / "cells" / cell)
     results = {}
     pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
     try:
@@ -318,6 +332,9 @@ def run_round(number, configs, goal_names, digests, goal_file, args, out):
         pool.shutdown(cancel_futures=True)
     for prover, example in silent.items():
         if statuses[prover] == {"none"}:
+            # The prover is broken: a rerun has to run it again.
+            for timings in (out / "rounds" / f"r{number}").glob(f"*/*/t/{prover}"):
+                shutil.rmtree(timings)
             fail(f"{prover} gave no SZS status on any problem, for one {example}")
     rows = []
     for config in order:
@@ -349,16 +366,17 @@ def replay(config, number, results, goal_file, jobs, out):
             replays[goal_file[goal]] += 1
     if not replays:
         return set()
-    print(f"round {number}: replaying {sum(replays.values())} proofs of {config.name}", flush=True)
-    make(work, "reconstr", "reconstr", max(1, jobs // 4),
-         COMPILE_SECONDS + REPLAY_SECONDS * max(replays.values()), config.env, replays)
+    done = work / f"out-r{number}"
+    if not done.is_dir():
+        print(f"round {number}: replaying {sum(replays.values())} proofs of {config.name}", flush=True)
+        make(work, "reconstr", "reconstr", max(1, jobs // 4),
+             COMPILE_SECONDS + REPLAY_SECONDS * max(replays.values()), config.env, replays)
+        (work / "out").rename(done)
     replayed = set()
-    for path in (work / "out").glob("*/*.out"):
+    for path in done.glob("*/*.out"):
         if path.read_text(errors="replace").startswith("Success "):
             prover, cell = path.parent.name.split("-", 1)
             replayed.add((path.stem, cell, prover))
-    shutil.rmtree(work / f"out-r{number}", ignore_errors=True)
-    (work / "out").rename(work / f"out-r{number}")
     return replayed
 
 
@@ -419,18 +437,33 @@ def read_rows(path):
 
 # --------------------------------------------------------------------------
 
-def new_output(out, inputs):
-    """Create the output directory OUT of a run, dropping that of an earlier
-    run.  Anything else there is kept: OUT may not hold one of the INPUTS or
-    entries that no run writes."""
+def describe(args):
+    """The commit and the options that a run has to share with an interrupted
+    one to continue it."""
+    commit = run(["git", "rev-parse", "HEAD"], cwd=EVAL).strip()
+    options = {name: str(value) for name, value in vars(args).items()
+               if name not in ("out", "jobs", "compare", "goals", "summarize")}
+    options["corpus"] = args.corpus.resolve()
+    options["configs"] = "\n" + args.configs.read_text()
+    return f"commit: {commit}\n" + "".join(f"{name}: {value}\n" for name, value in options.items())
+
+
+def open_output(out, inputs, description):
+    """Keep the output directory OUT of a run with the same DESCRIPTION, or
+    else create it anew.  OUT may not hold one of the INPUTS or entries that no
+    run writes."""
     if any(out in (path, *path.parents) for path in map(Path.resolve, inputs)):
         fail(f"--out {out} contains the corpus or the configurations file")
     if out.is_dir():
         others = {entry.name for entry in out.iterdir()} - OUTPUTS
         if others:
             fail(f"--out {out} is not the output of a run: it contains {min(others)}")
+        if (out / "run.txt").is_file() and (out / "run.txt").read_text() == description:
+            print(f"continuing the run in {out}", flush=True)
+            return
         shutil.rmtree(out)
     (out / "corpus").mkdir(parents=True)
+    (out / "run.txt").write_text(description)
 
 
 def main():
@@ -482,17 +515,21 @@ def main():
         fail(f"not on PATH: {' '.join(sorted(set(missing)))}")
     start = time.monotonic()
     out = args.out.resolve()
-    new_output(out, [args.corpus, args.configs])
+    open_output(out, [args.corpus, args.configs], describe(args))
     goal_file = copy_goals(args.corpus, found, names, args.intros, out / "corpus")
     print(f"{len(names)} goals in {len(set(goal_file.values()))} files", flush=True)
-    digests = {config.name: generate(config, out, args.cells, args.provers, args.jobs) for config in configs}
-    with open(out / "runs.tsv", "w", newline="") as stream:
-        writer = csv.DictWriter(stream, COLUMNS, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        for number in range(1, args.rounds + 1):
-            writer.writerows(run_round(number, configs, names, digests, goal_file, args, out))
-            stream.flush()
-    summary = summarize(read_rows(out / "runs.tsv"), args.compare)
+    for config in configs:
+        generate(config, out, args.cells, args.provers, args.jobs)
+    runs = out / "runs.tsv"
+    rows = read_rows(runs) if runs.is_file() else []
+    for number in range(int(rows[-1]["round"]) + 1 if rows else 1, args.rounds + 1):
+        rows += run_round(number, configs, names, goal_file, args, out)
+        with open(out / "runs.tsv.new", "w", newline="") as stream:
+            writer = csv.DictWriter(stream, COLUMNS, delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(out / "runs.tsv.new", runs)
+    summary = summarize(read_rows(runs), args.compare)
     (out / "summary.txt").write_text(summary)
     print(summary + f"wall time: {time.monotonic() - start:.0f} s")
 

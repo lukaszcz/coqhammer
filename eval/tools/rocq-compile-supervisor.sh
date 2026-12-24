@@ -343,7 +343,7 @@ command -v timeout >/dev/null 2>&1 || {
   exit 125
 }
 # One fork rather than the three a `timeout --version | head | grep` pipeline
-# costs: the supervisor runs once per source file per phase, so a whole grid
+# costs: the supervisor runs once per source file per phase, so an evaluation
 # pays this check tens of thousands of times.
 case "$(timeout --version 2>/dev/null)" in
   *'GNU coreutils'*) ;;

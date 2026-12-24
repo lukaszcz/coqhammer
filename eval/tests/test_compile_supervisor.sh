@@ -62,7 +62,7 @@ grep -Fq 'invalid command status record' "$tmp/timeout.err" &&
   fail "the interrupted record leaked out of the timeout path"
 
 # A command process killed well before the budget expires - the OOM killer is
-# the reason that matters in the grids - must be reported as a kill, never
+# the reason that matters in an evaluation - must be reported as a kill, never
 # folded into the timeout bucket. The command kills its own parent, the private
 # wrapper, so that no completion record is ever written.
 run_status "$supervisor" --timeout 30 --grace 1 --phase check \
@@ -189,7 +189,7 @@ grep -Fq 'TIMEOUT' "$tmp/oom-short.err" &&
   fail "an immediate kill under a one-second budget was counted as a timeout"
 
 # A command that dies of any other fatal signal crashed on its own; reporting
-# that as an external kill would send the grids hunting for memory pressure.
+# that as an external kill would send an evaluation hunting for memory pressure.
 run_status "$supervisor" --timeout 30 --grace 1 --phase check \
   --source problems/crash.v -- bash -c 'kill -USR1 $$' \
   >"$tmp/crash.out" 2>"$tmp/crash.err"
@@ -458,66 +458,8 @@ expect_usage_error --unknown value
   'Usage: rocq-compile-supervisor.sh --timeout SEC --grace SEC' ||
   fail "help output drifted"
 
-# All grid front ends expose the same policy, and reject missing/non-positive
-# values before touching installs or checkpoints.
-for driver in run-screening-grid.sh run-premise-screening-grid.sh \
-    run-confirmation-grid.sh run-dry-sample.sh; do
-  help=$("$script_dir/../$driver" --help)
-  [[ "$help" == *'--compile-timeout'*'600'* ]] ||
-    fail "$driver omitted the compile timeout/default"
-  [[ "$help" == *'--compile-timeout-grace'* ]] ||
-    fail "$driver omitted the compile grace"
-done
-for driver in run-screening-grid.sh run-premise-screening-grid.sh \
-    run-confirmation-grid.sh; do
-  run_status "$script_dir/../$driver" --compile-timeout 0 >/dev/null 2>&1
-  [ "$RUN_STATUS" -eq 2 ] || fail "$driver accepted zero compile timeout"
-  run_status "$script_dir/../$driver" --compile-timeout-grace nope >/dev/null 2>&1
-  [ "$RUN_STATUS" -eq 2 ] || fail "$driver accepted invalid compile grace"
-  run_status "$script_dir/../$driver" --compile-timeout >/dev/null 2>&1
-  [ "$RUN_STATUS" -eq 2 ] || fail "$driver accepted a missing timeout value"
-done
 run_status "$script_dir/../run-dry-sample.sh" --label x --corpus x \
   --compile-timeout 0 >/dev/null 2>&1
 [ "$RUN_STATUS" -eq 2 ] || fail "run-dry-sample.sh accepted zero compile timeout"
-
-python3 - "$script_dir/../Makefile" "$script_dir/../grid-engine.sh" \
-    "$script_dir/../run-confirmation-grid.sh" \
-    "$script_dir/../run-dry-sample.sh" <<'PY'
-import pathlib
-import sys
-
-makefile, engine, confirmation, dry = (
-    pathlib.Path(path).read_text() for path in sys.argv[1:]
-)
-if makefile.count("$(SUPERVISED_COQC) --source") != 5:
-    raise SystemExit("not every eval Makefile Rocq recipe is supervised")
-for target, phase in (
-    ("problems/%.vo", "init"),
-    ("logs/check/%.log", "check"),
-    ("logs/atp/%.log", "gen-atp"),
-    ("logs/reconstr/%.log", "reconstruction"),
-    ("logs/prove/%.log", "prove"),
-):
-    if f"{target}: COMPILE_PHASE = {phase}" not in makefile:
-        raise SystemExit(f"eval Makefile does not report {target} as {phase}")
-for phase, target in (("init", "init"), ("check", "check"), ("gen-atp", "atp")):
-    if f"run_compile_make {phase} {target}" not in engine:
-        raise SystemExit(f"declarative engine omitted supervised {phase}")
-    if f"run_compile_make {phase} {target}" not in confirmation:
-        raise SystemExit(f"confirmation grid omitted supervised {phase}")
-    if f"run_compile_make {phase} {target}" not in dry:
-        raise SystemExit(f"dry sample omitted supervised {phase}")
-if "run_compile_make reconstruction reconstr" not in confirmation:
-    raise SystemExit("confirmation grid omitted supervised reconstruction")
-if "run_compile_make reconstruction reconstr" not in dry:
-    raise SystemExit("dry sample omitted supervised reconstruction")
-if "compile-supervisor" not in engine or "compile_supervisor_sha256" not in engine:
-    raise SystemExit("engine omitted supervisor hash provenance")
-if "compile-supervisor" not in confirmation or "hash_harness_sources" not in confirmation:
-    raise SystemExit("confirmation omitted supervisor composite provenance")
-if "ls-files --error-unmatch" not in confirmation:
-    raise SystemExit("confirmation dirty guard omitted the supervisor")
-PY
 
 echo "test_compile_supervisor: ok"

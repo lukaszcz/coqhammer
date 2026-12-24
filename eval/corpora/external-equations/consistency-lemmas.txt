@@ -2,7 +2,7 @@
 # See eval/corpora/stdlib-regression/consistency-lemmas.txt for why the check
 # runs against a curated list rather than every goal in the corpus.
 #
-# Produced by eval/tools/curate-consistency-lemmas.sh over the generated
+# Produced by eval/check-consistency.py --curate over the generated
 # problems: each conjecture was replaced with $false and both provers were
 # run at a longer timeout than the check itself uses, so a lemma whose
 # refutation is merely slow cannot pass here and fire during a run.  Every

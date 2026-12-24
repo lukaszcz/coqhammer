@@ -12,10 +12,7 @@ COMPILE_TIMEOUT_GRACE ?= 10
 COMPILE_PHASE ?= compile
 SUPERVISED_COQC=$(COMPILE_SUPERVISOR) --timeout "$(COMPILE_TIMEOUT)" \
 	--grace "$(COMPILE_TIMEOUT_GRACE)" --phase "$(COMPILE_PHASE)"
-# Each Rocq recipe names the phase the grid harness reports for it, so that a
-# timeout on the direct `make`, `check.sh`, `gen-atp.sh`, `run-reconstr.sh` and
-# `run-prove.sh` path is as diagnosable as one inside a grid. A COMPILE_PHASE=
-# on the command line -- what grid-checkpoint-lib.sh passes -- still wins.
+# The phase that the supervisor names in its report of a timeout.
 problems/%.vo: COMPILE_PHASE = init
 logs/check/%.log: COMPILE_PHASE = check
 logs/atp/%.log: COMPILE_PHASE = gen-atp
@@ -28,9 +25,6 @@ all:
 test-prepare-corpus:
 	python3 tests/test_insert_committed_preamble.py
 
-test-grid-engine:
-	bash tests/test_grid_engine.sh
-
 test-rebuild-config:
 	bash tests/test_rebuild_config.sh
 
@@ -40,21 +34,14 @@ test-compile-supervisor:
 test-atp-makefile:
 	bash tests/test_atp_makefile.sh
 
-test-premise-grid-spec:
-	bash tests/test_premise_grid_spec.sh
-
-test-confirmation-option-probe:
-	bash tests/test_confirmation_option_probe.sh
-
-test-premise-summarizer:
-	python3 tests/test_summarize_premise_screening.py
+test-check-consistency:
+	python3 tests/test_check_consistency.py
 
 test-run-configs:
 	python3 tests/test_run_configs.py
 
-test: test-prepare-corpus test-grid-engine test-rebuild-config \
-      test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-      test-confirmation-option-probe test-premise-summarizer test-run-configs
+test: test-prepare-corpus test-rebuild-config test-compile-supervisor \
+      test-atp-makefile test-check-consistency test-run-configs
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
@@ -94,8 +81,7 @@ clean-problems: clean-vo
 	rm -f $(patsubst problems/%.v,problems/%.v.bak,$(FFILES))
 	rm -f $(patsubst problems/%.v,problems/%.glob,$(FFILES))
 
-.PHONY: clean clean-vo clean-problems test test-prepare-corpus test-grid-engine \
-        test-rebuild-config test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-        test-confirmation-option-probe \
-        test-premise-summarizer test-run-configs \
+.PHONY: clean clean-vo clean-problems test test-prepare-corpus \
+        test-rebuild-config test-compile-supervisor test-atp-makefile \
+        test-check-consistency test-run-configs \
         check atp reconstr prove init all

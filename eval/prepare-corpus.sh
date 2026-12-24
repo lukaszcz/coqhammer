@@ -260,7 +260,7 @@ apply_exclusions() {
 
 # A corpus with no hookable source is a corpus with no goals, and the usual
 # cause is a checkout that was never built: .glob files appear only after
-# compilation.  Say so rather than letting the run proceed to an empty grid.
+# compilation.  Say so rather than letting the run proceed to an empty run.
 require_hookable_sources() {
   local where="$1"
   if [ -z "$(find problems -name '*.v' -print -quit)" ]; then

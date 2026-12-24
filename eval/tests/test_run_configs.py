@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The goals run-configs.py draws from a corpus, the output directories it
-refuses, the CPU time of a prover run that is killed, and the summary it
-computes from a runs.tsv; none needs a prover or Rocq."""
+refuses, the CPU time of a prover run that is killed, the continuation of an
+interrupted run, and the summary it computes from a runs.tsv; none needs a
+prover or Rocq."""
 
 import importlib.util
 import os
@@ -19,6 +20,11 @@ spec.loader.exec_module(run_configs)
 
 def driver(*args):
     return subprocess.run([DRIVER, *map(str, args)], capture_output=True, text=True)
+
+
+def script(path, text):
+    path.write_text("#!/bin/sh\n" + text)
+    path.chmod(0o755)
 
 
 def proof(name):
@@ -43,7 +49,7 @@ class RunConfigsTest(unittest.TestCase):
             self.assertNotEqual(short.returncode, 0)
             self.assertIn("only 4 can be drawn", short.stderr)
 
-    def test_new_output(self):
+    def test_open_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp).resolve() / "corpus"
             (corpus / "problems").mkdir(parents=True)
@@ -51,14 +57,65 @@ class RunConfigsTest(unittest.TestCase):
             # and a directory of something else.
             for out, inputs in (corpus, [corpus]), (corpus.parent, [corpus]), (corpus, []):
                 with self.assertRaises(SystemExit):
-                    run_configs.new_output(out, inputs)
+                    run_configs.open_output(out, inputs, "a run")
             self.assertTrue((corpus / "problems").is_dir())
             out = corpus.parent / "out"
-            for _ in range(2):
-                run_configs.new_output(out, [corpus])
-                self.assertEqual(os.listdir(out / "corpus"), [])
+            for description, kept in ("a run", []), ("a run", ["a.v"]), ("another run", []):
+                run_configs.open_output(out, [corpus], description)
+                self.assertEqual(os.listdir(out / "corpus"), kept)
                 (out / "corpus" / "a.v").touch()
                 (out / "runs.tsv").touch()
+
+    def test_continue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "corpus" / "problems").mkdir(parents=True)
+            (tmp / "corpus" / "problems" / "a.v").write_text(proof("g1") + proof("g2"))
+            (tmp / "configs").write_text("plain\n")
+            (tmp / "bin").mkdir()
+            # The hook of Rocq: the replay fails until the file fixed is there.
+            script(tmp / "bin" / "rocq", f"""\
+mode=$(cat coqhammer.opt)
+echo $mode >> {tmp}/calls
+if [ $mode = gen-atp ]; then
+  mkdir -p atp/problems/knn-32
+  for g in g1 g2; do echo "fof(c, conjecture, $g)." > atp/problems/knn-32/$g.p; done
+else
+  [ -e {tmp}/fixed ] || exit 1
+  mkdir -p out/eprover-knn-32
+  echo "Success g1" > out/eprover-knn-32/g1.out
+fi
+""")
+            script(tmp / "bin" / "eprover", f"""\
+for file; do :; done
+echo $(basename $file) >> {tmp}/calls
+echo "# SZS status Theorem"
+""")
+
+            def run(*options):
+                (tmp / "calls").write_text("")
+                result = subprocess.run(
+                    [DRIVER, "--corpus", tmp / "corpus", "--configs", tmp / "configs", "--out", tmp / "out",
+                     "--cells", "knn-32", "--provers", "eprover", "--rounds", "1", *options],
+                    capture_output=True, text=True,
+                    env=dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}"))
+                return result, sorted((tmp / "calls").read_text().split())
+
+            result, calls = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, ["g1.p", "g2.p", "gen-atp", "reconstr"])
+            # A prover run that was cut short, with a part of its output.
+            (tmp / "out/rounds/r1/plain/knn-32/t/eprover/g2.time").write_text("")
+            (tmp / "out/rounds/r1/plain/knn-32/o/eprover/g2.p").write_text("")
+            (tmp / "fixed").touch()
+            result, calls = run("--jobs", "1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls, ["g2.p", "reconstr"])
+            self.assertIn("plain\t1\n", result.stdout)
+            self.assertEqual((tmp / "out/runs.tsv").read_text().count("Theorem"), 2)
+            # The run is complete, and another one with other options is not.
+            self.assertEqual(run()[1], [])
+            self.assertEqual(run("--atp-time", "3")[1], ["g1.p", "g2.p", "gen-atp", "reconstr"])
 
     def test_killed_prover(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -66,8 +123,7 @@ class RunConfigsTest(unittest.TestCase):
             (work / "i" / "f").mkdir(parents=True)
             (work / "i" / "f" / "g.smt2").write_text("(check-sat)\n")
             # As htimeout at the limit: it dies without waiting for the prover.
-            (work / "htimeout").write_text("#!/bin/sh\nsleep 1\nkill -KILL $$\n")
-            (work / "htimeout").chmod(0o755)
+            script(work / "htimeout", "sleep 1\nkill -KILL $$\n")
             with mock.patch.dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}"):
                 status, cpu, _ = run_configs.prove(work, "cvc5", "g", 1)
         self.assertEqual(status, "none")
