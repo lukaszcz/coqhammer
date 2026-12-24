@@ -16,10 +16,6 @@ let is_init_specif =
   is_canonical_constant
     [ "Corelib.Init.Specif"; "Coq.Init.Specif"; "Stdlib.Init.Specif" ]
 
-let is_jmeq =
-  is_canonical_constant
-    [ "Corelib.Logic.JMeq"; "Coq.Logic.JMeq"; "Stdlib.Logic.JMeq" ]
-
 let is_program_wf =
   is_canonical_constant
     [ "Corelib.Program.Wf"; "Coq.Program.Wf"; "Stdlib.Program.Wf" ]
