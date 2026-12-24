@@ -230,29 +230,6 @@ type lift_link = {
   ll_subst : coqterm list; (* images of the schema's canonical variables, in order *)
 }
 
-type lift_counters = {
-  lc_registered : int;      (* register_lift calls *)
-  lc_queried : int;         (* find_lift_link calls *)
-  lc_linked_fwd : int;      (* links found with the partner as schema *)
-  lc_linked_rev : int;      (* links found with the new lift as schema *)
-  lc_attempts : int;        (* candidate match attempts *)
-  lc_filtered : int;        (* examined entries rejected by the pre-filters *)
-  lc_truncated : int;       (* find_lift_link calls that stopped at a cap,
-                               leaving entries unexamined *)
-  lc_noconst_dropped : int; (* entries dropped from the capped constant-free list *)
-}
-
-let zero_counters = {
-  lc_registered = 0;
-  lc_queried = 0;
-  lc_linked_fwd = 0;
-  lc_linked_rev = 0;
-  lc_attempts = 0;
-  lc_filtered = 0;
-  lc_truncated = 0;
-  lc_noconst_dropped = 0;
-}
-
 (* Two exact pre-filters on a candidate pair, both read off [do_match]: a
    successful match walks the schema in lockstep with the instance and stops
    early only at a schema-side [Var], which stands for a pattern variable or a
@@ -314,7 +291,6 @@ type lift_registry = {
      capped. *)
   mutable lr_noconst : lift_entry list;
   mutable lr_noconst_len : int;
-  mutable lr_counters : lift_counters;
 }
 
 (* maximum number of constant-free entries kept per kind *)
@@ -354,15 +330,14 @@ let top_tag tm =
   | Quant _ -> "Quant"
   | Equal _ -> "Equal"
 
-(* one registry per lift kind ("type", "lam", "case", "fix"): lifts of
-   different kinds are never linked *)
+(* one registry per lift kind ("type", "lam"): lifts of different kinds are
+   never linked *)
 let registries : (string, lift_registry) Hashtbl.t = Hashtbl.create 8
 
 let get_registry kind =
   Hhlib.find_or_add registries kind
     (fun () ->
-       { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0;
-         lr_counters = zero_counters })
+       { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0 })
 
 (* The undoings of what was done within the innermost scope of a kind
    ([tentatively]), the latest first; [None] outside every scope of the
@@ -441,19 +416,12 @@ let register_lift kind name cctx ctm =
   let entry = { le_name = name; le_ctx = cctx; le_tm = ctm;
                 le_consts = consts; le_size = term_size ctm } in
   record_undo registered_within (fun () -> unregister reg entry);
-  reg.lr_counters <-
-    { reg.lr_counters with lc_registered = reg.lr_counters.lc_registered + 1 };
   match consts with
   | [] ->
     if reg.lr_noconst_len >= max_noconst_entries then
-      begin
-        log 1 ("hashing: dropping constant-free " ^ kind ^ " lift " ^ name ^
-               ": the cap of " ^ string_of_int max_noconst_entries ^
-               " constant-free entries is reached");
-        reg.lr_counters <-
-          { reg.lr_counters with
-            lc_noconst_dropped = reg.lr_counters.lc_noconst_dropped + 1 }
-      end
+      log 1 ("hashing: dropping constant-free " ^ kind ^ " lift " ^ name ^
+             ": the cap of " ^ string_of_int max_noconst_entries ^
+             " constant-free entries is reached")
     else
       begin
         reg.lr_noconst <- entry :: reg.lr_noconst;
@@ -493,12 +461,11 @@ let find_lift_link kind cctx ctm =
   let consts = get_const_names ctm in
   let size = term_size ctm in
   let seen = Hashtbl.create 32 in
-  let filtered = ref 0 in
   (* A candidate is kept with the directions the pre-filters leave open: it is
      forward-viable when the partner may be the schema of the new term, and
      reverse-viable when the new term may be the schema of the partner.  A
      candidate viable in neither direction cannot match either way, so it is
-     dropped before the candidate cap and before the attempt counter. *)
+     dropped before it can count against the candidate cap. *)
   (* The buckets are walked entry by entry and the walk stops at whichever of
      the two caps it reaches first, so the caps bound the cost of the lookup
      itself: a bucket is the whole set of entries containing one constant and
@@ -545,22 +512,18 @@ let find_lift_link kind cctx ctm =
                   acc := (e, fwd, rev) :: !acc;
                   incr acc_len
                 end
-              else
-                incr filtered
             end;
           collect (es :: bs)
         end
   in
   collect buckets;
-  let truncated = !truncated in
-  if truncated then
+  if !truncated then
     log 1 ("hashing: more indexed " ^ kind ^ " lifts than one lookup examines; " ^
            "stopped at " ^ string_of_int !acc_len ^ " viable candidate(s) in " ^
            string_of_int !examined ^ " entries (caps " ^
            string_of_int max_match_candidates ^ " and " ^
            string_of_int max_examined_entries ^ ")");
   let candidates = List.rev !acc in
-  let attempts = ref 0 in
   let mk_link e new_is_schema subst =
     { ll_name = e.le_name; ll_ctx = e.le_ctx; ll_tm = e.le_tm;
       ll_new_is_schema = new_is_schema; ll_subst = subst }
@@ -573,13 +536,10 @@ let find_lift_link kind cctx ctm =
     | (e, fwd, rev) :: t ->
       let link =
         if fwd then
-          begin
-            incr attempts;
-            match match_instance e.le_ctx e.le_tm cctx ctm with
-            | Some subst when not (is_identity_subst (List.length cctx) subst) ->
-              Some (mk_link e false subst)
-            | _ -> None
-          end
+          match match_instance e.le_ctx e.le_tm cctx ctm with
+          | Some subst when not (is_identity_subst (List.length cctx) subst) ->
+            Some (mk_link e false subst)
+          | _ -> None
         else
           None
       in
@@ -588,7 +548,6 @@ let find_lift_link kind cctx ctm =
       | None ->
         if rev && !rev_link = None then
           begin
-            incr attempts;
             match match_instance cctx ctm e.le_ctx e.le_tm with
             | Some subst when not (is_identity_subst (List.length e.le_ctx) subst) ->
               rev_link := Some (mk_link e true subst)
@@ -596,23 +555,8 @@ let find_lift_link kind cctx ctm =
           end;
         scan t
   in
-  let link = scan candidates in
-  let cnt = reg.lr_counters in
-  reg.lr_counters <-
-    { cnt with
-      lc_queried = cnt.lc_queried + 1;
-      lc_attempts = cnt.lc_attempts + !attempts;
-      lc_filtered = cnt.lc_filtered + !filtered;
-      lc_truncated = cnt.lc_truncated + (if truncated then 1 else 0);
-      lc_linked_fwd =
-        cnt.lc_linked_fwd +
-          (match link with Some l when not l.ll_new_is_schema -> 1 | _ -> 0);
-      lc_linked_rev =
-        cnt.lc_linked_rev +
-          (match link with Some l when l.ll_new_is_schema -> 1 | _ -> 0) };
-  link
+  scan candidates
 
-(* The counters accumulate over the whole process for the diagnostic. *)
 let clear_lifts () =
   Hashtbl.iter
     begin fun _ reg ->
@@ -621,13 +565,6 @@ let clear_lifts () =
       reg.lr_noconst_len <- 0
     end
     registries
-
-let counters kind =
-  try (Hashtbl.find registries kind).lr_counters with Not_found -> zero_counters
-
-let all_counters () =
-  List.map (fun (kind, reg) -> (kind, reg.lr_counters))
-    (Hhlib.sorted_bindings registries)
 
 (***************************************************************************************)
 

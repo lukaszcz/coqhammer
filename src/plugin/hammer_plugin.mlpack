@@ -11,7 +11,6 @@ Hashing
 Coq_convert
 Coq_erasure
 Spec_rules
-Lift_stats
 Tptp_out
 Transl_state
 Transl_case

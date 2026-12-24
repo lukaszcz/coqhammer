@@ -40,8 +40,7 @@ type lift_link = {
 }
 
 (* [register_lift kind symbol cctx ctm] records a minted lift.  Lifts
-   registered under different kinds ("type", "lam", "case", "fix") are never
-   linked. *)
+   registered under different kinds ("type", "lam") are never linked. *)
 val register_lift : string -> string -> coqcontext -> coqterm -> unit
 
 (* [find_lift_link kind cctx ctm] looks for a registered lift of the same kind
@@ -73,23 +72,8 @@ val tentative_lifts : (unit -> 'a) -> 'a * (unit -> unit)
    enclosing [tentative_lifts]. *)
 val bind_tentatively : ('k, 'v) Hashtbl.t -> 'k -> 'v -> unit
 
-(* empties every registry; does not touch the counters *)
+(* empties every registry *)
 val clear_lifts : unit -> unit
-
-type lift_counters = {
-  lc_registered : int;      (* register_lift calls *)
-  lc_queried : int;         (* find_lift_link calls *)
-  lc_linked_fwd : int;      (* links found with the partner as schema *)
-  lc_linked_rev : int;      (* links found with the new lift as schema *)
-  lc_attempts : int;        (* candidate match attempts *)
-  lc_filtered : int;        (* examined entries rejected by the constant/size pre-filters *)
-  lc_truncated : int;       (* find_lift_link calls that stopped at a cap,
-                               leaving entries unexamined *)
-  lc_noconst_dropped : int; (* entries dropped from the capped constant-free list *)
-}
-
-val counters : string -> lift_counters
-val all_counters : unit -> (string * lift_counters) list
 
 (* a hash table for coqterms which hashes up to alpha-equivalence *)
 type 'a coqterms_hash
