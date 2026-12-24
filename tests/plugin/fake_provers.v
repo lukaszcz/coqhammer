@@ -46,6 +46,13 @@ Set Hammer OwnerRetention.
 Lemma vampire_contradictory : forall x : fin 0, False.
 Proof. intros x. hammer. Qed.
 
+(* An answer that cannot be read is reported also by a prover in a child. *)
+(* fake-output: cores/g01-vampire.unreadable.out *)
+(* fake-output: cores/g01-vampire.unreadable.out *)
+Lemma unreadable_answer : forall n, packet n -> P n.
+Proof. intros n h. Fail hammer. Unset Hammer Parallel. Fail hammer. Abort.
+Set Hammer Parallel.
+
 (* Minimization reruns the prover on the premises of the core: an answer with
    fewer premises replaces the core, a timeout keeps it. *)
 Set Hammer MinimizationThreshold 1.

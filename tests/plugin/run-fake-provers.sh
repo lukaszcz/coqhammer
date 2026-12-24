@@ -7,11 +7,11 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 read -r -a coqc <<< "${COQC:-rocq c}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/coqhammer-fake.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/bin" "$tmp/state"
+mkdir "$tmp/bin" "$tmp/state" "$tmp/a dir"
 for p in vampire eprover cvc5; do ln -s "$here/fake-prover" "$tmp/bin/$p"; done
 outputs=$(sed -n "s|^(\* fake-output: \(.*\) \*)\$|$here/\1|p" "$here/fake_provers.v")
 out=$tmp/out
-PATH=$tmp/bin:$PATH FAKE_OUTPUTS=$outputs FAKE_ARGV_LOG=$tmp/argv \
+PATH=$tmp/bin:$PATH TMPDIR="$tmp/a dir" FAKE_OUTPUTS=$outputs FAKE_ARGV_LOG=$tmp/argv \
   FAKE_STATE_DIR=$tmp/state "${coqc[@]}" -test-mode "$here/fake_provers.v" > "$out" 2>&1 ||
   { cat "$out"; echo "fake_provers: rocq c failed" >&2; exit 1; }
 
@@ -50,6 +50,7 @@ values=$(grep "^Current value of Hammer" "$out")
 [ "$(head -n 5 <<< "$values")" = "$(tail -n 5 <<< "$values")" ] || fail "Unset changes a default: $values"
 [[ $(tactic evar_context_cleared) == *"clear u." ]] || fail "evar_context_cleared: $(tactic evar_context_cleared)"
 grep -qxF "Ignoring the hypotheses that cannot be translated: e" "$out" || fail "the hypotheses left out"
+[ "$(grep -c "Failed to parse a premise name in Vampire output" "$out")" -eq 2 ] || fail "unreadable_answer"
 ! grep -F "CoqHammer bug" "$out" >&2 || fail "a bug is reported"
 [ "$status" -eq 0 ] || cat "$out"
 exit $status

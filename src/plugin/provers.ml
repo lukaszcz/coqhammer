@@ -291,7 +291,7 @@ let call_vampire infile outfile =
   let tmt = string_of_int !Opt.atp_timelimit in
   let tmt2 = string_of_int (!Opt.atp_timelimit + 1) in
   let cmd =
-    "htimeout " ^ tmt2 ^ " vampire --mode casc -t " ^ tmt ^ " --proof tptp --output_axiom_names on " ^ infile ^ " " ^ Opt.stderr_redirect () ^ " | grep \"file[(]'\\|% SZS\" > " ^ outfile
+    "htimeout " ^ tmt2 ^ " vampire --mode casc -t " ^ tmt ^ " --proof tptp --output_axiom_names on " ^ Filename.quote infile ^ " " ^ Opt.stderr_redirect () ^ " | grep \"file[(]'\\|% SZS\" > " ^ Filename.quote outfile
   in
   invoke_prover "vampire" cmd outfile
 
@@ -382,6 +382,13 @@ let first_proof time jobs =
   | None -> raise (HammerFailure "ATPs failed to find a proof")
   | Some proof -> proof
 
+(* [f ()] in a job, whose exceptions are lost: an error is reported here. *)
+let reporting_errors f =
+  try f ()
+  with HammerError msg ->
+    Msg.error ("Hammer error: " ^ msg);
+    Unix._exit 1
+
 let call_provers_par provers base ofname =
   (* Allocate the debug log in the parent so that the forked workers
      below all append to the same file. *)
@@ -390,7 +397,8 @@ let call_provers_par provers base ofname =
   let jobs =
     List.map
       begin fun ((_, pname, _, _, _) as h) _ ->
-        call_prover h base (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
+        reporting_errors (fun () ->
+          call_prover h base (ofname ^ "." ^ pname) (fun () -> Unix._exit 1))
       end
       provers
   in
@@ -399,7 +407,8 @@ let call_provers_par provers base ofname =
 (* [call_provers] in a child, so that an interrupt stops the prover.  Each
    prover keeps its own time limit. *)
 let call_provers_seq provers base ofname =
-  first_proof infinity [fun _ -> call_provers provers base ofname]
+  first_proof infinity
+    [fun _ -> reporting_errors (fun () -> call_provers provers base ofname)]
 
 (******************************************************************************)
 (* Main functions *)
