@@ -479,6 +479,13 @@ let with_problem_files provers deps1 hyps deps goal f =
        write_atp_files files deps1 hyps deps goal;
        f base ofname)
 
+(* Whether the proof [info2] uses fewer dependencies than [info], or as many and
+   fewer definitions.  The order has no infinite descent, so minimization ends
+   also when two provers keep finding proofs that trade one for the other. *)
+let uses_less info2 info =
+  let size { deps; defs; _ } = (List.length deps, List.length defs) in
+  size info2 < size info
+
 let minimize info hyps deps goal =
   if !Opt.debug_mode then
     Msg.info (prn_atp_info info);
@@ -497,9 +504,7 @@ let minimize info hyps deps goal =
                     let (pname2, info2) =
                       call_prover h base (ofname ^ "." ^ pname) (fun () -> Unix._exit 1)
                     in
-                    if List.length info2.deps < List.length info.deps ||
-                      List.length info2.defs < List.length info.defs
-                    then
+                    if uses_less info2 info then
                       (pname2, info2)
                     else
                       Unix._exit 1
