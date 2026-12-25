@@ -88,6 +88,7 @@ the opam files share the targets `check-plugin` and `check-tactics`, so add
 tests there and not to only one of the two. Heavy tests and tests that run the
 ATPs belong only to the complete plugin suite (`just check-extra`,
 `make tests-plugin`).
+
 After a change to what the translation (`coq_transl.ml`, `transl_*.ml`) emits,
 also run `make test-extraction`, which needs the provers and takes about two
 minutes.
@@ -99,7 +100,7 @@ cd tests/plugin && rocq c bugs.v      # or basic.v, arith.v, lists.v, ...
 cd tests/tactics && rocq c tactics_test.v
 ```
 
-`tests/plugin/*.v` require external ATPs to be installed since they actually run `hammer`.
+`tests/plugin/*.v` require external ATPs to be installed.
 
 ### Testing guidelines
 
