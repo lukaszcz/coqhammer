@@ -4,7 +4,7 @@ CAMLPKGS+= -package coq-hammer-tactics.lib
 post-all:: predict htimeout
 
 # Rebuild the plugin when the interface of the installed library changes.
-TACTICS_CMI := $(wildcard $(shell $(OCAMLFIND) query coq-hammer-tactics 2>/dev/null)/hammer_lib.cmi)
+TACTICS_CMI := $(wildcard $(shell $(OCAMLFIND) query coq-hammer-tactics.lib 2>/dev/null)/hammer_lib.cmi)
 
 $(MLIFILES:.mli=.cmi) $(foreach ext,cmo cmx,$(MLFILES:.ml=.$(ext)) $(MLGFILES:.mlg=.$(ext))): $(TACTICS_CMI)
 
