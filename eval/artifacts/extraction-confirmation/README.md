@@ -17,10 +17,12 @@ wherever the two disagree — the per-prover, per-corpus and per-selector tables
 are deliberately not copied here, because a hand-maintained copy of a generated
 table is stale from the next run onwards.
 
-Regenerate from the raw checkpoints under `eval/results/confirmation` with
-`./evaluate.sh confirmation` from `eval/` (or re-run the grid). On a fresh
-switch, add `--setup` (or run `./install-external-libs.sh` first) to install
-the external libraries the full corpora need.
+The grid script has since been removed. To repeat the run, check out the commit
+that `provenance.env` names as `repository_commit` and run
+`./evaluate.sh confirmation` from `eval/` there, with the timeouts that
+`provenance.env` records. On a fresh switch, add `--setup` to install the
+external libraries the full corpora need. To compare configurations of the
+current checkout, use `eval/run-configs.py`.
 
 ## Headline: soundness
 

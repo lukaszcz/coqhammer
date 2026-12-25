@@ -83,18 +83,21 @@ for smoke tests, not for evidence.
 ## Consistency check
 
 ```bash
-./check-consistency.py /tmp/run/configs/defaults/cells/knn-32 \
+echo defaults > /tmp/defaults.txt
+./run-configs.py --corpus /tmp/lists --configs /tmp/defaults.txt --out /tmp/full \
+  --cells knn-32 --provers eprover --atp-time 1 --rounds 1 --jobs N
+./check-consistency.py /tmp/full/configs/defaults/cells/knn-32 \
   corpora/stdlib-regression/consistency-lemmas.txt
 ```
 
-This replaces the conjecture of each listed lemma by `$false`, runs E and
-Vampire, and fails if one of them finds a refutation. It checks the listed
-lemmas that the directory has problems for, so generate them without
-`--sample`. The axioms include the goal's own hypotheses, so a vacuously true
-lemma is refutable no matter how faithful the translation is; stdlib's
-`Nat.testbit_neg_r`, proved by `inversion H` from `n < 0`, is one. Hence the
-curated lists, `corpora/CORPUS/consistency-lemmas.txt`, which are samples
-across the modules of each corpus.
+`check-consistency.py` replaces the conjecture of each listed lemma by
+`$false`, runs E and Vampire, and fails if one of them finds a refutation. It
+checks the listed lemmas that the directory has problems for, so generate them
+without `--sample`, as here. The axioms include the goal's own hypotheses, so a
+vacuously true lemma is refutable no matter how faithful the translation is;
+stdlib's `Nat.testbit_neg_r`, proved by `inversion H` from `n < 0`, is one.
+Hence the curated lists, `corpora/CORPUS/consistency-lemmas.txt`, which are
+samples across the modules of each corpus.
 
 `./check-consistency.py DIR --curate` prints such a list: the lemmas of `DIR`
 that neither prover refutes in a longer time than the check gives them. Use it

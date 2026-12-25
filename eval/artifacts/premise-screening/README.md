@@ -6,9 +6,8 @@ were produced by a complete `run-premise-screening-grid.sh` run;
 and timeouts they belong to. Treat the summaries as valid only together with
 that provenance file.
 
-This is the one screening grid whose artifacts are tracked, because the branch's
-premise-selection claim rests on it; every other screening summary is rerun
-rather than cited (see the artifact policy in `eval/README.md`).
+These files are tracked because the branch's premise-selection claim rests on
+them (see "Published results" in `eval/README.md`).
 
 - `summary.tsv` — one row per (label, scope, corpus, premise selector, prover,
   occurrence bucket) cell, where a label is one
@@ -25,9 +24,12 @@ wherever the two disagree — the per-corpus and per-bucket tables are
 deliberately not copied here, because a hand-maintained copy of a generated
 table is stale from the next run onwards.
 
-Regenerate with `./run-premise-screening-grid.sh --full-corpus` from `eval/`.
-On a fresh switch, run `./install-external-libs.sh` there first to install the
-external libraries the full corpora need.
+The grid script has since been removed. To repeat the run, check out the commit
+that `provenance.env` names as `repository_commit` and run
+`./run-premise-screening-grid.sh --full-corpus` from `eval/` there. On a fresh
+switch, run that commit's `./install-external-libs.sh` first to install the
+external libraries the full corpora need. To compare configurations of the
+current checkout, use `eval/run-configs.py`.
 
 ## What the grid measures
 
