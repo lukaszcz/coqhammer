@@ -19,8 +19,7 @@ Definition safe_pred (n : nat) : n <> 0 -> {m : nat | n = S m} :=
 Definition tr (P : nat -> Set) (a b : nat) (e : a = b) (x : P a) : P b :=
   eq_rect a P x b e.
 
-(* Pin non-primitive projections: primitive projections would route pval through
-   the unsupported $Proj fallback and fail the test for out-of-scope reasons. *)
+(* Keep the ordinary projection as a counterpart to [Primitive.val] below. *)
 Unset Primitive Projections.
 Record posnat := mkpos { pval : nat ; pval_pos : 0 < pval }.
 
@@ -284,6 +283,38 @@ Proof. hammer. Qed.
 Lemma extraction_dheight_succ :
   forall n (b : dbox dred n), dheight (dbox_succ dred n b) = S n.
 Proof. hammer. Qed.
+
+Module Primitive.
+Set Primitive Projections.
+
+(* Only [first] and [second] are constructor arguments.  Counting the
+   intervening or trailing definitions as arguments selects the wrong field. *)
+Polymorphic Record pair (A : Type) := make {
+  first : A; copy := first; second : A; again := copy
+}.
+Record vectors := pack { len : nat; entries : pair (Vector.t nat len) }.
+Record positive := mkpos { val : nat; nonzero : val <> 0 }.
+
+Goal forall (A : Type) (x y : A), second A (make A x y) = y.
+Proof. hammer [second]. Qed.
+
+Goal forall n (x : pair (Vector.t nat n)), entries (pack n x) = x.
+Proof. hammer [entries]. Qed.
+
+Goal forall n h, val (mkpos n h) = n.
+Proof. hammer [val]. Qed.
+
+(* Expanding [second] in the scrutinee recovers a parameter containing
+   another projection, [len p]. *)
+Definition head (p : vectors) : nat :=
+  match second _ (entries p) with
+  | Vector.nil _ => 0
+  | Vector.cons _ x _ _ => x
+  end.
+
+Goal forall v : Vector.t nat 0, head (pack 0 (make _ v (Vector.nil nat))) = 0.
+Proof. hammer [head second entries len]. Qed.
+End Primitive.
 
 Set Hammer ATPLimit 5.
 Lemma canary : False.
