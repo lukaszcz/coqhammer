@@ -45,6 +45,7 @@ section no_retry "begin retry" |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "no_retry message"
 section unproved |
   grep -qF "Hammer failed: proof reconstruction failed." || fail "retry_unproved message"
+[ -s "$tmp/state/hang" ] || fail "interrupted: the prover did not start"
 ! kill "$(cat "$tmp/state/hang")" 2>/dev/null || fail "interrupted: a prover is left running"
 values=$(grep "^Current value of Hammer" "$out")
 [ "$(head -n 5 <<< "$values")" = "$(tail -n 5 <<< "$values")" ] || fail "Unset changes a default: $values"
