@@ -93,11 +93,15 @@ echo defaults > /tmp/defaults.txt
 `check-consistency.py` replaces the conjecture of each listed lemma by
 `$false`, runs E and Vampire, and fails if one of them finds a refutation. It
 checks the listed lemmas that the directory has problems for, so generate them
-without `--sample`, as here. The axioms include the goal's own hypotheses, so a
-vacuously true lemma is refutable no matter how faithful the translation is;
-stdlib's `Nat.testbit_neg_r`, proved by `inversion H` from `n < 0`, is one.
-Hence the curated lists, `corpora/CORPUS/consistency-lemmas.txt`, which are
-samples across the modules of each corpus.
+without `--sample`, as here. With the corpus prepared above, these are the
+lemmas of `Lists`; prepare the corpus without `--modules` to check the whole
+list.
+
+The axioms include the goal's own hypotheses, so a vacuously true lemma is
+refutable no matter how faithful the translation is; stdlib's
+`Nat.testbit_neg_r`, proved by `inversion H` from `n < 0`, is one. Hence the
+curated lists, `corpora/CORPUS/consistency-lemmas.txt`, which are samples
+across the modules of each corpus.
 
 `./check-consistency.py DIR --curate` prints such a list: the lemmas of `DIR`
 that neither prover refutes in a longer time than the check gives them. Use it
