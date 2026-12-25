@@ -18,9 +18,11 @@ let is_proof_var ctx name =
   with e when Hammer_errors.recoverable e -> false
 
 (* Whether [convert_term] converts [tm] in [ctx] to the erased proof: an
-   application of a proof, or a function that gives one. *)
+   application of a proof, or a function that gives one.  The proof is a cast
+   [$Proof] where its binder has been passed ([subst_proof]). *)
 let rec proof_like_after_erasure ctx tm =
   match fst (flatten_app tm) with
+  | Const "$Proof" | Cast (Const "$Proof", _) -> true
   | Var name -> is_proof_var ctx name
   | Const name ->
      begin match Coq_typing.find_def name with
@@ -187,6 +189,19 @@ let binder_erasure_profile ctx tm =
     | _ -> List.rev acc
   in
   collect ctx tm []
+
+(* Whether the lift [schema_tm] over [schema_ctx] at the terms [subst] of
+   [ctx], one per variable of [schema_ctx], is the lift [tm] over [ctx] after
+   erasure too, not only as Coq terms: proofs stand for the variables that are
+   proofs, and for no others.  With [f : A -> B] the schema [f x] keeps its
+   argument, which the instance at a proof [x] drops, so an equation between
+   the two would say [f $Proof = f] of any [f]. *)
+let instantiates_schema ctx tm schema_ctx schema_tm subst =
+  binder_erasure_profile ctx tm = binder_erasure_profile schema_ctx schema_tm &&
+    List.for_all2
+      (fun (name, _) arg ->
+         is_proof_var schema_ctx name = proof_like_after_erasure ctx arg)
+      (ctx_to_vars schema_ctx) subst
 
 (* Every binder of an unfolding axiom is minted fresh -- the subject variable
    and, through [make_guard], each variable the guard quantifies -- so two
@@ -1589,17 +1604,12 @@ and close vars cont =
     cont (vars_to_ctx vars) >>= fun r ->
     return (mk_long (fun name _ r -> mk_forall name type_any r) vars r)
 
-(* The lift [schema_name], defined over the context [schema_ctx], applied to
-   the terms [subst] of [ctx], one per variable of [schema_ctx].  Which
-   arguments the symbol takes is decided by [schema_ctx], as in its
-   definition: those of the variables that are no proofs. *)
-and schema_application ctx schema_name schema_ctx subst =
-  let kept =
-    List.filter
-      (fun ((name, _), _) -> not (is_proof_var schema_ctx name))
-      (List.combine (ctx_to_vars schema_ctx) subst)
-  in
-  mapM (fun (_, arg) -> convert_term ctx arg) kept >>= fun args ->
+(* The lift [schema_name] applied to the arguments [subst] of [ctx] that are
+   no proofs, where [instantiates_schema] holds. *)
+and schema_application ctx schema_name subst =
+  mapM (convert_term ctx)
+    (List.filter (fun arg -> not (proof_like_after_erasure ctx arg)) subst)
+  >>= fun args ->
   return (mk_long_app (Const schema_name) args)
 
 and remove_lambda ctx tm =
@@ -1625,14 +1635,13 @@ and remove_lambda ctx tm =
     | Some { Hashing.ll_new_is_schema = false; ll_name; ll_ctx; ll_tm;
              ll_subst }
          when Lift_owners.mem ll_name !translation_owner &&
-                binder_erasure_profile cctx ctm =
-                  binder_erasure_profile ll_ctx ll_tm &&
+                instantiates_schema cctx ctm ll_ctx ll_tm ll_subst &&
                 not (List.exists (term_converts_apart cctx) ll_subst) ->
        Option.map
          (fun schema ->
             let (application, dependencies) =
               collecting_dependencies (fun () ->
-                schema_application cctx ll_name ll_ctx ll_subst)
+                schema_application cctx ll_name ll_subst)
             in
             List.iter Lift_dependencies.record dependencies;
             let value = replay schema >> application in
@@ -1819,28 +1828,20 @@ and remove_type ctx ty =
 and add_link_axiom name cctx ctm link =
   match link with
   | None -> return ()
-  | Some link when
-      binder_erasure_profile cctx ctm
-      <> binder_erasure_profile link.Hashing.ll_ctx link.Hashing.ll_tm ->
-     (* The two lifts translate to symbols of different arities, so no equation
-        between them at their own contexts is well-formed. *)
-     return ()
-  | Some link ->
-     let open Hashing in
-     let (inst_name, inst_ctx, schema_name, schema_ctx) =
-       if link.ll_new_is_schema then
-         (* the partner is the instance of the lift just minted *)
-         (link.ll_name, link.ll_ctx, name, cctx)
-       else
-         (name, cctx, link.ll_name, link.ll_ctx)
+  | Some { Hashing.ll_name; ll_ctx; ll_tm; ll_new_is_schema; ll_subst } ->
+     let minted = (name, cctx, ctm) and partner = (ll_name, ll_ctx, ll_tm) in
+     let ((inst_name, inst_ctx, inst_tm), (schema_name, schema_ctx, schema_tm)) =
+       if ll_new_is_schema then (partner, minted) else (minted, partner)
      in
+     if not (instantiates_schema inst_ctx inst_tm schema_ctx schema_tm ll_subst)
+     then return () else
      let vars = ctx_to_vars inst_ctx in
      (* Built through the same path [add_def_eq_type_axiom] uses, so arity
         and [$HasType] handling are unchanged. *)
      close vars
        begin fun ctx ->
          convert ctx (mk_long_app (Const(inst_name)) (mk_vars vars)) >>= fun lhs ->
-         schema_application inst_ctx schema_name schema_ctx link.ll_subst
+         schema_application inst_ctx schema_name ll_subst
          >>= fun rhs ->
          return (mk_eq lhs rhs)
        end >>= fun r ->
