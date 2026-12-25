@@ -59,18 +59,24 @@ tests-plugin: install
 tests-tactics: install
 	$(MAKE) -B -C tests/tactics
 
-quicktest: install test-unit test-plugin test-tactics
+quicktest: install check-plugin check-tactics
+
+# The tests of each package.  just check runs both through quicktest, and CI
+# through the opam files: add a test here or below, not in either of those.
+check-plugin: test-unit test-plugin
+
+check-tactics: test-tactics
 
 # OCaml unit tests: compiled from the sources, so they need no installation
 # and no external prover.
 test-unit:
 	$(MAKE) -B -C tests/unit
 
-# The plugin tests that need no external ATP; this is what CI runs (see
-# coq-hammer.opam).  The ATP-dependent ones are reached through tests,
-# tests-plugin and test-extraction.
+# The plugin tests that need no external ATP and start none; just check and CI
+# run them, in parallel because some of them are slow.  The ATP-dependent ones
+# are reached through tests, tests-plugin and test-extraction.
 test-plugin: install
-	$(MAKE) -B -C tests/plugin test-no-provers
+	$(MAKE) -B -j4 -C tests/plugin test-no-provers
 
 test-extraction: install
 	$(MAKE) -B -C tests/plugin test-extraction
@@ -123,4 +129,4 @@ dune-clean:
 	$(MAKE) -C tests/tactics clean
 	$(MAKE) -C tests/unit clean
 
-.PHONY: default all tactics plugin mathcomp install install-tactics install-plugin install-mathcomp uninstall uninstall-tactics uninstall-plugin tests tests-plugin tests-tactics quicktest test-unit test-plugin test-tactics test-extraction test-consistency clean dune dune-tactics dune-plugin dune-test-plugin dune-install dune-install-tactics dune-install-plugin dune-clean install-extra dune-uninstall dune-uninstall-tactics dune-uninstall-plugin
+.PHONY: default all tactics plugin mathcomp install install-tactics install-plugin install-mathcomp uninstall uninstall-tactics uninstall-plugin tests tests-plugin tests-tactics quicktest check-plugin check-tactics test-unit test-plugin test-tactics test-extraction test-consistency clean dune dune-tactics dune-plugin dune-test-plugin dune-install dune-install-tactics dune-install-plugin dune-clean install-extra dune-uninstall dune-uninstall-tactics dune-uninstall-plugin

@@ -1315,15 +1315,6 @@ let hammer_transl name =
       print_axioms (Coq_transl.translate name)
     end
 
-(* Report how many speculative schema-application candidates were rejected
-   after having produced dependency or ownership effects, and how many such
-   effects were discarded with them. *)
-let hammer_speculation_stats () =
-  let rejected, effects = Transl_state.speculation_stats () in
-  Msg.notice
-    (Printf.sprintf "rejected_schema_candidates_with_effects=%d discarded_effects=%d"
-       rejected effects)
-
 (* Dump the complete axiom closure of one declaration without resetting the
    translation caches.  Unlike [hammer_dump], this diagnostic performs no
    premise selection; it is useful for checking that metadata replayed from a

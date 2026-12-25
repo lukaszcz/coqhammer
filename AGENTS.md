@@ -69,6 +69,7 @@ make tests             # all tests except the deprecated legacy tactics ones
 make tests-plugin      # complete plugin suite and ATP consistency canaries
 make tests-tactics     # complete tactics suite
 make quicktest         # the fast prover-free check: unit, plugin and tactics
+make test-plugin       # the plugin tests that start no ATP
 make test-extraction   # the translation-shape assertions and the ATP consistency canaries
 make dune-test-plugin  # complete plugin suite via Dune
 just check             # install both packages, then run quicktest
@@ -81,15 +82,15 @@ installed Rocq and CoqHammer packages from the workspace's `_opam/` switch;
 they do not create a separate test installation.
 `make dune-test-plugin` performs `make install` first for the same reason.
 
-`just check` does **not** cover the translation-shape assertions. `quicktest`'s
-plugin half is `test-no-provers`, and `extraction_matches.v`,
-`extraction_deptypes.v`, `case_prop_transl.v` and `extraction_transl.v` are
-outside its `NO_PROVER_VOS` set because they discharge goals through the ATPs.
-So a change to what the translation (`coq_transl.ml`, `transl_*.ml`) emits can
-leave those assertions stale while `just check` still passes. Run
-`make test-extraction` yourself after such a change (it needs the provers, and
-takes about two minutes); `just check-extra` also reaches them, since its Dune
-rule builds the whole `tests/plugin` suite.
+`just check` is meant to be fast and must not start the ATPs. CI runs the same
+tests, by installing the opam packages with their tests: `make quicktest` and
+the opam files share the targets `check-plugin` and `check-tactics`, so add
+tests there and not to only one of the two. Heavy tests and tests that run the
+ATPs belong only to the complete plugin suite (`just check-extra`,
+`make tests-plugin`).
+After a change to what the translation (`coq_transl.ml`, `transl_*.ml`) emits,
+also run `make test-extraction`, which needs the provers and takes about two
+minutes.
 
 Run a single test file directly:
 
@@ -103,6 +104,7 @@ cd tests/tactics && rocq c tactics_test.v
 ### Testing guidelines
 
 - Avoid brittle tests. Test user workflows, not implementation details.
+- Do NOT test the exact output of the translation.
 - Do NOT add heavy ungated validation or defensive assertions (defense-in-depth) to the code. Write appropriate tests instead.
 
 ## Automation (`just`)

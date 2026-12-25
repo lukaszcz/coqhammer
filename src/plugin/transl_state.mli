@@ -100,13 +100,8 @@ type speculation = {
 }
 
 (* [make ()] with its dependencies and effects held back, for
-   [commit_speculation] to deliver or [discard_speculation] to drop. *)
+   [commit_speculation] to deliver. *)
 val speculate_translation : (unit -> 'a) -> 'a * speculation
-val discard_speculation : speculation -> unit
-
-(* The number of discarded speculations that had dependencies or effects, and
-   of those. *)
-val speculation_stats : unit -> int * int
 val commit_speculation : speculation -> unit
 
 (* [make ()] on trial, with a function that settles the trial: given [true]

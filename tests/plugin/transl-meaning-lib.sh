@@ -51,9 +51,7 @@
 # formulas that share a problem and axioms into one call.  On failure, both
 # print "$assert_context assertion FAILED: LABEL ..." and return 1.
 #
-# Problems.  spec_transl.v dumps its problems into spec_transl.d/
-# (hammer_dump for a goal, Hammer_dump_transl NAME FILE for the axioms of one
-# declaration).  extraction_transl.v ends with Hammer_dump_transl "NAME"
+# Problems.  extraction_transl.v ends with Hammer_dump_transl "NAME"
 # "NAME.p" for every declaration NAME it prints, into the directory the
 # Makefile passes check-extraction-transl.sh as its second argument, $dump_dir:
 # the axioms of NAME are "$dump_dir/NAME.p".  A declaration added there gets

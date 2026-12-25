@@ -303,7 +303,7 @@ let with_lift_dependencies ?(reuse = fun () -> None) make =
    of a cover.  [speculate_translation make] runs [make] holding back its
    structural dependencies and its ownership and case-dependency
    effects; [commit_speculation] delivers them (to the enclosing speculation,
-   if any) and [discard_speculation] drops them with the result.  What the
+   if any), and without it they are dropped with the result.  What a
    discarded translation added to the translation caches stays, since it
    describes the symbols themselves, except what [Hashing.tentative_lifts]
    retracts and the lifts [Hashing.without_registrations] does not
@@ -321,29 +321,13 @@ let speculate_translation make =
    { spec_dependencies = Hhlib.sort_uniq String.compare dependencies;
      spec_effects = effects })
 
-let discarded_speculations = ref 0
-let discarded_speculation_effects = ref 0
-
-let discard_speculation speculation =
-  let count =
-    List.length speculation.spec_dependencies +
-    List.length speculation.spec_effects
-  in
-  if count > 0 then begin
-    incr discarded_speculations;
-    discarded_speculation_effects := !discarded_speculation_effects + count
-  end
-
-let speculation_stats () =
-  (!discarded_speculations, !discarded_speculation_effects)
-
 let commit_speculation speculation =
   Translation_effects.commit speculation.spec_effects;
   List.iter Lift_dependencies.record speculation.spec_dependencies
 
 (* [make ()] on trial, with a function that settles the trial: given [true]
    it commits the structural effects of [make] ([commit_speculation]); given
-   [false] it discards them ([discard_speculation]) and retracts the lifts
+   [false] it drops them and retracts the lifts
    and cache entries [make] added ([Hashing.tentative_lifts]). *)
 let trial make =
   let ((result, retract), speculation) =
@@ -351,11 +335,7 @@ let trial make =
   in
   (result,
    fun keep ->
-     if keep then commit_speculation speculation
-     else begin
-       discard_speculation speculation;
-       retract ()
-     end)
+     if keep then commit_speculation speculation else retract ())
 
 (******************************************************************************)
 (* Replaying cached translations *)
@@ -439,8 +419,6 @@ let cached table refresh name make =
      entry.ct_translation
 
 let clear_problem () =
-  discarded_speculations := 0;
-  discarded_speculation_effects := 0;
   Case_dependencies.clear ();
   Lift_dependencies.clear ();
   Lift_owners.clear ();

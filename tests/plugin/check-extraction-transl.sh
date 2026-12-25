@@ -142,7 +142,7 @@ forbid_pattern "default extraction output contains no opaque generic case symbol
 # SProp hypotheses are proof-like: the argument becomes a formula premise and is
 # pruned from the term-level definition equation.  The unfolding is the applied
 # typing axiom, beside the membership that states the constant inhabits its own
-# type, as membership_transl.v pins for every product with erasable content.
+# type.
 # The type is a lifted name rather than an [$_arrow] application because an
 # SProp domain is proof-like, and remove_type canonicalizes only informative
 # domains.

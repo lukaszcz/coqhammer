@@ -1601,7 +1601,6 @@ and translate_schema_application ctx schema_name schema_ctx subst =
      commit_speculation speculation;
      Some (candidate, speculation.spec_dependencies)
   | _ ->
-     discard_speculation speculation;
      None
 
 and remove_lambda ctx tm =
