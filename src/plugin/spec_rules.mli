@@ -196,11 +196,12 @@ type 'n offer =
   | No_layer
   | Refused
 
-(* The local fact of a hypothesis, [None] where it has none, and the names of
-   the local equalities that the trials of its layers consulted, sorted and
-   each once. *)
-type local_chain = {
+(* The local fact of a hypothesis, [None] where it has none, the nodes of its
+   layers, and the names of the local equalities that the trials of its layers
+   consulted, sorted and each once. *)
+type 'n local_chain = {
   lc_fact : coqterm option;
+  lc_nodes : 'n list;
   lc_equalities : string list;
 }
 
@@ -213,7 +214,7 @@ type local_chain = {
    the generic inverse; it is never partial. *)
 val local_fact :
   inverse_clauses:int -> local_eqs:local_equalities ->
-  ('n -> recursive_entry -> 'n offer) -> 'n layer -> local_chain
+  ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
 
 (* The work, in visited term nodes, of matching every branch of [tm] at
    [targets] and assembling its alternative; saturating. *)

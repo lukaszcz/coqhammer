@@ -684,8 +684,9 @@ type 'n offer =
   | No_layer
   | Refused
 
-type local_chain = {
+type 'n local_chain = {
   lc_fact : coqterm option;
+  lc_nodes : 'n list;
   lc_equalities : string list;
 }
 
@@ -868,6 +869,7 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
   in
   let chain fact layers =
     { lc_fact = fact;
+      lc_nodes = List.map (fun l -> l.ly_node) layers;
       lc_equalities =
         consulted_equalities (List.concat_map (fun l -> l.ly_used) layers) }
   in

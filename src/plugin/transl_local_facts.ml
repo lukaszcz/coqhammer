@@ -161,13 +161,13 @@ let declaration_nodes constrs terms =
        0 constrs)
     terms
 
-(* The layer of a family at [targets], from its branches [branches] there:
-   the matches of the branches, with [subject] the variable of the inhabitant
-   and [at_subject] what puts the inhabitant in its place.  Its node is the
-   solutions of the matches of its survivors.  [stated] gives the formulas
-   that the problem states of the solutions, or [None] where their work is
-   refused. *)
-let layer_of ~local_eqs ~targets ~subject ~at_subject ~stated branches =
+(* The layer of the family [family] at [targets], from its branches [branches]
+   there: the matches of the branches, with [subject] the variable of the
+   inhabitant and [at_subject] what puts the inhabitant in its place.  Its node
+   is [family] with the solutions of the matches of its survivors.  [stated]
+   gives the formulas that the problem states of the solutions, or [None] where
+   their work is refused. *)
+let layer_of family ~local_eqs ~targets ~subject ~at_subject ~stated branches =
   let open Spec_rules in
   let trials =
     List.map (fun br -> (br, match_indices ~local_eqs ~targets br)) branches
@@ -187,7 +187,7 @@ let layer_of ~local_eqs ~targets ~subject ~at_subject ~stated branches =
   let solved = List.concat_map (fun (_, _, solved) -> solved) survivors in
   Option.map
     (fun stated ->
-       { ly_node = solved;
+       { ly_node = (family, solved);
          ly_targets = targets;
          ly_constructors = List.length branches;
          ly_stated = stated;
@@ -253,7 +253,7 @@ let has_local_fact name ~data ~equalities indname constrs arity params_num
          (fun n -> mk_hastype (Const n) (coqdef_type (Defhash.find n)))
          (solving_hypotheses solved))
   in
-  layer_of ~local_eqs ~targets
+  layer_of indname ~local_eqs ~targets
     ~subject:(if data then Some name else None) ~at_subject:Fun.id ~stated
     (List.map (source_branch ~data ~index_mask params params_num) constrs)
   |> Option.cata Spec_rules.states_more false
@@ -303,11 +303,11 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        equalities
      >>= fun local_eqs ->
      let local_eqs = prepare_local_equalities local_eqs in
-     (* the layer of the template [tm], data with [data], at [targets] with
-        the subject that [subject] gives, [tm] taken with fresh fields where
-        [fresh]; [None] where its work is refused, which is charged before
-        anything of the layer is made *)
-     let layer_at tm ~fresh ~data ~subject ~targets =
+     (* the layer of the template [tm] of [family], data with [data], at
+        [targets] with the subject that [subject] gives, [tm] taken with fresh
+        fields where [fresh]; [None] where its work is refused, which is
+        charged before anything of the layer is made *)
+     let layer_at family tm ~fresh ~data ~subject ~targets =
        if not (charge (visit_work tm ~local_eqs ~targets)) then None
        else
          let tm = if fresh then refresh_template tm else tm in
@@ -316,7 +316,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
            | Some x, Some s when data -> (Some x, simple_subst x s)
            | _ -> (None, Fun.id)
          in
-         layer_of ~local_eqs ~targets ~subject:alt_subject ~at_subject
+         layer_of family ~local_eqs ~targets ~subject:alt_subject ~at_subject
            ~stated:(stated_typings ~charge)
            (List.map (branch_at_targets tm ~targets) tm.tm_branches)
      in
@@ -351,7 +351,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                end
             | _ -> Ok None
      in
-     let offer solved re =
+     let offer (_, solved) re =
        match template_of re.re_family, re.re_indices with
        | Error (), _ -> Refused
        | Ok None, _ | _, None -> No_layer
@@ -368,23 +368,27 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                  | None -> Var y)
               re.re_subject
           in
-          match layer_at tm ~fresh:true ~data ~subject ~targets with
+          match layer_at re.re_family tm ~fresh:true ~data ~subject ~targets with
           | Some layer -> Layer layer
           | None -> Refused
      in
      let chain =
        match
-         layer_at tm ~fresh:false ~data
+         layer_at indname tm ~fresh:false ~data
            ~subject:(fun () -> Some (Const name)) ~targets
        with
-       | None -> { lc_fact = None; lc_equalities = [] }
+       | None -> { lc_fact = None; lc_nodes = []; lc_equalities = [] }
        | Some root ->
           local_fact
             ~inverse_clauses:
               (clause_estimate (inverse_rule tm (inverse_alternatives tm)))
             ~local_eqs offer root
      in
-     iterM (fun sb -> ((), sb.sb_axioms)) (List.rev !siblings) >>
+     let used =
+       List.filter (fun sb -> List.mem_assoc sb.sb_family chain.lc_nodes)
+         (List.rev !siblings)
+     in
+     iterM (fun sb -> ((), sb.sb_axioms)) used >>
      return chain
 
 (* The local fact [$_hinv_<name>$<indname>$<e1>...$<en>] of the hypothesis
