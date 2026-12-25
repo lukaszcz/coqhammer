@@ -3,7 +3,7 @@ COQC ?= rocq c
 EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo case_prop_transl.vo extraction_transl.vo
 
 # The tests that need no ATP and start none, which just check and CI run.
-# fake_provers.vo runs hammer with fake provers in place of the real ones and
+# FAKE_VOS run hammer with fake provers in place of the real ones and
 # hook_modes.vo the evaluation hook on stored prover outputs.
 # premise_isolation.vo needs no prover either, but its goal is an
 # Equations-generated function, and coq-equations is not a test dependency of
@@ -14,7 +14,9 @@ EXTRACTION_VOS := extraction_matches.vo extraction_deptypes.vo extraction_indexe
 # also passes without an ATP, but only vacuously: it checks that `hammer` fails
 # when every prover is disabled, which is equally true when no prover exists, so
 # running it here would not test detection.
-NO_PROVER_VOS := transl.vo erasure_blacklist.vo interrupt.vo deep_premise.vo plugin_test.vo spec_defs.vo fake_provers.vo hook_modes.vo
+FAKE_VOS := fake_provers.vo fake_cvc5.vo fake_retries.vo
+
+NO_PROVER_VOS := transl.vo erasure_blacklist.vo interrupt.vo deep_premise.vo plugin_test.vo spec_defs.vo $(FAKE_VOS) hook_modes.vo
 
 PLUGIN_VOS := $(NO_PROVER_VOS) lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo premise_isolation.vo $(EXTRACTION_VOS)
 
@@ -252,8 +254,11 @@ extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_depty
 spec_defs.vo: spec_defs.v
 	$(COQC) spec_defs.v
 
-fake_provers.vo: fake_provers.v spec_defs.vo run-fake-provers.sh fake-prover $(wildcard cores/*.out)
-	COQC="$(COQC)" ./run-fake-provers.sh || { rm -f fake_provers.vo; exit 1; }
+fake_setup.vo: fake_setup.v spec_defs.vo
+	$(COQC) fake_setup.v
+
+$(FAKE_VOS): %.vo: %.v fake_setup.vo run-fake-provers.sh fake-prover $(wildcard cores/*.out)
+	COQC="$(COQC)" ./run-fake-provers.sh $* || { rm -f $@; exit 1; }
 
 hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.out)
 	COQC="$(COQC)" ./run-hook-modes.sh || { rm -f hook_modes.vo; exit 1; }

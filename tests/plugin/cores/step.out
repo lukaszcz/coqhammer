@@ -1,8 +1,8 @@
 unsat
 (
 |'h'|
-|'fake_provers.step1'|
-|'fake_provers.step2'|
-|'fake_provers.step3'|
+|'fake_retries.step1'|
+|'fake_retries.step2'|
+|'fake_retries.step3'|
 |'_HAMMER_GOAL'|
 )

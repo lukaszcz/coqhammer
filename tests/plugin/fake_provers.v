@@ -1,15 +1,6 @@
-(* hammer with fake provers: run-fake-provers.sh puts fake-prover first on
-   PATH as vampire, eprover and cvc5, and each prover call prints the next
-   file of the "fake-output" lines below, in order.  The script then checks
-   the messages and the prover command lines.  Every prover is off and each
-   lemma turns on the one it tests; SAutoLimit 0 sends every goal to the
-   provers, GSMode 0 makes one call per hammer, and minimization is off
-   except where tested. *)
-
+(* hammer with fake provers (fake_setup.v): the answers of Vampire and
+   Eprover, minimization and the local facts. *)
 From Hammer Require Import Hammer.
-From Corelib Require Import PrimInt63.
-From Stdlib Require Import Arith.PeanoNat.
-Require Import spec_defs.
 
 (* Unset sets a number back to its default. *)
 Test Hammer Predictions. Test Hammer ATPLimit. Test Hammer ReconstrLimit.
@@ -19,15 +10,7 @@ Unset Hammer MinimizationThreshold. Unset Hammer GSMode.
 Test Hammer Predictions. Test Hammer ATPLimit. Test Hammer ReconstrLimit.
 Test Hammer MinimizationThreshold. Test Hammer GSMode.
 
-Set Hammer SAutoLimit 0.
-Set Hammer GSMode 0.
-Set Hammer ReconstrRetries 0.
-Set Hammer Predictions 128.
-Set Hammer MinimizationThreshold 1000.
-Unset Hammer Vampire.
-Unset Hammer Eprover.
-Unset Hammer Z3.
-Unset Hammer CVC5.
+Require Import fake_setup.
 
 Set Hammer Vampire.
 (* fake-output: cores/g01-vampire.out *)
@@ -100,133 +83,3 @@ with oddn : nat -> Prop :=
 (* fake-output: cores/hinv-mutual.out *)
 Lemma local_fact_mutual : forall n (h : evn (S (S n))), evn n.
 Proof. intros n h. hammer. Qed.
-Unset Hammer Eprover.
-
-Set Hammer CVC5.
-(* The time limit of CVC5 is in milliseconds. *)
-Set Hammer ATPLimit 3.
-(* fake-output: cores/g01-cvc5.out *)
-Lemma cvc5_limit : forall n, packet n -> P n.
-Proof. intros n h. hammer. Qed.
-Set Hammer ATPLimit 20.
-
-(* The dep: on batch is tried early on a goal that may need it, and never
-   introduces an axiom under AvoidUIP. *)
-(* fake-output: cores/vec-inverse.out *)
-Lemma dep_goal : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
-Proof. intros A n v. idtac "begin dep_goal". hammer. Qed.
-Set Hammer AvoidUIP.
-(* fake-output: cores/vec-inverse.out *)
-Lemma dep_goal_no_axiom : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
-Proof. intros A n v. idtac "end dep_goal". Fail hammer. Abort.
-Unset Hammer AvoidUIP.
-
-(* Whether the goal may need the dep: on batch is found with a constructor
-   without its parameter in an equation, and without computing the types of the
-   premises, which would not end here. *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma dep_test : forall n (x : forall A, list A), packet n -> @nil = x -> P n.
-Proof. intros n x h. hammer. Qed.
-Definition slow (n : nat) : bool := Nat.eqb (Nat.pow 3 n) (S (Nat.pow 3 n)).
-Set Hammer ReconstrLimit 1.
-(* fake-output: cores/g01-cvc5.out *)
-Lemma dep_test_slow : forall n, packet n -> (if slow 40 then True else False) -> P n.
-Proof. intros n h. Timeout 30 Fail hammer. Abort.
-Unset Hammer ReconstrLimit.
-
-(* A hypothesis that cannot be read, here one with an array of a type declared
-   without the operations of the library, is left out and reported.  A goal that
-   cannot be read is an error, not a bug. *)
-Primitive arr := #array_type.
-Primitive mk : forall A, PrimInt63.int -> A -> arr A := #array_make.
-Definition arr0 : arr nat := Eval compute in mk nat 1%uint63 0.
-(* fake-output: cores/g01-cvc5.out *)
-Lemma unreadable : forall n s, s = arr0 -> packet n -> P n /\ s = arr0.
-Proof.
-  unfold arr0. intros n s e h. split.
-  - hammer.
-  - Fail hammer. exact e.
-Qed.
-
-(* A hypothesis with an existential variable is a premise of the goal, so it is
-   not cleared before reconstruction although no core can list it. *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_hyp_kept : exists m, (packet m -> exists k, P k) /\ m = 0.
-Proof.
-  eexists. split.
-  - intro e. hammer.
-  - reflexivity.
-Qed.
-
-(* Of the context of an existential variable, the unused proof u is cleared and
-   the unused k, a possible value, is not. *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma evar_context_cleared : forall n k, k = n -> packet n -> exists m, P m.
-Proof. intros n k u h. eexists. idtac "begin evar_context_cleared". hammer. Qed.
-
-(* The value may spoil the other goal that has the variable, as with eauto. *)
-(* fake-output: cores/g01-cvc5.out *)
-Goal forall n, packet n -> exists m, P m /\ m = S m.
-Proof. intros n h. eexists. split. hammer. Abort.
-
-(* A failed reconstruction is followed by another ATP proof only when
-   ReconstrRetries allows it. *)
-Set Hammer GSMode 1.
-(* fake-output: cores/vec-inverse.out *)
-Lemma no_retry : forall n, packet n -> P n.
-Proof. intros n h. idtac "begin no_retry". Fail hammer. Abort.
-Set Hammer ReconstrRetries 1.
-(* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma retry : forall n, packet n -> P n.
-Proof. intros n h. idtac "begin retry". hammer. Qed.
-
-(* An ATP proof equal to one already tried is skipped without using up a
-   retry. *)
-(* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma retry_skips_repeated : forall n, packet n -> P n.
-Proof. intros n h. hammer. Qed.
-
-(* So is one that minimization turns into a proof already tried. *)
-Unset Hammer CVC5.
-Set Hammer Vampire.
-Set Hammer MinimizationThreshold 1.
-(* fake-output: cores/g05-vampire.contradictory-small.out *)
-(* fake-output: cores/g05-vampire.padded.out *)
-(* fake-output: cores/g05-vampire.contradictory-small.out *)
-(* fake-output: cores/g01-vampire.out *)
-Lemma retry_skips_minimized : forall n, packet n -> P n.
-Proof. intros n h. hammer. Qed.
-Set Hammer MinimizationThreshold 1000.
-Unset Hammer Vampire.
-Set Hammer CVC5.
-
-(* When the retry finds no ATP proof, the failure reported is that of the
-   reconstruction. *)
-(* fake-output: cores/vec-inverse.out *)
-(* fake-output: cores/g05-eprover.timeout.out *)
-Lemma retry_unproved : forall n, packet n -> P n.
-Proof. intros n h. idtac "begin unproved". Fail hammer. Abort.
-
-Parameter step : nat -> nat -> nat -> Prop.
-Axiom step1 : forall x y z, step x y z -> step y (S x) z.
-Axiom step2 : forall x y z, step (S x) y z -> step x z (S y).
-Axiom step3 : forall x y z, step x (S y) z -> step z y x.
-Set Hammer GSMode 2.
-
-(* The second proof is reconstructed before the later batches are tried on the
-   first, which keeps the tactics busy until the second has arrived. *)
-(* fake-output: cores/step-packet.out *)
-(* fake-output: cores/g01-cvc5.out *)
-Lemma first_batch_on_each : forall n, packet n -> step 0 1 2 -> P n.
-Proof. intros n h h0. idtac "begin first_batch_on_each". hammer. Qed.
-
-(* An interrupt of the reconstruction stops the prover still running: the
-   first proof keeps the reconstruction tactics busy.  This is the last call,
-   since the next would stop the prover too. *)
-(* fake-output: cores/step.out *)
-(* fake-output: hang *)
-Lemma interrupted : step 0 1 2 -> step 100 200 301.
-Proof. intros h. Fail Timeout 5 hammer. Abort.

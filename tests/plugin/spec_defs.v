@@ -1,4 +1,4 @@
-(* Declarations shared by fake_provers.v and hook_modes.v.
+(* Declarations shared by fake_setup.v and hook_modes.v.
    The ATP outputs in cores/ name axioms after this module's declarations. *)
 
 Parameter P : nat -> Prop.
