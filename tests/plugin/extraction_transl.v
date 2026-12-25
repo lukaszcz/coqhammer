@@ -130,6 +130,8 @@ Hammer_dump_transl "safe_pred" "safe_pred.p".
 Hammer_dump_transl "tr" "tr.p".
 Hammer_dump_transl "proj1_sig" "proj1_sig.p".
 Hammer_dump_transl "pval" "pval.p".
+Hammer_dump_transl "Primitive.val" "Primitive.val.p".
+Hammer_dump_transl "Primitive.second" "Primitive.second.p".
 Hammer_dump_transl "beq" "beq.p".
 Hammer_dump_transl "between" "between.p".
 Hammer_dump_transl "tag" "tag.p".

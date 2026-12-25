@@ -234,6 +234,17 @@ entails "$(problem pval)" "$(axioms_named 'typeof_extraction_deptypes.pval$appli
 not_entails "$(problem pval)" "$(axioms_named 'typeof_extraction_deptypes.pval$applied')" \
   "pval typing keeps the guard of its argument" "![P]: $is_nat($pval(P))"
 
+# A primitive projection has the same subset collapse as pval.  For a
+# multi-field record, distinguish the requested field from the let-bound
+# copies of its neighbor, using only the definition and its lifts.
+entails "$(problem Primitive.val)" '^\$_def_' "primitive subset projection is the identity" \
+  '![P]: {extraction_deptypes.Primitive.val_$a1}(P) = P'
+second='{extraction_deptypes.Primitive.second_$a2}(A,{extraction_deptypes.Primitive.make_$a3}(A,X,Y))'
+entails "$(problem Primitive.second)" '^\$_(def|lam)_' \
+  "primitive projection selects the second field" "![A,X,Y]: $second = Y"
+not_entails "$(problem Primitive.second)" '^\$_(def|lam)_' \
+  "primitive projection does not select the first field" "![A,X,Y]: $second = X"
+
 # beq: sumbool-driven definition links through an auxiliary case symbol for
 # the compound Nat.eq_dec scrutinee, whose sumbool constructors select the
 # result.  The bool result guard is its membership atom; the sumbool guard of

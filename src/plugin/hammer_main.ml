@@ -177,37 +177,42 @@ let without_projections env evmap t =
   try EConstr.to_constr evmap (expand_projections env evmap (EConstr.of_constr t))
   with e when recoverable e -> t
 
-(* A primitive projection's own compatibility constant is defined by that very
-   projection ([fun params r => r.(p)]), so expanding it would rewrite the
-   constant to a reference to itself and loop.  Detect exactly that shape -- a
-   run of lambdas ending in [p] applied to the last bound variable, with [p]'s
-   compatibility constant being the very constant [c] we are defining.  Such a
-   constant is treated as opaque (see [hhproof_of]): its body is the projection
-   and carries no first-order content, and unfolding it into a match scrutinee
-   position would only reintroduce the unsupported projection the expansion is
-   meant to eliminate.  A body that merely happens to head with some other
-   projection is still expanded, so projections nested deeper inside it are not
-   left behind. *)
-let rec strip_lambda t =
-  match Constr.kind t with
-  | Constr.Lambda (_, _, b) -> strip_lambda b
-  | _ -> t
-
-let is_self_projection env c b =
-  match Constr.kind (strip_lambda b) with
-  | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
-  | _ -> false
+(* Expanding [fun params r => r.(p)] in [p]'s own compatibility constant
+   would give a circular definition.  For translation only, represent it as
+   the ordinary one-branch match, so case lifting also handles erasure and
+   structural dependencies just as for non-primitive projections. *)
+let projection_body env c ty body =
+  let ctx, tail = Term.decompose_lambda_decls body in
+  match ctx, Constr.kind tail with
+  | Rel.Declaration.LocalAssum (na, record_ty) :: _, Proj (p, relevance, r)
+    when isRelN 1 r && Environ.QConstant.equal env (Projection.constant p) c ->
+     let ind = Projection.inductive p in
+     let ci = Inductiveops.make_case_info env ind LetStyle in
+     let head, params = decompose_app (Vars.lift 1 record_ty) in
+     let _, u = destInd head in
+     (* The motive binds a fresh record: keep [Rel 1] for it and lift only
+        the parameters in the projection's possibly dependent result. *)
+     let _, result = Term.decompose_prod_n_decls (List.length ctx) ty in
+     let pred = (([|na|], Vars.liftn 1 2 result), relevance) in
+     let _, mip = Inductive.lookup_mind_specif env ind in
+     let fields = List.firstn ci.ci_cstr_ndecls.(0) (fst mip.mind_nf_lc.(0)) in
+     let names = Array.of_list (List.rev_map Rel.Declaration.get_annot fields) in
+     (* Projection indices skip let-bound fields, but de Bruijn indices count them. *)
+     let field = (Rel.instance mkRel 0 fields).(Projection.arg p) in
+     let case = mkCase (ci, u, params, pred, NoInvert, r, [|names, field|]) in
+     Term.it_mkLambda_or_LetIn case ctx
+  | _ -> body
 
 let encode env sigma t = hhterm_of (without_projections env sigma t)
 
 (* A value that cannot be read, such as an array that [array_term] refuses, is
    treated as that of an axiom. *)
-let hhvalue_of env sigma b =
-  try encode env sigma b
+let hhvalue_of env sigma ?(prepare = Fun.id) b =
+  try encode env sigma (prepare b)
   with e when recoverable e -> mk_id "$Axiom"
 
 (* only for constants *)
-let hhproof_of env sigma c =
+let hhproof_of env sigma c ty =
   (* [body_of_constant] may raise [Not_found] when the opaque proof body
      is not accessible in the current process. This happens with parallel
      proof processing in an IDE (e.g. CoqIDE), where opaque proofs are
@@ -215,9 +220,7 @@ let hhproof_of env sigma c =
      here (issue #86). A constant whose body cannot be accessed is treated
      as an axiom. *)
   begin match Utils.body_of_constant c with
-  | Some (b, _, _) ->
-     if is_self_projection env c b then mk_id "$Axiom"
-     else hhvalue_of env sigma b
+  | Some (b, _, _) -> hhvalue_of env sigma ~prepare:(projection_body env c ty) b
   | None -> mk_id "$Axiom"
   | exception Not_found -> mk_id "$Axiom"
   end
@@ -233,7 +236,7 @@ let hhdef_of_global env sigma glob_ref : Hh_term.hhdef =
     | Names.GlobRef.VarRef v -> hhterm_of_var v
   in
   let term = match glob_ref with
-    | Names.GlobRef.ConstRef c -> Hh_term.delay_hhterm (fun () -> hhproof_of env sigma c)
+    | Names.GlobRef.ConstRef c -> Hh_term.delay_hhterm (fun () -> hhproof_of env sigma c ty)
     | Names.GlobRef.IndRef i ->
        Hh_term.delay_hhterm
          (fun () ->
