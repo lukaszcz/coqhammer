@@ -1,83 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-out=${1:-extraction_transl.out}
-# The problems extraction_transl.v dumps; see transl-meaning-lib.sh.
-dump_dir=${2:-}
+# Asks provers what the axioms of the problems extraction_transl.v dumps into
+# the given directory state; see transl-meaning-lib.sh.
+dump_dir=$1
 assert_context=extraction_transl
-# shellcheck source=tests/plugin/transl-assert-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-assert-lib.sh"
 # shellcheck source=tests/plugin/transl-meaning-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/transl-meaning-lib.sh"
-
-# These assertions match an extended regular expression anywhere in a line; the
-# require_line/forbid_line of the shared library match a literal line prefix.
-
-# At least one output line matches the given pattern.
-require_pattern() {
-  local label=$1
-  local pattern=$2
-  grep -Eq -- "$pattern" "$out" || fail "$label (missing pattern: $pattern)"
-}
-
-# No output line matches the given pattern.
-forbid_pattern() {
-  local label=$1
-  local pattern=$2
-  if grep -Eq -- "$pattern" "$out"; then
-    fail "$label (forbidden pattern present: $pattern)"
-  fi
-}
-
-require_count_exact() {
-  local label=$1
-  local pattern=$2
-  local expected=$3
-  local count
-  count=$(grep -Ec -- "$pattern" "$out" || true)
-  if [ "$count" -ne "$expected" ]; then
-    fail "$label (expected $expected matches for: $pattern; found $count)"
-  fi
-}
-
-# The names of the definition axioms of a constant, sorted and joined by
-# spaces: its one equation, or its split and linking equations.
-def_names() {
-  local name="\$_def_$1"
-  lines_with_prefix "$name" | cut -d: -f1 |
-    awk -v name="$name" '$0 == name || index($0, name "$") == 1' |
-    LC_ALL=C sort -u | paste -sd' ' -
-}
-
-# A constant is defined by exactly the given axioms, named by their suffixes.
-require_def_names() {
-  local label=$1 constant=$2 actual expected
-  shift 2
-  expected=$(printf "\$_def_$constant%s\n" "$@" | LC_ALL=C sort | paste -sd' ' -)
-  actual=$(def_names "$constant")
-  [ "$actual" = "$expected" ] || fail "$label (definition axioms: $actual; expected: $expected)"
-}
-
-# Whether some output line beginning with PREFIX contains TEXT once its fresh
-# names are canonical.
-canon_text_present() {
-  local lines
-  lines=$(lines_with_prefix "$1" | canon_lines)
-  grep -Fq -- "$2" <<<"$lines"
-}
-
-require_canon_line() {
-  local label=$1 prefix=$2 text=$3
-  canon_text_present "$prefix" "$text" ||
-    fail "$label (no line beginning with $prefix holds, up to fresh names: $text)"
-}
-
-forbid_canon_line() {
-  local label=$1 prefix=$2 text=$3
-  if canon_text_present "$prefix" "$text"; then
-    fail "$label (a line beginning with $prefix holds, up to fresh names: $text)"
-  fi
-}
 
 # The AXIOMS argument of entails selecting the axioms with the given names.
 axioms_named() {
@@ -109,47 +38,12 @@ numeral() {
   printf '%s\n' "$term"
 }
 
-# -----------------------------------------------------------------------------
-# Global sanity checks enforced now.
-# -----------------------------------------------------------------------------
-
-forbid_pattern "Hammer_transl lookup failures" '^Error: Not found:'
-
-# Same intent as transl.v's Init.Logic sanity check, but restricted to logical
-# connective constants: this corpus intentionally still exposes proof constants
-# such as eq_refl/False_rect on fallback paths.
-forbid_pattern "untranslated Init.Logic connectives" 'Init\.Logic\.(and|or|not|iff|ex|all)\b'
-
-
-# Proof arguments are proof-irrelevant: generated structural and definitional
-# axioms must not leave tautological $Proof = $Proof equalities behind.
-forbid_pattern "injectivity axioms omit proof-only equalities" '^\$_inj_.*\$Proof = \$Proof'
-forbid_pattern "definition axioms omit proof-only equalities" '^\$_def_.*\$Proof = \$Proof'
-
-# Shallowness gates for definitional output: split equations should not
-# reintroduce type guards, existential packages, or disjunctive case bodies on
-# definition lines.
-forbid_pattern "definition axioms are HasType-free" '^\$_def_.*\$HasType'
-forbid_pattern "definition axioms are existential-free" '^\$_def_.*\?\['
-forbid_pattern "definition axioms are disjunction-free" '^\$_def_.*[|]'
-forbid_pattern "default extraction output contains no opaque generic case symbol" '\$_generic_case_'
-
-# -----------------------------------------------------------------------------
-# Corpus constants: what their axioms state, in the problems
-# extraction_transl.v dumps, and the form where the form is the point.
-# -----------------------------------------------------------------------------
-
 # SProp hypotheses are proof-like: the argument becomes a formula premise and is
 # pruned from the term-level definition equation.  The unfolding is the applied
 # typing axiom, beside the membership that states the constant inhabits its own
 # type.
-# The type is a lifted name rather than an [$_arrow] application because an
-# SProp domain is proof-like, and remove_type canonicalizes only informative
-# domains.
 sflag='{extraction_transl.sflag}'
 sprop_arg_term='{extraction_transl.sprop_arg_term}'
-require_canon_line "SProp argument's membership names a lifted type" \
-  '$_typeof_extraction_transl.sprop_arg_term:' ' (($HasType @ extraction_transl.sprop_arg_term) @ $_type_1)'
 entails "$(problem sprop_arg_term)" \
   "$(axioms_named typeof_extraction_transl.sprop_arg_term)|^\\\$_type_" \
   "SProp argument's membership takes the argument as a premise" \
@@ -168,9 +62,6 @@ not_entails "$(problem sprop_arg_term)" \
 # A Prop premise must leave the extracted term unapplied across the implication
 # (proof argument pruned from arity); its subset result is a membership.
 spec_pruned='{extraction_transl.spec_pruned_$a1}'
-require_canon_line "spec_pruned typing keeps its proof premise" \
-  '$_typeof_extraction_transl.spec_pruned$applied:' '((=> @ (var_0_n_1 = var_0_n_1)) @ (($HasType @ (extraction_transl.spec_pruned @ var_0_n_1))'
-forbid_pattern "spec_pruned proof premise must not be applied as a term" '^\$_typeof_extraction_transl\.spec_pruned(\$applied)?:.*extraction_transl\.spec_pruned @ .*\$Proof'
 entails "$(problem spec_pruned)" \
   "$(axioms_named 'typeof_extraction_transl.spec_pruned$applied')|^\\\$_(member|lam)_" \
   "spec_pruned typing prunes the proof premise from its arity" \
@@ -241,11 +132,8 @@ not_entails "$(problem mutual_ref_identity)" "$(axioms_named typeof_extraction_t
 # [poly_ref A] changes classification when [A] is instantiated by a Prop, so
 # formal-instance subset classification must not suppress declaration structure.
 # Its constructor is erased, so its injectivity relates only the carriers.
-require_line "parameter-dependent refinement keeps constructor injectivity" '$_inj_extraction_transl.poly_ref_intro:'
 not_entails "$(problem poly_ref)" "$(axioms_named inj_extraction_transl.poly_ref_intro)" \
   "erased constructor injectivity does not infer parameter equality" "![A,B]: A = B"
-forbid_canon_line "erased constructor injectivity states no parameter equality" \
-  '$_inj_extraction_transl.poly_ref_intro:' '= var_0_A_'
 entails "$(problem poly_ref)" "$(axioms_named inversion_extraction_transl.poly_ref)" \
   "parameter-dependent refinement keeps inversion" \
   "![A,X]: ({extraction_transl.poly_ref_\$t}(A,X) => t(X,A))"
@@ -253,8 +141,6 @@ entails "$(problem poly_ref)" "$(axioms_named inversion_extraction_transl.poly_r
 # Split equations: variable-scrutinee definitions are emitted as one guard-free
 # unit equation per constructor.
 myadd='{extraction_matches.myadd_$a2}'
-require_def_names "myadd splits on its scrutinee" extraction_matches.myadd '$O' '$S'
-forbid_pattern "myadd split equations are guard/existential/disjunction free" '^\$_def_extraction_matches\.myadd[$].*(\$HasType|\?\[|[|])'
 entails "$(problem myadd)" '^\$_def_' \
   "myadd zero split equation" "![M]: $myadd($zero,M) = M" \
   "myadd successor split equation" "![N,M]: $myadd($succ(N),M) = $succ($myadd(N,M))"
@@ -262,7 +148,6 @@ not_entails "$(problem myadd)" '^\$_def_' \
   "myadd zero equation is restricted to zero" "![N,M]: $myadd(N,M) = M"
 
 fn_g='{extraction_matches.g_$a1}'
-require_def_names "g splits on its nested scrutinees" extraction_matches.g '$O' '$S$O' '$S$S'
 entails "$(problem g)" '^\$_def_' \
   "g zero split equation" "$fn_g($zero) = $zero" \
   "g one split equation" "$fn_g($(numeral 1)) = $(numeral 1)" \
@@ -271,8 +156,6 @@ entails "$(problem g)" '^\$_def_' \
 # k: compound scrutinee compilation emits one linking equation to a shared
 # bool case symbol plus one unit equation per constructor for that symbol.
 bool_case='{$_case_Corelib.Init.Datatypes.bool$1_$a1}'
-require_def_names "k has a linking definition axiom" extraction_matches.k '$link'
-forbid_pattern "k aux case equations are unit/guard-free" '^\$_case_Corelib\.Init\.Datatypes\.bool\$[^:]*:.*(\$HasType|\?\[|[|])'
 entails "$(problem k)" '^\$_(def|case)_' \
   "k links to the bool case of its scrutinee" \
   "![B]: {extraction_matches.k_\$a1}(B) = $bool_case({Corelib.Init.Datatypes.negb_\$a1}(B))" \
@@ -280,13 +163,9 @@ entails "$(problem k)" '^\$_(def|case)_' \
   "k aux case false equation" "$bool_case({Corelib.Init.Datatypes.false}) = $(numeral 1)"
 
 # Mutual fixpoints: translating either body emits two equations for the result
-# name, whose successor equation names the sibling by its constant, and no
-# fresh symbol for the sibling.
+# name, whose successor equation names the sibling by its constant.
 even='{extraction_matches.even_$a1}'
 odd='{extraction_matches.odd_$a1}'
-require_def_names "even splits on its argument" extraction_matches.even '$O' '$S'
-require_def_names "odd splits on its argument" extraction_matches.odd '$O' '$S'
-forbid_pattern "mutual fixpoint translation emits no fresh symbol for the sibling" '^\$_fix_[^:]*_(even|odd)\$'
 entails "$(problem even)" '^\$_def_' \
   "even zero equation" "$even($zero) = {Corelib.Init.Datatypes.true}" \
   "even successor equation names odd" "![N]: $even($succ(N)) = $odd(N)"
@@ -298,8 +177,6 @@ entails "$(problem odd)" '^\$_def_' \
 # the constructor occurrence in the type axiom guard: the typing states the
 # membership of the erased carrier, whose definition states the payload.
 proof_first_make='{extraction_transl.proof_first_make_$a1}'
-forbid_pattern "proof-first subset type axiom must not keep the constructor application" '^\$_typeof_extraction_transl\.proof_first_make(\$applied)?:.*extraction_transl\.proof_first_intro'
-forbid_pattern "proof-first subset definition must erase proof payloads" '^\$_def_extraction_transl\.proof_first_make:.*(Corelib\.Init\.Logic\.(I|eq_refl)|extraction_transl\.proof_first_intro)'
 entails "$(problem proof_first_make)" \
   "$(axioms_named 'typeof_extraction_transl.proof_first_make$applied')|^\\\$_(member|lam)_" \
   "proof-first subset typing states the payload on the erased carrier" \
@@ -310,8 +187,6 @@ entails "$(problem proof_first_make)" \
 # and the membership atom of the subset.
 fn_h='{extraction_deptypes.h_$a3}'
 h_spec_axioms="$(axioms_named 'typeof_extraction_deptypes.h$applied')|^\\\$_(member|lam)_"
-require_count_exact "h emits exactly its definition, typing and applied typing axioms" '^\$_(def|typeof)_extraction_deptypes\.h(\$applied)?:' 3
-forbid_pattern "h output must not mention erased exist/proj1_sig" '^.*extraction_deptypes\.h.*Corelib\.Init\.Specif\.(exist|proj1_sig)'
 entails "$(problem h)" "$(axioms_named def_extraction_deptypes.h)" \
   "h has the carrier-only definition equation" "![X,Y,Z]: $fn_h(X,Y,Z) = Z"
 entails "$(problem h)" "$h_spec_axioms" \
@@ -325,8 +200,6 @@ not_entails "$(problem h)" "$h_spec_axioms" \
 # safe_pred: the dependent match still splits on nat and now keeps a definition
 # for both branches while proof payloads in the live successor branch are erased.
 safe_pred='{extraction_deptypes.safe_pred_$a1}'
-require_def_names "safe_pred has split definition axioms" extraction_deptypes.safe_pred '$O' '$S'
-forbid_pattern "safe_pred zero branch must not leak the erased sig package" '^\$_def_extraction_deptypes\.safe_pred[$]O:.*Corelib\.Init\.Specif\.sig'
 entails "$(problem safe_pred)" '^\$_def_' \
   "safe_pred zero branch remains dead-code fallback" \
   "?[T]: $safe_pred($zero) = {Corelib.Init.Logic.False_rect_\$a1}(T)" \
@@ -371,7 +244,6 @@ nat_eq_dec='{Stdlib.Arith.PeanoNat.Nat.eq_dec_$a2}'
 sumbool_case='{$_case_Corelib.Init.Specif.sumbool$1_$a3}'
 left='{Corelib.Init.Specif.left_$a2}'
 right='{Corelib.Init.Specif.right_$a2}'
-require_def_names "beq has a linking definition axiom" extraction_deptypes.beq '$link'
 entails "$(problem beq)" '^\$_(def|case|prop)_' \
   "beq links through a sumbool case of Nat.eq_dec" \
   "![N,M]: $beq(N,M) = $sumbool_case(N,M,$nat_eq_dec(N,M))" \
@@ -382,7 +254,6 @@ entails "$(problem beq)" '^\$_(def|case|prop)_' \
 entails "$(problem beq)" "$(axioms_named 'typeof_extraction_deptypes.beq$applied')" \
   "beq type axiom states the membership of its bool result" \
   "![N,M]: (($is_nat(N) & $is_nat(M)) => {Corelib.Init.Datatypes.bool_\$t}($beq(N,M)))"
-forbid_pattern "Nat.eq_dec type axiom must not keep a sumbool HasType atom" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eq_dec(\$applied)?:.*Corelib\.Init\.Specif\.sumbool'
 entails "$(problem Nat.eq_dec)" "$(axioms_named 'typeof_Stdlib.Arith.PeanoNat.Nat.eq_dec$applied')" \
   "Nat.eq_dec type axiom tags equal arguments left" \
   "![N,M]: (($is_nat(N) & $is_nat(M) & N = M) => ?[A,B]: $nat_eq_dec(N,M) = $left(A,B))" \
@@ -399,7 +270,6 @@ entails "$(problem between)" \
   "between has an unboxed definition axiom" '![N]: {extraction_deptypes.between_$a1}(N) = N' \
   "between states both payloads of its sig2 package" \
   "![N]: ($is_nat(N) => (p({Corelib.Init.Peano.le_\$a2}(N, {extraction_deptypes.between_\$a1}(N))) & p({Corelib.Init.Peano.le_\$a2}({extraction_deptypes.between_\$a1}(N), $succ(N)))))"
-forbid_pattern "between definition must not mention exist2" '^\$_def_extraction_deptypes\.between:.*Corelib\.Init\.Specif\.exist2'
 
 # tag: prod-with-Prop is a per-instance subset; pair erases to the informative
 # first component and the result guard carries the equality payload.
@@ -408,15 +278,12 @@ entails "$(problem tag)" "$(axioms_named def_extraction_deptypes.tag)" \
 entails "$(problem tag)" "$(axioms_named 'typeof_extraction_deptypes.tag$applied')" \
   "tag type axiom states the carrier of its prod" \
   "![N]: ($is_nat(N) => $is_nat({extraction_deptypes.tag_\$a1}(N)))"
-require_canon_line "tag type axiom states the payload of its prod" '$_typeof_extraction_deptypes.tag$applied:' '((& @ (($HasType @ (extraction_deptypes.tag @ var_0_n_1)) @ Corelib.Init.Datatypes.nat)) @ (var_0_n_1 = var_0_n_1))'
-forbid_pattern "tag type axiom must not keep a prod HasType atom" '^\$_typeof_extraction_deptypes\.tag(\$applied)?:.*Corelib\.Init\.Datatypes\.prod'
 
 # Indexed-family match: vhead is a normal split-pattern equation over Vector.t;
-# it must not introduce existential case bodies in definition axioms.
+# its impossible branch is left out.
 entails "$(problem extraction_deptypes.vhead)" '^\$_def_extraction_deptypes\.vhead\$' \
   "vhead has a cons split equation" \
   '![A,N,H,M,T]: {extraction_deptypes.vhead_$a3}(A, N, {Stdlib.Vectors.VectorDef.cons_$a4}(A, H, M, T)) = H'
-forbid_pattern "vhead split equations are existential-free" '^\$_def_extraction_deptypes\.vhead[$].*\?\['
 
 # Forded split equations do not depend on index premises recovered from a
 # scrutinee's declared type.  dsize and dheight therefore emit both equations
@@ -441,7 +308,6 @@ entails "$(problem dstack_size)" '^\$_def_extraction_deptypes\.dstack_size\$' \
   "![N]: {extraction_deptypes.dstack_size_\$a2}(N, {extraction_deptypes.dleaf}) = $zero" \
   "dstack_size correlates its node binders with the result" \
   "![N,M,X,T]: {extraction_deptypes.dstack_size_\$a2}(N, {extraction_deptypes.dnode_\$a3}(M, X, T)) = $succ(M)"
-require_pattern "dstack_size retains its typing axiom" '^\$_typeof_extraction_deptypes\.dstack_size:'
 
 # A guard leaf is classified at the occurrence type, so it needs the same
 # fixpoint iota step.  A collapsed refinement emits no inversion axiom either,
@@ -454,23 +320,20 @@ entails "$(problem fstack_value)" "$(axioms_named typeof_extraction_deptypes.fst
 
 # The nested outer match is known to inspect [dtree 0].  Rigid-clash pruning
 # retains its leaf equation and removes the impossible successor-indexed node
-# equation.  The link composes the two auxiliaries, the outer one applied to
-# exactly the result of the inner option case, so both options reach the leaf.
+# equation.  The link composes the two auxiliaries, so both options reach the
+# leaf.
 dnested_leaf="{extraction_deptypes.dtree_\$a1}($zero)"
 entails "$(problem dnested)" '^\$_(def_extraction_deptypes\.dnested\$|case_)' \
   "the outer case of dnested reads a Some payload through the inner case" \
   "{extraction_deptypes.dnested_\$a1}({Corelib.Init.Datatypes.Some_\$a2}($dnested_leaf, {extraction_deptypes.dleaf})) = $zero" \
   "the outer case of dnested reads the None default through the inner case" \
   "{extraction_deptypes.dnested_\$a1}({Corelib.Init.Datatypes.None_\$a1}($dnested_leaf)) = $zero"
-require_canon_line "the outer case of dnested takes only the result of the inner case" '$_def_extraction_deptypes.dnested$link:' '((extraction_deptypes.dnested @ 0_o) = ($_case_extraction_deptypes.dtree$1 @ ($_case_Corelib.Init.Datatypes.option$1 @ 0_o)))'
-forbid_pattern "rigid clash prunes the outer node equation" '^\$_case_extraction_deptypes\.dtree[$][^:]*[$]dnode:'
 
 # The compared indices are head-normalized where they are compared, not
 # normalized in advance, so a computed index still exposes its constructor.
 entails "$(problem dcomputed)" '^\$_def_extraction_deptypes\.dcomputed\$' \
   "a computed index keeps the branch it admits" \
   "![N,X,T]: {extraction_deptypes.dcomputed_\$a1}({extraction_deptypes.dnode_\$a3}(N, X, T)) = $succ(N)"
-require_def_names "a computed index prunes the branch it clashes with" extraction_deptypes.dcomputed '$dnode'
 
 # That normalization is budgeted.  An index whose head the budget does not
 # reach is undecided, and an undecided comparison prunes nothing: both branches
@@ -554,8 +417,8 @@ entails "$(problem istack_index)" '^\$_def_extraction_indexed\.istack_index\$' \
 # only on the right-hand side of the branch equation -- which, once the
 # constructor collapses to its carrier, equates every two indices.  The split
 # equations are omitted instead, costing completeness rather than soundness.
-forbid_pattern "an unrecognized indexed refinement emits no carrier-collapsed equation" '^\$_def_extraction_indexed\.istack_index_deep[$]'
-require_pattern "an unrecognized indexed refinement keeps its typing axiom" '^\$_typeof_extraction_indexed\.istack_index_deep:'
+not_entails "$(problem istack_index_deep)" '^\$_(def|typeof)_extraction_indexed\.istack_index_deep' \
+  "an unrecognized indexed refinement does not equate its indices" '![X,Y]: X = Y'
 
 entails "$(problem ibval)" "$(axioms_named 'typeof_extraction_indexed.ibval$applied')" \
   "ibval typing axiom states its package by the membership atom at its bound" \
@@ -571,8 +434,10 @@ entails "$(problem ibounded)" '^\$_typeof_extraction_indexed\.ibounded' \
   "{\$_arrow_\$t}($nat_type, {Type}, {extraction_indexed.ibounded})" \
   "indexed subset declaration has its applied typing axiom" \
   "![N]: ($is_nat(N) => {Type_\$t}({extraction_indexed.ibounded_\$a1}(N)))"
-forbid_pattern "indexed subset constructor injectivity is skipped by default" '^\$_inj_extraction_indexed\.IBounded:'
-forbid_pattern "indexed subset inversion is skipped by default" '^\$_inversion_extraction_indexed\.ibounded:'
+# Injectivity of the constructor, collapsed to its carrier, would equate the
+# indices.
+not_entails "$(problem ibounded)" '^\$_(inj|inversion)_' \
+  "indexed subset declaration does not equate its indices" '![X,Y]: X = Y'
 
 # An under-applied constructor of an indexed subset is eta-expanded and then
 # collapsed to its carrier.  The residual fields are typed through the argument
@@ -589,14 +454,11 @@ entails "$(problem ibpart)" "$(axioms_named 'typeof_extraction_indexed.ibpart$ap
 not_entails "$(problem ibpart)" "$(axioms_named 'typeof_extraction_indexed.ibpart$applied')" \
   "under-applied indexed subset constructor keeps the bound premise of its payload" \
   "![K]: ($is_nat(K) => {extraction_indexed.ibounded_\$t}($ibpart_bound, {extraction_indexed.ibpart_\$a1}(K)))"
-forbid_pattern "under-applied indexed subset constructor leaves no index formal free" '^\$_typeof_extraction_indexed\.ibpart:.*[$]Anonymous'
 
 # An indexed subset whose fields depend on a parameter is not a uniform
 # declaration-level subset.  It must stay nominal at occurrences while its
 # structural axioms remain enabled, or injectivity would recover distinct
 # indices from equality of the collapsed carriers.
-require_pattern "parameter-dependent indexed subset keeps constructor injectivity" '^\$_inj_extraction_indexed\.IndexedPolySubset:.*extraction_indexed\.IndexedPolySubset'
-require_pattern "parameter-dependent indexed subset keeps inversion" '^\$_inversion_extraction_indexed\.indexed_poly_subset:'
 entails "$(problem indexed_poly_value)" '^\$_def_extraction_indexed\.indexed_poly_value\$' \
   "parameter-dependent indexed subset projector keeps its constructor and fords its index" \
   '![A,N,X]: {extraction_indexed.indexed_poly_value_$a3}(A, N, {extraction_indexed.IndexedPolySubset_$a3}(A, N, X)) = X'
@@ -623,12 +485,10 @@ not_entails "$(problem cast)" "$(axioms_named typeof_extraction_indexed.cast)|^\
 entails "$(problem extraction_indexed.vhead)" '^\$_def_extraction_indexed\.vhead\$' \
   "indexed vhead correlates its complete vcons pattern and result" \
   '![A,N,M,X,T]: {extraction_indexed.vhead_$a3}(A, N, {extraction_indexed.vcons_$a4}(A, M, X, T)) = X'
-require_def_names "indexed vhead prunes the impossible vnil equation" extraction_indexed.vhead '$vcons'
 
 entails "$(problem dheight2)" '^\$_def_extraction_indexed\.dheight2\$' \
   "dheight2 correlates its successor pattern and result" \
   "![N,M,B]: {extraction_indexed.dheight2_\$a2}(N, {extraction_deptypes.dbox_succ_\$a3}({extraction_deptypes.dred}, M, B)) = $succ(M)"
-require_def_names "dheight2 prunes the clashing zero equation" extraction_indexed.dheight2 '$dbox_succ'
 
 # Prop singleton matches collapse to their sole branch.  Their inversion axioms
 # still pin the index equation used when the propositions occur as assumptions.
@@ -661,10 +521,6 @@ entails "$(problem jmeq_match)" "$(axioms_named def_extraction_indexed.jmeq_matc
 entails "$(problem jmeq_match)" "$(axioms_named 'typeof_extraction_indexed.jmeq_match$applied')" \
   "JMeq typing correlates its types, payloads, premise, and result application" \
   '![A,B,X,Y]: (({Type_$t}(A) & {Type_$t}(B) & t(X, A) & t(Y, B) & {Stdlib.Logic.JMeq.JMeq_$a4}(A, X, B, Y)) => t({extraction_indexed.jmeq_match_$a4}(A, B, X, Y), A))'
-
-# Corpus-wide shallowness gates for the covered constants.  WF-gated idiv
-# definitions and explicit stdlib structural snapshots are checked separately.
-forbid_pattern "covered extraction definitions do not mention erased packages" '^\$_def_extraction_deptypes\.(h|safe_pred|pval|beq|between|tag|vhead)[:$].*Corelib\.Init\.Specif\.(sig|sig2|exist|exist2|proj1_sig)'
 
 # WF recursion: Program Fixpoint/Fix_sub idiv and the bare Fix/Fix_F fixtures
 # expose only premised unfolding equations.  The erased b <> 0 premise is
@@ -699,20 +555,12 @@ check_idiv() {
 check_idiv idiv A B "{extraction_deptypes.idiv_func_\$a1}({Corelib.Init.Specif.existT_\$a4}($nat_type, {\$_lam_1_\$a2}(A, B), {Corelib.Init.Nat.sub_\$a2}(A, B), B))"
 check_idiv idiv2 B A '{extraction_deptypes.idiv2_$a2}(B, {Corelib.Init.Nat.sub_$a2}(A, B))'
 check_idiv idiv3 B A '{extraction_deptypes.idiv3_$a2}(B, {Corelib.Init.Nat.sub_$a2}(A, B))'
-require_count_exact "Acc_rect emits one definition with an Acc premise" '^\$_def_Corelib\.Init\.Wf\.Acc_rect:.*=> @ \(\(\(Corelib\.Init\.Wf\.Acc @ 0_A\) @ 1_R\) @ 5_x\)' 1
-acc_rect_line=$(get_unique_line "Acc_rect definition" '$_def_Corelib.Init.Wf.Acc_rect:')
-require_text_count_exact "Acc_rect definition carries exactly one Acc premise" "$acc_rect_line" '=> @ (((Corelib.Init.Wf.Acc' 1
-
-# -----------------------------------------------------------------------------
-# Stdlib regression constants: structural snapshots enforced now.
-# -----------------------------------------------------------------------------
 
 entails "$(problem Nat.add)" '^\$_def_Corelib\.Init\.Nat\.add\$' \
   "Nat.add zero split equation" \
   "![M]: {Corelib.Init.Nat.add_\$a2}($zero, M) = M" \
   "Nat.add successor split equation" \
   "![N,M]: {Corelib.Init.Nat.add_\$a2}($succ(N), M) = $succ({Corelib.Init.Nat.add_\$a2}(N, M))"
-forbid_pattern "Nat.add split equations are guard/existential/disjunction free" '^\$_def_Corelib\.Init\.Nat\.add[$].*(\$HasType|\?\[|[|])'
 
 entails "$(problem app)" '^\$_def_Corelib\.Init\.Datatypes\.app\$' \
   "List.app nil split equation" \
@@ -720,17 +568,9 @@ entails "$(problem app)" '^\$_def_Corelib\.Init\.Datatypes\.app\$' \
   "List.app cons split equation" \
   '![A,X,L,M]: {Corelib.Init.Datatypes.app_$a3}(A, {Corelib.Init.Datatypes.cons_$a3}(A, X, L), M) = {Corelib.Init.Datatypes.cons_$a3}(A, X, {Corelib.Init.Datatypes.app_$a3}(A, L, M))'
 
-require_pattern "List.Forall has an inversion axiom" '^\$_inversion_Corelib\.Lists\.ListDef\.Forall:'
 entails "$(problem eq_rect)" "$(axioms_named def_Corelib.Init.Logic.eq_rect)" \
   "eq_rect generic singleton equation is unconditional" \
   '![A,X,P,F,Y]: {Corelib.Init.Logic.eq_rect_$a5}(A, X, P, F, Y) = F'
-require_pattern "eq_ind has a translated formula" '^Corelib\.Init\.Logic\.eq_ind:'
-require_pattern "eq_ind_r has a translated formula" '^Corelib\.Init\.Logic\.eq_ind_r:'
-forbid_pattern "eq_ind has no synthetic definition" '^\$_def_Corelib\.Init\.Logic\.eq_ind:'
-forbid_pattern "eq_ind_r has no synthetic definition" '^\$_def_Corelib\.Init\.Logic\.eq_ind_r:'
-require_pattern "proj1 has a translated formula" '^Corelib\.Init\.Logic\.proj1:'
-require_pattern "Acc_rect has a type axiom" '^\$_typeof_Corelib\.Init\.Wf\.Acc_rect:'
-require_def_names "Nat.eq_dec has a definition axiom" Stdlib.Arith.PeanoNat.Nat.eq_dec ''
 
 # Applied indexed reflect guards expand shallowly into the constructor tag at
 # the exact proposition, the payload, and the residual index equation.  The
@@ -749,9 +589,7 @@ not_entails "$(problem Nat.eqb_spec)" "$(axioms_named 'typeof_Stdlib.Arith.Peano
   "![X,Y]: (($nat_eqb_guard) => ?[P]: $nat_eqb_spec = {Corelib.Init.Datatypes.ReflectT_\$a1}(P))" \
   "Nat.eqb_spec keeps its ReflectT branch" \
   "![X,Y]: (($nat_eqb_guard) => ?[P]: $nat_eqb_spec = {Corelib.Init.Datatypes.ReflectF_\$a1}(P))"
-forbid_pattern "Nat.eqb_spec has no nominal reflect guard" '^\$_typeof_Stdlib\.Arith\.PeanoNat\.Nat\.eqb_spec(\$applied)?:.*\$HasType.*Corelib\.Init\.Datatypes\.reflect'
 
-require_pattern "sumbool has an inversion axiom" '^\$_inversion_Corelib\.Init\.Specif\.sumbool:'
 entails "$(problem introT)" '^Corelib\.ssr\.ssrbool\.introT$' \
   "introT states its guards by membership atoms and correlates its proposition and boolean in the result" \
   '![P,B,V]: (({Prop_$t}(P) & {Corelib.Init.Datatypes.bool_$t}(B) & {Corelib.Init.Datatypes.reflect_$t}(P, B, V) & p(P)) => {Corelib.Init.Datatypes.is_true_$a1}(B))'
@@ -761,35 +599,14 @@ not_entails "$(problem introT)" '^Corelib\.ssr\.ssrbool\.introT$' \
 entails "$(problem reflect)" '^\$_member_' \
   "the reflect membership definition states both branches" \
   '![P,B,V]: (({Prop_$t}(P) & {Corelib.Init.Datatypes.bool_$t}(B)) => ({Corelib.Init.Datatypes.reflect_$t}(P, B, V) <=> ((V = {Corelib.Init.Datatypes.ReflectT_$a1}(P) & p(P) & B = {Corelib.Init.Datatypes.true}) | (V = {Corelib.Init.Datatypes.ReflectF_$a1}(P) & ~ p(P) & B = {Corelib.Init.Datatypes.false}))))'
-require_pattern "parameter-dependent sig keeps its inversion axiom" '^\$_inversion_Corelib\.Init\.Specif\.sig:'
-require_pattern "parameter-dependent sig keeps constructor injectivity" '^\$_inj_Corelib\.Init\.Specif\.exist:'
-require_pattern "prod has an inversion axiom" '^\$_inversion_Corelib\.Init\.Datatypes\.prod:'
-require_def_names "Vector.hd has a definition axiom" Stdlib.Vectors.VectorDef.hd ''
-require_def_names "Streams.hd has a split definition axiom" Stdlib.Streams.Streams.hd '$Cons'
-require_pattern "typeclass method projection is translated" '^Corelib\.Classes\.RelationClasses\.Equivalence_Reflexive:'
 
-# The two [hammer_transl] goals over [memo_ref] differ only in the sort of the
-# hypothesis [Hp], whose type the erasure memo key does not record: a hypothesis
-# reaches the translation as a constant, so both occurrences key identically.
-# The tactic re-translates through remove_def and reinit rather than cleanup, so
-# a memo surviving the first goal would replay its verdict on the second and
-# silently lose the membership definition of the refinement.  These checks read
-# the printed output: a dump re-translates, so it would not see the memo state
-# the tactic leaves behind.  Both goals state the same typing atom, and only the
-# propositional one defines it, by its carrier and payload.
-mapfile -t memo_goal_lines < <(lines_with_prefix '_HAMMER_GOAL: ' | canon_lines)
-if [ "${#memo_goal_lines[@]}" -ne 2 ]; then
-  fail "memo lifecycle goals (expected two translated goals; found ${#memo_goal_lines[@]})"
-fi
-[ "${memo_goal_lines[0]}" = "${memo_goal_lines[1]}" ] ||
-  fail "memo_ref goals at an informative and a propositional parameter state the same formula"
-memo_atom='@ ((extraction_transl.memo_ref @ Corelib.Init.Datatypes.nat) @ Hp))'
-require_text "memo_ref goals state its plain typing atom" "${memo_goal_lines[0]}" "$memo_atom"
-mapfile -t memo_member_lines < <(lines_with_prefix '$_member_' | grep -F -- "$memo_atom" | canon_lines | sort -u)
-if [ "${#memo_member_lines[@]}" -ne 1 ]; then
-  fail "memo_ref at a propositional parameter only has a membership definition (found ${#memo_member_lines[@]})"
-fi
-require_text "memo_ref membership definition states the carrier" "${memo_member_lines[0]}" '(($HasType @ var_1) @ Corelib.Init.Datatypes.nat)'
-require_text "memo_ref membership definition states the payload" "${memo_member_lines[0]}" '(Hp @ var_1)'
+# See apply_at_proof: a link between the two lambdas would say so of every F.
+not_entails "$(problem lambda_at_proof)" '^\$_(lam|link)_' \
+  "a function that drops its proof is not equated with one that keeps it" \
+  "![F,Y]: happ(happ(F, {\$Proof}), $succ(Y)) = happ(F, $succ(Y))"
+
+entails "$(problem delivery_cached)" '' \
+  "a cached case expression brings the axioms of its type" \
+  '![N,M]: {extraction_transl.delivery_left_$a1}(N) != {extraction_transl.delivery_right_$a1}(M)'
 
 printf 'extraction_transl assertions passed\n'

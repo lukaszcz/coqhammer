@@ -1,19 +1,14 @@
-# Helpers that check the translator's output by its meaning, or by its form up
-# to the numbering of fresh names.  Bash; source it.
+# Helpers that check the translator's output by its meaning.  Bash; source it.
 #
 # Canonical names.  The translator mints fresh names with numbers
 # ($_member_57, $_case_<ind>$12, var_0_n_812, X287, ...; transl-canon.awk lists
 # them all, in both the printed and the TPTP spelling).  The canonical form of
 # a text renames each such number to its rank among the numbers of its family
-# in order of first appearance, so $_member_57 becomes $_member_1, and a shape
-# check needs no [0-9]+:
-#   canon_lines [FILE...]  each line (of the files, or stdin) renamed on its
-#                          own, in order: for a check on single lines
-#   canon_names [FILE...]  the lines as a set: sorted by their canon_lines
-#                          form, then renamed together, so that a name is the
-#                          same wherever it occurs; neither the minted numbers
-#                          nor the order of the lines change the result, which
-#                          makes it the form for comparing two outputs
+# in order of first appearance, so $_member_57 becomes $_member_1.  canon_names
+# [FILE...] renames the lines (of the files, or stdin) as a set: sorted by the
+# form of each line renamed on its own, then renamed together, so that a name
+# is the same wherever it occurs; neither the minted numbers nor the order of
+# the lines change the result.
 #
 # Entailment.  These run ATPs (E and Vampire, whichever are installed) for
 # $MEANING_TIMEOUT seconds (default 10), so a test using them runs outside the
@@ -51,11 +46,8 @@
 # formulas that share a problem and axioms into one call.  On failure, both
 # print "$assert_context assertion FAILED: LABEL ..." and return 1.
 #
-# Problems.  extraction_transl.v ends with Hammer_dump_transl "NAME"
-# "NAME.p" for every declaration NAME it prints, into the directory the
-# Makefile passes check-extraction-transl.sh as its second argument, $dump_dir:
-# the axioms of NAME are "$dump_dir/NAME.p".  A declaration added there gets
-# its line the same way.
+# Problems.  extraction_transl.v dumps the axioms of each declaration NAME as
+# NAME.p into the directory the Makefile passes to check-extraction-transl.sh.
 # shellcheck disable=SC2016
 
 meaning_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -64,10 +56,6 @@ meaning_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 canon_awk() {
   LC_ALL=C awk -f "$meaning_dir/transl-canon.awk" "$@"
-}
-
-canon_lines() {
-  canon_awk -v mode=lines "$@"
 }
 
 # The lines in the order canon_names renames them in.

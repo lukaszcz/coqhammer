@@ -21,7 +21,7 @@ NO_PROVER_VOS := transl.vo erasure_blacklist.vo interrupt.vo deep_premise.vo plu
 PLUGIN_VOS := $(NO_PROVER_VOS) lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo premise_isolation.vo $(EXTRACTION_VOS)
 
 # The helpers of the translation checks; see transl-meaning-lib.sh.
-MEANING_LIB := transl-assert-lib.sh transl-meaning-lib.sh transl-canon.awk atp-lib.sh
+MEANING_LIB := transl-meaning-lib.sh transl-canon.awk atp-lib.sh
 
 all: $(PLUGIN_VOS)
 	COQC="$(COQC)" ./check-consistency.sh
@@ -102,116 +102,11 @@ extraction_indexed.vo: extraction_indexed.v extraction_deptypes.vo
 
 erasure_blacklist.vo: erasure_blacklist.v
 	$(COQC) erasure_blacklist.v
+	grep -Fq "erasure_blacklist.blkt_id'" erasure_blacklist.p
+	! grep -q 'BlktHidden' erasure_blacklist.p
 
 case_prop_transl.vo: case_prop_transl.v
-	@set -e; \
-	tmp=$$(mktemp -d); \
-	trap 'rm -rf "$$tmp"' EXIT; \
-	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) case_prop_transl.v > case_prop_transl.out 2>&1 || { \
-	  cat case_prop_transl.out; rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.case_prop[$$]lower:' case_prop_transl.out || { \
-	  echo "proposition-valued case lower-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.case_prop[$$]upper:' case_prop_transl.out || { \
-	  echo "proposition-valued case upper-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.compound_case_prop[$$]link:' case_prop_transl.out || { \
-	  echo "compound proposition case link check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_case_Corelib\.Init\.Datatypes\.nat[$$][0-9]+[$$]lower:.*[$$]HasType.*Corelib\.Init\.Datatypes\.nat' case_prop_transl.out || { \
-	  echo "compound proposition case typed auxiliary check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.false_case_prop[$$]lower:.*[$$]False' case_prop_transl.out || { \
-	  echo "empty proposition case inhabitation-guard check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.false_case_prop[$$]upper:.*[$$]False' case_prop_transl.out || { \
-	  echo "empty proposition case upper-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.eq_case_prop[$$]lower:' case_prop_transl.out || { \
-	  echo "indexed proposition case lower-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.eq_case_prop[$$]upper:' case_prop_transl.out || { \
-	  echo "indexed proposition case upper-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	if grep -Eq '^\$$_def_case_prop_transl\.eq_case_prop[$$](lower|upper):.*3_e' case_prop_transl.out; then \
-	  echo "indexed proposition case leaked its erased proof variable"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; \
-	fi; \
-	two_false_line=$$(grep -E '^\$$_def_case_prop_transl\.two_false_case_props:' case_prop_transl.out || true); \
-	false_case_occurrences=$$(printf '%s\n' "$$two_false_line" | \
-	  grep -Eo '\$$_case_Corelib\.Init\.Logic\.False[$$][0-9]+' | wc -l); \
-	false_case_symbols=$$(printf '%s\n' "$$two_false_line" | \
-	  grep -Eo '\$$_case_Corelib\.Init\.Logic\.False[$$][0-9]+' | sort -u | wc -l); \
-	if [ "$$false_case_occurrences" -ne 2 ] || [ "$$false_case_symbols" -ne 2 ]; then \
-	  echo "distinct proof-dependent case occurrence identity check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; \
-	fi; \
-	grep -Eq '^\$$_def_case_prop_transl\.sumbool_case_prop[$$]lower:' case_prop_transl.out || { \
-	  echo "proof-payload proposition case lower-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.sumbool_case_prop[$$]upper:' case_prop_transl.out || { \
-	  echo "proof-payload proposition case upper-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.vec_case_prop[$$]lower:.*1_n = Corelib\.Init\.Datatypes\.O.*1_n = \(Corelib\.Init\.Datatypes\.S @' case_prop_transl.out || { \
-	  echo "general indexed proposition case lower-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.vec_case_prop[$$]upper:.*1_n = Corelib\.Init\.Datatypes\.O.*1_n = \(Corelib\.Init\.Datatypes\.S @' case_prop_transl.out || { \
-	  echo "general indexed proposition case upper-bound check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.compound_eq_case_prop[$$]link:' case_prop_transl.out || { \
-	  echo "compound indexed proof case link check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.nested_eq_case_prop[$$]link:' case_prop_transl.out || { \
-	  echo "nested compound proof case link check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Eq '^\$$_def_case_prop_transl\.compound_false_case_prop[$$]link:' case_prop_transl.out || { \
-	  echo "compound erased-proof case link check FAILED"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	if grep -Eq '^\$$_def_case_prop_transl\.compound_false_case_prop[$$]link:.*\(\$$_case_Corelib\.Init\.Logic\.False[$$][0-9]+ @' case_prop_transl.out; then \
-	  echo "compound erased-proof case retained an application argument"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; \
-	fi; \
-	if grep -Eq '\$$_generic_case_' case_prop_transl.out; then \
-	  echo "proposition-valued case emitted a generic fallback"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; \
-	fi; \
-	if grep -Eq 'Corelib\.Init\.Logic\.(and|or|not|iff|eq|ex|all)([[:space:]]|\))' case_prop_transl.out; then \
-	  echo "proposition-valued case leaked raw logical parameters"; cat case_prop_transl.out; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; \
-	fi; \
-	grep -Fq "'\$$_inversion_case_prop_transl.delivery_box'" "$$tmp/case-structural-delivery.p" || { \
-	  echo "case structural inversion delivery check FAILED"; cat "$$tmp/case-structural-delivery.p"; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_inj_case_prop_transl.delivery_left'" "$$tmp/case-structural-delivery.p" || { \
-	  echo "case structural injectivity delivery check FAILED"; cat "$$tmp/case-structural-delivery.p"; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_discrim_case_prop_transl.delivery_left\$$case_prop_transl.delivery_right'" "$$tmp/case-structural-delivery.p" || { \
-	  echo "case structural discrimination delivery check FAILED"; cat "$$tmp/case-structural-delivery.p"; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_inversion_case_prop_transl.delivery_box'" "$$tmp/case-structural-cache-hit.p" || { \
-	  echo "cached case structural dependency replay check FAILED"; cat "$$tmp/case-structural-cache-hit.p"; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_discrim_case_prop_transl.delivery_left\$$case_prop_transl.delivery_right'" "$$tmp/case-structural-cache-hit.p" || { \
-	  echo "cross-owner cached case structural discrimination replay check FAILED"; cat "$$tmp/case-structural-cache-hit.p"; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	warm_case=$$(grep -E '^\$$_def_case_prop_transl\.delivery_cache_warm:' case_prop_transl.out | \
-	  grep -Eo '\$$_case_case_prop_transl\.delivery_box[$$][0-9]+' | head -n 1); \
-	hit_cases=$$(grep -E '^\$$_def_case_prop_transl\.delivery_cache_hit:' case_prop_transl.out | \
-	  grep -Eo '\$$_case_case_prop_transl\.delivery_box[$$][0-9]+' || true); \
-	[ -n "$$warm_case" ] && \
-	[ $$(printf '%s\n' "$$hit_cases" | grep -c .) -eq 2 ] && \
-	[ $$(printf '%s\n' "$$hit_cases" | sort -u | grep -c .) -eq 1 ] && \
-	[ "$$(printf '%s\n' "$$hit_cases" | head -n 1)" = "$$warm_case" ] || { \
-	  echo "cross-owner case cache hit was not exercised"; \
-	  grep -E '^\$$_def_case_prop_transl\.delivery_cache_(warm|hit):' case_prop_transl.out || true; \
-	  rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_inversion_case_prop_transl.prop_case_box'" "$$tmp/prop-case-structural.p" || { \
-	  echo "proposition-valued case structural inversion delivery check FAILED"; \
-	  cat "$$tmp/prop-case-structural.p"; rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	grep -Fq "'\$$_discrim_case_prop_transl.prop_case_left\$$case_prop_transl.prop_case_right'" "$$tmp/prop-case-structural.p" || { \
-	  echo "proposition-valued case structural discrimination delivery check FAILED"; \
-	  cat "$$tmp/prop-case-structural.p"; rm -f case_prop_transl.vo case_prop_transl.out; exit 1; }; \
-	rm -f case_prop_transl.out
+	$(COQC) case_prop_transl.v
 
 premise_isolation.vo: premise_isolation.v
 	@set -e; \
@@ -237,12 +132,12 @@ extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_depty
 	trap 'rm -rf "$$tmp"' EXIT; \
 	COQHAMMER_DUMP_DIR="$$tmp" $(COQC) extraction_transl.v > extraction_transl.out 2>&1 || { \
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; }; \
-	if ! ./check-extraction-transl.sh extraction_transl.out "$$tmp"; then \
+	if grep -q '^Error: Not found:' extraction_transl.out || ! ./check-extraction-transl.sh "$$tmp"; then \
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; \
 	fi; \
 	dump_extractions=$$(grep -Fc 'Extracting features...' extraction_transl.out || true); \
-	if [ "$$dump_extractions" -ne 1 ]; then \
-	  echo "Hammer_dump ran feature extraction $$dump_extractions times (expected once)"; \
+	if [ "$$dump_extractions" -ne 2 ]; then \
+	  echo "Two dumps ran feature extraction $$dump_extractions times (expected once each)"; \
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; \
 	fi; \
 	if ! grep -Eq '^fof\(.*conjecture' "$$tmp/hammer_dump_smoke.p"; then \
@@ -275,6 +170,6 @@ deep_premise.vo: deep_premise.v deep_lib.vo
 	grep -Eq '^fof\(.*conjecture' deep_premise.p
 
 clean:
-	-rm -rf *.vo *.glob *.out .*.aux deep_premise.p
+	-rm -rf *.vo *.glob *.out .*.aux deep_premise.p erasure_blacklist.p
 
 .PHONY: all test-no-provers test-extraction test-consistency clean

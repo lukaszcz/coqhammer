@@ -70,7 +70,7 @@ make tests-plugin      # complete plugin suite and ATP consistency canaries
 make tests-tactics     # complete tactics suite
 make quicktest         # the fast prover-free check: unit, plugin and tactics
 make test-plugin       # the plugin tests that start no ATP
-make test-extraction   # the translation-shape assertions and the ATP consistency canaries
+make test-extraction   # what the translated axioms state and the ATP consistency canaries
 make dune-test-plugin  # complete plugin suite via Dune
 just check             # install both packages, then run quicktest
 just check-extra       # clean, then run the complete Dune plugin suite

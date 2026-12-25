@@ -60,14 +60,14 @@ Passing end-to-end `hammer` goals in `extraction_deptypes.v`:
   with the `Hammer_dump` problem `transport-tr-refl.p` still enforced by
   `check-consistency.sh` to pin the ATP-level translation quality independently
 - `extraction_idiv_small`: Program `Fix_sub` division small-argument equation,
-  using the proved `idiv_small_unfold` reconstruction helper while the
-  translation-shape gates enforce the premised unfolding axiom
+  using the proved `idiv_small_unfold` reconstruction helper while
+  `check-extraction-transl.sh` enforces the premised unfolding axiom
 - `extraction_idiv2_small`: bare `Fix lt_wf` division small-argument equation,
-  using the proved `idiv2_small_unfold` reconstruction helper while the
-  translation-shape gates enforce the premised unfolding axiom
+  using the proved `idiv2_small_unfold` reconstruction helper while
+  `check-extraction-transl.sh` enforces the premised unfolding axiom
 - `extraction_idiv3_small`: direct `Fix_F` packaging of the same equation, using
-  the proved `idiv3_small_unfold` reconstruction helper while the translation
-  gates enforce the premised unfolding axiom
+  the proved `idiv3_small_unfold` reconstruction helper while
+  `check-extraction-transl.sh` enforces the premised unfolding axiom
 - `extraction_dsize_leaf` / `extraction_dsize_node`: split equations of a match
   whose scrutinee is declared at the type-level function `dres dred n`, merely
   convertible to the matched family `dtree n`
@@ -119,94 +119,17 @@ enforced by compilation.
 
 ## transl
 
-### Enforced now
+`extraction_transl.v` dumps the problems of its declarations, and
+`check-extraction-transl.sh` asks E and Vampire what the axioms state: that a
+formula follows from the axioms of a declaration, or that it does not. The form
+of the axioms is not checked. The formulas cover:
 
-`extraction_transl.v` is compiled with output redirected to
-`extraction_transl.out`; `check-extraction-transl.sh` enforces line-based
-structural assertions that hold with the current translator:
-
-- No `Hammer_transl` lookup failures.
-- No untranslated `Init.Logic` connective constants (`and`, `or`, `not`, `iff`,
-  `ex`, `all`) in the output. Proof constants such as `eq_refl`/`False_rect` are
-  still part of the baseline profile and are pinned where relevant.
-- Corpus constants: split-equation checks for variable and compound scrutinees
-  (`myadd`, `g`, `k`, `safe_pred`, `pval`, `beq`) plus mutual-fix equations for
-  `even`/`odd`; unboxing checks for `h`, `safe_pred`, `pval`, `between`, `tag`,
-  and `proj1_sig`; specification checks for `sig2`/record payloads in
-  membership definitions, inline `prod` payloads, enum result guards, `Nat.eq_dec` sumbool payloads, and pruned
-  Prop-premise arity; shallow-output gates over the covered corpus; premised WF
-  equations for Program `idiv`, bare `Fix` `idiv2`, and direct `Fix_F` `idiv3`;
-  all three are checked to carry the converted `b <> 0` premise on link and case
-  equations, with corpus-wide guards against unpremised WF unfolding equations.
-- Forded indexed split equations: `dsize` and `dheight` have unconditional
-  equations for both constructors, with no legacy `=> @` index premise and no
-  reference to the `dres`/`dswap` type-level functions in their definition
-  lines. `dstack_size` likewise has unconditional leaf/node equations even
-  though its scrutinee is declared through a type-level fixpoint the
-  head-normalizer does not unfold. For nested matching at `dtree 0`, the link
-  applies the outer case symbol directly to the inner option case; rigid clash
-  pruning keeps the leaf equation and omits the impossible node equation.
-- Indexed-family fixtures from `extraction_indexed.v`: declaration inversion
-  axioms for `breflect`, `tagged`, `okp`, and `vec` are checked by parsing their
-  fresh binders and correlating those exact identifiers across typing guards,
-  constructor parameters and payloads, and residual index equations; the guard
-  of the subject of `breflect` is its membership atom, and the membership
-  definition of `breflect` carries the alternatives. `untag`
-  fords the constructor's solved index to the occurrence index without a
-  premise, so its equation binds that index once; `ibval` erases the
-  `IBounded` package to its carrier, states its guard by the membership atom of
-  `ibounded`, whose definition carries the `k < n` payload, and `ibidx` -- whose body reads the solved index instead of the carrier
-  -- equates its result with the scrutinee's index rather than with a fresh
-  binder that would occur on the right-hand side alone; `indexed_poly_value`
-  likewise fords its constructor index; `fromok`, `fromisT`, `fromtrue`, `cast`,
-  and the JMeq match collapse to unconditional equations. Their asserted typing/inversion axioms retain the
-  relevant Prop premises and index equalities. In particular, `cast`'s helper
-  correlates its exact source/target binders through the equality premise and
-  source-payload/target-result typing, and reuses its exact outer function binder
-  in both self-typing and the result application. The user `vhead`
-  emits only its live `vcons` equation, and `dheight2` emits only its live
-  `dbox_succ` equation; neither equation has a legacy index premise. Default
-  indexed-subset declaration skipping is pinned by requiring the ordinary
-  `$_typeof_extraction_indexed.ibounded` axiom while forbidding
-  `$_inj_extraction_indexed.IBounded` and `$_inversion_extraction_indexed.ibounded`.
-  `ibpart`, an under-applied `IBounded`, is eta-expanded and collapsed to the
-  lambda `f x = x`, and its typing axiom instantiates the `k < n` payload and
-  the result type at the literal occurrence index -- the index formal
-  the classification substitutes for the forded argument is free here, so
-  leaving it in the residual field types aborted the translation.
-- Indexed guards: `introT` states its `reflect` guard by the membership atom at
-  its exact binders, and the membership definition of `reflect` contains
-  `ReflectT` and `ReflectF` alternatives with the positive/negative proposition
-  payload and `= true`/`= false` residual index equations.
-  `$_typeof_Nat.eqb_spec` contains these alternatives expanded in place: its
-  propositions are lifted to fresh symbols, so no definition speaks of its
-  atom. For `Nat.eqb_spec`,
-  the exact generated proposition helpers are checked to define equality and
-  both residual equations are checked to name `Nat.eqb` itself. A guard leaf is
-  recognized under the same budgeted head normalization as a case scrutinee, so
-  the boolean index is not unfolded into a lifted fixpoint copy that no axiom
-  relates back to the constant the definition axiom uses; that lifted copy is
-  forbidden, and so is a `$HasType ... reflect` leaf.
-- At the default options, inverses omit the typing guards of parameters and
-  indices, the unfolding of a function's type is its `$applied` typing axiom
-  beside the membership, and the equations of a mutual fixpoint name its
-  siblings by their constants.
-- Stdlib regression constants: split-equation checks for `Nat.add`, `List.app`,
-  and `Streams.hd`; structural checks for `List.Forall`, `eq_rect`, `eq_ind_r`,
-  `proj1`, `proj1_sig`, `Acc_rect`, `Nat.eq_dec`, `Nat.eqb_spec`, `sumbool`,
-  `introT`, `sig`, `prod`, `Vector.hd`, a `Streams` coinductive destructor, and
-  the `Equivalence_Reflexive` typeclass method projection. The generic
-  singleton path emits the unconditional `eq_rect(A,x,P,f,y) = f` equation;
-  `eq_ind` and `eq_ind_r` contribute only their own translated formulas:
-  neither generates a synthetic `$_def_` axiom, so neither carries a
-  definitional `$Proof = $Proof` equality. `Acc_rect` carries exactly one
-  `Acc` premise. Declaration-level subset injectivity/inversion remains
-  present for parameter-dependent `sig`.
-
-### Documented deviations
-
-No disabled translation assertion blocks remain. The transport ATP-dump layer
-remains as an independent translation-quality gate in addition to the end-to-end
-`hammer` goal. Standard transports now use the generic definition path; no
-synthetic transport-definition axiom or definitional `$Proof = $Proof` equality
-remains.
+- the equations of definitions by case expressions, fixpoints, mutual fixpoints
+  and well-founded recursion, the last only under their premises;
+- refinement types unboxed to their carriers, with their payloads stated by the
+  typing or the membership definition;
+- matches on indexed families, whose equations do not depend on the index, and
+  indexed refinements, which must not equate their indices;
+- inversion axioms of indexed families, with the guards they keep;
+- `reflect` and `sumbool` guards;
+- lambdas shared between declarations and case expressions found in the cache.

@@ -17,7 +17,6 @@
 #
 # Variables:
 #   mode=rename   (default) rename the input, numbering over all of it
-#   mode=lines    rename each line on its own
 #   mode=key      prefix each line with its own renaming and a tab, as a sort
 #                 key that does not depend on the minted numbers
 #   mode=resolve  read the renamed problem as the first file, then print the
@@ -230,6 +229,5 @@ BEGIN {
 
 mode == "resolve" && FILENAME != ARGV[1] { print resolve_formula($0); next }
 mode == "resolve" { rename_line($0); next }
-mode == "lines" { reset_names(); print rename_line($0); next }
 mode == "key" { reset_names(); print rename_line($0) "\t" $0; next }
 { print rename_line($0) }
