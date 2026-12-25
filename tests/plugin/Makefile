@@ -18,13 +18,21 @@ FAKE_VOS := fake_provers.vo fake_cvc5.vo fake_retries.vo
 
 NO_PROVER_VOS := transl.vo erasure_blacklist.vo interrupt.vo deep_premise.vo plugin_test.vo spec_defs.vo $(FAKE_VOS) hook_modes.vo
 
-PLUGIN_VOS := $(NO_PROVER_VOS) lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo arith.vo zarith.vo lists.vo misc.vo premise_isolation.vo $(EXTRACTION_VOS)
+# The slowest are first, so that they do not run alone at the end of the suite.
+PLUGIN_VOS := zarith.vo misc.vo primitive.vo arith.vo premise_isolation.vo $(EXTRACTION_VOS) $(NO_PROVER_VOS) lemma_choice.vo basic.vo bugs.vo def_premises.vo prover_selection.vo eprover_status.vo cvc5.vo hashing.vo lists.vo evars.vo
 
 # The helpers of the translation checks; see transl-meaning-lib.sh.
 MEANING_LIB := transl-meaning-lib.sh transl-canon.awk atp-lib.sh
 
-all: $(PLUGIN_VOS)
-	COQC="$(COQC)" ./check-consistency.sh
+all:
+	COQC="$(COQC)" ./run-suite.sh test-consistency $(PLUGIN_VOS)
+
+# The last step of every test.  run-suite.sh defines it to report the test.
+FINISHED :=
+
+%.vo: %.v
+	$(COQC) $<
+	$(FINISHED)
 
 test-no-provers: $(NO_PROVER_VOS)
 
@@ -33,6 +41,7 @@ test-extraction: $(EXTRACTION_VOS) spec_defs.vo
 
 test-consistency: extraction_deptypes.vo spec_defs.vo
 	COQC="$(COQC)" ./check-consistency.sh
+	$(FINISHED)
 
 transl.vo: transl.v
 	$(COQC) transl.v > transl.out 2>&1
@@ -41,18 +50,7 @@ transl.vo: transl.v
 	  cat transl.out; rm -f transl.vo transl.out; exit 1; \
 	fi
 	@rm -f transl.out
-
-plugin_test.vo: plugin_test.v
-	$(COQC) plugin_test.v
-
-lemma_choice.vo: lemma_choice.v
-	$(COQC) lemma_choice.v
-
-basic.vo: basic.v
-	$(COQC) basic.v
-
-bugs.vo: bugs.v
-	$(COQC) bugs.v
+	$(FINISHED)
 
 def_premises.vo: def_premises.v
 	@set -e; \
@@ -66,47 +64,15 @@ def_premises.vo: def_premises.v
 	  rm -f def_premises.vo def_premises.out; exit 1; \
 	fi; \
 	rm -f def_premises.out
+	$(FINISHED)
 
-prover_selection.vo: prover_selection.v
-	$(COQC) prover_selection.v
-
-eprover_status.vo: eprover_status.v
-	$(COQC) eprover_status.v
-
-cvc5.vo: cvc5.v
-	$(COQC) cvc5.v
-
-hashing.vo: hashing.v
-	$(COQC) hashing.v
-
-arith.vo: arith.v
-	$(COQC) arith.v
-
-zarith.vo: zarith.v
-	$(COQC) zarith.v
-
-lists.vo: lists.v
-	$(COQC) lists.v
-
-misc.vo: misc.v
-	$(COQC) misc.v
-
-extraction_matches.vo: extraction_matches.v
-	$(COQC) extraction_matches.v
-
-extraction_deptypes.vo: extraction_deptypes.v
-	$(COQC) extraction_deptypes.v
-
-extraction_indexed.vo: extraction_indexed.v extraction_deptypes.vo
-	$(COQC) extraction_indexed.v
+extraction_indexed.vo: extraction_deptypes.vo
 
 erasure_blacklist.vo: erasure_blacklist.v
 	$(COQC) erasure_blacklist.v
 	grep -Fq "erasure_blacklist.blkt_id'" erasure_blacklist.p
 	! grep -q 'BlktHidden' erasure_blacklist.p
-
-case_prop_transl.vo: case_prop_transl.v
-	$(COQC) case_prop_transl.v
+	$(FINISHED)
 
 premise_isolation.vo: premise_isolation.v
 	@set -e; \
@@ -125,6 +91,7 @@ premise_isolation.vo: premise_isolation.v
 	  echo "bounded POPLMark premise growth did not preserve increasing translated content: $$n32, $$n64, $$n128"; \
 	  rm -f premise_isolation.vo premise_isolation.out; exit 1; }; \
 	rm -f premise_isolation.out
+	$(FINISHED)
 
 extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_deptypes.vo extraction_indexed.vo check-extraction-transl.sh $(MEANING_LIB)
 	@set -e; \
@@ -145,29 +112,27 @@ extraction_transl.vo: extraction_transl.v extraction_matches.vo extraction_depty
 	  cat extraction_transl.out; rm -f extraction_transl.vo extraction_transl.out; exit 1; \
 	fi; \
 	rm -f extraction_transl.out
+	$(FINISHED)
 
-spec_defs.vo: spec_defs.v
-	$(COQC) spec_defs.v
-
-fake_setup.vo: fake_setup.v spec_defs.vo
-	$(COQC) fake_setup.v
+fake_setup.vo: spec_defs.vo
 
 $(FAKE_VOS): %.vo: %.v fake_setup.vo run-fake-provers.sh fake-prover $(wildcard cores/*.out)
 	COQC="$(COQC)" ./run-fake-provers.sh $* || { rm -f $@; exit 1; }
+	$(FINISHED)
 
 hook_modes.vo: hook_modes.v spec_defs.vo run-hook-modes.sh $(wildcard cores/*.out)
 	COQC="$(COQC)" ./run-hook-modes.sh || { rm -f hook_modes.vo; exit 1; }
+	$(FINISHED)
 
 interrupt.vo: interrupt.v
 	htimeout 40 sh -c 'out=$$($(COQC) interrupt.v 2>&1 9>&1) || { echo "$$out"; exit 1; }'
-
-deep_lib.vo: deep_lib.v
-	$(COQC) deep_lib.v
+	$(FINISHED)
 
 deep_premise.vo: deep_premise.v deep_lib.vo
 	OCAMLRUNPARAM=l=64k $(COQC) deep_premise.v
 	grep -Fq "fof('deep_lib.small', axiom" deep_premise.p
 	grep -Eq '^fof\(.*conjecture' deep_premise.p
+	$(FINISHED)
 
 clean:
 	-rm -rf *.vo *.glob *.out .*.aux deep_premise.p erasure_blacklist.p

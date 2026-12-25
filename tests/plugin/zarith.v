@@ -49,17 +49,13 @@ Proof.
 Qed.
 
 (* Exercise the non-CVC5 prover path for this simple linear-arithmetic goal;
-   CVC5-specific coverage resumes immediately afterwards.  Most proofs found
-   first are not reconstructed: the retries allow for one from each of the eight
-   prover processes. *)
+   CVC5-specific coverage resumes immediately afterwards. *)
 Unset Hammer CVC5.
-Set Hammer ReconstrRetries 7.
 
-Lemma le_plus : forall x:Z, x >= 0 -> x + x >= x.
+Lemma le_plus : forall x:Z, 0 <= x -> x <= x + x.
 Proof.
   hammer.
 Qed.
-Unset Hammer ReconstrRetries.
 
 Set Hammer CVC5.
 

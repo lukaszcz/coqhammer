@@ -4,7 +4,7 @@
 ; `make dune-test-plugin`, installs those packages first.  Guard against
 ; other entry points (e.g. a bare `dune test`/`dune build @.../runtest`)
 ; that would skip that install step and otherwise fail with a confusing
-; "cannot find library Hammer" error deep inside `make -B all`.  We only
+; "cannot find library Hammer" error deep inside `make all`.  We only
 ; detect and report that case here rather than installing from within the
 ; rule: that would mean invoking `dune build`/`dune install` on this same
 ; workspace from inside one of its own build actions, which is unsound.
@@ -29,7 +29,7 @@ if ! %{bin:rocq} c \"$probe.v\" >/dev/null 2>&1; then
   exit 1
 fi
 rm -f \"$probe.v\" \"$probe.vo\" \"$probe.glob\"
-make -B all COQC=\"%{bin:rocq} c\"")))
+make all COQC=\"%{bin:rocq} c\"")))
 
 (alias
  (name extraction)

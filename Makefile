@@ -102,8 +102,10 @@ dune-tactics:
 dune-plugin:
 	$(DUNE) build -p coq-hammer-tactics,coq-hammer
 
+# To Dune the suite is one action, whose output it would show at the end: the
+# suite reports its progress itself.
 dune-test-plugin: install test-unit
-	$(DUNE) build @tests/plugin/runtest
+	$(DUNE) build --no-buffer --display quiet @tests/plugin/runtest
 
 dune-install: dune-install-tactics dune-install-plugin
 
