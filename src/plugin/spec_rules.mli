@@ -181,6 +181,11 @@ type 'n layer = {
   ly_used : string list list;
 }
 
+(* Whether a layer states something that the problem does not: that at most
+   [opt_spec_hyp_survivors] constructors survive and the layer simplifies the
+   generic inverse, or a conjunct common to the survivors. *)
+val states_more : 'n layer -> bool
+
 (* What the translation offers at a recursive entry: its layer; no layer,
    where the family of the entry has no template, the entry's indices are
    not read, or they do not match the template's informative formals in
@@ -191,12 +196,11 @@ type 'n offer =
   | No_layer
   | Refused
 
-(* The local fact of a hypothesis, [None] where it has none; the layers it
-   states, the first first; and the names of the local equalities that their
-   trials consulted, sorted and each once. *)
-type 'n local_chain = {
+(* The local fact of a hypothesis, [None] where it has none, and the names of
+   the local equalities that the trials of its layers consulted, sorted and
+   each once. *)
+type local_chain = {
   lc_fact : coqterm option;
-  lc_layers : 'n layer list;
   lc_equalities : string list;
 }
 
@@ -209,7 +213,7 @@ type 'n local_chain = {
    the generic inverse; it is never partial. *)
 val local_fact :
   inverse_clauses:int -> local_eqs:local_equalities ->
-  ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
+  ('n -> recursive_entry -> 'n offer) -> 'n layer -> local_chain
 
 (* The work, in visited term nodes, of matching every branch of [tm] at
    [targets] and assembling its alternative; saturating. *)

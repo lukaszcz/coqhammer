@@ -1,6 +1,5 @@
 (* The axioms monad and the state of a translation: the cache of the lifts,
-   the structural theory and the lifts each declaration has available, and
-   translations made on trial. *)
+   the structural theory and the lifts each declaration has available. *)
 
 open Coqterms
 
@@ -35,14 +34,6 @@ val coqterm_hash : coqterm cached_translation Hashing.coqterms_hash
 (* The declaration being translated, [""] outside one. *)
 val translation_owner : string ref
 
-(* The given lift symbol, recorded as one that the lifted term does not
-   determine. *)
-val unshared_lift : string -> string
-
-(* [converted_apart tm tm1]: whether [tm1], converted from [tm], may differ at
-   another conversion of [tm]. *)
-val converted_apart : coqterm -> coqterm -> bool
-
 (* The number of erased proof-case occurrences met in the declaration being
    translated; [Coq_transl.translate] resets it. *)
 val proof_case_counter : int ref
@@ -74,40 +65,24 @@ module Lift_dependencies : sig
   val find : string (* symbol *) -> string list
 end
 
-(* Additions to [Case_dependencies] and [Lift_owners], held back while a
-   translation is on trial. *)
-module Translation_effects : sig
-  type delivery
-  (* makes lambda lifts available to the declaration being translated *)
-  val own_lambdas : string list -> unit
-end
+(* Makes the given lambda lifts available to the declaration being
+   translated. *)
+val own_lambdas : string list -> unit
 
 (* Delivers the given structural dependencies to the declaration being
    translated and to the lift being built around it, if any. *)
 val deliver_dependencies : string list -> unit
 
-(* [with_lift_dependencies ~reuse make] is the lift [make ()] with its
+(* [with_lift_dependencies ~reuse build] is the lift [build ()] with its
    dependencies recorded for its symbol and delivered, unless [reuse ()] gives
    a lift whose symbol was registered before: its dependencies are delivered
    and not recorded. *)
 val with_lift_dependencies : ?reuse:(unit -> coqterm axioms_monad option) ->
   (unit -> coqterm axioms_monad) -> coqterm axioms_monad
 
-(* The dependencies and the effects that a translation held back. *)
-type speculation = {
-  spec_dependencies : string list;
-  spec_effects : Translation_effects.delivery list;
-}
-
-(* [make ()] with its dependencies and effects held back, for
-   [commit_speculation] to deliver. *)
-val speculate_translation : (unit -> 'a) -> 'a * speculation
-val commit_speculation : speculation -> unit
-
-(* [make ()] on trial, with a function that settles the trial: given [true]
-   it delivers what [make] held back; given [false] it drops that and retracts
-   the lifts and cache entries [make] added. *)
-val trial : (unit -> 'a) -> 'a * (bool -> unit)
+(* [build ()] with the dependencies it delivers, collected rather than passed
+   on to the lift being built. *)
+val collecting_dependencies : (unit -> 'a) -> 'a * string list
 
 (* The translation of an entry of a cache, whose lambda lifts it makes
    available to the declaration being translated. *)
@@ -126,11 +101,6 @@ val rename_lift : Hashing.canonical_key -> coqterm axioms_monad ->
 (* The lift cached under a name and a key, built from the canonical context
    and term where there is none, in the context that the key was made in. *)
 val find_or_insert_lift : string -> Hashing.canonical_key ->
-  (coqcontext -> coqterm -> coqterm axioms_monad) -> coqterm axioms_monad
-
-(* [find_or_insert_case key ctx tm make]: the lift of the case [tm] in [ctx]
-   under the key of its occurrence, built by [make] where it is not cached. *)
-val find_or_insert_case : string -> coqcontext -> coqterm ->
   (coqcontext -> coqterm -> coqterm axioms_monad) -> coqterm axioms_monad
 
 (* Clears the tables, the cache of the lifts and the statistics. *)

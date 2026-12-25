@@ -48,30 +48,6 @@ val register_lift : string -> string -> coqcontext -> coqterm -> unit
    the partner is the more general term.  At most one link is returned. *)
 val find_lift_link : string -> coqcontext -> coqterm -> lift_link option
 
-(* [without_registrations make] is [make ()] with the lifts it registers
-   unregistered when it returns or raises.  It wraps a translation whose
-   axioms are dropped: a later lift linked to one of its lifts would name a
-   symbol the problem does not define.  The table entries it adds stay. *)
-val without_registrations : (unit -> 'a) -> 'a
-
-(* [tentative_lifts make] is [make ()] and a function that retracts what it
-   did: unregisters the lifts it registered and restores the earlier
-   binding of every table entry it bound ([insert_key],
-   [bind_tentatively]), the latest first.  The caller calls it
-   where it drops the translation's axioms, so that a later translation
-   mints the lifts again.  Where [make] raises, the retraction is made
-   before the exception is passed on.  Within an enclosing scope, what is
-   kept belongs to that scope too; retracting twice is retracting once.
-
-   A key the scope bound must not be bound again outside it before the
-   retraction (except in scopes retracted earlier): that binding would be
-   lost. *)
-val tentative_lifts : (unit -> 'a) -> 'a * (unit -> unit)
-
-(* [Hashtbl.replace table key value], undone by the retraction of an
-   enclosing [tentative_lifts]. *)
-val bind_tentatively : ('k, 'v) Hashtbl.t -> 'k -> 'v -> unit
-
 (* empties every registry *)
 val clear_lifts : unit -> unit
 

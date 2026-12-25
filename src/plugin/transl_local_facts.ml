@@ -119,17 +119,25 @@ let local_fact_family name ty =
               Some (indname, constrs, params_num, arity, data, params, indices)
        | _ -> None
 
-(* The formula of the typing axiom [$_typeof_<n>] of [n] at [ty], or [None].
-   It is translated on trial and retracted with its lifts and cache entries,
-   since the axiom belongs to the bundle of [n]. *)
+(* The formula of the typing axiom [$_typeof_<n>] of [n] at [ty], or [None];
+   the axiom itself belongs to the bundle of [n]. *)
 let typing_formula n ty =
-  let (((), axioms), settle) = trial (fun () -> add_typing_axiom n ty) in
-  settle false;
-  List.assoc_opt (Atp_names.typeof_name n) (axioms [])
+  List.assoc_opt (Atp_names.typeof_name n)
+    (extract_axioms (add_typing_axiom n ty))
 
-(* The typing axioms of the hypotheses among the solutions [solved], each
-   once; a guard at such a solution is stated by the problem already.
-   [None] where [charge] refuses the nodes of a type. *)
+(* The hypotheses among the solutions [solved], each once. *)
+let solving_hypotheses solved =
+  Hhlib.sort_uniq String.compare
+    (List.filter_map
+       (fun (_, p) ->
+          match Spec_rules.term_of_pat p with
+          | Const n when is_local_hypothesis n && Defhash.mem n -> Some n
+          | _ -> None)
+       solved)
+
+(* The typing axioms of the hypotheses among the solutions [solved]; a guard
+   at such a solution is stated by the problem already.  [None] where
+   [charge] refuses the nodes of a type. *)
 let stated_typings ~charge solved =
   List.fold_left
     (fun stated n ->
@@ -141,15 +149,7 @@ let stated_typings ~charge solved =
            | None -> Some stated
          else
            None))
-    (Some [])
-    (Hhlib.sort_uniq String.compare
-       (List.filter_map
-          (fun (_, p) ->
-             match Spec_rules.term_of_pat p with
-             | Const n when is_local_hypothesis n && Defhash.mem n ->
-                Some n
-             | _ -> None)
-          solved))
+    (Some []) (solving_hypotheses solved)
 
 (* The work of reading the declarations of a local fact: the nodes of the
    declared types of the constructors [constrs] and of the terms
@@ -161,37 +161,123 @@ let declaration_nodes constrs terms =
        0 constrs)
     terms
 
-(* The node of a layer of a local fact ([Spec_rules.layer]): the family of
-   its template and the solutions of the matches of its survivors. *)
-type fact_node = {
-  fn_family : string;
-  fn_solved : (string * Spec_rules.pat) list;
-}
+(* The layer of a family at [targets], from its branches [branches] there:
+   the matches of the branches, with [subject] the variable of the inhabitant
+   and [at_subject] what puts the inhabitant in its place.  Its node is the
+   solutions of the matches of its survivors.  [stated] gives the formulas
+   that the problem states of the solutions, or [None] where their work is
+   refused. *)
+let layer_of ~local_eqs ~targets ~subject ~at_subject ~stated branches =
+  let open Spec_rules in
+  let trials =
+    List.map (fun br -> (br, match_indices ~local_eqs ~targets br)) branches
+  in
+  let survivors =
+    List.filter_map
+      (fun (br, (matched, _)) ->
+         Option.map
+           (fun (solved, residual) ->
+              let alt = alternative ~subject br solved residual in
+              ({ alt with
+                 alt_equations = List.map at_subject alt.alt_equations },
+               simplifies ~targets br solved residual, solved))
+           matched)
+      trials
+  in
+  let solved = List.concat_map (fun (_, _, solved) -> solved) survivors in
+  Option.map
+    (fun stated ->
+       { ly_node = solved;
+         ly_targets = targets;
+         ly_constructors = List.length branches;
+         ly_stated = stated;
+         ly_survivors =
+           List.map (fun (alt, simplified, _) -> (alt, simplified)) survivors;
+         ly_used = List.map (fun (_, (_, used)) -> used) trials })
+    (stated solved)
+
+(* The branch of the constructor [cname] at the parameters [params], as the
+   template of the inverse has it ([Transl_inverse.inverse_template]), with
+   its terms not translated: a guard is the typing atom at the type of the
+   field.  [index_mask] says which indices are informative. *)
+let source_branch ~data ~index_mask params params_num cname =
+  let rec walk ctx fields patterns spine items vars =
+    match fields with
+    | (name, ty) :: fields when Coq_typing.check_prop ctx ty ->
+       let sub = subst_proof name ty in
+       walk ctx (List.map (fun (x, t) -> (x, sub t)) fields)
+         (List.map sub patterns) (sub spine)
+         (Spec_rules.Payload ty :: items) vars
+    | (name, ty) :: fields ->
+       walk ((name, ty) :: ctx) fields patterns spine
+         (Spec_rules.Field (name, mk_hastype (Var name) ty) :: items)
+         (name :: vars)
+    | [] ->
+       { Spec_rules.br_ctor = cname; br_telescope = List.rev items;
+         br_indices =
+           List.map (source_pat ctx ~varying:vars ~vars)
+             (CList.filter_with index_mask patterns);
+         br_spine = if data then Some spine else None;
+         br_recursive = [] }
+  in
+  let (patterns, fields) =
+    Coq_erasure.constructor_index_data params params_num cname
+  in
+  walk [] fields patterns
+    (mk_long_app (Const cname) (params @ mk_vars fields)) [] []
+
+(* Whether the hypothesis [name] of a family with the constructors [constrs]
+   states something of itself at [params] and [indices]: its first layer
+   ([local_fact_build]) read on the terms as they are, so that nothing is
+   translated for a hypothesis that states nothing. *)
+let has_local_fact name ~data ~equalities indname constrs arity params_num
+      params indices =
+  let read = source_pat [] ~varying:[] ~vars:[] in
+  let index_formals =
+    Coq_erasure.index_formals_of (Coq_typing.get_type_args arity) params
+      params_num
+  in
+  let index_mask = Coq_erasure.informative_index_mask [] index_formals in
+  let targets =
+    List.map read
+      (CList.filter_with index_mask
+         (Coq_erasure.read_occurrence [] index_formals indices))
+  in
+  let local_eqs =
+    Spec_rules.prepare_local_equalities
+      (List.map (fun (e, s, t) -> (e, read s, read t)) equalities)
+  in
+  let stated solved =
+    Some
+      (List.map
+         (fun n -> mk_hastype (Const n) (coqdef_type (Defhash.find n)))
+         (solving_hypotheses solved))
+  in
+  layer_of ~local_eqs ~targets
+    ~subject:(if data then Some name else None) ~at_subject:Fun.id ~stated
+    (List.map (source_branch ~data ~index_mask params params_num) constrs)
+  |> Option.cata Spec_rules.states_more false
 
 (* The template of a family of the mutual block of a hypothesis at its
-   parameters, with whether it is a data family, built on trial within the
-   hypothesis's trial and kept or dropped with the fact. *)
-type sibling_trial = {
+   parameters, with whether it is a data family. *)
+type sibling = {
   sb_family : string;
   sb_template : (bool * Spec_rules.template) option;
   sb_axioms : fol_axioms -> fol_axioms;
-  sb_settle : bool -> unit;
 }
 
 (* What the hypothesis [name] of the family [indname] states of itself at
-   [params] and [indices] ([Spec_rules.local_fact]), with the layers of its
-   chain and the axioms of its translation.  The template is the inverse of
-   [indname] at [params], and the targets are the patterns of the
-   informative indices, read as constructor result indices are; the sides
-   of [equalities] are read the same way within the hypothesis's trial, so
-   that a discarded trial leaves nothing.  A layer's subject is [name] at
-   the first layer, else the entry's field or its solution.  A recursive
-   layer takes its family's template, refreshed, once its work is charged;
-   the template of another family of the block is built on trial once, at
-   [params] and within [optional_scope].  An entry whose index patterns are
-   not one per informative formal gets no layer, as a formal of type
-   [A : Type] may hold a proof.  A refused charge at the first layer gives
-   no fact, at a later one no layer. *)
+   [params] and [indices] ([Spec_rules.local_fact]), with the axioms of its
+   translation.  The template is the inverse of [indname] at [params], and
+   the targets are the patterns of the informative indices, read as
+   constructor result indices are, as are the sides of [equalities].  A
+   layer's subject is [name] at the first layer, else the entry's field or
+   its solution.  A recursive layer takes its family's template, refreshed,
+   once its work is charged; the template of another family of the block is
+   built once, at [params] and within [optional_scope].  An entry whose index
+   patterns are not one per informative formal gets no layer, as a formal of
+   type [A : Type] may hold a proof.  A refused charge at the first layer
+   gives no fact, at a later one no layer. *)
 let local_fact_build name ~charge ~data ~equalities indname arity params_num
       params indices =
   let open Spec_rules in
@@ -217,11 +303,11 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
        equalities
      >>= fun local_eqs ->
      let local_eqs = prepare_local_equalities local_eqs in
-     (* the layer of the template [tm] of [family], data with [data], at
-        [targets] with the subject that [subject] gives, [tm] taken with
-        fresh fields where [fresh]; [None] where its work is refused, which
-        is charged before anything of the layer is made *)
-     let layer_at family tm ~fresh ~data ~subject ~targets =
+     (* the layer of the template [tm], data with [data], at [targets] with
+        the subject that [subject] gives, [tm] taken with fresh fields where
+        [fresh]; [None] where its work is refused, which is charged before
+        anything of the layer is made *)
+     let layer_at tm ~fresh ~data ~subject ~targets =
        if not (charge (visit_work tm ~local_eqs ~targets)) then None
        else
          let tm = if fresh then refresh_template tm else tm in
@@ -230,41 +316,9 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
            | Some x, Some s when data -> (Some x, simple_subst x s)
            | _ -> (None, Fun.id)
          in
-         let trials =
-           List.map
-             (fun br ->
-                let br = branch_at_targets tm ~targets br in
-                (br, match_indices ~local_eqs ~targets br))
-             tm.tm_branches
-         in
-         let survivors =
-           List.filter_map
-             (fun (br, (matched, _)) ->
-                Option.map
-                  (fun (solved, residual) ->
-                     let alt =
-                       alternative ~subject:alt_subject br solved residual
-                     in
-                     ({ alt with
-                        alt_equations = List.map at_subject alt.alt_equations },
-                      simplifies ~targets br solved residual, solved))
-                  matched)
-             trials
-         in
-         let solved =
-           List.concat_map (fun (_, _, solved) -> solved) survivors
-         in
-         Option.map
-           (fun stated ->
-              { ly_node = { fn_family = family; fn_solved = solved };
-                ly_targets = targets;
-                ly_constructors = List.length tm.tm_branches;
-                ly_stated = stated;
-                ly_survivors =
-                  List.map (fun (alt, simplified, _) -> (alt, simplified))
-                    survivors;
-                ly_used = List.map (fun (_, (_, used)) -> used) trials })
-           (stated_typings ~charge solved)
+         layer_of ~local_eqs ~targets ~subject:alt_subject ~at_subject
+           ~stated:(stated_typings ~charge)
+           (List.map (branch_at_targets tm ~targets) tm.tm_branches)
      in
      let siblings = ref [] in
      (* the template of the family [family] of the block, with whether it is
@@ -282,9 +336,7 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                if not (charge (declaration_nodes constrs params)) then
                  Error ()
                else begin
-                 let ((sibling, axioms), settle) =
-                   trial (fun () -> inverse_template family params)
-                 in
+                 let (sibling, axioms) = inverse_template family params in
                  let sibling_data =
                    not (Coq_typing.check_type_target_is_prop sibling_arity)
                  in
@@ -292,14 +344,14 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
                    { sb_family = family;
                      sb_template =
                        Option.map (fun tm -> (sibling_data, tm)) sibling;
-                     sb_axioms = axioms; sb_settle = settle }
+                     sb_axioms = axioms }
                  in
                  siblings := sb :: !siblings;
                  Ok sb.sb_template
                end
             | _ -> Ok None
      in
-     let offer node re =
+     let offer solved re =
        match template_of re.re_family, re.re_indices with
        | Error (), _ -> Refused
        | Ok None, _ | _, None -> No_layer
@@ -311,57 +363,36 @@ let local_fact_build name ~charge ~data ~equalities indname arity params_num
           let subject () =
             Option.map
               (fun y ->
-                 match List.assoc_opt y node.fn_solved with
+                 match List.assoc_opt y solved with
                  | Some p -> term_of_pat p
                  | None -> Var y)
               re.re_subject
           in
-          match layer_at re.re_family tm ~fresh:true ~data ~subject ~targets
-          with
+          match layer_at tm ~fresh:true ~data ~subject ~targets with
           | Some layer -> Layer layer
           | None -> Refused
      in
      let chain =
        match
-         layer_at indname tm ~fresh:false ~data
+         layer_at tm ~fresh:false ~data
            ~subject:(fun () -> Some (Const name)) ~targets
        with
-       | None -> { lc_fact = None; lc_layers = []; lc_equalities = [] }
+       | None -> { lc_fact = None; lc_equalities = [] }
        | Some root ->
           local_fact
             ~inverse_clauses:
               (clause_estimate (inverse_rule tm (inverse_alternatives tm)))
             ~local_eqs offer root
      in
-     (* the templates of the other families, the last built first: those
-        built after the last one a layer of the fact is matched at are
-        dropped, in that order *)
-     let rec kept = function
-       | sb :: earlier
-            when not (List.exists
-                        (fun l -> l.ly_node.fn_family = sb.sb_family)
-                        chain.lc_layers) ->
-          sb.sb_settle false;
-          kept earlier
-       | siblings -> siblings
-     in
-     List.fold_left
-       (fun m sb ->
-          sb.sb_settle true;
-          m >>= fun () -> ((), sb.sb_axioms))
-       (return ()) (List.rev (kept !siblings))
-     >>= fun () ->
+     iterM (fun sb -> ((), sb.sb_axioms)) (List.rev !siblings) >>
      return chain
 
 (* The local fact [$_hinv_<name>$<indname>$<e1>...$<en>] of the hypothesis
-   [name] of type [ty], where [local_fact_family] admits it: a closed
-   formula, [e1 ... en] the context equalities its layers consulted.  The
-   equalities are collected outside any trial, since that converts
-   declarations and translates nothing.  The work of reading the
-   declarations is charged before anything is built.  The fact is built on
-   trial and committed with its axioms; where there is none the trial is
-   discarded, with its lifts, cache entries and lift dependencies
-   retracted, so that later translations are as with the switch unset. *)
+   [name] of type [ty], where [local_fact_family] admits it and
+   [has_local_fact] finds that it states something: a closed formula,
+   [e1 ... en] the context equalities its layers consulted.  The work of
+   reading the declarations is charged before anything is built.  A fact
+   over the bounds of its size is not stated. *)
 let add_local_fact name ty =
   match local_fact_family name ty with
   | None -> return ()
@@ -377,18 +408,19 @@ let add_local_fact name ty =
          (params @ indices
           @ List.concat_map (fun (_, s, t) -> [s; t]) equalities)
      in
-     if not (charge declarations) then
+     if not (charge declarations &&
+               has_local_fact name ~data ~equalities indname constrs arity
+                 params_num params indices)
+     then
        return ()
-     else begin
-       let ((chain, axioms), settle) =
-         trial (fun () ->
-           local_fact_build name ~charge ~data ~equalities indname arity
-             params_num params indices)
+     else
+       let (chain, _) as built =
+         local_fact_build name ~charge ~data ~equalities indname arity
+           params_num params indices
        in
-       settle (Option.has_some chain.Spec_rules.lc_fact);
-       match chain.lc_fact with
+       match chain.Spec_rules.lc_fact with
        | Some fm ->
-          (chain, axioms) >>= fun _ ->
+          built >>= fun _ ->
           add_axiom
             (mk_axiom
                (Atp_names.hinv_name
@@ -396,7 +428,6 @@ let add_local_fact name ty =
                     hinv_eqs = chain.lc_equalities })
                fm)
        | None -> return ()
-     end
 
 (******************************************************************************)
 (* Repeated local facts *)

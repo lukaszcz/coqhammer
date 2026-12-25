@@ -155,15 +155,6 @@ let case_occurrence_key ctx tm =
   | Some proof_dependencies ->
      !translation_owner ^ "\000" ^ String.concat "\000" proof_dependencies
 
-(* A lifted symbol is defined at the number of context arguments which survive
-   translation. *)
-let retained_context_arity ctx =
-  List.length
-    (List.filter
-       (fun (name, _) ->
-          not (is_proof_var ctx name))
-       (ctx_to_vars ctx))
-
 (***************************************************************************************)
 (* Lift sharing *)
 
@@ -272,6 +263,36 @@ let erase_transport_head tm =
     None
 
 (******************************************************************************)
+(* Terms with one conversion *)
+
+(* Whether [convert], and [term_converts_apart] whether [convert_term], may
+   convert [tm] in [ctx] to different terms at different occurrences: whether
+   it mints a symbol that [tm] does not determine, for a proposition in term
+   position, a [let], a cast or a case cached under a key of its occurrence
+   ([case_occurrence_key]), outside the terms that are lifted.  A lift is
+   cached under its term, so it has one symbol whatever its body mentions. *)
+let rec converts_apart ctx tm =
+  match tm with
+  | App (head, arg) ->
+     begin match erase_transport_head tm with
+     | Some tm -> converts_apart ctx tm
+     | None ->
+        converts_apart ctx head ||
+          next_parameter_is_proof ctx head <> Some true &&
+            term_converts_apart ctx arg
+     end
+  | Case _ -> case_proof_dependencies ctx tm <> Some []
+  | Cast (Const "$Proof", _) -> false
+  | Cast (_, ty) -> not (Coq_typing.check_prop ctx ty)
+  | Let (_, (name, _, body)) ->
+     var_occurs name body || converts_apart ctx body
+  | _ -> false
+
+and term_converts_apart ctx tm =
+  not (proof_like_after_erasure ctx tm) &&
+    (lifts_proposition ctx tm || converts_apart ctx tm)
+
+(******************************************************************************)
 (* Guards and membership definitions *)
 
 (* The inductive, parameters, indices, class tag and suspended class of the
@@ -318,22 +339,14 @@ let guard_instance ctx indname params =
   in
   (Hashing.key_context key, Hashing.key_term key)
 
-(* [make ()], a translation kept where it is [Some _].  What a translation
-   that gives [None] did is retracted ([trial]), membership definitions
-   among the cache entries. *)
-let tentatively make =
-  let (result, settle) = trial make in
-  settle (Option.has_some result);
-  result
-
 (* The instances whose membership definitions are being built, innermost
    first, each with the symbol of its definition, or with none where its
    guard is expanded one level for want of a shared atom. *)
 let defining_guards = ref []
 
-(* [make ()] with [instance] and its [symbol] on [defining_guards]. *)
-let defining_guard instance symbol make =
-  Hhlib.with_ref defining_guards ((instance, symbol) :: !defining_guards) make
+(* [build ()] with [instance] and its [symbol] on [defining_guards]. *)
+let defining_guard instance symbol build =
+  Hhlib.with_ref defining_guards ((instance, symbol) :: !defining_guards) build
 
 (* Whether the guard at [instance] may be defined, or expanded one level,
    while the instances on [defining_guards] are: where [instance] is smaller
@@ -355,8 +368,7 @@ let shrinks_chain (_, ty) =
     !defining_guards
 
 (* By symbol, the axioms of the membership definitions, each with those of
-   the lifts and definitions built while it was.  Bound tentatively, as the
-   definitions are. *)
+   the lifts and definitions built while it was. *)
 let definition_bundles = Hashtbl.create 17
 
 (***************************************************************************************)
@@ -726,7 +738,7 @@ and case_aux_value vars indname matched_term return_type raw_return_type params_
       case_occurrence_key ctx aux_case
   in
   with_lift_dependencies (fun () ->
-    find_or_insert_case occurrence_key ctx aux_case
+    find_or_insert_lift occurrence_key (Hashing.canonical_key ctx aux_case)
       begin fun cctx ctm ->
         match ctm with
         | Lam(_, _, Case(indname2, _, _, _, _, _)) ->
@@ -1039,14 +1051,13 @@ and case_lifting wf_fix_names axname0 name0 fvars lvars tm =
    membership definition of its instance added: a guard elsewhere may state
    the membership in it by the atom [$HasType(x, T)], as a polymorphic guard
    instantiated at it does, and the definition gives the atom its meaning.
-   A candidate converted to a term that mentions a lift minted apart
-   ([converted_apart]) gets no definition: its instance is one that no
-   guard can share, so the definition would not be used. *)
+   A candidate that [converts_apart] gets no definition: its instance is one
+   that no guard can share, so the definition would not be used. *)
 and convert ctx tm =
   match tm with
   | App(_) | Const(_) when is_membership_candidate tm ->
      convert_bare ctx tm >>= fun tm1 ->
-     begin if converted_apart tm tm1 then return ()
+     begin if converts_apart ctx tm then return ()
        else add_occurrence_definition ctx tm end >>
      return tm1
   | _ ->
@@ -1297,7 +1308,7 @@ and convert_term ctx tm =
   if proof_like_after_erasure ctx tm then
     return (Const("$Proof"))
   else if lifts_proposition ctx tm then
-    let name = unshared_lift (Atp_names.prop_name (unique_id ()))
+    let name = Atp_names.prop_name (unique_id ())
     in
     let fvars = get_fvars ctx tm
     in
@@ -1351,24 +1362,18 @@ and guard_leaf ctx ty x =
 
 (* The membership atom [$HasType(x, T)] of [x] at the type [T] of
    [indname params indices], at the [guard_instance] [instance], with the
-   definition of [instance] among the axioms, or [None] where [T] is not
-   converted to a shared term, as for a parameter that is a proposition: no
-   definition can speak of the atom, and the conversion is retracted.  The
-   type is converted without the hook of [convert], which would ask for the
-   same definition. *)
+   definition of [instance] among the axioms, or [None] where [T]
+   [converts_apart], as for a parameter that is a proposition: no definition
+   can speak of the atom.  The type is converted without the hook of
+   [convert], which would ask for the same definition. *)
 and instance_atom ctx x instance indname params indices =
-  match
-    tentatively (fun () ->
-      let ty = mk_long_app (Const indname) (params @ indices) in
-      let ty1 = convert_bare ctx ty in
-      if converted_apart ty (fst ty1) then None else Some ty1)
-  with
-  | Some ty1 ->
-     ty1 >>= fun ty1 ->
-     membership_definition instance >>
-     return (Some (mk_hastype x ty1))
-  | None ->
-     return None
+  let ty = mk_long_app (Const indname) (params @ indices) in
+  if converts_apart ctx ty then
+    return None
+  else
+    convert_bare ctx ty >>= fun ty1 ->
+    membership_definition instance >>
+    return (Some (mk_hastype x ty1))
 
 (* The guard at [ty] of [x] for the [expanded_occurrence] [occurrence] of
    [ty], one level, or the typing atom when that is [None]: the body of a
@@ -1584,24 +1589,18 @@ and close vars cont =
     cont (vars_to_ctx vars) >>= fun r ->
     return (mk_long (fun name _ r -> mk_forall name type_any r) vars r)
 
-(* Validate an application by translating it first and reading the actual
-   retained spine; syntactic proof tests are only approximations of the
-   conversion path and must never authorize an equation or schema reuse.  A
-   rejected application contributes neither axioms nor ownership/structural-
-   delivery effects; an accepted one is returned with the structural
-   dependencies it delivered. *)
-and translate_schema_application ctx schema_name schema_ctx subst =
-  let (candidate, speculation) =
-    speculate_translation (fun () ->
-      convert ctx (mk_long_app (Const schema_name) subst))
+(* The lift [schema_name], defined over the context [schema_ctx], applied to
+   the terms [subst] of [ctx], one per variable of [schema_ctx].  Which
+   arguments the symbol takes is decided by [schema_ctx], as in its
+   definition: those of the variables that are no proofs. *)
+and schema_application ctx schema_name schema_ctx subst =
+  let kept =
+    List.filter
+      (fun ((name, _), _) -> not (is_proof_var schema_ctx name))
+      (List.combine (ctx_to_vars schema_ctx) subst)
   in
-  match flatten_app (fst candidate) with
-  | Const name, args
-      when name = schema_name && List.length args = retained_context_arity schema_ctx ->
-     commit_speculation speculation;
-     Some (candidate, speculation.spec_dependencies)
-  | _ ->
-     None
+  mapM (fun (_, arg) -> convert_term ctx arg) kept >>= fun args ->
+  return (mk_long_app (Const schema_name) args)
 
 and remove_lambda ctx tm =
   debug 3 (fun () -> print_header "remove_lambda" tm ctx);
@@ -1618,37 +1617,40 @@ and remove_lambda ctx tm =
   let link = lazy (Hashing.find_lift_link "lam" cctx ctm) in
   (* When a lambda is a syntactic instance of a schema available in this
      declaration, applying the schema symbol to the matching substitution
-     names exactly the same Coq term.  Reuse is authorized only after that
-     candidate application has gone through the real conversion path and its
-     retained arity has been checked ([translate_schema_application]). *)
+     names exactly the same Coq term.  An instance with an argument that
+     [term_converts_apart] is lifted on its own, so that a lambda has one
+     conversion. *)
   let reuse_instance () =
     match Lazy.force link with
-    | Some link when not link.Hashing.ll_new_is_schema &&
-                     Lift_owners.mem link.Hashing.ll_name !translation_owner &&
-                     binder_erasure_profile cctx ctm =
-                       binder_erasure_profile link.Hashing.ll_ctx link.Hashing.ll_tm ->
-       let schema_key =
-         Hashing.canonical_pair_key link.Hashing.ll_ctx link.Hashing.ll_tm
-       in
-       Option.bind (Hashing.find_key "" coqterm_hash schema_key) (fun schema ->
-         translate_schema_application cctx link.Hashing.ll_name
-           link.Hashing.ll_ctx link.Hashing.ll_subst
-         |> Option.map (fun (candidate, dependencies) ->
-              let value = replay schema >> candidate in
-              (* Cache the instance under its own key, so a further occurrence
-                 of the same lambda is an exact hit instead of re-running the
-                 registry scan and the speculative translation -- which would
-                 also make reuse depend on the registry's examination cap.
+    | Some { Hashing.ll_new_is_schema = false; ll_name; ll_ctx; ll_tm;
+             ll_subst }
+         when Lift_owners.mem ll_name !translation_owner &&
+                binder_erasure_profile cctx ctm =
+                  binder_erasure_profile ll_ctx ll_tm &&
+                not (List.exists (term_converts_apart cctx) ll_subst) ->
+       Option.map
+         (fun schema ->
+            let (application, dependencies) =
+              collecting_dependencies (fun () ->
+                schema_application cctx ll_name ll_ctx ll_subst)
+            in
+            List.iter Lift_dependencies.record dependencies;
+            let value = replay schema >> application in
+            (* Cache the instance under its own key, so that a further
+               occurrence of the same lambda is an exact hit instead of
+               another registry scan, which would also make reuse depend on
+               the registry's examination cap.
 
-                 Only when the speculation contributed no dependencies: an
-                 exact hit re-translates nothing, so all it can deliver is the
-                 theory recorded for its head symbol.  Since a reusing
-                 occurrence must not extend that symbol's entry, caching an
-                 instance whose arguments did contribute structural
-                 dependencies would silently under-deliver them on replay.
-                 Such instances keep re-speculating per occurrence. *)
-              rename_lift key
-                (if dependencies = [] then insert_lift "" key value else value)))
+               Only when its arguments delivered no dependencies: all that an
+               exact hit can deliver is the theory recorded for its head
+               symbol.  Since a reusing occurrence must not extend that
+               symbol's entry, caching an instance whose arguments did
+               deliver structural dependencies would silently under-deliver
+               them on replay. *)
+            rename_lift key
+              (if dependencies = [] then insert_lift "" key value else value))
+         (Hashing.find_key "" coqterm_hash
+            (Hashing.canonical_pair_key ll_ctx ll_tm))
     | _ -> None
   in
   let reuse () =
@@ -1689,7 +1691,7 @@ and remove_lambda ctx tm =
         match fst (flatten_app result) with
         | Const cname when cname = name ->
            Hashing.register_lift "lam" name cctx ctm;
-           Translation_effects.own_lambdas [name];
+           own_lambdas [name];
            add_link_axiom name cctx ctm (Lazy.force link) >>
            return result
         | _ ->
@@ -1699,7 +1701,8 @@ and remove_lambda ctx tm =
 and remove_case ctx tm =
   debug 3 (fun () -> print_header "remove_case" tm ctx);
   with_lift_dependencies (fun () ->
-    find_or_insert_case (case_occurrence_key ctx tm) ctx tm
+    find_or_insert_lift (case_occurrence_key ctx tm)
+      (Hashing.canonical_key ctx tm)
       begin fun cctx ctm ->
         case_lifting [] "" "" (ctx_to_vars cctx) [] ctm
       end)
@@ -1708,7 +1711,7 @@ and remove_cast ctx tm =
   debug 3 (fun () -> print_header "remove_cast" tm ctx);
   match tm with
   | Cast(trm, ty) ->
-      let fname = unshared_lift (Atp_names.cast_name (unique_id ()))
+      let fname = Atp_names.cast_name (unique_id ())
       in
       let (def, occurrence) = lift_definition ctx fname trm ty
       in
@@ -1733,7 +1736,7 @@ and remove_let ctx tm =
   debug 3 (fun () -> print_header "remove_let" tm ctx);
   match tm with
   | Let(value, (name, ty, body)) ->
-      let name2 = unshared_lift (Atp_names.let_name name (unique_id ()))
+      let name2 = Atp_names.let_name name (unique_id ())
       in
       let (def, val2) = lift_definition ctx name2 value ty
       in
@@ -1832,24 +1835,16 @@ and add_link_axiom name cctx ctm link =
          (name, cctx, link.ll_name, link.ll_ctx)
      in
      let vars = ctx_to_vars inst_ctx in
-     (* Matching is syntactic on unerased terms, so a surviving schema-context
-        variable may be instantiated by a proof which conversion drops.  Run
-        the same checked application path used by lambda schema reuse. *)
-     begin match
-       translate_schema_application inst_ctx schema_name schema_ctx link.ll_subst
-     with
-     | None -> return ()
-     | Some (rhs, _) ->
-        (* Built through the same path [add_def_eq_type_axiom] uses, so arity
-           and [$HasType] handling are unchanged. *)
-        close vars
-          begin fun ctx ->
-            convert ctx (mk_long_app (Const(inst_name)) (mk_vars vars)) >>= fun lhs ->
-            rhs >>= fun rhs ->
-            return (mk_eq lhs rhs)
-          end >>= fun r ->
-        add_axiom (mk_axiom (Atp_names.link_name (unique_id ())) r)
-     end
+     (* Built through the same path [add_def_eq_type_axiom] uses, so arity
+        and [$HasType] handling are unchanged. *)
+     close vars
+       begin fun ctx ->
+         convert ctx (mk_long_app (Const(inst_name)) (mk_vars vars)) >>= fun lhs ->
+         schema_application inst_ctx schema_name schema_ctx link.ll_subst
+         >>= fun rhs ->
+         return (mk_eq lhs rhs)
+       end >>= fun r ->
+     add_axiom (mk_axiom (Atp_names.link_name (unique_id ())) r)
 
 and add_def_eq_type_axiom axname name fvars ty =
   debug 2 (fun () -> print_header "add_def_eq_type_axiom" ty fvars);
@@ -1946,12 +1941,10 @@ and membership_definition instance =
                 (fun () -> add_membership_axiom name cctx cty) >>
               return (Const(name))))
      in
-     (* A definition found in the cache has its bundle already, bound in the
-        same scope as the cache entry. *)
+     (* A definition found in the cache has its bundle already. *)
      if not cached then begin match definition with
      | (Const(name), _) ->
-        Hashing.bind_tentatively definition_bundles name
-          (extract_axioms definition)
+        Hashtbl.replace definition_bundles name (extract_axioms definition)
      | _ -> internal_error "membership definition without its symbol"
      end;
      definition >> return ()

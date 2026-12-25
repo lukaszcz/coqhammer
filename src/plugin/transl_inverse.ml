@@ -129,6 +129,27 @@ and constructor_pattern ctx ~varying vars t tr =
      end
   | _ -> None
 
+(* The pattern that [read_pat] reads of [t] and its translation, read of [t]
+   alone, with its parameters and stuck terms as [t] has them. *)
+let rec source_pat ctx ~varying ~vars t =
+  match flatten_app t with
+  | Var x, [] when List.mem x vars -> Spec_rules.PVar x
+  | Const d, args ->
+     begin match Coq_erasure.constructor_argument_mask ~varying ctx d args with
+     | Some (params_num, mask) ->
+        let informative part =
+          List.filter_map
+            (fun (arg, kept) -> if kept then Some arg else None)
+            (part (List.combine args mask))
+        in
+        Spec_rules.PCtor
+          (d, informative (Hhlib.take params_num),
+           List.map (source_pat ctx ~varying ~vars)
+             (informative (Hhlib.drop params_num)))
+     | None -> Spec_rules.PStuck t
+     end
+  | _ -> Spec_rules.PStuck t
+
 (* [read_pat] of [t], translated once as an equation of the inverse
    translates it, with the axioms of that translation. *)
 let pat_of ctx ~varying ~vars t =

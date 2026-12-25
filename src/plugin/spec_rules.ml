@@ -684,9 +684,8 @@ type 'n offer =
   | No_layer
   | Refused
 
-type 'n local_chain = {
+type local_chain = {
   lc_fact : coqterm option;
-  lc_layers : 'n layer list;
   lc_equalities : string list;
 }
 
@@ -761,6 +760,8 @@ let decide layer =
     Some full.at_record
   else
     common_record layer
+
+let states_more layer = decide layer <> None
 
 (* The targets are counted at their unfolding ([unfolded_size]) once per
    branch.  Preparing the equalities is charged elsewhere. *)
@@ -866,7 +867,7 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
            (saturating_mul opt_spec_hyp_clause_factor inverse_clauses))
   in
   let chain fact layers =
-    { lc_fact = fact; lc_layers = layers;
+    { lc_fact = fact;
       lc_equalities =
         consulted_equalities (List.concat_map (fun l -> l.ly_used) layers) }
   in

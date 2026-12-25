@@ -1,6 +1,5 @@
 (* The axioms monad and the state of a translation: the cache of the lifts,
-   the structural theory and the lifts each declaration has available, and
-   translations made on trial. *)
+   the structural theory and the lifts each declaration has available. *)
 
 open Hammer_lib
 open Coqterms
@@ -88,35 +87,6 @@ let coqterm_hash : coqterm cached_translation Hashing.coqterms_hash =
    dependencies are delivered with the declaration that introduced them. *)
 let translation_owner = ref ""
 
-(* The lift symbols minted so far that are not determined by the lifted term
-   in its context, so that two conversions of one term may give two symbols:
-   a proposition in term position, a [let], a cast, and a case cached under a
-   key of its occurrence ([find_or_insert_case]).  The set only grows within
-   a problem, also by the names of a retracted or discarded translation: a
-   name left over can only make a term that mentions it unshared, which
-   costs a definition or an atom and never states one wrongly. *)
-let unshared_symbols : (string, unit) Hashtbl.t = Hashtbl.create 64
-
-let record_unshared name = Hashtbl.replace unshared_symbols name ()
-
-let unshared_lift name =
-  record_unshared name;
-  name
-
-(* Whether [tm1], converted from [tm], may differ at another conversion of
-   [tm]: whether it mentions an unshared symbol that [tm] does not, as [tm]
-   mentions that of a [let] substituted into it.  A lift cached under its
-   term states the symbols minted in its body among its axioms and stands as
-   its own symbol applied to its free variables.  An arrow over its converted
-   domain and codomain, and a schema applied to its converted substitution,
-   are cached terms that may mention them, and are then taken as unshared. *)
-let converted_apart tm tm1 =
-  match List.filter (Hashtbl.mem unshared_symbols) (get_const_names tm1) with
-  | [] -> false
-  | unshared ->
-     let source = get_const_names tm in
-     List.exists (fun c -> not (List.mem c source)) unshared
-
 (* The ordinal separates erased proof-case occurrences within one declaration.
    Structurally identical occurrences at the same ordinal in other declarations
    may still share a cached lift, avoiding owner-specific cache growth. *)
@@ -188,74 +158,37 @@ module Lift_dependencies = struct
     | dependencies :: _ -> dependencies := indname :: !dependencies
     | [] -> ()
   let find name = try Hashtbl.find table name with Not_found -> []
-  (* bound tentatively, so that a retracted translation takes the
-     dependencies it added with it, also those of a shared symbol such as
-     [$_arrow] *)
   let add name dependencies =
     let previous = find name in
-    Hashing.bind_tentatively table name
+    Hashtbl.replace table name
       (Hhlib.sort_uniq String.compare (dependencies @ previous))
 end
 
-(* Translation normally records ownership and structural delivery eagerly.
-   Schema applications are exceptional: their translated arity decides whether
-   they may be used at all.  Capture these side effects while checking such an
-   application, then either commit all of them with its axiom bundle or discard
-   all of them on fallback. *)
-module Translation_effects = struct
-  type delivery =
-    | Case_dependency of string * string
-    | Lambda_owner of string list * string
-
-  let collectors = ref []
-
-  let apply = function
-    | Case_dependency(owner, indname) -> Case_dependencies.add owner indname
-    | Lambda_owner(names, owner) -> Lift_owners.add names owner
-
-  (* During capture, even a nested commit goes through [record] and only
-     appends to the active collector. The tables are updated outside capture. *)
-  let record delivery =
-    match !collectors with
-    | effects :: _ -> effects := delivery :: !effects
-    | [] -> apply delivery
-
-  (* The declaration being translated depends on [indname]. *)
-  let case_dependency indname =
-    if !translation_owner <> "" then
-      record (Case_dependency(!translation_owner, indname))
-
-  (* The declaration being translated owns the lambda lifts [names]. *)
-  let own_lambdas names =
-    if names <> [] && !translation_owner <> "" then
-      record (Lambda_owner(names, !translation_owner))
-
-  let capture make =
-    let effects = ref [] in
-    let result = Hhlib.with_ref collectors (effects :: !collectors) make in
-    (result, List.rev !effects)
-
-  let commit effects = List.iter record effects
-end
+(* Makes the lambda lifts [names] available to the declaration being
+   translated. *)
+let own_lambdas names =
+  if names <> [] && !translation_owner <> "" then
+    Lift_owners.add names !translation_owner
 
 (* Delivers the structural theory of [dependencies] to the declaration being
    translated and to the lift being built around it, if any. *)
 let deliver_dependencies dependencies =
   List.iter
     (fun dependency ->
-       Translation_effects.case_dependency dependency;
+       if !translation_owner <> "" then
+         Case_dependencies.add !translation_owner dependency;
        Lift_dependencies.record dependency)
     dependencies
 
-(* [make ()] with the dependencies it delivers, collected rather than passed
+(* [build ()] with the dependencies it delivers, collected rather than passed
    on. *)
-let collecting_dependencies make =
+let collecting_dependencies build =
   let dependencies = ref [] in
   let collectors = Lift_dependencies.collectors in
-  let result = Hhlib.with_ref collectors (dependencies :: !collectors) make in
+  let result = Hhlib.with_ref collectors (dependencies :: !collectors) build in
   (result, !dependencies)
 
-(* [reuse ()], if it is given and gives a value, and [make ()] otherwise.  The
+(* [reuse ()], if it is given and gives a value, and [build ()] otherwise.  The
    value of [reuse] reuses a lift symbol that is already registered -- a
    replayed cache entry, or a schema applied to a matching substitution --
    instead of minting one of its own.  The distinction decides who owns the
@@ -269,12 +202,12 @@ let collecting_dependencies make =
    the union of the symbol's recorded theory and its own dependencies; in the
    minting case [add] followed by [find] computes exactly that union, so one
    expression serves both and only the [add] is suppressed on reuse. *)
-let with_lift_dependencies ?(reuse = fun () -> None) make =
+let with_lift_dependencies ?(reuse = fun () -> None) build =
   let ((reused, result), dependencies) =
     collecting_dependencies (fun () ->
       match reuse () with
       | Some lift -> (true, lift)
-      | None -> (false, make ()))
+      | None -> (false, build ()))
   in
   let delivered =
     match flatten_app (fst result) with
@@ -292,50 +225,6 @@ let with_lift_dependencies ?(reuse = fun () -> None) make =
   in
   deliver_dependencies delivered;
   result
-
-(******************************************************************************)
-(* Translation on trial *)
-
-(* A translation made on trial: a schema application whose translated arity
-   decides whether it may be used, the type of a membership atom
-   ([Transl_terms.tentatively]), a local fact with the templates of the
-   families it reaches, a typing formula read for a local fact, or a child
-   of a cover.  [speculate_translation make] runs [make] holding back its
-   structural dependencies and its ownership and case-dependency
-   effects; [commit_speculation] delivers them (to the enclosing speculation,
-   if any), and without it they are dropped with the result.  What a
-   discarded translation added to the translation caches stays, since it
-   describes the symbols themselves, except what [Hashing.tentative_lifts]
-   retracts and the lifts [Hashing.without_registrations] does not
-   register. *)
-type speculation = {
-  spec_dependencies : string list;
-  spec_effects : Translation_effects.delivery list;
-}
-
-let speculate_translation make =
-  let ((result, effects), dependencies) =
-    collecting_dependencies (fun () -> Translation_effects.capture make)
-  in
-  (result,
-   { spec_dependencies = Hhlib.sort_uniq String.compare dependencies;
-     spec_effects = effects })
-
-let commit_speculation speculation =
-  Translation_effects.commit speculation.spec_effects;
-  List.iter Lift_dependencies.record speculation.spec_dependencies
-
-(* [make ()] on trial, with a function that settles the trial: given [true]
-   it commits the structural effects of [make] ([commit_speculation]); given
-   [false] it drops them and retracts the lifts
-   and cache entries [make] added ([Hashing.tentative_lifts]). *)
-let trial make =
-  let ((result, retract), speculation) =
-    speculate_translation (fun () -> Hashing.tentative_lifts make)
-  in
-  (result,
-   fun keep ->
-     if keep then commit_speculation speculation else retract ())
 
 (******************************************************************************)
 (* Replaying cached translations *)
@@ -364,7 +253,7 @@ let freeze constants (value, mk) =
    define; otherwise a later instance of one of them would mint a duplicate
    symbol and a link equation. *)
 let replay entry =
-  Translation_effects.own_lambdas entry.ct_lambdas;
+  own_lambdas entry.ct_lambdas;
   entry.ct_translation
 
 (* Caches [lift], built over [Hashing.key_context key], under [key] and
@@ -378,31 +267,19 @@ let insert_lift name key lift =
    made in. *)
 let rename_lift key (tm, axioms) = (Hashing.rename_key key tm, axioms)
 
-(* The lift cached under [name] and [key], built by [make] from the canonical
+(* The lift cached under [name] and [key], built by [build] from the canonical
    context and term where there is none. *)
-let find_or_insert_lift name key make =
+let find_or_insert_lift name key build =
   rename_lift key
     (match Hashing.find_key name coqterm_hash key with
      | Some entry -> replay entry
      | None ->
         insert_lift name key
-          (make (Hashing.key_context key) (Hashing.key_term key)))
-
-(* The lift of the case [tm] in [ctx] under its
-   [Transl_terms.case_occurrence_key] [key], built by [make] where it is not
-   cached; under a key of its occurrence, its symbol is recorded unshared. *)
-let find_or_insert_case key ctx tm make =
-  let lift = find_or_insert_lift key (Hashing.canonical_key ctx tm) make in
-  begin match flatten_app (fst lift) with
-  | Const name, _ when key <> "" -> record_unshared name
-  | _ -> ()
-  end;
-  lift
+          (build (Hashing.key_context key) (Hashing.key_term key)))
 
 let clear_problem () =
   Case_dependencies.clear ();
   Lift_dependencies.clear ();
   Lift_owners.clear ();
   translation_owner := "";
-  Hashtbl.clear unshared_symbols;
   Hashing.clear coqterm_hash

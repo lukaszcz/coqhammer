@@ -144,13 +144,13 @@ let declared_type name =
   | Some (_, _, _, ty, _) -> adjust (Coq_convert.to_coqterm (force_hhterm ty))
   | None -> coqdef_type (Defhash.find name)
 
-(* [make ()], or [default] where it fails, so that a part of a declaration or
+(* [build ()], or [default] where it fails, so that a part of a declaration or
    a premise that cannot be translated, such as one too deep for the stack,
-   does not cost the rest of the problem.  The lifts and cache entries of the
-   failed translation are retracted, their axioms being lost.  [part] says what
-   is lost. *)
-let contained part default make =
-  try fst (Hashing.tentative_lifts make)
+   does not cost the rest of the problem.  What the failed translation left in
+   the caches is complete, since a lift is cached with its axioms once it is
+   built.  [part] says what is lost. *)
+let contained part default build =
+  try build ()
   with e when Hammer_errors.recoverable e ->
     if !Opt.debug_mode then
       Msg.info
@@ -292,7 +292,7 @@ let problem_bundles lst =
   let siblings = named_siblings lst in
   retranslate siblings;
   let structural =
-    List.filter (fun name -> not (Hashtbl.mem definition_bundles name))
+    List.filter (fun name -> not (Atp_names.is_generated_name name))
       (List.concat (List.map Case_dependencies.find (lst @ siblings)))
   in
   retranslate structural;

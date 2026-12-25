@@ -9,6 +9,11 @@ open Transl_state
 val pat_of : coqcontext -> varying:string list -> vars:string list ->
   coqterm -> Spec_rules.pat axioms_monad
 
+(* The pattern of a term read before it is translated: that of [pat_of] with
+   the parameters and the stuck terms as the term has them. *)
+val source_pat : coqcontext -> varying:string list -> vars:string list ->
+  coqterm -> Spec_rules.pat
+
 (* The template of the inverse of an inductive at closed parameters. *)
 val inverse_template : string -> coqterm list ->
   Spec_rules.template option axioms_monad

@@ -339,83 +339,11 @@ let get_registry kind =
     (fun () ->
        { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0 })
 
-(* The undoings of what was done within the innermost scope of a kind
-   ([tentatively]), the latest first; [None] outside every scope of the
-   kind. *)
-type undo_log = (unit -> unit) list ref option ref
-
-(* The removals of the lifts registered within [without_registrations] or
-   [tentative_lifts]. *)
-let registered_within : undo_log = ref None
-
-(* The undoings of the entries added to a table within
-   [tentative_lifts]. *)
-let added_within : undo_log = ref None
-
-(* Record [undo] in the innermost scope of [log]; it runs at most once
-   whichever scope undoes it. *)
-let record_undo log undo =
-  Option.iter
-    (fun undos ->
-       let pending = ref true in
-       undos :=
-         (fun () -> if !pending then begin pending := false; undo () end)
-         :: !undos)
-    !log
-
-let unregister reg entry =
-  let others = List.filter (fun e -> e != entry) in
-  if List.memq entry reg.lr_noconst then
-    begin
-      reg.lr_noconst <- others reg.lr_noconst;
-      reg.lr_noconst_len <- reg.lr_noconst_len - 1
-    end;
-  List.iter
-    begin fun c ->
-      let key = (top_tag entry.le_tm, c) in
-      match others (try Hashtbl.find reg.lr_index key with Not_found -> []) with
-      | [] -> Hashtbl.remove reg.lr_index key
-      | entries -> Hashtbl.replace reg.lr_index key entries
-    end
-    entry.le_consts
-
-(* [make ()] in a scope of [log], with the function that undoes what was
-   recorded in it: on return the undoings join those of the enclosing scope
-   of [log], and where [make] raises they are made before the exception is
-   passed on. *)
-let tentatively log make =
-  let undos = ref [] in
-  let enclosing = !log in
-  log := Some undos;
-  let undo () = List.iter (fun undo -> undo ()) !undos in
-  match make () with
-  | result ->
-     log := enclosing;
-     Option.iter (fun outer -> outer := !undos @ !outer) enclosing;
-     (result, undo)
-  | exception e ->
-     let backtrace = Printexc.get_raw_backtrace () in
-     log := enclosing;
-     undo ();
-     Printexc.raise_with_backtrace e backtrace
-
-let without_registrations make =
-  let (result, unregister) = tentatively registered_within make in
-  unregister ();
-  result
-
-let tentative_lifts make =
-  let ((result, unregister), remove) =
-    tentatively added_within (fun () -> tentatively registered_within make)
-  in
-  (result, fun () -> unregister (); remove ())
-
 let register_lift kind name cctx ctm =
   let reg = get_registry kind in
   let consts = get_const_names ctm in
   let entry = { le_name = name; le_ctx = cctx; le_tm = ctm;
                 le_consts = consts; le_size = term_size ctm } in
-  record_undo registered_within (fun () -> unregister reg entry);
   match consts with
   | [] ->
     if reg.lr_noconst_len >= max_noconst_entries then
@@ -625,13 +553,5 @@ let find_key name tbl key =
 
 let rename_key key tm = subs key.ck_revsigma tm
 
-let bind_tentatively table key value =
-  if Stdlib.Option.is_some !added_within then
-    record_undo added_within
-      (match Hashtbl.find_opt table key with
-       | Some previous -> fun () -> Hashtbl.replace table key previous
-       | None -> fun () -> Hashtbl.remove table key);
-  Hashtbl.replace table key value
-
 let insert_key name tbl key value =
-  bind_tentatively tbl (name, key.ck_ctx, key.ck_tm) value
+  Hashtbl.replace tbl (name, key.ck_ctx, key.ck_tm) value
