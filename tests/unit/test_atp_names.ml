@@ -95,7 +95,7 @@ let () =
     [ "Bar.k"; "Foo.codes"; "Foo.list"; "Foo.tree"; "Δ.t" ]
     (Atp_names.get_types ~head
        [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.M";
-         "$_inversion_Δ.t$2"; "$_case_$_case_Bar.u$2$O"; "$_case_Foo.Z$1$link";
+         "$_inversion_Δ.t"; "$_case_$_case_Bar.u$2$O"; "$_case_Foo.Z$1$link";
          "$_case_Baz.v$1$link"; "$_def_Foo.f" ])
 
 (* What the builders make, the parsers take apart. *)
@@ -113,7 +113,7 @@ let () =
     (get_cases [ suffixed case "link"; suffixed (case_name case "3") "O" ]);
   check_strings "built inversions" [ "Foo.list"; "Foo.tree" ]
     (get_inversion_premises
-       [ inversion_name "Foo.tree"; suffixed (inversion_name "Foo.list") "2" ]);
+       [ inversion_name "Foo.tree"; inversion_name "Foo.list" ]);
   check_strings "built types"
     [ nat; "Foo.C"; "Foo.D"; "Foo.codes"; "Foo.tree" ]
     (get_types ~head:Option.some

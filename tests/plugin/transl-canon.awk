@@ -1,14 +1,13 @@
 # Renames the fresh names of translator output to canonical ones; see
 # transl-meaning-lib.sh, whose canon_* functions are the interface.
 #
-# A fresh name carries a number minted by Coqterms.unique_id (or, for the
-# rules of a family, its cover ordinal).  Its canonical form replaces each such
-# number with the rank of that number among the numbers of its family, in order
+# A fresh name carries a number minted by Coqterms.unique_id.  Its canonical
+# form replaces each such number with the rank of that number among the numbers of its family, in order
 # of first appearance: the family is the name with the number removed, so
 # $_member_57 and $_member_12 become $_member_1 and $_member_2, and
 # var_0_n_812 becomes var_0_n_1.  The names minted are
 #   $_member_N $_lam_N $_type_N $_arrow_N $_link_N $_prop_N $_cast_N
-#   $_fix_N_<f> $_case_<ind>$N $_inversion_<ind>$N $_type_<c>_N $_let_<x>_N
+#   $_fix_N_<f> $_case_<ind>$N $_type_<c>_N $_let_<x>_N
 #   unsupported__N var_N var_<x>_N X<N>
 # where var_<x>_N refreshes a binder name x, which may itself be fresh
 # (var_var_X287_315_331).  Derived names keep their suffixes ($_case_<ind>$N$O,
@@ -217,7 +216,7 @@ function resolve_formula(line,   out, start, len) {
 
 BEGIN {
   n_atom_patterns = split("\\$_(member|lam|type|arrow|link|prop|cast|fix)_[0-9]+" \
-                          " \\$_(case|inversion)_[^$]*\\$[0-9]+" \
+                          " \\$_case_[^$]*\\$[0-9]+" \
                           " \\$_(type|let)_[^$]*_[0-9]+" \
                           " unsupported__[0-9]+", atom_pattern, " ")
   for (i = 0; i < 16; i++)

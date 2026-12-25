@@ -123,7 +123,7 @@ let get_hinvs lst =
        lst)
 
 let get_inversion_premises lst =
-  remove_duplicates (get_prefixed inversion_prefix strip_dollar_suffix lst)
+  remove_duplicates (get_prefixed inversion_prefix Fun.id lst)
 
 let get_inversions lst =
   remove_duplicates
@@ -156,7 +156,7 @@ let get_types ~head lst =
     Option.map (fun stop -> String.sub s 0 stop) (String.index_opt s '$')
   in
   let subjects =
-    prefixed_subjects inversion_prefix (fun s -> Some (strip_dollar_suffix s)) lst
+    prefixed_subjects inversion_prefix (fun s -> Some s) lst
     @ prefixed_subjects inj_prefix (fun s -> Some s) lst
     @ prefixed_subjects discrim_prefix first_type lst
     @ prefixed_subjects case_prefix (fun s -> Some (case_name_subject s)) lst
