@@ -118,7 +118,7 @@ Release conventions and the underlying scripts live in `scripts/` (see
 The `hammer` pipeline (entry point `src/plugin/hammer_main.ml`, vernacular/tactic syntax in `src/plugin/g_hammer.mlg`):
 
 1. **Premise selection** — `features.ml` extracts features from the goal and accessible lemmas; the external `predict` binary ranks the most relevant premises.
-2. **Translation** — Coq terms are converted to an intermediate `hh_term` representation (`hh_term.ml`, `coqterms.ml`, `coq_convert.ml`), then translated to untyped first-order logic (`coq_transl.ml` for declarations and problems, over the `transl_*.ml` modules: state, case expressions, terms, structural axioms, inverses, local facts; driven by options in `coq_transl_opts.ml`) and emitted as TPTP or, for CVC5, SMT-LIB (`tptp_out.ml`).
+2. **Translation** — Coq terms are converted to an intermediate `hh_term` representation (`hh_term.ml`, `coqterms.ml`, `coq_convert.ml`), then translated to untyped first-order logic (`coq_transl.ml` for declarations and problems, over the `transl_*.ml` modules: state, case expressions, terms, literals, structural axioms, inverses, local facts; driven by options in `coq_transl_opts.ml`) and emitted as TPTP or, for CVC5, SMT-LIB (`tptp_out.ml`).
 3. **ATP invocation** — `provers.ml` runs the external provers in parallel (`parallel.ml`, `timeout.ml`) and parses back the list of premises used in the found proof.
 4. **Reconstruction** — the goal is re-proved inside Coq from the returned premises using `sauto`-based tactics (`src/tactics/tacbest.ml` searches over tactic/option combinations).
 

@@ -16,8 +16,9 @@ val is_constructor : string -> bool
 (* Whether a type is a proposition; fails where it cannot tell. *)
 val check_prop : coqcontext -> coqterm -> bool
 
-(* Whether a type is known to be a proposition, and whether it is known not to be
-   one. *)
+(* Whether [check_prop] holds of a type, and whether it does not; both are false
+   where it fails.  It does not hold of a type headed by a constant without a
+   declaration, so [is_informative] does. *)
 val is_prop : coqcontext -> coqterm -> bool
 val is_informative : coqcontext -> coqterm -> bool
 

@@ -329,8 +329,8 @@ val mutual_block : string -> string list
     the order of the block, read from the kernel by name. *)
 
 val finite_inductive : string -> bool
-(** Whether [indname] has an entry in [Defhash] and is, in the kernel, an
-    inductive, not coinductive. *)
+(** Whether the inductive [indname] has an entry in [Defhash] and is not
+    coinductive. *)
 
 val has_erasable_content : coqcontext -> coqterm -> bool
 (** [has_erasable_content ctx ty] scans [ty] for an inductive
