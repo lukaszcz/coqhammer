@@ -32,17 +32,17 @@ all:
 	for t in $(TESTS); do cp $$t.ml $(BUILD)/; done; \
 	cd $(BUILD); \
 	for m in $(LIB); do \
-	  $(OCAMLFIND) ocamlopt -package str,threads.posix -for-pack Hammer_lib -c $$m.ml; \
+	  $(OCAMLFIND) ocamlopt -thread -package str,threads.posix -for-pack Hammer_lib -c $$m.ml; \
 	done; \
-	$(OCAMLFIND) ocamlopt -package str,threads.posix -pack -o hammer_lib.cmx \
+	$(OCAMLFIND) ocamlopt -thread -package str,threads.posix -pack -o hammer_lib.cmx \
 	  $(addsuffix .cmx,$(LIB)); \
 	$(OCAMLFIND) ocamlopt -c control.ml; \
 	for m in $(MODULES); do \
-	  if [ -f $$m.mli ]; then $(OCAMLFIND) ocamlopt -package str,threads.posix -c $$m.mli; fi; \
-	  $(OCAMLFIND) ocamlopt -package str,threads.posix -c $$m.ml; \
+	  if [ -f $$m.mli ]; then $(OCAMLFIND) ocamlopt -thread -package str,threads.posix -c $$m.mli; fi; \
+	  $(OCAMLFIND) ocamlopt -thread -package str,threads.posix -c $$m.ml; \
 	done; \
 	for t in $(TESTS); do \
-	  $(OCAMLFIND) ocamlopt -package str,threads.posix -linkpkg -o $$t \
+	  $(OCAMLFIND) ocamlopt -thread -package str,threads.posix -linkpkg -o $$t \
 	    hammer_lib.cmx control.cmx $(addsuffix .cmx,$(MODULES)) $$t.ml; \
 	  ./$$t; \
 	done
