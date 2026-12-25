@@ -222,6 +222,7 @@ holds to_Z_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
 has to_Z_ax.p "a predicate that holds at the values is stated" 'LITERAL_[0-9]+., axiom, \(*[A-Za-z0-9_]*lt___24a2'
 has false_ax.p "a predicate that fails at the values is denied" 'LITERAL_[0-9]+., axiom, \(*~ *\(*[A-Za-z0-9_]*lt___24a2'
 lacks false_ax.p "a predicate at an unknown value is left alone" 'LITERAL.*unknown'
+has either_ax.p "a disjunction with an unknown case that holds is stated" 'LITERAL_[0-9]+., axiom, \(*[A-Za-z0-9_]*either___24a2'
 lacks same_ax.p "different proofs and functions are not said to differ" 'LITERAL.*same__'
 holds def_ax.p '^_HAMMER_COQ_LITERAL_[0-9]+$' \
   "a definition on integers equals its value" \

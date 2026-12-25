@@ -63,6 +63,7 @@ let add_target term { all; with_computed } =
     with_computed =
       if is_computed term then add with_computed else with_computed }
 
+(* The terms by their heads, the last one of [terms] first. *)
 let index terms =
   let table = Hashtbl.create 64 in
   List.iter
@@ -85,7 +86,7 @@ let create ~targets ~literals ~literal_type ~is_operation ~is_definition
   List.iter (fun term -> Hashtbl.add waiting term.head term) targets;
   { literals; literal_type; is_operation; is_definition; is_value; waiting;
     targets = Hashtbl.create 64;
-    recent = index (List.filter is_seed targets); known = Table.create 64 }
+    recent = index (List.rev (List.filter is_seed targets)); known = Table.create 64 }
 
 (* Whether a match with [tm] may give a value to a variable. *)
 let rec has_closed_part tm =
@@ -189,7 +190,7 @@ let match_occurrence problem places solution occurrence target =
   match_terms solution occurrence.args target.args
 
 let solutions problem places ~steps ~guess ~use_recent =
-  let spend n = steps := !steps - n; !steps > 0 in
+  let spend n = steps := !steps - n; !steps >= 0 in
   (* A variable of a primitive type gets a literal. *)
   let targets_for ~use_recent ty { head; _ } =
     let { all; with_computed } =

@@ -250,7 +250,13 @@ let rec holds v =
           CList.for_all2eq (fun t index -> same (lazy (eval vars t)) index)
             (Hhlib.drop mib.mind_nparams args) indices
      in
-     Array.exists (applies [] params) mip.mind_user_lc
+     (* A constructor about which nothing is known does not matter if another
+        one proves the proposition. *)
+     let unknown = ref false in
+     let proves t =
+       try applies [] params t with No_value -> unknown := true; false
+     in
+     Array.exists proves mip.mind_user_lc || (!unknown && raise No_value)
   | _ -> raise No_value
 
 let clear () =

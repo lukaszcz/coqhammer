@@ -256,6 +256,9 @@ Section Primitive.
   Axiom to_Z_ax : (forall x y, BinNums.IntDef.Z.lt (to_Z x) (to_Z y) -> rel x y) -> rel 2 3.
   Axiom false_ax : (forall x y, BinNums.IntDef.Z.lt (to_Z x) (to_Z y) -> rel x y) ->
     BinNums.IntDef.Z.lt (to_Z 1) (to_Z unknown) -> rel 5 4.
+  (* The first case is unknown and the second one holds. *)
+  Definition either (x y : int) : Prop := ltb x unknown = true \/ ltb x y = true.
+  Axiom either_ax : either 2 3 -> rel 2 3.
   (* Two proofs may be the same, and so may functions. *)
   Definition some (n : nat) : exists m : nat, True := ex_intro _ n I.
   Definition same_proof (x : int) := (if ltb x 5 then some 1 else some 2) = some 2.
@@ -350,6 +353,7 @@ Hammer_dump_transl "inst_ax" "inst_ax.p".
 Hammer_dump_transl "rel_ax" "rel_ax.p".
 Hammer_dump_transl "to_Z_ax" "to_Z_ax.p".
 Hammer_dump_transl "false_ax" "false_ax.p".
+Hammer_dump_transl "either_ax" "either_ax.p".
 Hammer_dump_transl "same_ax" "same_ax.p".
 Hammer_dump_transl "def_ax" "def_ax.p".
 Hammer_dump_transl "cat_ax" "cat_ax.p".
