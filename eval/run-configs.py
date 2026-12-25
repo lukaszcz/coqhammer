@@ -209,7 +209,7 @@ def read_configs(path):
         prefix = None
         if rest.startswith("prefix="):
             prefix, _, rest = rest[len("prefix="):].partition(" ")
-        if not re.fullmatch(r"[\w.-]+", name) or name in (c.name for c in configs):
+        if not re.fullmatch(r"\w[\w.-]*", name) or name in (c.name for c in configs):
             fail(f"{path}: a configuration name that is not a word or not unique: {name}")
         configs.append(Config(name, prefix, rest.strip()))
     if not configs:
