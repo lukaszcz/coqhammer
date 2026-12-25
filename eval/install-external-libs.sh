@@ -218,4 +218,4 @@ fi
 run sh -c 'cd "$1" && opam exec -- dune build --root . examples' sh "$checkout"
 
 log "done."
-log "External corpora ready. Prepare one with ./prepare-corpus.sh."
+log "External corpora ready. Prepare one with ./prepare-corpus.sh CORPUS."

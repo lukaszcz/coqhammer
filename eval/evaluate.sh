@@ -20,7 +20,8 @@ sample options:
 library options:
   N [MAIL]               parallel jobs and optional progress email
 
-To compare configurations on a corpus, see ./run-configs.py --help.
+To compare configurations on a corpus, see ./run-configs.py --help.  It runs
+the installed plugin, so run make install first.
 
 All modes build or use the current checkout. No other repository revision is
 required.

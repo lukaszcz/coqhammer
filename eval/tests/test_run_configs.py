@@ -42,20 +42,26 @@ class RunConfigsTest(unittest.TestCase):
             result = driver("--corpus", corpus, "--goals")
             self.assertEqual(result.stdout.split(), ["g1", "g2", "g3", "g4", "g5", "g6"])
             draw = driver("--corpus", corpus, "--goals", "--sample", 4, "--cap", 2, "--seed", 7)
-            self.assertEqual(draw.stdout.split(), ["g1", "g2", "g4", "g6"])
+            self.assertEqual(draw.stdout.split(), ["g1", "g4", "g5", "g6"])
             again = driver("--corpus", corpus, "--goals", "--sample", 4, "--cap", 2, "--seed", 7)
             self.assertEqual(again.stdout, draw.stdout)
             short = driver("--corpus", corpus, "--goals", "--sample", 5, "--cap", 2, "--seed", 7)
             self.assertNotEqual(short.returncode, 0)
             self.assertIn("only 4 can be drawn", short.stderr)
+            # Names whose first hooks are all in a.v count for that file only.
+            (corpus / "problems" / "a.v").write_text("".join(map(proof, ["g1", "g2", "g3"])))
+            (corpus / "problems" / "sub" / "b.v").write_text("".join(map(proof, ["g1", "g2", "g3"])))
+            twice = driver("--corpus", corpus, "--goals", "--sample", 2, "--cap", 1, "--seed", 7)
+            self.assertIn("only 1 can be drawn", twice.stderr)
 
     def test_open_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp).resolve() / "corpus"
             (corpus / "problems").mkdir(parents=True)
-            # The corpus, its parent, which looks like the output of a run,
-            # and a directory of something else.
-            for out, inputs in (corpus, [corpus]), (corpus.parent, [corpus]), (corpus, []):
+            # The corpus, its parent, a directory of something else, and one
+            # with the names of the output of a run but no run.txt.
+            for out, inputs in ((corpus, [corpus]), (corpus.parent, [corpus]),
+                                (corpus, []), (corpus.parent, [])):
                 with self.assertRaises(SystemExit):
                     run_configs.open_output(out, inputs, "a run")
             self.assertTrue((corpus / "problems").is_dir())

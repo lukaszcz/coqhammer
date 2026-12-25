@@ -15,8 +15,8 @@ Options:
   --modules "A B"         Stdlib modules for stdlib-regression
                           (default: Arith Bool Vectors Lists NArith)
   --work-dir DIR          populate DIR/problems instead of eval/problems; DIR
-                          must exist.  A relative --source is still read
-                          relative to eval/
+                          must exist.  A relative --source or --coqlib is
+                          still read relative to eval/
 
 Environment:
   COQHAMMER_HOOK_PREAMBLE  extra vernacular to insert after the Hammer import
@@ -91,6 +91,10 @@ eval_dir="$repo/eval"
 case "$source_dir" in
   ''|/*) ;;
   *) source_dir="$eval_dir/$source_dir" ;;
+esac
+case "$coqlib" in
+  ''|/*) ;;
+  *) coqlib="$eval_dir/$coqlib" ;;
 esac
 # Every path below is relative to the working directory, which holds problems/;
 # the corpora and the tools are read from eval/.

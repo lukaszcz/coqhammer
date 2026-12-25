@@ -18,11 +18,13 @@ The configurations file has one configuration per line: a name, then
 optionally prefix=DIR, the install prefix of another plugin build (such as
 rebuild-config.sh writes), then the vernacular added to every file, typically
 "Set Hammer X. Unset Hammer Y.", which may be empty: the plugin's defaults.
+Without prefix=DIR, the configuration runs the installed plugin, which this
+script does not build: run make install at the root of the checkout first.
 Empty lines and lines that begin with # are ignored.
 
---sample N --cap C --seed S draws N goals: the hooks, in the order above, are
-shuffled by Python's random.Random(S) and walked, skipping a hook whose file
-has C goals drawn already or whose name was drawn already.  --intros replaces
+--sample N --cap C --seed S draws N goals: the goals, in the order above, are
+shuffled by Python's random.Random(S) and walked, skipping a goal whose file
+has C goals drawn already.  --intros replaces
 each hook call by "assert_succeeds (intros; hammer_hook ...)", so that the
 hook sees the goal with its hypotheses introduced, and the proof script after
 it the goal as it was.
@@ -86,6 +88,8 @@ PROVED = ("Theorem", "ContradictoryAxioms")
 BINARIES = {"eprover": ["eprover"], "vampire": ["vampire", "htimeout"],
             "z3": ["z3_tptp", "htimeout"], "cvc5": ["cvc5", "htimeout"],
             "cvc5max": ["cvc5", "htimeout"]}
+# GNU time, by its path since the time of a shell is a keyword.
+TIME = "/usr/bin/time"
 COLUMNS = ["round", "configuration", "goal", "cell", "prover", "status",
            "cpu_seconds", "reconstructed"]
 # The entries of the output directory of a run.
@@ -138,13 +142,17 @@ def goals(found, sample):
     if sample is None:
         return names
     target, cap, seed = sample
-    order = [(path, name) for path, name, _ in found]
+    # A name is a goal of the file of its first hook only, see copy_goals.
+    first = {}
+    for path, name, _ in found:
+        first.setdefault(name, path)
+    order = [(path, name) for name, path in first.items()]
     random.Random(seed).shuffle(order)
     drawn, per_file = set(), Counter()
     for path, name in order:
         if len(drawn) >= target:
             break
-        if per_file[path] < cap and name not in drawn:
+        if per_file[path] < cap:
             drawn.add(name)
             per_file[path] += 1
     if len(drawn) < target:
@@ -270,7 +278,7 @@ def prove(work, prover, goal, atp_time):
         # In a session of its own, a prover does not get the Ctrl-C that stops
         # the run, which would cut its output short: it ends by its limit.
         log = subprocess.run(
-            ["/usr/bin/time", "-f", "%U %S %e", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
+            [TIME, "-f", "%U %S %e", "-o", timing, "make", "-s", "-f", EVAL / "atp" / "Makefile",
              f"TIM={atp_time}", "FFILES=", f"o/{prover}/{goal}.p"], cwd=work, text=True, errors="replace",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True).stdout
         if not output.is_file():
@@ -458,12 +466,16 @@ def open_output(out, inputs, description):
         others = {entry.name for entry in out.iterdir()} - OUTPUTS
         if others:
             fail(f"--out {out} is not the output of a run: it contains {min(others)}")
-        if (out / "run.txt").is_file() and (out / "run.txt").read_text() == description:
-            print(f"continuing the run in {out}", flush=True)
-            return
+        if (out / "run.txt").is_file():
+            if (out / "run.txt").read_text() == description:
+                print(f"continuing the run in {out}", flush=True)
+                return
+        elif any(out.iterdir()):
+            fail(f"--out {out} is not the output of a run: it has no run.txt")
         shutil.rmtree(out)
-    (out / "corpus").mkdir(parents=True)
+    out.mkdir(parents=True)
     (out / "run.txt").write_text(description)
+    (out / "corpus").mkdir()
 
 
 def main():
@@ -509,7 +521,7 @@ def main():
     unknown = [name for name in args.compare or [] if name not in (c.name for c in configs)]
     if unknown:
         fail(f"--compare: no configuration {unknown[0]} in {args.configs}")
-    missing = [binary for prover in args.provers for binary in BINARIES[prover] + ["make"]
+    missing = [binary for prover in args.provers for binary in BINARIES[prover] + ["make", TIME]
                if shutil.which(binary) is None]
     if missing:
         fail(f"not on PATH: {' '.join(sorted(set(missing)))}")
