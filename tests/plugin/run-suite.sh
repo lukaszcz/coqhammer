@@ -14,16 +14,11 @@ unset MAKEFLAGS MFLAGS MAKELEVEL
 
 # Reads the names of the finished targets and of what they depend on.
 progress() {
-  local target count=0 total=$# left=" $* "
+  local target count=0
   while read -r target; do
-    [[ $left == *" $target "* ]] || continue
+    [[ " $* " == *" $target "* ]] || continue
     count=$((count + 1))
-    left=${left/ $target / }
-    printf '[%d/%d] %d:%02d %s' "$count" "$total" $((SECONDS / 60)) $((SECONDS % 60)) "$target"
-    if [ $((total - count)) -le "$jobs" ] && [ "$left" != " " ]; then
-      printf '  (left:%s)' "${left% }"
-    fi
-    echo
+    printf '[%d/%d] %d:%02d %s\n' "$count" $# $((SECONDS / 60)) $((SECONDS % 60)) "$target"
   done
 }
 
