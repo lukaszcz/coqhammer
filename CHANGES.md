@@ -16,7 +16,7 @@ Overview of changes
   when no decider is registered
 * hammer reconstructs proofs while other provers are still running and
   can retry with another proof (`Hammer ReconstrRetries`).
-* `Hammer AvoidUIP` option to reconstruct proofs without the UIP axiom.
+* `Hammer UIPAxiom` option to control UIP axiom use in proof reconstruction.
 * Replaced CVC4 with cvc5 via SMT-LIB and updated the greedy prover schedule.
 * Support for primitive integer, float, string and array literals in
   `hammer`.
