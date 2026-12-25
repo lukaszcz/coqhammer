@@ -1,5 +1,5 @@
-(* The inversion axioms of an inductive family: the template of its inverse,
-   the generic inverse, the cover and the rules at its patterns. *)
+(* The inversion axioms of an inductive family: the template of its inverse
+   and the generic inverse. *)
 
 open Hammer_lib
 open Coqterms
@@ -57,14 +57,6 @@ let inversion_keeps_guard ctx vars =
 
 (******************************************************************************)
 (* The template of a family's inverse *)
-
-(* [declaration_template] by inductive name: the template and the inductives
-   whose structural theory its translation collected, which every use delivers
-   again. *)
-let declaration_templates :
-      (string, Spec_rules.template option cached_translation * string list)
-        Hashtbl.t =
-  Hashtbl.create 64
 
 (* How the arguments [retained] of the translation of an application line
    up with its arguments, given which are informative ([mask]).  The
@@ -278,7 +270,7 @@ type template_stages = {
   ts_states_nothing : bool;
   (* whether the inverse states nothing of the constructors: that of a
      [Prop]-sorted family with no parameter and no index, which is built from
-     the outer part alone ([add_inversion_axioms]) *)
+     the outer part alone ([add_inversion_axiom]) *)
   ts_build : branches:bool -> Spec_rules.template axioms_monad;
 }
 
@@ -397,42 +389,26 @@ let template_stages indname instance =
        Some { ts_empty = constrs = [];
               ts_states_nothing = not data && args = []; ts_build = build }
 
-(* The template of the inverse of [indname] at the instance that [instance]
-   gives, with the branches of all its constructors ([template_stages]). *)
-let make_template indname instance =
-  match template_stages indname instance with
+(* The template of the inverse of [indname] at the closed parameters
+   [params], with no [tm_params] ([template_stages]).  A family with no
+   constructor has one with no branch, and [eq] has one, though neither
+   has an inverse. *)
+let inverse_template indname params =
+  match
+    template_stages indname
+      (fun params_num args ->
+         ([], params, Coq_erasure.index_formals_of args params params_num))
+  with
   | Some stages ->
      stages.ts_build ~branches:true >>= fun template ->
      return (Some template)
   | None -> return None
-
-(* The template of the inverse of [indname] at the closed parameters
-   [params], with no [tm_params] ([make_template]).  A family with no
-   constructor has one with no branch, and [eq] has one, though neither
-   has an inverse. *)
-let inverse_template indname params =
-  make_template indname
-    (fun params_num args ->
-       ([], params, Coq_erasure.index_formals_of args params params_num))
 
 (* The instance of a declaration's template: the declaration's own
    parameters. *)
 let declaration_instance params_num args =
   let param_formals = Hhlib.take params_num args in
   (param_formals, mk_vars param_formals, Hhlib.drop params_num args)
-
-(* [declaration_template indname], with the template built by [make ()]
-   where [declaration_templates] has none. *)
-let cached_template indname make =
-  cached declaration_templates (Option.map Spec_rules.refresh_template)
-    indname make
-
-(* The template of the inverse of [indname] at its own parameters, built
-   once; a later use is refreshed, so that no two formulas share a binder
-   name. *)
-let declaration_template indname =
-  cached_template indname (fun () ->
-    make_template indname declaration_instance)
 
 (* Whether the generic inverse of [indname], [Prop]-sorted with [prop], is
    switched on: inversion axioms are on for its sort and it is not [eq].
@@ -445,8 +421,7 @@ let inversion_switched_on indname ~prop =
   else
     opt_inversion_axioms
 
-(* Whether the cover and the local facts may be derived from the inverse of
-   [indname] at [params] in [ctx]: for a data family regular at [params]
+(* Whether the local facts may be derived from the inverse of [indname] at [params] in [ctx]: for a data family regular at [params]
    and not a subset at the declaration, or a [Prop]-sorted family with an
    inverse that has a branch. *)
 let optional_scope ctx indname params =
@@ -503,12 +478,12 @@ let inverse_antecedent tm body =
    whole; so a bare unsolved field is solved by the formal and any other
    pattern is a residual, and no clash occurs.  A data family states the
    index equations only with [opt_precise_inversion]. *)
-let root_match ~simplify tm br =
+let root_match tm br =
   let open Spec_rules in
   let targets = List.map (fun x -> PVar x) (informative_names tm.tm_formals) in
   if not (opt_precise_inversion || br.br_spine = None) then
     ([], [])
-  else if simplify then
+  else if !opt_inversion_simplification then
     match match_indices ~local_eqs:no_local_equalities ~targets br with
     | (Some (solved, residual), _) -> (solved, residual)
     | (None, _) ->
@@ -523,9 +498,7 @@ let root_match ~simplify tm br =
 let inverse_alternatives tm =
   List.map
     (fun br ->
-       let (solved, residual) =
-         root_match ~simplify:!opt_inversion_simplification tm br
-       in
+       let (solved, residual) = root_match tm br in
        Spec_rules.alternative ~subject:tm.Spec_rules.tm_subject br solved
          residual)
     tm.Spec_rules.tm_branches
@@ -534,8 +507,8 @@ let inverse_alternatives tm =
    alternatives [alternatives]: their disjunction under the antecedent of
    the inverse ([inverse_antecedent]). *)
 let inverse_rule tm alternatives =
-  Spec_rules.rule ~outer:(inverse_antecedent tm) ~atom:tm.Spec_rules.tm_atom
-    (Spec_rules.inverse_consequent alternatives)
+  inverse_antecedent tm
+    (Spec_rules.inverse_body ~atom:tm.Spec_rules.tm_atom alternatives)
 
 (* The formula of the generic inverse from its template [tm]: one empty
    alternative where [ts_states_nothing], and otherwise those of the
@@ -548,19 +521,11 @@ let inverse_formula stages tm =
        inverse_alternatives tm)
 
 (******************************************************************************)
-(* The cover of a family *)
+(* The index positions of a family *)
 
 (* What an informative index position is, by its type at the declaration's
    formal parameters ([index_position]). *)
 type index_position = Data_position | Type_index | Not_stable
-
-(* [declaration_cover] by inductive name, kept as the templates are. *)
-let declaration_covers :
-      (string,
-       Spec_rules.candidate Spec_rules.leaf list cached_translation
-       * string list)
-        Hashtbl.t =
-  Hashtbl.create 64
 
 (* The position of an index whose type at the declaration's formal
    parameters is [ty]: a data position where [ty] is a saturated application
@@ -577,319 +542,6 @@ let index_position ty =
        Data_position
     | _ -> Not_stable
 
-(* A node of the cover of a family.  [nd_ctx] binds the declaration's formal
-   parameters and the node's variables, proofs included, innermost first;
-   [nd_variables] are its variables in context order with what the
-   candidate's antecedent states of each; [nd_targets] has one pattern per
-   informative index position; [nd_side] tells whether building it, or a
-   node above it, added an axiom that the template does not deliver. *)
-type cover_node = {
-  nd_ctx : coqcontext;
-  nd_variables : Spec_rules.formal list;
-  nd_targets : Spec_rules.pat list;
-  nd_side : bool;
-}
-
-(* The constructors of the type [I qs] of the variable [k] of [node], with
-   the number of parameters of [I] and [qs], where [k] is at a data position
-   of a non-indexed inductive; [None] otherwise.  The constructors are all
-   declared: [k] is split only where a target holds a [PCtor] of [I], and
-   the declarations only grow until the caches holding the patterns are
-   cleared. *)
-let split_type node k =
-  match List.assoc_opt k node.nd_ctx with
-  | Some ty when index_position ty = Data_position ->
-     begin match inductive_application ty with
-     | Some ((constrs, params_num, _, _), qs)
-          when List.length qs = params_num ->
-        Some (constrs, params_num, qs)
-     | _ -> None
-     end
-  | _ -> None
-
-(* The child of [node] at its variable [k] for the constructor [cname] of
-   its type [I qs] ([split_type]): the fresh fields of [cname] at [qs] take
-   the place of [k] in the context, and [cname qs fields] that of [k] in the
-   later types; the translated constructor term's pattern replaces [k] in
-   the targets, as translation commutes with substitution.  There is a
-   child only where that pattern is the constructor over the informative
-   fields, and none, with nothing translated, where [cname qs fields] has
-   no constructor pattern ([Coq_erasure.constructor_argument_mask]).  With
-   [guards] each field and each later variable whose type
-   mentions [k] is stated as the generic inverse states a formal; without
-   ClosureGuards the proofs are cast, the latest first.  The child is built
-   on trial: its cache entries stay, so with the pattern rules set a
-   problem can lack a link between lifts that it states without them.  A
-   child that added an axiom not in [delivered] is side. *)
-let cover_child ~guards ~delivered node k (params_num, qs) cname =
-  let open Spec_rules in
-  let casting = guards && not !opt_closure_guards in
-  let (_, fields) =
-    Coq_erasure.constructor_index_data qs params_num cname
-  in
-  if Coq_erasure.constructor_argument_mask
-       ~varying:(informative_names node.nd_variables @ List.map fst fields)
-       (List.rev fields @ node.nd_ctx) cname (qs @ mk_vars fields) = None
-  then None else
-  let ctor = mk_long_app (Const cname) (qs @ mk_vars fields) in
-  (* [casts] with the proof [y] of [ty] cast before the proofs it holds *)
-  let cast_proof casts y ty =
-    if casting then fun tm -> casts (subst_proof y ty tm) else casts
-  in
-  (* the variable [x] of [ty], bound last in [ctx], as the candidates state
-     it, a proof where [proof] *)
-  let state ctx casts x ty ~proof =
-    if proof then
-      begin
-        if casting then prop_to_formula ctx (casts ty)
-        else make_guard ctx ty (Var x)
-      end >>= fun premise ->
-      return (Proof (x, premise))
-    else
-      make_guard ctx (casts ty) (Var x) >>= fun guard ->
-      return (Informative (x, Some guard))
-  in
-  (* the child's context so far, the innermost first, the casts of its
-     proofs, the node's variables not met yet, the child's variables and
-     its informative fields, the latest first, after the fields [fields] *)
-  let rec add_fields (ctx, casts, variables, formals, informative) fields =
-    match fields with
-    | [] -> return (ctx, casts, variables, formals, informative)
-    | (y, ty) :: fields' ->
-       let ctx' = (y, ty) :: ctx in
-       let proof = Coq_typing.check_prop ctx ty in
-       let informative' = if proof then informative else y :: informative in
-       begin
-         if guards then
-           state ctx' casts y ty ~proof >>= fun formal -> return [formal]
-         else if proof then return []
-         else return [Informative (y, None)]
-       end >>= fun formal ->
-       add_fields
-         (ctx', (if proof then cast_proof casts y ty else casts), variables,
-          formal @ formals, informative')
-         fields'
-  in
-  (* the same after the node's context [entries], the outermost first *)
-  let rec walk ((ctx, casts, variables, formals, informative) as acc)
-      entries =
-    match entries with
-    | [] -> return acc
-    | (x, ty) :: entries' ->
-       let (formal, variables') =
-         match variables with
-         | formal :: rest when formal_name formal = x -> (Some formal, rest)
-         | _ -> (None, variables)
-       in
-       if x = k then
-         add_fields (ctx, casts, variables', formals, informative) fields
-         >>= fun acc -> walk acc entries'
-       else
-         let rewritten = var_occurs k ty in
-         let ty = if rewritten then substvar k ctor ty else ty in
-         let ctx' = (x, ty) :: ctx in
-         begin match formal with
-         | Some (Informative (_, Some _)) when rewritten ->
-            state ctx' casts x ty ~proof:false >>= fun f -> return [f]
-         | Some (Proof _) when rewritten ->
-            state ctx' casts x ty ~proof:true >>= fun f -> return [f]
-         | Some formal -> return [formal]
-         | None -> return []
-         end >>= fun formal ->
-         let proof =
-           casting &&
-             match formal with
-             | [Proof _] -> true
-             | [Informative _] -> false
-             | _ -> Coq_typing.check_prop ctx ty
-         in
-         walk
-           (ctx', (if proof then cast_proof casts x ty else casts),
-            variables', formal @ formals, informative)
-           entries'
-  in
-  let build () =
-    walk ([], Fun.id, node.nd_variables, [], []) (List.rev node.nd_ctx)
-    >>= fun (ctx, _, _, formals, informative) ->
-    let fields = List.rev informative in
-    pat_of ctx ~varying:(informative_names formals) ~vars:fields ctor
-    >>= fun p ->
-    return
-      (match p with
-       | PCtor (d, _, args)
-            when d = cname && args = List.map (fun y -> PVar y) fields ->
-          Some
-            { nd_ctx = ctx;
-              nd_variables = List.rev formals;
-              nd_targets = List.map (subst_pat k p) node.nd_targets;
-              nd_side = node.nd_side }
-       | _ -> None)
-  in
-  let ((child, axioms), _) =
-    speculate_translation (fun () -> Hashing.without_registrations build)
-  in
-  Option.map
-    (fun child ->
-       { child with
-         nd_side =
-           child.nd_side ||
-             List.exists (fun (name, _) -> not (delivered name)) (axioms []) })
-    child
-
-(* The split of [node] at its variable [k] ([Spec_rules.cover_oracle]):
-   [None] where [k] has no type to split, and otherwise a child per
-   constructor [c] of its type [I qs], in declaration order.  The work of a
-   child is counted in term nodes with nothing translated: the declared type
-   of [c], plus [qs] and the types after [k] that mention [k], which are
-   summed once per split and charged with every child. *)
-let cover_split ~guards ~delivered node k =
-  match split_type node k with
-  | None -> None
-  | Some (constrs, params_num, qs) ->
-     let shared =
-       lazy
-         (let rec rewritten work ctx =
-            match ctx with
-            | (x, _) :: _ when x = k -> work
-            | (_, ty) :: ctx' ->
-               rewritten
-                 (if var_occurs k ty then work + term_size ty else work) ctx'
-            | [] ->
-               internal_error
-                 ("no variable " ^ k ^ " in the context of a node")
-          in
-          List.fold_left (fun work q -> work + term_size q)
-            (rewritten 0 node.nd_ctx) qs)
-     in
-     Some
-       (Seq.map
-          (fun c ->
-             { Spec_rules.ch_work =
-                 term_size (coqdef_type (Defhash.find c)) + Lazy.force shared;
-               ch_build =
-                 (fun () ->
-                    cover_child ~guards ~delivered node k (params_num, qs) c)
-             })
-          (List.to_seq constrs))
-
-(* The visit of [node] of the cover of the family of the template [tm],
-   whose branches solve [root_solved] fields each at the root.  The
-   template is refreshed, so that no two candidates share a name, and put
-   at the node; each branch that does not clash at the node's targets
-   contributes its alternative.  The candidate is their rule, the negated
-   atom where none survives; its consequent states nothing that its
-   antecedent states and hoists the conjuncts all alternatives share.  A
-   survivor that leaves a residual [k = d(...)] demands a split of [k]. *)
-let cover_visit tm root_solved node =
-  let open Spec_rules in
-  let at =
-    template_at_targets (refresh_template tm)
-      ~params:(List.map formal_name tm.tm_params)
-      ~variables:node.nd_variables ~targets:node.nd_targets
-  in
-  let premises =
-    List.filter_map
-      (function Informative (_, guard) -> guard | Proof (_, p) -> Some p)
-      (at.tm_params @ at.tm_formals)
-  in
-  let survivors =
-    List.filter_map
-      (fun (br, solved_at_root) ->
-         Option.map
-           (fun (solved, residual) -> (br, solved, residual, solved_at_root))
-           (fst
-              (match_indices ~local_eqs:no_local_equalities
-                 ~targets:node.nd_targets br)))
-      (List.combine at.tm_branches root_solved)
-  in
-  let demands =
-    List.concat_map
-      (fun (_, _, residual, _) ->
-         List.filter_map
-           (function (PVar k, PCtor _) -> Some k | _ -> None)
-           residual)
-      survivors
-  in
-  let alternatives =
-    List.map
-      (fun (br, solved, residual, _) ->
-         alternative ~subject:at.tm_subject br solved residual)
-      survivors
-  in
-  let consequent = pattern_consequent ~premises alternatives in
-  let rule = rule ~outer:(inverse_antecedent at) ~atom:at.tm_atom consequent in
-  { vs_demands = Hhlib.sort_uniq String.compare demands;
-    vs_size = term_size rule;
-    vs_clauses = clause_estimate rule;
-    vs_candidate =
-      { cd_eliminated =
-          List.length tm.tm_branches - List.length survivors;
-        cd_solved =
-          List.fold_left
-            (fun n (_, solved, _, solved_at_root) ->
-               n + List.length solved - solved_at_root)
-            0 survivors;
-        cd_recursive =
-          List.concat_map (fun alt -> alt.alt_recursive) alternatives;
-        cd_states_nothing = (consequent = Nothing);
-        cd_side = node.nd_side;
-        cd_rule = rule } }
-
-(* The cover of the family [indname], whose arity telescope is [args],
-   walked from the declaration's template at the root under the limits of
-   [Coq_transl_opts], relative to the size and clause estimate of the
-   generic inverse.  Every candidate is charged, so the cover is the same
-   whichever pattern-rule switch is set.  A child is side against the
-   axioms of the template.  It is called where [optional_scope] holds and
-   the family has an index, so the generic inverse states the
-   alternatives of the branches. *)
-let make_cover indname args =
-  let open Spec_rules in
-  let (template, axioms) = declaration_template indname in
-  match template with
-  | None -> internal_error ("no template of " ^ indname)
-  | Some tm ->
-     let inverse =
-       let fm = inverse_rule tm (inverse_alternatives tm) in
-       (term_size fm, clause_estimate fm)
-     in
-     let names = List.map formal_name (tm.tm_params @ tm.tm_formals) in
-     let renaming =
-       dsubst (List.map2 (fun (a, _) x -> (a, lazy (Var x))) args names)
-     in
-     let variables =
-       List.filter
-         (function Informative _ -> true | Proof _ -> false)
-         tm.tm_formals
-     in
-     let root =
-       { nd_ctx =
-           List.rev (List.map2 (fun (_, ty) x -> (x, renaming ty)) args names);
-         nd_variables = variables;
-         nd_targets = List.map (fun f -> PVar (formal_name f)) variables;
-         nd_side = false }
-     in
-     let root_solved =
-       List.map
-         (fun br -> List.length (fst (root_match ~simplify:true tm br)))
-         tm.tm_branches
-     in
-     let guards = !opt_closure_guards || not (inversion_omits_guards ()) in
-     let delivered =
-       let names = Hhlib.strset_from_lst (List.map fst (axioms [])) in
-       fun name -> Hhlib.StringSet.mem name names
-     in
-     (walk_cover ~inverse
-        { co_targets = (fun node -> node.nd_targets);
-          co_work =
-            (fun node ->
-               visit_work tm ~local_eqs:no_local_equalities
-                 ~targets:node.nd_targets);
-          co_visit = cover_visit tm root_solved;
-          co_split = cover_split ~guards ~delivered }
-        root,
-      axioms)
-
 (* The positions of the informative indices of a family whose arity
    telescope is [args], its [params_num] parameters first, at the
    declaration's formal parameters ([index_position]), in order. *)
@@ -901,103 +553,26 @@ let informative_positions args params_num =
           (List.rev (Hhlib.take params_num args)) index_formals)
        index_formals)
 
-(* The cover of the family [indname] ([make_cover]), or [None] where
-   [optional_scope] does not hold at its formal parameters, it has no index,
-   or none of its informative index positions is stable or a type index.
-   A cover delivers nothing beyond its template: a child that adds an axiom
-   the template does not deliver is side, and the rule of a side node is not
-   emitted.  The walk follows only the order of the constructors and of the
-   positions, so the cover is a function of the declarations and the
-   settings, up to fresh names. *)
-let declaration_cover indname =
-  match Coq_erasure.get_inductive indname with
-  | None -> return None
-  | Some (_, params_num, arity, _) ->
-     let args = Coq_typing.get_type_args arity in
-     let (param_formals, params, index_formals) =
-       declaration_instance params_num args
-     in
-     if not (optional_scope (List.rev param_formals) indname params) then
-       return None
-     else
-       let positions = informative_positions args params_num in
-       if index_formals = [] ||
-            List.for_all (( = ) Not_stable) positions
-       then
-         return None
-       else
-         cached declaration_covers Spec_rules.refresh_cover indname
-           (fun () -> make_cover indname args)
-         >>= fun cover -> return (Some cover)
-
 (******************************************************************************)
 (* The axioms of a family *)
 
-(* The generic inverse [$_inversion_<indname>], assembled from the
-   declaration's template; the only inverse of the family whatever the
-   setting of Hammer InversionSimplification.  There is none unless every
-   constructor is declared: search filters can omit a constructor
-   independently of its inductive, and exhaustiveness over a partial list
-   of constructors would be unsound.  A family with no constructor has no
-   inverse, and a [Prop]-sorted family with no parameter and no index has
-   [$True] under its antecedent, built without reading the constructors. *)
-let add_inversion_axioms indname =
-  debug 2 (fun () -> print_endline ("add_inversion_axioms: " ^ indname));
-  let axiom stages tm =
-    add_axiom
-      (mk_axiom (Atp_names.inversion_name indname) (inverse_formula stages tm))
-  in
-  match template_stages indname declaration_instance with
-  | None | Some { ts_empty = true; _ } -> return ()
-  | Some stages when stages.ts_states_nothing ->
-     stages.ts_build ~branches:false >>= axiom stages
-  | Some stages ->
-     cached_template indname (fun () ->
-       stages.ts_build ~branches:true >>= fun tm -> return (Some tm))
-     >>= function
-     | Some tm -> axiom stages tm
-     | None -> internal_error ("no template of " ^ indname)
-
-(* The rules at the patterns of the family [indname], [Prop]-sorted or
-   data: for each leaf of its cover ([declaration_cover]) whose candidate
-   is emitted ([Spec_rules.emission], alike for both kinds of family), the
-   axiom [$_inversion_<indname>$<n>] of its rule, [n] the leaf's ordinal.
-   The root has no candidate, and a family that has no cover has no rule. *)
-let add_pattern_rules indname =
-  declaration_cover indname >>= function
-  | None -> return ()
-  | Some cover ->
-     iterM
-       (fun lf ->
-          match lf.Spec_rules.lf_visit with
-          | Some v
-               when Spec_rules.emission ~targets:lf.Spec_rules.lf_targets
-                      v.Spec_rules.vs_candidate ->
-             add_axiom
-               (mk_axiom
-                  (Atp_names.suffixed (Atp_names.inversion_name indname)
-                     (string_of_int lf.Spec_rules.lf_ordinal))
-                  v.Spec_rules.vs_candidate.Spec_rules.cd_rule)
-          | _ -> return ())
-       cover
-
-(* Whether the translation states the rules at the patterns of a family,
-   [Prop]-sorted with [prop]: Hammer PredicatePatternRules selects the
-   [Prop]-sorted families, and Hammer DataPatternRules the data families. *)
-let pattern_rules_switched_on ~prop =
-  if prop then !opt_predicate_pattern_rules else !opt_data_pattern_rules
-
-(* The generic inverse of [indname], where it is switched on
-   ([inversion_switched_on]), followed, where their switch is set, by its
-   pattern rules.  The inverse comes first, so that it is assembled from
-   the template as built rather than from the refreshed cache. *)
-let add_inverse_and_pattern_rules indname ~prop =
+(* The generic inverse [$_inversion_<indname>] of [indname], [Prop]-sorted
+   with [prop], where it is switched on ([inversion_switched_on]); the only
+   inverse of the family whatever the setting of Hammer
+   InversionSimplification.  There is none unless every constructor is
+   declared: search filters can omit a constructor independently of its
+   inductive, and exhaustiveness over a partial list of constructors would
+   be unsound.  A family with no constructor has no inverse, and a
+   [Prop]-sorted family with no parameter and no index has [$True] under its
+   antecedent, built without reading the constructors. *)
+let add_inversion_axiom indname ~prop =
+  debug 2 (fun () -> print_endline ("add_inversion_axiom: " ^ indname));
   if not (inversion_switched_on indname ~prop) then return ()
   else
-    add_inversion_axioms indname >>= fun () ->
-    if pattern_rules_switched_on ~prop then add_pattern_rules indname
-    else return ()
-
-let clear_declarations () =
-  Hashtbl.clear declaration_templates;
-  Hashtbl.clear declaration_covers
+    match template_stages indname declaration_instance with
+    | None | Some { ts_empty = true; _ } -> return ()
+    | Some stages ->
+       stages.ts_build ~branches:(not stages.ts_states_nothing) >>= fun tm ->
+       add_axiom
+         (mk_axiom (Atp_names.inversion_name indname)
+            (inverse_formula stages tm))

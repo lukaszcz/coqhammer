@@ -108,13 +108,6 @@ val informative_names : formal list -> string list
    formals. *)
 val branch_at_targets : template -> targets:pat list -> branch -> branch
 
-(* [template_at_targets tm ~params ~variables ~targets] is [tm] at a node
-   of its own: at the parameters named [params] and at [targets], over the
-   variables [variables] in the place of the informative index formals. *)
-val template_at_targets :
-  template -> params:string list -> variables:formal list ->
-  targets:pat list -> template
-
 (* Local equalities prepared for the matcher ([match_indices]). *)
 type local_equalities
 
@@ -158,29 +151,9 @@ val alternative :
   subject:string option -> branch -> (string * pat) list ->
   (pat * pat) list -> alternative
 
-(* What a rule states after its family atom: the negated atom, the atom
-   implying a formula, or the atom implying [$True]. *)
-type 'a consequent =
-  | Negation
-  | Implication of 'a
-  | Nothing
-
-(* The consequent of the generic inverse over [alternatives]: their
-   disjunction, or [Negation] with no alternative. *)
-val inverse_consequent : alternative list -> coqterm consequent
-
-(* The consequent of a rule at a pattern whose antecedent states
-   [premises]: the conjuncts not among [premises], those common to every
-   alternative conjoined before their disjunction; [Negation] with no
-   alternative and [Nothing] where it states nothing. *)
-val pattern_consequent :
-  premises:coqterm list -> alternative list -> coqterm consequent
-
-(* [rule ~outer ~atom consequent] is the rule whose antecedent is [outer],
-   applied to what follows its last premise, and the family atom [atom]:
-   [outer (~ atom)], [outer (atom => c)] or [outer (atom => $True)]. *)
-val rule :
-  outer:(coqterm -> coqterm) -> atom:coqterm -> coqterm consequent -> coqterm
+(* What the generic inverse states over [alternatives]: [atom] implies their
+   disjunction, or the negated [atom] with no alternative. *)
+val inverse_body : atom:coqterm -> alternative list -> coqterm
 
 (* [clause_estimate fm] estimates the clauses of the clausal normal form of
    the first-order formula [fm] of the translation, in time linear in [fm];
@@ -238,80 +211,7 @@ val local_fact :
   inverse_clauses:int -> local_eqs:local_equalities ->
   ('n -> recursive_entry -> 'n offer) -> 'n layer -> 'n local_chain
 
-(* The visit of a node: the variables that a surviving branch demands a
-   split of; the size and the clause estimate of the node's candidate rule;
-   and the candidate, the oracle's own. *)
-type 'c visit = {
-  vs_demands : string list;
-  vs_size : int;
-  vs_clauses : int;
-  vs_candidate : 'c;
-}
-
-(* A child of a split: the work of building it, counted without building
-   anything, and the builder, which gives [None] where its constructor term
-   is not represented by a constructor pattern, which forbids the split. *)
-type 'n child = {
-  ch_work : int;
-  ch_build : unit -> 'n option;
-}
-
-(* The translation's side of a walk over nodes ['n] with candidates ['c]:
-   the target patterns of a node, the work of visiting it, its visit, and
-   the children of a split of a node at a variable, one per constructor in
-   declaration order, lazily, or [None] where the variable cannot be
-   split. *)
-type ('n, 'c) cover_oracle = {
-  co_targets : 'n -> pat list;
-  co_work : 'n -> int;
-  co_visit : 'n -> 'c visit;
-  co_split : 'n -> string -> 'n child Seq.t option;
-}
-
-(* A leaf of a cover: its ordinal, from one in breadth-first order; its
-   target patterns; and its visit, [None] for the root, which has no
-   candidate. *)
-type 'c leaf = {
-  lf_ordinal : int;
-  lf_targets : pat list;
-  lf_visit : 'c visit option;
-}
-
 (* The work, in visited term nodes, of matching every branch of [tm] at
    [targets] and assembling its alternative; saturating. *)
 val visit_work :
   template -> local_eqs:local_equalities -> targets:pat list -> int
-
-(* The leaves, in ordinal order, of the cover grown from [root],
-   breadth-first, by atomic splits within the
-   bounds [opt_spec_*] of [Coq_transl_opts], the charge of the family
-   relative to [inverse], the size and the clause estimate of the generic
-   inverse.  No leaf is partial. *)
-val walk_cover :
-  inverse:int * int -> ('n, 'c) cover_oracle -> 'n -> 'c leaf list
-
-(* The candidate rule of a leaf: the constructors eliminated, and the
-   fields solved beyond the simplified generic inverse; the occurrences of
-   the mutual block in the survivors; whether the rule states nothing;
-   whether its node or one above it added an axiom that the template does
-   not deliver; and the rule, a closed formula. *)
-type candidate = {
-  cd_eliminated : int;
-  cd_solved : int;
-  cd_recursive : recursive_entry list;
-  cd_states_nothing : bool;
-  cd_side : bool;
-  cd_rule : coqterm;
-}
-
-(* [emission ~targets c] is whether the rule of the
-   candidate [c] at [targets] is emitted: it is not side, it simplifies the
-   generic inverse, it states something, and every occurrence of the block
-   in it is known, at the same parameters, of a finite family, and descends
-   from the targets. *)
-val emission : targets:pat list -> candidate -> bool
-
-(* The leaves of a cover with every variable name of the rules, bound or
-   free, renamed injectively to a fresh name; the targets and the recursive
-   entries, which are only compared with each other, keep theirs. *)
-val refresh_cover : candidate leaf list -> candidate leaf list

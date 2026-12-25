@@ -80,8 +80,7 @@ let adjust_logops =
 let clear_declaration_caches () =
   Coq_erasure.clear ();
   Coq_typing.clear_declaration_caches ();
-  Transl_case.clear_declarations ();
-  Transl_inverse.clear_declarations ()
+  Transl_case.clear_declarations ()
 
 let adjust tm =
   let tm = adjust_logops (adjust_varnames tm) in
@@ -176,7 +175,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                 the exhaustiveness principle used after losing the old
                 packaged case split; this is covered by the split/disjunctive
                 case interderivability theorem. *)
-             add_inverse_and_pattern_rules name ~prop:true >>
+             add_inversion_axiom name ~prop:true >>
              if not opt_omit_toplevel_prop_typing_axioms then
                add_typing_axiom name (declared_type name)
              else
@@ -202,7 +201,7 @@ let add_def_axioms ((name, value, ty, srt) as def) =
                exhaustiveness principle; the split/disjunctive-case
                interderivability theorem justifies relying on it after the old
                packaged case disjunction is no longer emitted. *)
-            add_inverse_and_pattern_rules name ~prop:false
+            add_inversion_axiom name ~prop:false
           end
       end
   | _ ->

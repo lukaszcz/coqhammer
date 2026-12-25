@@ -203,13 +203,9 @@ Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
     ev n /\ v = v /\ andb b true = b.
   hammer_dump "consistency-options-default.p".
   hammer_dump "consistency-options-default.smt2".
-  Set Hammer PredicatePatternRules.
-  Set Hammer DataPatternRules.
   Set Hammer ClosureGuards.
   hammer_dump "consistency-options-on.p".
   hammer_dump "consistency-options-on.smt2".
-  Unset Hammer PredicatePatternRules.
-  Unset Hammer DataPatternRules.
   Unset Hammer ClosureGuards.
   Unset Hammer InversionGuardOmission.
   Unset Hammer InversionSimplification.

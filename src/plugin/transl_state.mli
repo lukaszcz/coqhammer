@@ -133,12 +133,5 @@ val find_or_insert_lift : string -> Hashing.canonical_key ->
 val find_or_insert_case : string -> coqcontext -> coqterm ->
   (coqcontext -> coqterm -> coqterm axioms_monad) -> coqterm axioms_monad
 
-(* [cached table refresh name make]: the value of [name] in [table], with its
-   axioms and dependencies, built by [make ()] on a miss and refreshed by
-   [refresh] on a hit. *)
-val cached :
-  (string, 'a cached_translation * string list) Hashtbl.t ->
-  ('a -> 'a) -> string -> (unit -> 'a axioms_monad) -> 'a axioms_monad
-
 (* Clears the tables, the cache of the lifts and the statistics. *)
 val clear_problem : unit -> unit

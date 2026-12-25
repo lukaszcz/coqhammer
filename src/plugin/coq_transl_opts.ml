@@ -47,19 +47,6 @@ let opt_index_terms = ref true
    rule [(?[y]: (y = t & F(y))) <=> F(t)] the axiom is equivalent to the
    one with the witnesses and the equations. *)
 let opt_inversion_simplification = ref true
-(* should a [Prop]-sorted inductive family state its inverse at the patterns
-   of the leaves of its cover?  Each leaf whose rule is emitted
-   (Spec_rules.emission) gives the axiom [$_inversion_<family>$<n>]: the
-   inverse at the leaf's index patterns, as [ev(S(S(k))) => Nat(k) &
-   ev(k)], or the negated atom where no constructor survives, as
-   [~ev(S(O))]. *)
-let opt_predicate_pattern_rules = ref false
-(* should a regular data family state its inverse at the patterns of the
-   leaves of its cover?  As [opt_predicate_pattern_rules], with each
-   surviving constructor stating the equation of the subject [w] with its
-   spine: [$HasType(w, vec(A, S(k))) => Nat(k) & ?[x, u]: (... & w =
-   vcons(A, k, x, u))]. *)
-let opt_data_pattern_rules = ref false
 (* should a hypothesis of the goal's context state the inverse of its type at
    its actual indices?  For [h : I p u], [I] a family with a generic
    inverse, the fact [$_hinv_<h>$<I>] (suffixed with the names of the
@@ -128,17 +115,6 @@ let opt_prop_def_term_eqs = true
 (* Head-reduction step budget when exposing the inductive type of a case
    scrutinee. *)
 let opt_whnf_budget = 64
-
-(* The bounds of the cover of a family's index patterns
-   (Spec_rules.walk_cover).  A variable is split only below fewer than
-   [opt_spec_depth] constructor layers along its index path.  All candidate
-   rules of a family, emitted or not, are charged against the factors times
-   the size and the clause estimate of its generic inverse.  The walk visits
-   at most [opt_spec_cover_work] term nodes. *)
-let opt_spec_depth = 2
-let opt_spec_family_size_factor = 4
-let opt_spec_family_clause_factor = 4
-let opt_spec_cover_work = 16384
 
 (* The bounds of the local fact of a hypothesis (Spec_rules.local_fact): a
    full record of a layer holds at most [opt_spec_hyp_survivors]

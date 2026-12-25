@@ -332,8 +332,6 @@ let () =
   declare_hammer_flag "MutualFixpoints" opt_mutual_fixpoints;
   declare_hammer_flag "IndexTerms" opt_index_terms;
   declare_hammer_flag "InversionSimplification" opt_inversion_simplification;
-  declare_hammer_flag "PredicatePatternRules" opt_predicate_pattern_rules;
-  declare_hammer_flag "DataPatternRules" opt_data_pattern_rules;
   declare_hammer_flag "LocalFacts" opt_local_facts
 
 let filter_program = bool_option "FilterProgram" true

@@ -399,25 +399,6 @@ let find_or_insert_case key ctx tm make =
   end;
   lift
 
-(* The value of [name] in [table], built by [make ()] on a miss and
-   refreshed by [refresh] on a hit.  Every use adds the axioms and delivers
-   the dependencies and the lift ownership of the translation, as a cached
-   lift does. *)
-let cached table refresh name make =
-  match Hashtbl.find_opt table name with
-  | Some (entry, dependencies) ->
-     deliver_dependencies dependencies;
-     let (value, axioms) = replay entry in
-     (refresh value, axioms)
-  | None ->
-     let (entry, dependencies) =
-       collecting_dependencies (fun () -> freeze [] (make ()))
-     in
-     let dependencies = Hhlib.sort_uniq String.compare dependencies in
-     Hashing.bind_tentatively table name (entry, dependencies);
-     deliver_dependencies dependencies;
-     entry.ct_translation
-
 let clear_problem () =
   Case_dependencies.clear ();
   Lift_dependencies.clear ();

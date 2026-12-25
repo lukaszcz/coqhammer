@@ -1,5 +1,5 @@
-(* The inversion axioms of an inductive family: the template of its inverse,
-   the generic inverse, the cover and the rules at its patterns. *)
+(* The inversion axioms of an inductive family: the template of its inverse
+   and the generic inverse. *)
 
 open Coqterms
 open Transl_state
@@ -13,7 +13,7 @@ val pat_of : coqcontext -> varying:string list -> vars:string list ->
 val inverse_template : string -> coqterm list ->
   Spec_rules.template option axioms_monad
 
-(* Whether the cover and the local facts may be derived from the inverse of
+(* Whether the local facts may be derived from the inverse of
    an inductive at the given parameters. *)
 val optional_scope : coqcontext -> string -> coqterm list -> bool
 
@@ -34,9 +34,6 @@ val index_position : coqterm -> index_position
 val informative_positions : (string * coqterm) list -> int ->
   index_position list
 
-(* The generic inverse of an inductive, [Prop]-sorted with [prop], and its
-   pattern rules, where they are switched on. *)
-val add_inverse_and_pattern_rules : string -> prop:bool -> unit axioms_monad
-
-(* Drops the templates and the covers. *)
-val clear_declarations : unit -> unit
+(* The generic inverse of an inductive, [Prop]-sorted with [prop], where it
+   is switched on. *)
+val add_inversion_axiom : string -> prop:bool -> unit axioms_monad

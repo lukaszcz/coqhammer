@@ -174,46 +174,16 @@ let solution_substitution solutions =
   in
   (term, var)
 
-(* The substitution ([solution_substitution]) that puts [tm] at the
-   parameters [params] and at [targets], one per informative index
-   formal. *)
-let instance_substitution tm ~params ~targets =
-  let param_formals = List.map formal_name tm.tm_params in
-  let formals = informative_names tm.tm_formals in
-  solution_substitution
-    (List.filter
-       (fun (x, p) -> p <> PVar x)
-       (List.combine param_formals (List.map (fun p -> PVar p) params)
-        @ List.combine formals targets))
-
 (* No field of [br] may occur free in a target.  The parameter formals and
    the field names are kept; the atom and the subject are the caller's. *)
 let branch_at_targets tm ~targets br =
-  let params = List.map formal_name tm.tm_params in
-  let (term, var) = instance_substitution tm ~params ~targets in
-  map_branch ~term ~var ~name:Fun.id br
-
-(* The informative index formals are replaced by [variables], followed by
-   the proof formals; the subject is kept.  No field of a branch may occur
-   in a target or be named as one of [params] or [variables], which the
-   substitution would confuse with it. *)
-let template_at_targets tm ~params ~variables ~targets =
-  let (term, var) = instance_substitution tm ~params ~targets in
-  let formal name = function
-    | Informative (_, g) -> Informative (name, Option.map term g)
-    | Proof (_, prop) -> Proof (name, term prop)
+  let (term, var) =
+    solution_substitution
+      (List.filter
+         (fun (x, p) -> p <> PVar x)
+         (List.combine (informative_names tm.tm_formals) targets))
   in
-  { tm with
-    tm_params = List.map2 (fun f p -> formal p f) tm.tm_params params;
-    tm_formals =
-      variables
-      @ List.filter_map
-          (function
-            | Proof (x, _) as f -> Some (formal x f)
-            | Informative _ -> None)
-          tm.tm_formals;
-    tm_atom = term tm.tm_atom;
-    tm_branches = List.map (map_branch ~term ~var ~name:Fun.id) tm.tm_branches }
+  map_branch ~term ~var ~name:Fun.id br
 
 (* A count at the cap stands for every count from the cap up.  A sum of two
    counts is below [max_int], and a product is checked before it is
@@ -600,24 +570,22 @@ let shared_conjuncts alternatives =
   | _ :: _ :: _ -> common_conjuncts alternatives
   | _ -> []
 
-type 'a consequent =
-  | Negation
-  | Implication of 'a
-  | Nothing
-
-let inverse_consequent alternatives =
+let inverse_body ~atom alternatives =
   match alternatives with
-  | [] -> Negation
+  | [] -> mk_not atom
   | _ ->
-     Implication
+     mk_impl atom
        (join_right mk_or (List.map formula_of_alternative alternatives))
 
-(* The consequent of [pattern_consequent], read with [alg].  The parts
-   [below] close each alternative; a caller gives them only to a single
-   alternative, whose witnesses they may mention. *)
+(* The conjuncts of [alternatives] not among [premises], read with [alg],
+   those common to every alternative conjoined before their disjunction;
+   [None] where they state nothing.  Where one alternative states nothing,
+   the disjunction holds and is left out.  The parts [below] close each
+   alternative; a caller gives them only to a single alternative, whose
+   witnesses they may mention. *)
 let assemble alg ~premises ~below alternatives =
   match alternatives with
-  | [] -> Negation
+  | [] -> Some (alg.as_conjunct (Const "$False"))
   | _ ->
      let unstated c = not (List.mem c premises) in
      let hoisted = List.filter unstated (shared_conjuncts alternatives) in
@@ -625,24 +593,12 @@ let assemble alg ~premises ~below alternatives =
      let parts = List.map (kept alg ~keep ~below) alternatives in
      let hoisted = List.map alg.as_conjunct hoisted in
      match hoisted, List.mem None parts with
-     | [], true -> Nothing
-     | _, true -> Implication (join_right alg.as_and hoisted)
+     | [], true -> None
+     | _, true -> Some (join_right alg.as_and hoisted)
      | _, false ->
-        Implication
+        Some
           (List.fold_right alg.as_and hoisted
              (join_right alg.as_or (List.filter_map Fun.id parts)))
-
-(* Where one alternative states nothing, the disjunction holds and is left
-   out, leaving the shared conjuncts alone, or [Nothing]. *)
-let pattern_consequent ~premises alternatives =
-  assemble formulas ~premises ~below:[] alternatives
-
-let rule ~outer ~atom consequent =
-  outer
-    (match consequent with
-     | Negation -> mk_not atom
-     | Implication c -> mk_impl atom c
-     | Nothing -> mk_impl atom (Const "$True"))
 
 let conjoin = saturating_add
 
@@ -770,14 +726,9 @@ let rec read_attached alg at =
   match at.at_record with
   | Conjuncts cs -> Some (join_right alg.as_and (List.map alg.as_conjunct cs))
   | Alternatives alternatives ->
-     match
-       assemble alg ~premises:at.at_layer.ly_stated
-         ~below:(List.filter_map (read_attached alg) at.at_below)
-         alternatives
-     with
-     | Negation -> Some (alg.as_conjunct (Const "$False"))
-     | Implication a -> Some a
-     | Nothing -> None
+     assemble alg ~premises:at.at_layer.ly_stated
+       ~below:(List.filter_map (read_attached alg) at.at_below)
+       alternatives
 
 let record_of at = { read_with = (fun alg -> read_attached alg at) }
 
@@ -811,43 +762,8 @@ let decide layer =
   else
     common_record layer
 
-(* The cover of a family: the patterns at which the generic inverse is
-   specialized, the leaves of a tree of index tuples grown from the
-   informative index formals by splitting a variable into one child per
-   constructor of its type.  The walk reaches the translation through an
-   oracle. *)
-
-type 'c visit = {
-  vs_demands : string list;
-  vs_size : int;
-  vs_clauses : int;
-  vs_candidate : 'c;
-}
-
-type 'n child = {
-  ch_work : int;
-  ch_build : unit -> 'n option;
-}
-
-(* [co_split] decides from the declarations, with nothing translated.  The
-   work of a child is the term nodes that building it reads (see the
-   translation's [cover_split]). *)
-type ('n, 'c) cover_oracle = {
-  co_targets : 'n -> pat list;
-  co_work : 'n -> int;
-  co_visit : 'n -> 'c visit;
-  co_split : 'n -> string -> 'n child Seq.t option;
-}
-
-type 'c leaf = {
-  lf_ordinal : int;
-  lf_targets : pat list;
-  lf_visit : 'c visit option;
-}
-
 (* The targets are counted at their unfolding ([unfolded_size]) once per
-   branch.  Preparing the equalities and building a node are charged
-   elsewhere, the latter as the work of its [child]. *)
+   branch.  Preparing the equalities is charged elsewhere. *)
 let visit_work tm ~local_eqs ~targets =
   let targets_size = unfolded_sizes local_eqs targets in
   let item_size = function
@@ -862,166 +778,6 @@ let visit_work tm ~local_eqs ~targets =
              + match br.br_spine with Some t -> term_size t | None -> 0)))
     (term_size tm.tm_atom) tm.tm_branches
 
-(* The variables of [targets] that are patterns themselves, left to right,
-   each once. *)
-let pat_variables targets =
-  let rec walk acc p =
-    match p with
-    | PVar x -> if List.mem x acc then acc else x :: acc
-    | PCtor (_, _, fs) -> List.fold_left walk acc fs
-    | PStuck _ -> acc
-  in
-  List.rev (List.fold_left walk [] targets)
-
-(* A node of the walk; only the root has no visit. *)
-type ('n, 'c) entry = {
-  en_node : 'n;
-  en_demands : string list;
-  en_visit : 'c visit option;
-  en_layers : (string * int) list;
-}
-
-(* The size and clause estimate of a node. *)
-let charge entry =
-  match entry.en_visit with
-  | Some v -> (v.vs_size, v.vs_clauses)
-  | None -> (0, 0)
-
-(* The children of a split, or why the first failing one failed. *)
-type ('n, 'c) split =
-  | Children of ('n, 'c) entry list
-  | Unrepresented
-  | Out_of_work
-
-(* A node is split at its leftmost variable that a survivor demands, that
-   stands below fewer than [opt_spec_depth] constructor layers (those of
-   the root at layer zero) and that [co_split] splits with every child
-   represented.  A child is built only once its work is charged, and
-   visited only once its visit's work is.  The split is atomic: it is
-   admitted where every child is visited and the charge of the family, the
-   node's own replaced by its children's, is within both allowances;
-   otherwise the node is a leaf and the children built are dropped.
-
-   When the work runs out, the node being split and the queue become
-   leaves; each of these was visited when its parent's split was admitted,
-   so no leaf is partial.  Only the root can be stopped before its visit,
-   and it is then the only leaf. *)
-let walk_cover ~inverse:(inverse_size, inverse_clauses) oracle root =
-  let open Coq_transl_opts in
-  let size_allowance =
-    saturating_mul opt_spec_family_size_factor inverse_size
-  and clause_allowance =
-    saturating_mul opt_spec_family_clause_factor inverse_clauses
-  in
-  let work = ref 0 in
-  (* [cost] charged, if it fits in what is left *)
-  let afford cost =
-    cost <= opt_spec_cover_work - !work && (work := !work + cost; true)
-  in
-  let leaves = ref [] in
-  let leaf entry =
-    leaves :=
-      { lf_ordinal = List.length !leaves + 1;
-        lf_targets = oracle.co_targets entry.en_node;
-        lf_visit = entry.en_visit }
-      :: !leaves
-  in
-  (* a count at the cap is within no allowance *)
-  let fits count allowance =
-    count < clause_estimate_cap && count <= allowance
-  in
-  let layer entry x =
-    match List.assoc_opt x entry.en_layers with Some l -> l | None -> 0
-  in
-  let split entry k children =
-    let rec next acc children =
-      match children () with
-      | Seq.Nil -> Children (List.rev acc)
-      | Seq.Cons (child, rest) ->
-         if not (afford child.ch_work) then Out_of_work else
-         match child.ch_build () with
-         | None -> Unrepresented
-         | Some node ->
-            if not (afford (oracle.co_work node)) then Out_of_work else
-            let v = oracle.co_visit node in
-            let layers =
-              List.map
-                (fun x ->
-                   (x,
-                    match List.assoc_opt x entry.en_layers with
-                    | Some l -> l
-                    | None -> layer entry k + 1))
-                (pat_variables (oracle.co_targets node))
-            in
-            next
-              ({ en_node = node; en_demands = v.vs_demands;
-                 en_visit = Some v; en_layers = layers } :: acc)
-              rest
-    in
-    next [] children
-  in
-  (* [(size, clauses)] is the charge of the family *)
-  let rec walk (size, clauses) queue =
-    match queue with
-    | [] -> ()
-    | entry :: rest ->
-       let stay () = leaf entry; walk (size, clauses) rest in
-       let below =
-         List.filter
-           (fun x ->
-              List.mem x entry.en_demands && layer entry x < opt_spec_depth)
-           (pat_variables (oracle.co_targets entry.en_node))
-       in
-       let out_of_work () = List.iter leaf queue in
-       (* the split at the first of [ks] that the oracle can split, tried
-          while some work is left *)
-       let rec attempt ks =
-         match ks with
-         | [] -> stay ()
-         | _ :: _ when !work >= opt_spec_cover_work -> out_of_work ()
-         | k :: ks' ->
-            match oracle.co_split entry.en_node k with
-            | None -> attempt ks'
-            | Some children ->
-               match split entry k children with
-               | Unrepresented -> attempt ks'
-               | Out_of_work -> out_of_work ()
-               | Children children ->
-                  let (own_size, own_clauses) = charge entry in
-                  let (size', clauses') =
-                    List.fold_left
-                      (fun (s, c) child ->
-                         let (s', c') = charge child in
-                         (saturating_add s s', saturating_add c c'))
-                      (size - own_size, clauses - own_clauses) children
-                  in
-                  if fits size' size_allowance &&
-                       fits clauses' clause_allowance
-                  then walk (size', clauses') (rest @ children)
-                  else stay ()
-       in
-       attempt below
-  in
-  let root_entry demands =
-    { en_node = root; en_demands = demands; en_visit = None;
-      en_layers =
-        List.map (fun x -> (x, 0)) (pat_variables (oracle.co_targets root)) }
-  in
-  if afford (oracle.co_work root) then
-    walk (0, 0) [root_entry (oracle.co_visit root).vs_demands]
-  else
-    leaf (root_entry []);
-  List.rev !leaves
-
-type candidate = {
-  cd_eliminated : int;
-  cd_solved : int;
-  cd_recursive : recursive_entry list;
-  cd_states_nothing : bool;
-  cd_side : bool;
-  cd_rule : coqterm;
-}
-
 type side = Antecedent | Consequent
 
 (* Whether [d] is a constructor of an inductive, not a coinductive, type. *)
@@ -1031,9 +787,9 @@ let finite_ctor d =
 (* The size of the tuple [ps] and the occurrences of its variables, one per
    occurrence.  An opaque part counts one with no occurrence in an
    antecedent, the least a term counts, and gives [None] in a consequent.
-   With [rigid], a stuck constant that is a pattern itself counts as a
+   A stuck constant (a hypothesis) that is a pattern itself counts as a
    variable, its occurrence the term [Const c]. *)
-let tuple_measure side ~rigid ps =
+let tuple_measure side ps =
   let node = Some (1, []) in
   let opaque () =
     match side with Antecedent -> node | Consequent -> None
@@ -1053,7 +809,7 @@ let tuple_measure side ~rigid ps =
   let rec pattern p =
     match p with
     | PVar x -> Some (1, [Var x])
-    | PStuck (Const _ as t) when rigid -> Some (1, [t])
+    | PStuck (Const _ as t) -> Some (1, [t])
     | PCtor (d, qs, fs) when finite_ctor d ->
        List.fold_left
          (fun acc arg -> add acc (add node arg)) node
@@ -1072,10 +828,10 @@ let tuple_measure side ~rigid ps =
    the equations of a function can rewrite a stuck term, and an equation
    such as [s = cons a s] is consistent for a coinductive type.  The tuples
    may be of different lengths, as for two families of one mutual block. *)
-let measured_descent ~rigid antecedent consequent =
+let measured_descent antecedent consequent =
   match
-    tuple_measure Antecedent ~rigid antecedent,
-    tuple_measure Consequent ~rigid consequent
+    tuple_measure Antecedent antecedent,
+    tuple_measure Consequent consequent
   with
   | Some (a, xs), Some (c, ys) ->
      let count x zs = List.length (List.filter (( = ) x) zs) in
@@ -1084,24 +840,16 @@ let measured_descent ~rigid antecedent consequent =
 
 (* Whether [re] is known, at the same parameters, of a finite family, and
    its indices, as [read] gives them, descend from [targets]. *)
-let descending ~rigid ~read ~targets re =
+let descending ~read ~targets re =
   re.re_same_params && Coq_erasure.finite_inductive re.re_family &&
     match Option.bind re.re_indices read with
-    | Some indices -> measured_descent ~rigid targets indices
+    | Some indices -> measured_descent targets indices
     | None -> false
-
-let emission ~targets c =
-  not c.cd_side && (c.cd_eliminated <> 0 || c.cd_solved <> 0) &&
-  not c.cd_states_nothing &&
-  List.for_all
-    (descending ~rigid:false ~read:(fun indices -> Some indices) ~targets)
-    c.cd_recursive
 
 (* The fact is the first layer's full record where it is within the
    allowances, else its common conjuncts where they are.  Below a full
    record of one survivor, the chain visits breadth-first the recursive
-   entries of the survivor that descend as for [emission], but with a stuck
-   constant (a hypothesis) counted as a variable and both tuples unfolded
+   entries of the survivor that descend ([descending]), both tuples unfolded
    by [local_eqs]; nothing instantiates the constants of a chain, so the
    measure of the targets strictly decreases along it.  A layer is attached
    as a conjunct inside the witnesses of the alternative above it, whose
@@ -1148,7 +896,7 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
        let targets = List.map (unfolded_pattern local_eqs) targets in
        List.filter_map
          (fun re ->
-            if descending ~rigid:true ~read ~targets re then Some (at, re)
+            if descending ~read ~targets re then Some (at, re)
             else None)
          alt.alt_recursive
     | Alternatives _ | Conjuncts _ -> []
@@ -1214,33 +962,3 @@ let local_fact ~inverse_clauses ~local_eqs offer root =
        match common_record root with
        | Some common -> common_fact common
        | None -> no_fact
-
-(* every variable name, bound or free, replaced by [rename] of it *)
-let rename_names rename =
-  map_coqterm (fun _ tm ->
-    match tm with
-    | Var x -> Var (rename x)
-    | Lam (x, ty, body) -> Lam (rename x, ty, body)
-    | Prod (x, ty, body) -> Prod (rename x, ty, body)
-    | Quant (op, (x, ty, body)) -> Quant (op, (rename x, ty, body))
-    | Let (value, (x, ty, body)) -> Let (value, (rename x, ty, body))
-    | Fix (cft, k, recargs, names, types, bodies) ->
-       Fix (cft, k, recargs, List.map rename names, types, bodies)
-    | _ -> tm)
-
-(* A name gets one fresh name, the same at every occurrence in the
-   cover. *)
-let refresh_cover cover =
-  let renaming = Hashtbl.create 16 in
-  let rename x = Hhlib.find_or_add renaming x (fun () -> refresh_varname x) in
-  let term = rename_names rename in
-  List.map
-    (fun lf ->
-       { lf with
-         lf_visit =
-           Option.map
-             (fun v ->
-                let c = v.vs_candidate in
-                { v with vs_candidate = { c with cd_rule = term c.cd_rule } })
-             lf.lf_visit })
-    cover
