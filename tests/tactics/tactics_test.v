@@ -1316,6 +1316,76 @@ Proof.
 Qed.
 End AbstractTransport.
 
+(* Without UIPAxiom there is only UIP for types with decidable equality. *)
+Unset Hammer UIPAxiom.
+
+Lemma uip_transport_no_axiom :
+  forall (P : nat -> Set) (a : nat) (e : a = a) (x : P a),
+    eq_rect a P x a e = x.
+Proof.
+  sauto dep: on.
+Qed.
+
+Goal forall (A : Type) (P : A -> Set) (a : A) (e : a = a) (x : P a),
+    eq_rect a P x a e = x.
+Proof.
+  Fail sauto dep: on.
+Abort.
+
+Inductive dvec (A : Type) : nat -> Type :=
+| dnil : dvec A 0
+| dcons : forall n, A -> dvec A n -> dvec A (S n).
+
+Goal forall (A : Type) (v : dvec A 0), v = dnil A.
+Proof.
+  Fail sauto dep: on.
+  Set Hammer UIPAxiom.
+  sauto dep: on.
+Qed.
+
+(* The premise of the constructor has the name of the inverted hypothesis. *)
+Inductive dvec_all (A : Type) (P : A -> Prop) : forall n, dvec A n -> Prop :=
+| dnil_all : dvec_all A P 0 (dnil A)
+| dcons_all : forall n x v, P x -> dvec_all A P n v -> dvec_all A P (S n) (dcons A n x v).
+
+Lemma dep_inversion_premise (A : Type) (P : A -> Prop) n x (v : dvec A n) :
+  dvec_all A P (S n) (dcons A n x v) -> dvec_all A P n v.
+Proof.
+  sauto lq: on dep: on inv: dvec_all.
+Qed.
+
+(* The simple inversion ends on recursive, mutual and nested types, and keeps
+   the premises for the other ones. *)
+Module DepSimpleInversion.
+
+Inductive P : nat -> Prop := p : forall n, P (S n) -> P n.
+Inductive Q1 : nat -> Prop := q1 : forall n, Q2 (S n) -> Q1 n
+with Q2 : nat -> Prop := q2 : forall n, Q1 (S n) -> Q2 n.
+Inductive R : nat -> Prop := r : forall n l, List.Forall R (S n :: l) -> R n.
+Inductive T (A : Prop) : nat -> Prop := t : forall n, A -> T A (S n).
+
+Goal forall n, P n -> P (S (S n)).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall n, Q1 n -> Q1 (S (S n)).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall n, R n -> exists l, List.Forall R (S n :: l).
+Proof.
+  Timeout 20 sauto dep: on sinv: on.
+Qed.
+
+Goal forall A n, T A n -> A.
+Proof.
+  intros; simple_inverting_dep; assumption.
+Qed.
+
+End DepSimpleInversion.
+
 Lemma uip_unused_gate (a b : nat) (e : a = a) : b = b.
 Proof.
   Fail uip_rewrite_once.
@@ -1897,7 +1967,7 @@ Lemma lem_unfold_mixed : forall n, # n = myid2 n.
 Proof. sauto unfold: "#", myid2. Qed.
 
 (* Head aliases: an abbreviation whose RHS is a partially applied constant
-   resolves to the head constant (behavior of the former get_const_from_qualid). *)
+   resolves to the head constant. *)
 Definition myadd (n m : nat) := n + m.
 Abbreviation add0 := (myadd 0).
 
@@ -1915,3 +1985,9 @@ Lemma lem_unfold_none : forall (n : nat), n = n.
 Proof. sauto unfold: -. Qed.
 
 End UnfoldNotationTests.
+
+(* "cases:" accepts a universe polymorphic inductive type. *)
+#[universes(polymorphic)] Inductive poly_bool@{u} : Type@{u} := poly_true | poly_false.
+
+Lemma lem_cases_polymorphic : forall b, match b with poly_true => 1 | poly_false => 1 end = 1.
+Proof. sauto cases: poly_bool. Qed.

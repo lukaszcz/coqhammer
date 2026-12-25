@@ -156,23 +156,20 @@ let cleanup () =
 (* Variables must not be cached under their names: the same name may
    denote a different variable in another section or proof. *)
 
-let cached table compute def =
+(* A definition that cannot be read, such as one too deep for the stack, gets
+   [default], so that premises can still be selected from the others. *)
+let cached table default compute def =
+  let compute def = try compute def with e when recoverable e -> default in
   if hhdef_is_var def then
     compute def
   else
-    let name = get_hhdef_name def in
-    match Hashtbl.find_opt table name with
-    | Some value -> value
-    | None ->
-       let value = compute def in
-       Hashtbl.add table name value;
-       value
+    Hhlib.find_or_add table (get_hhdef_name def) (fun () -> compute def)
 
 let get_def_features_cached (def : hhdef) : string list =
-  cached features_cache get_def_features def
+  cached features_cache [] get_def_features def
 
 let get_deps_cached (def : hhdef) : string list =
-  cached deps_cache get_deps def
+  cached deps_cache [] get_deps def
 
 (* The size of a global's feature term is a property of its statement, like its
    features and its dependencies, so it is cached the same way.  Without that,
@@ -181,7 +178,7 @@ let get_deps_cached (def : hhdef) : string list =
    needed them for, and the ranking is their only later reader, so it would
    re-convert the whole candidate set each time. *)
 let get_def_size_cached (def : hhdef) : int =
-  cached sizes_cache (fun def -> hhterm_size (get_def_fea_term def)) def
+  cached sizes_cache max_int (fun def -> hhterm_size (get_def_fea_term def)) def
 
 (* A name is under one of [prefixes] if it begins with any of them.  Each
    filtered module is listed under both its legacy [Stdlib.*] name and its
@@ -209,13 +206,6 @@ type selection_ctx = {
   seed : Hhlib.StringSet.t Lazy.t;
   occ : (string, int) Hashtbl.t Lazy.t;
   dcands : hhdef list Lazy.t;
-}
-
-type selection_metadata = {
-  def_candidates : int;
-  seed_min_occ : int option;
-  seed_median_occ : int option;
-  forced_slots : int;
 }
 
 (* An accessible global that never occurs in another global's statement has no
@@ -393,19 +383,20 @@ let choose_given_lemmas (hyps : hhdef list) (defs : hhdef list) (lems : hhdef li
   in
   List.filter (fun def -> Hhlib.StringSet.mem (get_hhdef_name def) objs) defs
 
-let run_predict (ctx : selection_ctx) fname pred_num pred_method =
+let run_predict ?(command = Sys.command) (ctx : selection_ctx) fname pred_num pred_method =
   let oname = Opt.temp_file ("coqhammer_out" ^ pred_method ^ string_of_int pred_num) "" in
-  let cmd = !Opt.predict_path ^ " " ^ fname ^ "fea " ^ fname ^ "dep " ^
-    fname ^ "seq -n " ^ string_of_int pred_num ^
-    " -p " ^ pred_method ^ " " ^ Opt.stderr_redirect () ^ " < " ^ fname ^
-    "conj > " ^ oname
+  let file ext = Filename.quote (fname ^ ext) in
+  let cmd = Filename.quote !Opt.predict_path ^ " " ^ file "fea" ^ " " ^ file "dep" ^ " " ^
+    file "seq" ^ " -n " ^ string_of_int pred_num ^
+    " -p " ^ pred_method ^ " " ^ Opt.stderr_redirect () ^ " < " ^ file "conj" ^
+    " > " ^ Filename.quote oname
   in
   if !Opt.debug_mode || !Opt.gs_mode = 0 then
     Msg.info ("Running dependency prediction (" ^ pred_method ^ "-" ^
                  string_of_int pred_num ^ ")...");
   if !Opt.debug_mode then
     Msg.info cmd;
-  let ret = Sys.command cmd in
+  let ret = command cmd in
   if ret <> 0 then
     begin
       (* sh exits with 127 when the command cannot be found *)
@@ -427,20 +418,15 @@ let run_predict (ctx : selection_ctx) fname pred_num pred_method =
                              else "")))
     end;
   let ic = open_in oname in
-  try
-    let predicts =
-      Str.split (Str.regexp " ")
-        (* Cleanup is left to the handler below: doing it here too would
-           remove [oname] twice, and the second removal's [Sys_error] would
-           replace the diagnostic. *)
-        (try input_line ic with End_of_file ->
-          raise (HammerError "Predictor did not return advice."))
-    in
-    close_in ic; Sys.remove oname;
-    List.filter_map (fun name -> Hashtbl.find_opt ctx.def_tbl name) predicts
-  with e ->
-    close_in ic; Sys.remove oname;
-    raise e
+  Hhlib.protect (fun () -> close_in ic; Sys.remove oname)
+    begin fun () ->
+      match input_line ic with
+      | advice ->
+         List.filter_map (Hashtbl.find_opt ctx.def_tbl)
+           (Str.split (Str.regexp " ") advice)
+      | exception End_of_file ->
+         raise (HammerError "Predictor did not return advice.")
+    end
 
 let clean fname =
   if not !Opt.debug_mode then
@@ -472,32 +458,6 @@ let definition_slot_count ctx n =
     let ceil_eighth = n / 8 + (if n mod 8 = 0 then 0 else 1) in
     min (List.length (Lazy.force ctx.dcands)) (min max_slots ceil_eighth)
 
-let selection_metadata ctx n =
-  let occ = Lazy.force ctx.occ in
-  let seed_occurrences =
-    Hhlib.StringSet.fold
-      (fun name counts ->
-         if Hashtbl.mem ctx.def_tbl name then
-           occurrence_count occ name :: counts
-         else
-           counts)
-      (Lazy.force ctx.seed) []
-    |> List.sort compare
-  in
-  let seed_min_occ, seed_median_occ =
-    match seed_occurrences with
-    | [] -> None, None
-    | min_occ :: _ ->
-       let middle = (List.length seed_occurrences - 1) / 2 in
-       Some min_occ, Some (List.nth seed_occurrences middle)
-  in
-  {
-    def_candidates = List.length (Lazy.force ctx.dcands);
-    seed_min_occ;
-    seed_median_occ;
-    forced_slots = definition_slot_count ctx n;
-  }
-
 let merge_def_slots (ctx : selection_ctx) n predictions =
   if n <= 0 then
     []
@@ -511,13 +471,9 @@ let merge_def_slots (ctx : selection_ctx) n predictions =
 
 let predict (ctx : selection_ctx) (hyps : hhdef list) (goal : hhdef) : hhdef list =
   let fname = extract ctx hyps goal in
-  try
-    let predicted =
-      run_predict ctx fname !Opt.predictions_num !Opt.predict_method
-    in
-    let r = merge_def_slots ctx !Opt.predictions_num predicted in
-    clean fname;
-    r
-  with e ->
-    clean fname;
-    raise e
+  Hhlib.protect (fun () -> clean fname)
+    begin fun () ->
+      run_predict ~command:Parallel.command ctx fname !Opt.predictions_num
+        !Opt.predict_method
+      |> merge_def_slots ctx !Opt.predictions_num
+    end

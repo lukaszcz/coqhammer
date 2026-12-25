@@ -1,9 +1,5 @@
 module StringSet = Set.Make(String)
 
-let comp f g x = f (g x)
-
-let flip f x y = f y x
-
 let strset_from_lst lst = List.fold_left (fun a x -> StringSet.add x a) StringSet.empty lst
 
 let mk_pairs lst =
@@ -93,16 +89,10 @@ let massoc x lst =
   with Not_found ->
     None
 
-let string_contains s1 s2 =
-  let re = Str.regexp_string s2
-  in
-  try ignore (Str.search_forward re s1 0); true
-  with Not_found -> false
-
 let string_begins_with s1 s2 =
   try
     String.sub s1 0 (String.length s2) = s2
-  with _ ->
+  with Invalid_argument _ ->
     false
 
 let drop_prefix s pref =
@@ -111,6 +101,39 @@ let drop_prefix s pref =
     String.sub s plen (String.length s - plen)
   else
     s
+
+(* [f ()] with [r] set to [v], and set back when [f] returns or raises. *)
+let with_ref r v f =
+  let previous = !r in
+  r := v;
+  Fun.protect ~finally:(fun () -> r := previous) f
+
+(* [f ()], with [cleanup ()] run when [f] returns or raises.  Unlike with
+   [Fun.protect], an exception of [cleanup] propagates as itself rather than
+   as [Fun.Finally_raised]: a signal arriving meanwhile raises [Sys.Break] or
+   [Control.Timeout], which must stay recognizable as an interrupt. *)
+let protect cleanup f =
+  match f () with
+  | r -> cleanup (); r
+  | exception e ->
+     let backtrace = Printexc.get_raw_backtrace () in
+     cleanup ();
+     Printexc.raise_with_backtrace e backtrace
+
+(* [f ()] with SIGINT and SIGALRM blocked in the calling thread, so
+   that neither Ctrl-C ([Sys.Break]) nor an enclosing [Timeout] can
+   interrupt it; a signal arriving meanwhile is delivered when [f]
+   returns. *)
+let with_signals_blocked f =
+  let old = Thread.sigmask Unix.SIG_BLOCK [Sys.sigint; Sys.sigalrm] in
+  protect (fun () -> ignore (Thread.sigmask Unix.SIG_SETMASK old)) f
+
+(* The bindings of the string-keyed [tbl], in the byte order of their keys:
+   unlike the order of [Hashtbl.iter], it does not depend on the size the
+   bucket array has reached. *)
+let sorted_bindings tbl =
+  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
+    (Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl [])
 
 let rec oiter out f sep = function
     [] -> ()
@@ -121,6 +144,16 @@ let rec sfold f sep = function
     [] -> ""
   | [e] -> f e
   | h :: t -> f h ^ sep ^ sfold f sep t
+
+(* The value of [key] in [table], which is [make ()] added there if it has
+   none. *)
+let find_or_add table key make =
+  match Hashtbl.find_opt table key with
+  | Some value -> value
+  | None ->
+     let value = make () in
+     Hashtbl.add table key value;
+     value
 
 module type Memo =
   sig

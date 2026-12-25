@@ -9,6 +9,7 @@
  *	htimeout executes a command and imposes an elapsed time limit.
  *	The command is run in a separate POSIX process group so that the
  *	right thing happens with commands that spawn child processes.
+ *	On Linux the command is also terminated when the caller dies.
  *
  *	Arguments:
  * -signal
@@ -35,6 +36,9 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <stdio.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 /* Application-specific. */
 
@@ -58,6 +62,7 @@ int main(int argc, char *argv[])
 	pid_t   pid;
 	pid_t   child_pid;
 	int     status;
+        pid_t   caller = getppid();
 
 	if (argc < 3 || (time_to_run = atoi(argv[1])) <= 0)
 		usage(argv[0]);
@@ -79,6 +84,13 @@ int main(int argc, char *argv[])
 			(void) signal(SIGQUIT, terminate);
 			(void) signal(SIGTERM, terminate);
 			(void) signal(SIGALRM, terminate);
+#ifdef __linux__
+			/* The new group is out of reach of a signal to the caller's. */
+			(void) prctl(PR_SET_PDEATHSIG, SIGTERM);
+                        /* It may have died before that. */
+                        if (getppid() != caller)
+                            terminate(SIGTERM);
+#endif
 			alarm(time_to_run);
 			while ((pid = wait(&status)) != -1 && pid != child_pid)
 	    		/* void */ ;

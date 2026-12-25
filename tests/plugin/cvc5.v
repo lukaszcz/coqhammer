@@ -2,7 +2,7 @@
    the only enabled prover here and SAutoLimit 0 skips the sauto pretactic
    phase, so `hammer` succeeds only if the SMT-LIB problem is well formed,
    CVC5's unsat is recognised and the premise names in its core are read back.
-   The first goal runs the greedy schedule, the second the non-greedy
+   The first goal runs the greedy schedule, the others the non-greedy
    single-problem path. *)
 
 From Hammer Require Import Hammer.
@@ -21,3 +21,10 @@ Set Hammer GSMode 0.
 
 Lemma cvc5_add_comm : forall n m : nat, n + m = m + n.
 Proof. hammer. Qed.
+
+(* A family large enough for the translator to use constructor bits instead
+   of pairwise disequalities. *)
+Inductive tag := T0 | T1 | T2 | T3 | T4 | T5 | T6 | T7.
+
+Lemma cvc5_distinct_tags : T0 <> T7.
+Proof. hammer []. Qed.

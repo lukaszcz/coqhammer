@@ -8,5 +8,4 @@ val is_canonical_constant : string list -> string -> string -> bool
 val is_init_logic : string -> string -> bool
 val is_init_wf : string -> string -> bool
 val is_init_specif : string -> string -> bool
-val is_jmeq : string -> string -> bool
 val is_program_wf : string -> string -> bool

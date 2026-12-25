@@ -52,7 +52,7 @@ Qed.
    CVC5-specific coverage resumes immediately afterwards. *)
 Unset Hammer CVC5.
 
-Lemma le_plus : forall x:Z, x >= 0 -> x + x >= x.
+Lemma le_plus : forall x:Z, 0 <= x -> x <= x + x.
 Proof.
   hammer.
 Qed.

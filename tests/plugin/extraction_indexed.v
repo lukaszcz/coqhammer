@@ -1,5 +1,5 @@
-(* Indexed-family translation fixtures.  extraction_transl.v replays these
-   translations so check-extraction-transl.sh can assert their forded shapes. *)
+(* Indexed families whose translations extraction_transl.v dumps for
+   check-extraction-transl.sh. *)
 
 From Hammer Require Import Hammer.
 

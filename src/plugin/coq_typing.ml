@@ -46,32 +46,28 @@ let rec reify v =
    leaving a branch unpruned or a fixpoint folded is always safe. *)
 let constructor_hash : (string, bool) Hashtbl.t = Hashtbl.create 257
 
+let find_def name =
+  try Some (Defhash.find name) with e when Hammer_errors.recoverable e -> None
+
 let is_constructor name =
-  match Hashtbl.find_opt constructor_hash name with
-  | Some b -> b
-  | None ->
-     let rec target ty =
-       match ty with
-       | Prod(_, _, ty2) -> target ty2
-       | _ -> ty
-     in
-     let b =
-       match (try Some (Defhash.find name) with _ -> None) with
+  let rec target ty =
+    match ty with
+    | Prod(_, _, ty2) -> target ty2
+    | _ -> ty
+  in
+  Hhlib.find_or_add constructor_hash name
+    (fun () ->
+       match find_def name with
        | Some (_, Const c, ty, _) when c = name ->
           begin match flatten_app (target ty) with
           | Const indname, _ ->
-             begin match (try Some (Defhash.find indname) with _ -> None) with
+             begin match find_def indname with
              | Some (_, IndType(_, constrs, _), _, _) -> List.mem name constrs
              | _ -> false
              end
           | _ -> false
           end
-       | _ -> false
-     in
-     Hashtbl.add constructor_hash name b;
-     b
-
-let clear_constructor_hash () = Hashtbl.clear constructor_hash
+       | _ -> false)
 
 (* Iota for a fixpoint fires only when its recursive argument has a constructor
    at the head.  Unfolding it unconditionally is not a conversion, and on a
@@ -139,7 +135,7 @@ let eval (tm : coqterm) : coqvalue =
       end
     | Const(c) ->
       begin
-        let tm2 = try coqdef_value (Defhash.find c) with _ -> tm
+        let tm2 = Option.cata coqdef_value tm (find_def c)
         in
         if tm2 = tm then
           N (CONST c)
@@ -186,7 +182,9 @@ let eval (tm : coqterm) : coqvalue =
           begin
             let (v, args) = flatten_valapp mt2
             and df =
-              try Defhash.find indname with _ -> raise Not_found
+              match find_def indname with
+              | Some def -> def
+              | None -> raise Not_found
             in
             match df with
             | (_, IndType(_, constrs, _), indtype, indsort) ->
@@ -293,7 +291,7 @@ let rec check_prop args ctx tm =
       begin
         try
           is_prop_tgt args (coqdef_type (Defhash.find c))
-        with _ ->
+        with e when Hammer_errors.recoverable e ->
           false
       end
   | App(x, y) ->
@@ -334,6 +332,12 @@ let check_prop ctx tm =
   | App(App(Const(c), _), _) when is_bin_logop c -> true
   | _ -> check_prop [] ctx tm
 
+let is_prop ctx ty =
+  try check_prop ctx ty with e when Hammer_errors.recoverable e -> false
+
+let is_informative ctx ty =
+  try not (check_prop ctx ty) with e when Hammer_errors.recoverable e -> false
+
 let check_proof_var ctx name =
   let rec pom ctx2 =
     match ctx2 with
@@ -350,7 +354,9 @@ let check_proof_var ctx name =
   in
   pom ctx
 
-let check_type_target_is_prop ty =
+(* Whether the target of the type [ty], after its products, is a term that
+   satisfies [p]. *)
+let check_type_target p ty =
   let rec hlp v =
     match v with
     | PROD(_, (name, _, f)) ->
@@ -358,27 +364,19 @@ let check_type_target_is_prop ty =
     | FIX(_, v2, _) ->
       hlp (Lazy.force v2)
     | N (TERM tm) ->
-      Lazy.force tm = SortProp
+      p (Lazy.force tm)
     | _ ->
       false
   in
   hlp (eval ty)
 
-let check_type_target_is_type ty =
-  let rec hlp v =
-    match v with
-    | PROD(_, (name, _, f)) ->
-      hlp (f (lazy (N (VAR name))))
-    | FIX(_, v2, _) ->
-      hlp (Lazy.force v2)
-    | N (TERM tm) ->
-      let tm2 = Lazy.force tm
-      in
-      tm2 = SortSet || tm2 = SortType
-    | _ ->
-      false
-  in
-  hlp (eval ty)
+let check_type_target_is_prop = check_type_target (fun tm -> tm = SortProp)
+
+let check_type_target_is_type =
+  check_type_target (fun tm -> tm = SortSet || tm = SortType)
+
+let check_type_target_is_sort =
+  check_type_target (fun tm -> tm = SortProp || tm = SortSet || tm = SortType)
 
 let destruct_type_eval ty =
   let rec hlp v acc =
@@ -406,5 +404,31 @@ let destruct_type_app ty =
   (tgt, targs, cargs)
 
 let get_type_args ty = snd (destruct_type_eval ty)
-let get_type_target ty = fst (destruct_type ty)
 let get_type_app_target ty = let (t, _, _) = destruct_type_app ty in t
+
+let proof_parameters_hash : (string, bool list) Hashtbl.t = Hashtbl.create 257
+
+let rec proof_telescope ctx = function
+  | Prod (name, ty, body) ->
+     is_prop ctx ty :: proof_telescope ((name, ty) :: ctx) body
+  | ty ->
+     snd
+       (List.fold_left_map
+          (fun ctx (name, ty) -> ((name, ty) :: ctx, is_prop ctx ty))
+          ctx (get_type_args ty))
+
+let rec proof_parameters ctx head =
+  match head, ctx with
+  | Const name, _ ->
+     Hhlib.find_or_add proof_parameters_hash name
+       (fun () ->
+          Option.cata (fun def -> proof_telescope [] (coqdef_type def)) []
+            (find_def name))
+  | Var name, (name', ty) :: ctx' ->
+     if name = name' then proof_telescope ctx' ty
+     else proof_parameters ctx' head
+  | _ -> []
+
+let clear_declaration_caches () =
+  Hashtbl.clear constructor_hash;
+  Hashtbl.clear proof_parameters_hash

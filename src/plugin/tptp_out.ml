@@ -22,6 +22,10 @@ let tconst_hash = Hashtbl.create 100
    the preamble declares; the translation writes each name with one signature *)
 let smt_hash = Hashtbl.create 100
 
+(* The predicates that are no application of a constant: [$HasType] and the
+   constructor bits, which are fresh FOL predicates, independent of [happ]. *)
+let is_reserved_predicate c = c = "$HasType" || Atp_names.is_ctor_bit_name c
+
 (******************************************************************************)
 (* Constant hashes *)
 
@@ -37,7 +41,7 @@ let rec add_consts_to_hash tm =
         in
         begin
           match x with
-          | Const(c) ->
+          | Const(c) when not (Atp_names.is_ctor_bit_name c) ->
             let n = List.length args
             and m = try Hashtbl.find const_hash c with Not_found -> Stdlib.max_int
             in
@@ -102,7 +106,7 @@ let rec build_pred_hash tm =
     in
     begin
       match x with
-      | Const(c) when c <> "$HasType" ->
+      | Const(c) when not (is_reserved_predicate c) ->
         let n = List.length args
         in
         assert (n > 0);
@@ -145,7 +149,7 @@ let rec build_mconst_hash tm =
         in
         begin
           match x with
-          | Const(c) when not (is_logop c) && c <> "$HasType" ->
+          | Const(c) when not (is_logop c || is_reserved_predicate c) ->
             let n = List.length args
             in
             Hashtbl.replace mconst_hash (c ^ "_$a" ^ string_of_int n) (n, c)
@@ -425,6 +429,8 @@ let rec write_fol_formula out tm =
       | _ ->
         write_t out y (fun () -> write_fol_term out ty)
     end
+  | App(Const(c), x) when Atp_names.is_ctor_bit_name c ->
+      write_fol_appterm out true c [x]
   | App(_) when opt_predicate_optimization ->
       let (x, args) = flatten_app tm
       in
@@ -489,8 +495,8 @@ let write_mult_arity_axioms out =
     in
     write_named out Axiom ("$adef_" ^ k) (fun () -> hlp [] n)
   in
-  Hashtbl.iter
-    begin fun k (n, v) ->
+  List.iter
+    begin fun (k, (n, v)) ->
       if opt_always_zero_arity && not (Hashtbl.mem tconst_hash v) then
         do_write k v n 0
       else
@@ -499,7 +505,7 @@ let write_mult_arity_axioms out =
         if n <> m then
           do_write k v n m
     end
-    mconst_hash
+    (Hhlib.sorted_bindings mconst_hash)
 
 let write_type_axioms out =
   let rec hlp c lst n =
@@ -526,11 +532,11 @@ let write_type_axioms out =
       in
       hlp c (vname :: lst) (n - 1)
   in
-  Hashtbl.iter
-    begin fun c n ->
+  List.iter
+    begin fun (c, n) ->
       write_named out Axiom ("$tdef_" ^ c) (fun () -> hlp c [] n)
     end
-    tconst_hash
+    (Hhlib.sorted_bindings tconst_hash)
 
 let clear_hashes () =
   Hashtbl.clear tconst_hash;
@@ -586,12 +592,12 @@ let write_fol_problem fmt out axioms thm =
        let buf = Buffer.create 65536 in
        write_body (Buffer.add_string buf);
        out "(set-logic UF)\n(declare-sort U 0)\n";
-       Hashtbl.iter
-         begin fun f (pred, n) ->
+       List.iter
+         begin fun (f, (pred, n)) ->
            out ("(declare-fun " ^ f ^ " (" ^ String.concat " " (List.init n (fun _ -> "U")) ^
                   ") " ^ (if pred then "Bool" else "U") ^ ")\n")
          end
-         smt_hash;
+         (Hhlib.sorted_bindings smt_hash);
        out (Buffer.contents buf);
        out "(check-sat)\n"
   end;

@@ -190,7 +190,7 @@ let resolve_from_ctx_types pvars subst svars cctx_i =
    in [cctx_i] are, and nothing establishes that here.  [canonical] renames the
    context it is handed rather than deriving it from the term, so a caller
    which hash-conses a term against a context too short for it -- what
-   `case_aux_value' in coq_transl.ml guards against before lifting -- would
+   `case_aux_value' in transl_terms.ml guards against before lifting -- would
    otherwise be handed a substitution mentioning a variable neither side of the
    link equation binds. *)
 let match_instance cctx_s ctm_s cctx_i ctm_i =
@@ -230,29 +230,6 @@ type lift_link = {
   ll_subst : coqterm list; (* images of the schema's canonical variables, in order *)
 }
 
-type lift_counters = {
-  lc_registered : int;      (* register_lift calls *)
-  lc_queried : int;         (* find_lift_link calls *)
-  lc_linked_fwd : int;      (* links found with the partner as schema *)
-  lc_linked_rev : int;      (* links found with the new lift as schema *)
-  lc_attempts : int;        (* candidate match attempts *)
-  lc_filtered : int;        (* examined entries rejected by the pre-filters *)
-  lc_truncated : int;       (* find_lift_link calls that stopped at a cap,
-                               leaving entries unexamined *)
-  lc_noconst_dropped : int; (* entries dropped from the capped constant-free list *)
-}
-
-let zero_counters = {
-  lc_registered = 0;
-  lc_queried = 0;
-  lc_linked_fwd = 0;
-  lc_linked_rev = 0;
-  lc_attempts = 0;
-  lc_filtered = 0;
-  lc_truncated = 0;
-  lc_noconst_dropped = 0;
-}
-
 (* Two exact pre-filters on a candidate pair, both read off [do_match]: a
    successful match walks the schema in lockstep with the instance and stops
    early only at a schema-side [Var], which stands for a pattern variable or a
@@ -274,23 +251,6 @@ let zero_counters = {
    bindings and never fails a match, so the context types constrain nothing
    here and only the terms are measured. *)
 
-(* the number of nodes [do_match] walks; the [Case] inductive name and the
-   [Fix] indices are compared for equality rather than descended into, so they
-   contribute nothing *)
-let rec term_size tm =
-  match tm with
-  | Var _ | Const _ | IndType _ | SortProp | SortSet | SortType -> 1
-  | App(t1, t2) | Cast(t1, t2) | Equal(t1, t2)
-  | Lam(_, t1, t2) | Prod(_, t1, t2) | Quant(_, (_, t1, t2)) ->
-    1 + term_size t1 + term_size t2
-  | Let(t1, (_, t2, t3)) -> 1 + term_size t1 + term_size t2 + term_size t3
-  | Case(_, t1, t2, raw_t2, _, cs) ->
-    List.fold_left (fun n (_, u) -> n + term_size u)
-      (1 + term_size t1 + term_size t2 + term_size raw_t2) cs
-  | Fix(_, _, _, _, ts1, ts2) ->
-    let add n t = n + term_size t in
-    List.fold_left add (List.fold_left add 1 ts1) ts2
-
 (* inclusion of sorted deduplicated name lists, as [get_const_names] returns
    them (it sorts with [Stdlib.compare], which on strings is [String.compare]) *)
 let rec is_subset lst1 lst2 =
@@ -311,7 +271,8 @@ type lift_entry = {
   le_ctx : coqcontext;
   le_tm : coqterm;
   le_consts : string list; (* [get_const_names le_tm], for the subset filter *)
-  le_size : int;           (* [term_size le_tm], for the size filter *)
+  (* [term_size le_tm], for the size filter: the nodes [do_match] walks *)
+  le_size : int;
 }
 
 type lift_registry = {
@@ -330,7 +291,6 @@ type lift_registry = {
      capped. *)
   mutable lr_noconst : lift_entry list;
   mutable lr_noconst_len : int;
-  mutable lr_counters : lift_counters;
 }
 
 (* maximum number of constant-free entries kept per kind *)
@@ -370,38 +330,26 @@ let top_tag tm =
   | Quant _ -> "Quant"
   | Equal _ -> "Equal"
 
-(* one registry per lift kind ("type", "lam", "case", "fix"): lifts of
-   different kinds are never linked *)
+(* one registry per lift kind ("type", "lam"): lifts of different kinds are
+   never linked *)
 let registries : (string, lift_registry) Hashtbl.t = Hashtbl.create 8
 
 let get_registry kind =
-  try
-    Hashtbl.find registries kind
-  with Not_found ->
-    let reg = { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0;
-                lr_counters = zero_counters }
-    in
-    Hashtbl.add registries kind reg;
-    reg
+  Hhlib.find_or_add registries kind
+    (fun () ->
+       { lr_index = Hashtbl.create 128; lr_noconst = []; lr_noconst_len = 0 })
 
 let register_lift kind name cctx ctm =
   let reg = get_registry kind in
   let consts = get_const_names ctm in
   let entry = { le_name = name; le_ctx = cctx; le_tm = ctm;
                 le_consts = consts; le_size = term_size ctm } in
-  reg.lr_counters <-
-    { reg.lr_counters with lc_registered = reg.lr_counters.lc_registered + 1 };
   match consts with
   | [] ->
     if reg.lr_noconst_len >= max_noconst_entries then
-      begin
-        log 1 ("hashing: dropping constant-free " ^ kind ^ " lift " ^ name ^
-               ": the cap of " ^ string_of_int max_noconst_entries ^
-               " constant-free entries is reached");
-        reg.lr_counters <-
-          { reg.lr_counters with
-            lc_noconst_dropped = reg.lr_counters.lc_noconst_dropped + 1 }
-      end
+      log 1 ("hashing: dropping constant-free " ^ kind ^ " lift " ^ name ^
+             ": the cap of " ^ string_of_int max_noconst_entries ^
+             " constant-free entries is reached")
     else
       begin
         reg.lr_noconst <- entry :: reg.lr_noconst;
@@ -441,12 +389,11 @@ let find_lift_link kind cctx ctm =
   let consts = get_const_names ctm in
   let size = term_size ctm in
   let seen = Hashtbl.create 32 in
-  let filtered = ref 0 in
   (* A candidate is kept with the directions the pre-filters leave open: it is
      forward-viable when the partner may be the schema of the new term, and
      reverse-viable when the new term may be the schema of the partner.  A
      candidate viable in neither direction cannot match either way, so it is
-     dropped before the candidate cap and before the attempt counter. *)
+     dropped before it can count against the candidate cap. *)
   (* The buckets are walked entry by entry and the walk stops at whichever of
      the two caps it reaches first, so the caps bound the cost of the lookup
      itself: a bucket is the whole set of entries containing one constant and
@@ -493,22 +440,18 @@ let find_lift_link kind cctx ctm =
                   acc := (e, fwd, rev) :: !acc;
                   incr acc_len
                 end
-              else
-                incr filtered
             end;
           collect (es :: bs)
         end
   in
   collect buckets;
-  let truncated = !truncated in
-  if truncated then
+  if !truncated then
     log 1 ("hashing: more indexed " ^ kind ^ " lifts than one lookup examines; " ^
            "stopped at " ^ string_of_int !acc_len ^ " viable candidate(s) in " ^
            string_of_int !examined ^ " entries (caps " ^
            string_of_int max_match_candidates ^ " and " ^
            string_of_int max_examined_entries ^ ")");
   let candidates = List.rev !acc in
-  let attempts = ref 0 in
   let mk_link e new_is_schema subst =
     { ll_name = e.le_name; ll_ctx = e.le_ctx; ll_tm = e.le_tm;
       ll_new_is_schema = new_is_schema; ll_subst = subst }
@@ -521,13 +464,10 @@ let find_lift_link kind cctx ctm =
     | (e, fwd, rev) :: t ->
       let link =
         if fwd then
-          begin
-            incr attempts;
-            match match_instance e.le_ctx e.le_tm cctx ctm with
-            | Some subst when not (is_identity_subst (List.length cctx) subst) ->
-              Some (mk_link e false subst)
-            | _ -> None
-          end
+          match match_instance e.le_ctx e.le_tm cctx ctm with
+          | Some subst when not (is_identity_subst (List.length cctx) subst) ->
+            Some (mk_link e false subst)
+          | _ -> None
         else
           None
       in
@@ -536,7 +476,6 @@ let find_lift_link kind cctx ctm =
       | None ->
         if rev && !rev_link = None then
           begin
-            incr attempts;
             match match_instance cctx ctm e.le_ctx e.le_tm with
             | Some subst when not (is_identity_subst (List.length e.le_ctx) subst) ->
               rev_link := Some (mk_link e true subst)
@@ -544,24 +483,8 @@ let find_lift_link kind cctx ctm =
           end;
         scan t
   in
-  let link = scan candidates in
-  let cnt = reg.lr_counters in
-  reg.lr_counters <-
-    { cnt with
-      lc_queried = cnt.lc_queried + 1;
-      lc_attempts = cnt.lc_attempts + !attempts;
-      lc_filtered = cnt.lc_filtered + !filtered;
-      lc_truncated = cnt.lc_truncated + (if truncated then 1 else 0);
-      lc_linked_fwd =
-        cnt.lc_linked_fwd +
-          (match link with Some l when not l.ll_new_is_schema -> 1 | _ -> 0);
-      lc_linked_rev =
-        cnt.lc_linked_rev +
-          (match link with Some l when l.ll_new_is_schema -> 1 | _ -> 0) };
-  link
+  scan candidates
 
-(* The counters accumulate over the whole process for the diagnostic; only
-   [reset_counters] clears them. *)
 let clear_lifts () =
   Hashtbl.iter
     begin fun _ reg ->
@@ -571,21 +494,9 @@ let clear_lifts () =
     end
     registries
 
-let counters kind =
-  try (Hashtbl.find registries kind).lr_counters with Not_found -> zero_counters
-
-let all_counters () =
-  List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
-    (Hashtbl.fold (fun kind reg acc -> (kind, reg.lr_counters) :: acc) registries [])
-
-let reset_counters () =
-  Hashtbl.iter (fun _ reg -> reg.lr_counters <- zero_counters) registries
-
 (***************************************************************************************)
 
-type 'a lift_fun = (coqterm -> coqterm) -> 'a -> 'a
-type 'a coqterms_hash =
-  (string * coqcontext * coqterm, 'a) Hashtbl.t * ('a lift_fun * ('a -> 'a))
+type 'a coqterms_hash = (string * coqcontext * coqterm, 'a) Hashtbl.t
 
 type canonical_key = {
   ck_ctx : coqcontext;
@@ -593,17 +504,16 @@ type canonical_key = {
   ck_revsigma : namesubst;
 }
 
-let create ?(compact = fun x -> x) lift =
-  (Hashtbl.create 128, (lift, compact))
+let create () = Hashtbl.create 128
 
 (* The lift registry mirrors the entries of the lift table, so it is emptied
    with the table: an entry surviving into the next translation would link a
    fresh lift to a symbol that no longer exists.  There is exactly one
-   [coqterms_hash] in the plugin (Coq_transl.coqterm_hash, cleared by
+   [coqterms_hash] in the plugin (Transl_state.coqterm_hash, cleared by
    Coq_transl.cleanup), so this is also the lifecycle point the registry
    needs. *)
 let clear tbl =
-  Hashtbl.clear (fst tbl);
+  Hashtbl.clear tbl;
   clear_lifts ()
 
 (* Hash-table keys must only be made here.  [get_fvars] silently keeps only the
@@ -616,10 +526,9 @@ let check_key_scope ctx tm =
     List.filter (fun name -> not (List.mem_assoc name ctx)) (get_free_varnames tm)
   in
   if escaped <> [] then
-    raise (Hammer_errors.HammerError
-             ("internal translation error: free variables " ^
-              String.concat ", " escaped ^ " escape the context of " ^
-              string_of_coqterm tm))
+    internal_error
+      ("free variables " ^ String.concat ", " escaped ^ " escape the context of " ^
+       string_of_coqterm tm)
 
 let canonical_key ctx tm =
   check_key_scope ctx tm;
@@ -640,31 +549,9 @@ let key_context key = key.ck_ctx
 let key_term key = key.ck_tm
 
 let find_key name tbl key =
-  Hashtbl.find_opt (fst tbl) (name, key.ck_ctx, key.ck_tm)
+  Hashtbl.find_opt tbl (name, key.ck_ctx, key.ck_tm)
 
-let lift_key tbl key value =
-  let (_, (lift, _)) = tbl in
-  lift (subs key.ck_revsigma) value
-
-let find_or_insert_key name tbl key mk =
-  let (table, (_, compact)) = tbl in
-  let value =
-    match Hashtbl.find_opt table (name, key.ck_ctx, key.ck_tm) with
-    | Some value -> value
-    | None ->
-       let value = compact (mk key.ck_ctx key.ck_tm) in
-       Hashtbl.add table (name, key.ck_ctx, key.ck_tm) value;
-       value
-  in
-  lift_key tbl key value
+let rename_key key tm = subs key.ck_revsigma tm
 
 let insert_key name tbl key value =
-  let (table, (_, compact)) = tbl in
-  Hashtbl.replace table (name, key.ck_ctx, key.ck_tm) (compact value)
-
-let find_or_insert_keyed name tbl ctx tm mk =
-  debug 4 (fun () -> print_header "find_or_insert" tm ctx);
-  find_or_insert_key name tbl (canonical_key ctx tm) mk
-
-let find_or_insert tbl ctx tm mk =
-  find_or_insert_keyed "" tbl ctx tm mk
+  Hashtbl.replace tbl (name, key.ck_ctx, key.ck_tm) value

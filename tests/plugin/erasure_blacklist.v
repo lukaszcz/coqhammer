@@ -8,8 +8,8 @@ Definition blkt_id (x : blkt_box) : blkt_box := x.
 
 (* Drop the ConstructRef from the search results while the IndRef passes:
    Defhash then holds blkt_box's IndType (listing BlktHidden) without the
-   constructor's entry.  Translation must degrade (classify -> CRegular,
-   injection/discrim/inversion skipped), not abort. *)
+   constructor's entry.  The translation must go without it and not abort; the
+   Makefile checks that the constructor is not in the problem. *)
 Add Search Blacklist "BlktHidden".
-Hammer_transl "blkt_id".
+Hammer_dump_transl "blkt_id" "erasure_blacklist.p".
 Remove Search Blacklist "BlktHidden".

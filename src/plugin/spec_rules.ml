@@ -1,0 +1,967 @@
+open Hammer_lib
+open Coqterms
+
+(* A constructor of a coinductive type is a [PCtor] too, so a caller that
+   needs a well-founded order on patterns must ask for finiteness. *)
+type pat =
+  | PVar of string
+  | PCtor of string * coqterm list * pat list
+  | PStuck of coqterm
+
+let rec term_of_pat p =
+  match p with
+  | PVar x -> Var x
+  | PCtor (d, qs, fs) -> mk_long_app (Const d) (qs @ List.map term_of_pat fs)
+  | PStuck t -> t
+
+let rec pat_mentions y p =
+  match p with
+  | PVar x -> x = y
+  | PCtor (_, qs, fs) ->
+     List.exists (var_occurs y) qs || List.exists (pat_mentions y) fs
+  | PStuck t -> var_occurs y t
+
+(* [p] with [term] applied to its translated terms and [var] to its
+   variables *)
+let rec map_pat ~term ~var p =
+  match p with
+  | PVar x -> var x
+  | PCtor (d, qs, fs) ->
+     PCtor (d, List.map term qs, List.map (map_pat ~term ~var) fs)
+  | PStuck t -> PStuck (term t)
+
+(* The translated terms in a pattern bind no variable, so [substvar] renames
+   no binder in them; otherwise a substituted term would differ from the
+   same term written elsewhere, and the syntactic comparisons of
+   [match_indices] would fail. *)
+let subst_pat y p =
+  let tm = term_of_pat p in
+  let term t = if var_occurs y t then substvar y tm t else t in
+  map_pat ~term ~var:(fun x -> if x = y then p else PVar x)
+
+(* whether two patterns have one term; the terms are built only for a
+   constructor against a stuck term *)
+let rec same_pat p q =
+  match p, q with
+  | PVar x, PVar x' -> x = x'
+  | PCtor (d, qs, fs), PCtor (d', qs', fs') ->
+     d = d' && qs = qs' && List.equal same_pat fs fs'
+  | PStuck t, PStuck t' -> t = t'
+  | (PVar x, PStuck (Var x') | PStuck (Var x'), PVar x) -> x = x'
+  | (PCtor _ as c, PStuck t | PStuck t, (PCtor _ as c)) -> term_of_pat c = t
+  | _ -> false
+
+type item =
+  | Field of string * coqterm
+  | Payload of coqterm
+
+(* [Transl_inverse.recursive_entries] decides which occurrences are known.  A
+   sibling of the block at the parameters of the instance is at the same
+   parameters, since the sibling's template at that instance applies to it;
+   a non-uniform parameter ([nest (A * A)] in [nest A]) is not.  A missed
+   occurrence bears on the termination of proof search only, never on
+   soundness: a rule is a consequence of the generic inverse whatever its
+   occurrences. *)
+type recursive_entry = {
+  re_family : string;
+  re_subject : string option;
+  re_same_params : bool;
+  re_indices : pat list option;
+}
+
+type branch = {
+  br_ctor : string;
+  br_telescope : item list;
+  br_indices : pat list;
+  br_spine : coqterm option;
+  br_recursive : recursive_entry list;
+}
+
+type formal =
+  | Informative of string * coqterm option
+  | Proof of string * coqterm
+
+(* The pieces of a branch can mention the informative index formals, though
+   no index of a constructor does: a lifted symbol ([$_lam_], [$_type_]) is
+   applied to each variable of the context that its term mentions or that a
+   later type mentions ([Coqterms.get_fvars]), and the type of the subject
+   mentions every formal.  So the index of [fnd : forall f, fni f -> fni
+   (fun x => S (f x))] is [PStuck($_lam_ @ i @ f)] at the formal [i].  This
+   is sound, since the axioms of a lifted symbol quantify over every
+   argument.  The subject and the proof formals occur in no piece. *)
+type template = {
+  tm_params : formal list;
+  tm_formals : formal list;
+  tm_subject : string option;
+  tm_atom : coqterm;
+  tm_branches : branch list;
+}
+
+let field_names br =
+  List.filter_map (function Field (y, _) -> Some y | Payload _ -> None)
+    br.br_telescope
+
+(* [br] with [term] applied to its translated terms, [var] to the variables
+   of its patterns and [name] to the names of its fields *)
+let map_branch ~term ~var ~name br =
+  let pat = map_pat ~term ~var in
+  { br with
+    br_telescope =
+      List.map
+        (function
+          | Field (y, g) -> Field (name y, term g)
+          | Payload prop -> Payload (term prop))
+        br.br_telescope;
+    br_indices = List.map pat br.br_indices;
+    br_spine = Option.map term br.br_spine;
+    br_recursive =
+      List.map
+        (fun entry ->
+           { entry with
+             re_subject = Option.map name entry.re_subject;
+             re_indices = Option.map (List.map pat) entry.re_indices })
+        br.br_recursive }
+
+let formal_name = function Informative (x, _) | Proof (x, _) -> x
+
+let informative_names formals =
+  List.filter_map
+    (function Informative (x, _) -> Some x | Proof _ -> None)
+    formals
+
+(* A name that the template does not bind, such as a variable of the
+   context of a template at actual parameters, is left as it is. *)
+let refresh_template tm =
+  let fields = List.concat_map field_names tm.tm_branches in
+  let names =
+    List.map formal_name (tm.tm_params @ tm.tm_formals)
+    @ (match tm.tm_subject with Some x -> [x] | None -> []) @ fields
+  in
+  let renaming = List.map (fun x -> (x, refresh_varname x)) names in
+  let rename x =
+    match List.assoc_opt x renaming with Some y -> y | None -> x
+  in
+  let subst =
+    dsubst (List.map (fun (x, y) -> (x, lazy (Var y))) renaming)
+  in
+  let subst_formals =
+    List.map (function
+      | Informative (x, g) -> Informative (rename x, Option.map subst g)
+      | Proof (x, prop) -> Proof (rename x, subst prop))
+  in
+  { tm_params = subst_formals tm.tm_params;
+    tm_formals = subst_formals tm.tm_formals;
+    tm_subject = Option.map rename tm.tm_subject;
+    tm_atom = subst tm.tm_atom;
+    tm_branches =
+      List.map
+        (map_branch ~term:subst ~var:(fun x -> PVar (rename x)) ~name:rename)
+        tm.tm_branches }
+
+(* The substitution, on terms and on pattern variables, of the patterns
+   [solutions] for their variables.  [dsubst] renames the binders of a term
+   it substitutes in, so nothing is captured. *)
+let solution_substitution solutions =
+  let terms = List.map (fun (x, p) -> (x, lazy (term_of_pat p))) solutions in
+  let term t =
+    if List.exists (fun (x, _) -> var_occurs x t) solutions then
+      dsubst terms t
+    else
+      t
+  in
+  let var x =
+    match List.assoc_opt x solutions with Some p -> p | None -> PVar x
+  in
+  (term, var)
+
+(* No field of [br] may occur free in a target.  The parameter formals and
+   the field names are kept; the atom and the subject are the caller's. *)
+let branch_at_targets tm ~targets br =
+  let (term, var) =
+    solution_substitution
+      (List.filter
+         (fun (x, p) -> p <> PVar x)
+         (List.combine (informative_names tm.tm_formals) targets))
+  in
+  map_branch ~term ~var ~name:Fun.id br
+
+(* A count at the cap stands for every count from the cap up.  A sum of two
+   counts is below [max_int], and a product is checked before it is
+   computed, so neither overflows. *)
+let clause_estimate_cap = max_int / 4
+
+let saturating_add a b = min clause_estimate_cap (a + b)
+
+let saturating_mul a b =
+  if b = 0 then 0
+  else if a > clause_estimate_cap / b then clause_estimate_cap
+  else a * b
+
+let sum f xs = List.fold_left (fun n x -> n + f x) 0 xs
+
+(* A fold over a pattern. *)
+type 'a reading = {
+  rd_var : string -> 'a;
+  rd_ctor : string -> coqterm list -> 'a list -> 'a;
+  rd_stuck : coqterm -> 'a;
+}
+
+let rec read_pat rd p =
+  match p with
+  | PVar x -> rd.rd_var x
+  | PCtor (d, qs, fs) -> rd.rd_ctor d qs (List.map (read_pat rd) fs)
+  | PStuck t -> rd.rd_stuck t
+
+(* The nodes of a pattern, saturating: a constructor counts one besides its
+   parameters and fields, and a stuck term counts its nodes. *)
+let pat_sizes = {
+  rd_var = (fun _ -> 1);
+  rd_ctor =
+    (fun _ qs ns ->
+       List.fold_left saturating_add (saturating_add 1 (sum term_size qs)) ns);
+  rd_stuck = term_size;
+}
+
+let patterns = {
+  rd_var = (fun x -> PVar x);
+  rd_ctor = (fun d qs fs -> PCtor (d, qs, fs));
+  rd_stuck = (fun t -> PStuck t);
+}
+
+let pat_size = read_pat pat_sizes
+
+type local_equalities = {
+  (* the constructor replacing a stuck term, with its equality's name *)
+  eqs_replacements : (coqterm, string * pat) Hashtbl.t;
+  (* the first equality between two terms, in both orientations *)
+  eqs_identifications : (coqterm * coqterm, string) Hashtbl.t;
+  (* the unfolded size of a replaced stuck term, filled on demand *)
+  eqs_unfolded : (coqterm, int) Hashtbl.t;
+  (* the unfolded pattern of a replaced stuck term, filled on demand *)
+  eqs_unfolded_patterns : (coqterm, pat) Hashtbl.t;
+}
+
+let no_local_equalities = {
+  eqs_replacements = Hashtbl.create 1;
+  eqs_identifications = Hashtbl.create 1;
+  eqs_unfolded = Hashtbl.create 1;
+  eqs_unfolded_patterns = Hashtbl.create 1;
+}
+
+(* [p] read with [rd] at its unfolding by [replacements]: a stuck term that
+   is a pattern itself and has a replacement is read as its replacement,
+   recursively, each such reading kept in [memo]. *)
+let read_unfolded replacements memo rd p =
+  let rec stuck t =
+    match Hashtbl.find_opt replacements t with
+    | None -> rd.rd_stuck t
+    | Some (_, u) ->
+       Hhlib.find_or_add memo t
+         (fun () -> read_pat { rd with rd_stuck = stuck } u)
+  in
+  read_pat { rd with rd_stuck = stuck } p
+
+(* The stuck terms of [p] that are patterns themselves, prepended to
+   [acc]. *)
+let rec stuck_terms acc p =
+  match p with
+  | PStuck s -> s :: acc
+  | PCtor (_, _, fs) -> List.fold_left stuck_terms acc fs
+  | PVar _ -> acc
+
+(* The replacement of a stuck term is the constructor of the first equality
+   between it and a constructor, on either side.  One that can lead back to
+   its term is dropped: such an equality is contradictory for data
+   inductives, and replacing along it would not end.  Each cycle search
+   visits a stuck term once, so this is at most quadratic in the total size
+   of the sides. *)
+let prepare_local_equalities eqs =
+  let add_first table key value =
+    if not (Hashtbl.mem table key) then Hashtbl.add table key value
+  in
+  let count = 2 * List.length eqs + 1 in
+  let ctor_sides = Hashtbl.create count in
+  let identifications = Hashtbl.create count in
+  List.iter
+    begin fun (eq, l, r) ->
+      let lt = term_of_pat l and rt = term_of_pat r in
+      (match r with PCtor _ -> add_first ctor_sides lt (eq, r) | _ -> ());
+      (match l with PCtor _ -> add_first ctor_sides rt (eq, l) | _ -> ());
+      add_first identifications (lt, rt) eq;
+      add_first identifications (rt, lt) eq
+    end
+    eqs;
+  let successors t =
+    match Hashtbl.find_opt ctor_sides t with
+    | Some (_, u) -> stuck_terms [] u
+    | None -> []
+  in
+  (* whether replacing [t] can lead back to [t] *)
+  let cyclic t =
+    let seen = Hashtbl.create 16 in
+    let rec search pending =
+      match pending with
+      | [] -> false
+      | s :: pending' when Hashtbl.mem seen s -> search pending'
+      | s :: pending' ->
+         s = t
+         || begin
+              Hashtbl.add seen s ();
+              search (List.rev_append (successors s) pending')
+            end
+    in
+    search (successors t)
+  in
+  let replacements = Hashtbl.create (Hashtbl.length ctor_sides) in
+  Hashtbl.iter
+    (fun t side -> if not (cyclic t) then Hashtbl.add replacements t side)
+    ctor_sides;
+  { eqs_replacements = replacements;
+    eqs_identifications = identifications;
+    eqs_unfolded = Hashtbl.create (Hashtbl.length replacements);
+    eqs_unfolded_patterns = Hashtbl.create (Hashtbl.length replacements) }
+
+(* The number of nodes of [p] at its unfolding by the replacements of
+   [eqs], as [pat_sizes] counts them; with no cyclic replacement, the unfolding
+   ends.  A shared unfolding ([k1 = (k2, k2)], [k2 = (k3, k3)], ...) grows
+   exponentially, so the counts saturate. *)
+let unfolded_size eqs p =
+  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded pat_sizes p
+
+let unfolded_sizes eqs ps =
+  List.fold_left (fun n p -> saturating_add n (unfolded_size eqs p)) 0 ps
+
+(* The pattern that [unfolded_size] counts.  Its unfoldings are shared, but
+   a walk of it visits them whole, so a caller unfolds only a pattern whose
+   unfolded size it has charged. *)
+let unfolded_pattern eqs p =
+  read_unfolded eqs.eqs_replacements eqs.eqs_unfolded_patterns patterns p
+
+(* The fields of [br] are fresh, in no target and no side of a local
+   equality; a [PVar] of the pattern side that is not a field is rigid, as
+   the targets are.  [Coq_erasure.ctor_inductive] must answer for every
+   constructor of the inputs.  At a pair (target, pattern): an equal pattern
+   is deleted; a field [PVar y] is solved, [y := target]; distinct
+   constructors of one inductive clash, and equal ones decompose where they
+   have as many fields and their parameters are equal or identified by a
+   local equality; a stuck target against a constructor is replaced by the
+   constructor a local equality gives it; a constructor target against a
+   variable or a stuck pattern with no field is exchanged; any other pair
+   is a residual.  A solution is applied to the pairs left and to the
+   residuals, a residual it changes being compared again first, and a pair
+   met again is dropped.  A field met as a bare variable by several targets
+   is compared with the first only, so the outcome can depend on the order
+   of the positions.  Every side is a sub-pattern of the inputs and each
+   pair is compared once, so the comparisons are polynomially many. *)
+let match_indices ~local_eqs ~targets br =
+  let fields = field_names br in
+  let field_in p = List.find_opt (fun y -> pat_mentions y p) fields in
+  let consulted = ref [] in
+  let clash = ref false in
+  let consult e =
+    if not (List.mem e !consulted) then consulted := e :: !consulted
+  in
+  (* the local equalities that identify the target's parameters with the
+     pattern's, pair by pair, if every pair is equal or identified *)
+  let rec identify acc qs1 qs2 =
+    match qs1, qs2 with
+    | [], [] -> Some (List.rev acc)
+    | q1 :: qs1', q2 :: qs2' when q1 = q2 -> identify acc qs1' qs2'
+    | q1 :: qs1', q2 :: qs2' ->
+       begin match Hashtbl.find_opt local_eqs.eqs_identifications (q1, q2) with
+       | Some e -> identify (e :: acc) qs1' qs2'
+       | None -> None
+       end
+    | _ -> None
+  in
+  (* [pairs] are still to compare, left to right; [solved] and [residual]
+     are in reverse order.  No target side holds a field, so a field met as
+     [PVar] is unsolved and a solution holds no field; a pair met again
+     solved nothing, and dropping it removes a duplicate.  The walk ends:
+     an exchange and a replacement keep the size of the two sides at their
+     unfolding, finite as no replacement is cyclic, and a decomposition
+     shrinks it. *)
+  let compared = Hashtbl.create 64 in
+  let rec walk solved residual pairs =
+    match pairs with
+    | [] -> (List.rev solved, List.rev residual)
+    | pair :: rest when Hashtbl.mem compared pair -> walk solved residual rest
+    | ((t, p) as pair) :: rest ->
+       Hashtbl.add compared pair ();
+       let keep () = walk solved (pair :: residual) rest in
+       if same_pat t p then
+         walk solved residual rest
+       else
+         match t, p with
+         | _, PVar y when List.mem y fields ->
+            let subst = subst_pat y t in
+            let apply (t', p') = (t', subst p') in
+            let (changed, kept) =
+              List.partition (fun (_, p') -> pat_mentions y p') residual
+            in
+            walk ((y, t) :: solved) kept
+              (List.rev_map apply changed @ List.map apply rest)
+         | PCtor (d1, qs1, fs1), PCtor (d2, qs2, fs2)
+           when Coq_erasure.ctor_inductive d1 =
+                  Coq_erasure.ctor_inductive d2 ->
+            if d1 <> d2 then
+              begin
+                (* the walk goes on, so that the equalities it consults do
+                   not depend on which clash comes first *)
+                clash := true;
+                walk solved residual rest
+              end
+            else
+              begin match identify [] qs1 qs2 with
+              | Some es when List.compare_lengths fs1 fs2 = 0 ->
+                 List.iter consult es;
+                 walk solved residual (List.combine fs1 fs2 @ rest)
+              | _ -> keep ()
+              end
+         | PStuck tm, PCtor _ ->
+            begin match Hashtbl.find_opt local_eqs.eqs_replacements tm with
+            | Some (eq, u) ->
+               consult eq;
+               walk solved residual ((u, p) :: rest)
+            | None -> keep ()
+            end
+         | PCtor _, (PVar _ | PStuck _) when field_in p = None ->
+            walk solved residual ((p, t) :: rest)
+         | _ -> keep ()
+  in
+  let (solved, residual) =
+    walk [] [] (List.combine targets br.br_indices)
+  in
+  ((if !clash then None else Some (solved, residual)), List.rev !consulted)
+
+(* The equalities that a fact drawn from the trials [used] rests on, those
+   that clash included, sorted and each once. *)
+let consulted_equalities used =
+  Hhlib.sort_uniq String.compare (List.concat used)
+
+type link =
+  | Witness of string
+  | Conjunct of coqterm
+
+type alternative = {
+  alt_links : link list;
+  alt_equations : coqterm list;
+  alt_recursive : recursive_entry list;
+}
+
+let is_identity t =
+  match t with
+  | Equal (a, b) -> a = b
+  | _ -> false
+
+(* Each unsolved field is a witness followed by its guard; a solved field
+   leaves its guard at the solution.  The equations are the residuals, the
+   last first, then the equation of the subject with the spine.  A conjunct
+   that the substitution makes an identity is dropped, as is an identity
+   residual.  The residuals need no substitution: [match_indices] gives
+   them at the solution, and a solution holds no field that a witness could
+   capture.  A spine needs a subject. *)
+let alternative ~subject br solved residual =
+  let (substitute, var) = solution_substitution solved in
+  let at_solution = map_pat ~term:substitute ~var in
+  let conjunct t =
+    let t' = substitute t in
+    if is_identity t' && not (is_identity t) then [] else [Conjunct t']
+  in
+  let links =
+    List.concat_map
+      (function
+        | Field (y, guard) ->
+           (if List.mem_assoc y solved then [] else [Witness y])
+           @ conjunct guard
+        | Payload prop -> conjunct prop)
+      br.br_telescope
+  in
+  let residuals =
+    List.filter (fun eq -> not (is_identity eq))
+      (List.rev_map (fun (t, p) -> mk_eq (term_of_pat t) (term_of_pat p))
+         residual)
+  in
+  let subject =
+    match subject, br.br_spine with
+    | Some x, Some spine -> [mk_eq (Var x) (substitute spine)]
+    | _, None -> []
+    | None, Some _ -> invalid_arg "Spec_rules.alternative: no subject"
+  in
+  { alt_links = links; alt_equations = residuals @ subject;
+    alt_recursive =
+      List.map
+        (fun re ->
+           { re with
+             re_indices = Option.map (List.map at_solution) re.re_indices })
+        br.br_recursive }
+
+(* How an assembly of alternatives is read: [formulas] builds the formula,
+   and [sizes] and [estimates] measure it from its conjuncts. *)
+type 'a assembly = {
+  as_conjunct : coqterm -> 'a;
+  as_witness : string -> 'a -> 'a;
+  as_and : 'a -> 'a -> 'a;
+  as_or : 'a -> 'a -> 'a;
+}
+
+let formulas = {
+  as_conjunct = Fun.id;
+  as_witness = (fun y f -> mk_exists y type_any f);
+  as_and = mk_and;
+  as_or = mk_or;
+}
+
+(* The links of [alt], its equations and the parts [below], keeping the
+   conjuncts for which [keep] holds, each witness binding what follows it;
+   [None] where nothing is left, a witness over nothing stating nothing. *)
+let kept alg ~keep ~below alt =
+  List.fold_right
+    (fun link body ->
+       match link, body with
+       | Witness _, None -> None
+       | Witness y, Some f -> Some (alg.as_witness y f)
+       | Conjunct c, _ when not (keep c) -> body
+       | Conjunct c, None -> Some (alg.as_conjunct c)
+       | Conjunct c, Some f -> Some (alg.as_and (alg.as_conjunct c) f))
+    alt.alt_links
+    (match
+       List.map alg.as_conjunct (List.filter keep alt.alt_equations) @ below
+     with
+     | [] -> None
+     | parts -> Some (join_right alg.as_and parts))
+
+(* The formula of [alt]: the conjunction of its conjuncts under its
+   witnesses, or [$True] where it has no conjunct. *)
+let formula_of_alternative alt =
+  Option.default (Const "$True")
+    (kept formulas ~keep:(fun _ -> true) ~below:[] alt)
+
+let conjuncts alt =
+  List.filter_map (function Conjunct c -> Some c | Witness _ -> None)
+    alt.alt_links
+  @ alt.alt_equations
+
+(* The conjuncts common to all of [alternatives] that mention no witness of
+   any of them, in their order in the first: such a conjunct holds wherever
+   one of the alternatives does. *)
+let common_conjuncts alternatives =
+  let escapes alt c =
+    List.exists
+      (function Witness y -> var_occurs y c | Conjunct _ -> false)
+      alt.alt_links
+  in
+  match alternatives with
+  | first :: _ ->
+     List.fold_left
+       (fun shared c ->
+          if List.mem c shared ||
+               List.exists
+                 (fun alt -> escapes alt c || not (List.mem c (conjuncts alt)))
+                 alternatives
+          then shared
+          else shared @ [c])
+       [] (conjuncts first)
+  | [] -> []
+
+(* The conjuncts that may stand outside the disjunction. *)
+let shared_conjuncts alternatives =
+  match alternatives with
+  | _ :: _ :: _ -> common_conjuncts alternatives
+  | _ -> []
+
+let inverse_body ~atom alternatives =
+  match alternatives with
+  | [] -> mk_not atom
+  | _ ->
+     mk_impl atom
+       (join_right mk_or (List.map formula_of_alternative alternatives))
+
+(* The conjuncts of [alternatives] not among [premises], read with [alg],
+   those common to every alternative conjoined before their disjunction;
+   [None] where they state nothing.  Where one alternative states nothing,
+   the disjunction holds and is left out.  The parts [below] close each
+   alternative; a caller gives them only to a single alternative, whose
+   witnesses they may mention. *)
+let assemble alg ~premises ~below alternatives =
+  match alternatives with
+  | [] -> Some (alg.as_conjunct (Const "$False"))
+  | _ ->
+     let unstated c = not (List.mem c premises) in
+     let hoisted = List.filter unstated (shared_conjuncts alternatives) in
+     let keep c = unstated c && not (List.mem c hoisted) in
+     let parts = List.map (kept alg ~keep ~below) alternatives in
+     let hoisted = List.map alg.as_conjunct hoisted in
+     match hoisted, List.mem None parts with
+     | [], true -> None
+     | _, true -> Some (join_right alg.as_and hoisted)
+     | _, false ->
+        Some
+          (List.fold_right alg.as_and hoisted
+             (join_right alg.as_or (List.filter_map Fun.id parts)))
+
+let conjoin = saturating_add
+
+let disjoin = saturating_mul
+
+(* The clauses of the conjunctive normal form got by distributing
+   disjunction over conjunction in the negation normal form with the
+   quantifiers dropped, before any simplification or definition that a
+   clausifier might introduce.  One walk gives each subformula both
+   polarities.  A literal is one clause; a conjunction adds the clauses of
+   its conjuncts and a disjunction multiplies those of its disjuncts.  A
+   denied [a <=> b] is [(a | b) & (~a | ~b)], not the equivalent
+   [(a & ~b) | (~a & b)], whose distribution would count clauses such as
+   [a | ~a].
+
+   Any other formula is an atom, as the TPTP writer prints it: [$True] and
+   [$False], and a logical constant that is not at the arguments of its
+   connective, as where a template puts [eq A] for a parameter [R] and a field
+   states [R x y], or [@all A] for [P] and it states [P Q]. *)
+let clause_estimate fm =
+  let literal = 1 in
+  (* the estimates of [fm] asserted and denied *)
+  let rec both fm =
+    match fm with
+    | Quant (_, (_, _, body)) -> both body
+    | App (Const "~", a) ->
+       let (pa, na) = both a in
+       (na, pa)
+    | App (App (Const ("&" | "|" | "=>" | "<=>" as c), a), b) ->
+       let (pa, na) = both a in
+       let (pb, nb) = both b in
+       begin match c with
+       | "&" -> (conjoin pa pb, disjoin na nb)
+       | "|" -> (disjoin pa pb, conjoin na nb)
+       | "=>" -> (disjoin na pb, conjoin pa nb)
+       | _ ->
+          (conjoin (disjoin na pb) (disjoin nb pa),
+           conjoin (disjoin pa pb) (disjoin na nb))
+       end
+    | Equal _ | Var _ | Const _ | App _ -> (literal, literal)
+    | _ -> invalid_arg "Spec_rules.clause_estimate"
+  in
+  fst (both fm)
+
+(* A physically shared subterm counts at each occurrence, as in the printed
+   formula. *)
+let sizes = {
+  as_conjunct = term_size;
+  as_witness = (fun _ n -> n + 2);
+  as_and = (fun a b -> a + b + 3);
+  as_or = (fun a b -> a + b + 3);
+}
+
+let estimates = {
+  as_conjunct = clause_estimate;
+  as_witness = (fun _ estimate -> estimate);
+  as_and = conjoin;
+  as_or = disjoin;
+}
+
+(* The generic branch is the match [([], List.combine targets
+   br.br_indices)]; an equation of two equal terms is counted on neither
+   side. *)
+let simplifies ~targets br solved residual =
+  let nontrivial pairs =
+    List.length
+      (List.filter (fun (t, p) -> term_of_pat t <> term_of_pat p) pairs)
+  in
+  solved <> [] ||
+    nontrivial residual < nontrivial (List.combine targets br.br_indices)
+
+type 'n layer = {
+  ly_node : 'n;
+  ly_targets : pat list;
+  ly_constructors : int;
+  ly_stated : coqterm list;
+  ly_survivors : (alternative * bool) list;
+  ly_used : string list list;
+}
+
+type 'n offer =
+  | Layer of 'n layer
+  | No_layer
+  | Refused
+
+type 'n local_chain = {
+  lc_fact : coqterm option;
+  lc_nodes : 'n list;
+  lc_equalities : string list;
+}
+
+(* A record of a local fact, read with an assembly; [None] where it states
+   nothing. *)
+type record = { read_with : 'a. 'a assembly -> 'a option }
+
+(* Whether [record] states something and is within [opt_spec_hyp_size] and
+   the clause allowance [clauses], measured before it is built, so that a
+   fact over a limit is never built. *)
+let measured ~clauses record =
+  match record.read_with sizes with
+  | None -> false
+  | Some n when n > Coq_transl_opts.opt_spec_hyp_size -> false
+  | Some _ ->
+     match record.read_with estimates with
+     | Some estimate -> estimate <= clauses
+     | None -> false
+
+let built record = Option.get (record.read_with formulas)
+
+type layer_record =
+  | Alternatives of alternative list
+  | Conjuncts of coqterm list
+
+(* [at_below] are the layers attached below the layer's one survivor. *)
+type 'n attached = {
+  at_layer : 'n layer;
+  at_record : layer_record;
+  at_parent : 'n attached option;
+  mutable at_below : 'n attached list;
+}
+
+(* The record of [at] with the layers below it, the stated formulas of the
+   layer taken as premises. *)
+let rec read_attached alg at =
+  match at.at_record with
+  | Conjuncts cs -> Some (join_right alg.as_and (List.map alg.as_conjunct cs))
+  | Alternatives alternatives ->
+     assemble alg ~premises:at.at_layer.ly_stated
+       ~below:(List.filter_map (read_attached alg) at.at_below)
+       alternatives
+
+let record_of at = { read_with = (fun alg -> read_attached alg at) }
+
+let common_record layer =
+  match
+    List.filter (fun c -> not (List.mem c layer.ly_stated))
+      (common_conjuncts (List.map fst layer.ly_survivors))
+  with
+  | [] -> None
+  | cs -> Some (Conjuncts cs)
+
+(* The record of a layer before the size and clause allowances: the full
+   record where at most [opt_spec_hyp_survivors] constructors survive and
+   the layer simplifies the generic inverse (a constructor clashed, the
+   family has one constructor, or a survivor [simplifies]); else the common
+   conjuncts that the layer does not state, if any. *)
+let decide layer =
+  let alternatives = List.map fst layer.ly_survivors in
+  let survived = List.length alternatives in
+  let full =
+    { at_layer = layer; at_record = Alternatives alternatives;
+      at_parent = None; at_below = [] }
+  in
+  let constructors = layer.ly_constructors in
+  if (record_of full).read_with sizes = None then None
+  else if survived <= Coq_transl_opts.opt_spec_hyp_survivors &&
+            (constructors > survived || constructors = 1 ||
+               List.exists snd layer.ly_survivors)
+  then
+    Some full.at_record
+  else
+    common_record layer
+
+let states_more layer = decide layer <> None
+
+(* The targets are counted at their unfolding ([unfolded_size]) once per
+   branch.  Preparing the equalities is charged elsewhere. *)
+let visit_work tm ~local_eqs ~targets =
+  let targets_size = unfolded_sizes local_eqs targets in
+  let item_size = function
+    | Field (_, g) -> term_size g
+    | Payload p -> term_size p
+  in
+  List.fold_left
+    (fun n br ->
+       saturating_add n
+         (saturating_add targets_size
+            (sum item_size br.br_telescope + sum pat_size br.br_indices
+             + match br.br_spine with Some t -> term_size t | None -> 0)))
+    (term_size tm.tm_atom) tm.tm_branches
+
+type side = Antecedent | Consequent
+
+(* Whether [d] is a constructor of an inductive, not a coinductive, type. *)
+let finite_ctor d =
+  Coq_erasure.finite_inductive (Coq_erasure.ctor_inductive d)
+
+(* The size of the tuple [ps] and the occurrences of its variables, one per
+   occurrence.  An opaque part counts one with no occurrence in an
+   antecedent, the least a term counts, and gives [None] in a consequent.
+   A stuck constant (a hypothesis) that is a pattern itself counts as a
+   variable, its occurrence the term [Const c]. *)
+let tuple_measure side ps =
+  let node = Some (1, []) in
+  let opaque () =
+    match side with Antecedent -> node | Consequent -> None
+  in
+  let add a b =
+    match a, b with
+    | Some (n, xs), Some (n', xs') -> Some (n + n', xs' @ xs)
+    | _ -> None
+  in
+  let rec term t =
+    match t with
+    | Var _ -> Some (1, [t])
+    | Const _ -> node
+    | App (a, b) -> add node (add (term a) (term b))
+    | _ -> opaque ()
+  in
+  let rec pattern p =
+    match p with
+    | PVar x -> Some (1, [Var x])
+    | PStuck (Const _ as t) -> Some (1, [t])
+    | PCtor (d, qs, fs) when finite_ctor d ->
+       List.fold_left
+         (fun acc arg -> add acc (add node arg)) node
+         (List.map term qs @ List.map pattern fs)
+    | PCtor _ | PStuck _ -> opaque ()
+  in
+  List.fold_left (fun acc p -> add acc (pattern p)) (Some (0, [])) ps
+
+(* Whether [consequent] has fewer nodes than [antecedent] at every
+   substitution for their variables and for the opaque parts of
+   [antecedent], the tuples counted by the [Coqterms.term_size] of their
+   terms.  A substitution adds the size of its term less one per
+   occurrence, so a smaller consequent in which no variable occurs more
+   often than in the antecedent stays smaller.  Stuck terms, terms that are
+   not first-order and constructors of a coinductive type are opaque:
+   the equations of a function can rewrite a stuck term, and an equation
+   such as [s = cons a s] is consistent for a coinductive type.  The tuples
+   may be of different lengths, as for two families of one mutual block. *)
+let measured_descent antecedent consequent =
+  match
+    tuple_measure Antecedent antecedent,
+    tuple_measure Consequent consequent
+  with
+  | Some (a, xs), Some (c, ys) ->
+     let count x zs = List.length (List.filter (( = ) x) zs) in
+     c < a && List.for_all (fun y -> count y ys <= count y xs) ys
+  | _ -> false
+
+(* Whether [re] is known, at the same parameters, of a finite family, and
+   its indices, as [read] gives them, descend from [targets]. *)
+let descending ~read ~targets re =
+  re.re_same_params && Coq_erasure.finite_inductive re.re_family &&
+    match Option.bind re.re_indices read with
+    | Some indices -> measured_descent targets indices
+    | None -> false
+
+(* The fact is the first layer's full record where it is within the
+   allowances, else its common conjuncts where they are.  Below a full
+   record of one survivor, the chain visits breadth-first the recursive
+   entries of the survivor that descend ([descending]), both tuples unfolded
+   by [local_eqs]; nothing instantiates the constants of a chain, so the
+   measure of the targets strictly decreases along it.  A layer is attached
+   as a conjunct inside the witnesses of the alternative above it, whose
+   conjuncts count as stated there; one with no survivor makes the fact
+   [$False].  The walk stops at [opt_spec_hyp_layers] layers, at a refused
+   layer, and before a layer that would exceed an allowance, so a fact is
+   never partial.  Its equalities are those that its trials consulted. *)
+let local_fact ~inverse_clauses ~local_eqs offer root =
+  let open Coq_transl_opts in
+  let measured =
+    measured
+      ~clauses:
+        (min opt_spec_hyp_clause_cap
+           (saturating_mul opt_spec_hyp_clause_factor inverse_clauses))
+  in
+  let chain fact layers =
+    { lc_fact = fact;
+      lc_nodes = List.map (fun l -> l.ly_node) layers;
+      lc_equalities =
+        consulted_equalities (List.concat_map (fun l -> l.ly_used) layers) }
+  in
+  let no_fact = chain None [] in
+  let at_root record =
+    { at_layer = root; at_record = record; at_parent = None; at_below = [] }
+  in
+  let common_fact common =
+    let record = record_of (at_root common) in
+    if measured record then chain (Some (built record)) [root]
+    else no_fact
+  in
+  (* The measure of a consequent is at least its unfolded size, and that of
+     an antecedent less than twice its unfolded size, so indices of at
+     least twice the unfolded size of the targets do not descend and are
+     not unfolded. *)
+  let descent at =
+    match at.at_record with
+    | Alternatives [alt] ->
+       let targets = at.at_layer.ly_targets in
+       let bound = saturating_mul 2 (unfolded_sizes local_eqs targets) in
+       let read indices =
+         if unfolded_sizes local_eqs indices < bound then
+           Some (List.map (unfolded_pattern local_eqs) indices)
+         else None
+       in
+       let targets = List.map (unfolded_pattern local_eqs) targets in
+       List.filter_map
+         (fun re ->
+            if descending ~read ~targets re then Some (at, re)
+            else None)
+         alt.alt_recursive
+    | Alternatives _ | Conjuncts _ -> []
+  in
+  let rec stated_above at =
+    (match at.at_record with
+     | Alternatives [alt] -> conjuncts alt
+     | Alternatives _ | Conjuncts _ -> [])
+    @ match at.at_parent with Some parent -> stated_above parent | None -> []
+  in
+  let rec path at =
+    match at.at_parent with
+    | Some parent -> path parent @ [at.at_layer]
+    | None -> [at.at_layer]
+  in
+  match decide root with
+  | None -> no_fact
+  | Some (Conjuncts _ as common) -> common_fact common
+  | Some (Alternatives _ as full) ->
+     let top = at_root full in
+     let whole = record_of top in
+     (* [attached] is the latest first *)
+     let rec walk attached queue =
+       let finish () =
+         chain (Some (built whole)) (List.rev attached)
+       in
+       match queue with
+       | [] -> finish ()
+       | _ :: _ when List.length attached >= opt_spec_hyp_layers -> finish ()
+       | (parent, re) :: rest ->
+          match offer parent.at_layer.ly_node re with
+          | Refused -> finish ()
+          | No_layer -> walk attached rest
+          | Layer layer ->
+             let layer =
+               { layer with
+                 ly_stated = layer.ly_stated @ stated_above parent }
+             in
+             let below record =
+               { at_layer = layer; at_record = record;
+                 at_parent = Some parent; at_below = [] }
+             in
+             let attach record =
+               let at = below record in
+               let before = parent.at_below in
+               parent.at_below <- before @ [at];
+               if measured whole then
+                 walk (layer :: attached) (rest @ descent at)
+               else begin
+                 parent.at_below <- before;
+                 finish ()
+               end
+             in
+             match decide layer with
+             | None -> walk attached rest
+             | Some (Alternatives [] as record) ->
+                (* one atom, within every allowance *)
+                chain (Some (Const "$False")) (path (below record))
+             | Some record -> attach record
+     in
+     if measured whole then walk [root] (descent top)
+     else
+       match common_record root with
+       | Some common -> common_fact common
+       | None -> no_fact

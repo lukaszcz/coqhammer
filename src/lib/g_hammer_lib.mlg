@@ -49,6 +49,20 @@ TACTIC EXTEND Hammer_isIndexedInd
 }
 END
 
+TACTIC EXTEND Hammer_isNonRecursiveInd
+| [ "isNonRecursiveInd" lconstr(t) ] -> {
+  Proofview.Goal.enter begin fun gl ->
+    let evd = Proofview.Goal.sigma gl in
+    let (_, head, _) = Utils.destruct_app_red evd t in
+    match EConstr.kind evd head with
+    | Constr.Ind(ind, _) when not (Utils.is_recursive_ind ind) ->
+       Tacticals.tclIDTAC
+    | _ ->
+       Tacticals.tclFAIL Pp.(str "not a non-recursive inductive type")
+  end
+}
+END
+
 TACTIC EXTEND Hammer_checkLPO
 | [ "checkLPO" lconstr(t1) lconstr(t2) ] -> {
   Proofview.Goal.enter begin fun gl ->

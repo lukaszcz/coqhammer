@@ -10,10 +10,8 @@ usage() {
 Usage: ./run-dry-sample.sh --label LABEL --corpus CORPUS [--prefix PREFIX]
                            [--prover eprover] [--premise knn-32]
                            [--compile-timeout SEC]
-                           [--compile-timeout-grace SEC]
 
-Compile timeout defaults: 600 seconds per file, with 10 seconds of TERM grace
-before process-group KILL.
+The compile timeout is per file and defaults to 600 seconds.
 
 Run the eval harness on a small committed sample: compile/check, generate ATP
 problems with hammer_hook, run one prover on one premise-selection directory,
@@ -28,7 +26,6 @@ prover=eprover
 premise=knn-32
 jobs=1
 compile_timeout=600
-compile_timeout_grace=10
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -39,7 +36,6 @@ while [ "$#" -gt 0 ]; do
     --premise) need_value "$@"; premise="$2"; shift 2 ;;
     -j|--jobs) need_value "$@"; jobs="$2"; shift 2 ;;
     --compile-timeout) need_value "$@"; compile_timeout="$2"; shift 2 ;;
-    --compile-timeout-grace) need_value "$@"; compile_timeout_grace="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -49,7 +45,7 @@ if [ -z "$label" ] || [ -z "$corpus" ]; then
   usage >&2
   exit 2
 fi
-for value in "$jobs" "$compile_timeout" "$compile_timeout_grace"; do
+for value in "$jobs" "$compile_timeout"; do
   if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
     echo "Jobs and compile timeouts must be positive integers: $value" >&2
     exit 2
@@ -106,17 +102,24 @@ mkdir -p atp/o out
 export PATH="$prefix/bin:$PATH"
 export OCAMLPATH="$prefix${OCAMLPATH:+:$OCAMLPATH}"
 coqc_cmd="rocq c -coqlib $prefix/coq"
-compile_supervisor="$eval_dir/tools/rocq-compile-supervisor.sh"
 
-# shellcheck source=eval/grid-checkpoint-lib.sh
-# shellcheck disable=SC1091
-source "$eval_dir/grid-checkpoint-lib.sh"
+# Compile the corpus with the rule TARGET of the Makefile; when that fails,
+# show which files ran out of time.
+compile() {
+  local target="$1" status=0
+  make -k -j "$jobs" "$target" COQC="$coqc_cmd" \
+    COMPILE_TIMEOUT="$compile_timeout" || status=$?
+  if [ "$status" -ne 0 ]; then
+    grep -rh '^limit.sh: ' "logs/$target" >&2 || true
+  fi
+  return "$status"
+}
 
-run_compile_make init init "$coqc_cmd" "" logs/init
+compile init
 echo "check" > coqhammer.opt
 rm -rf logs/check/ check.log
 check_status=0
-run_compile_make check check "$coqc_cmd" "" logs/check 2>&1 | tee check.log.bak || check_status=$?
+compile check 2>&1 | tee check.log.bak || check_status=$?
 grep Error check.log.bak > check.log || true
 rm check.log.bak
 [ "$check_status" -eq 0 ] || exit "$check_status"
@@ -124,8 +127,7 @@ rm check.log.bak
 echo "gen-atp" > coqhammer.opt
 rm -rf logs/atp/ atp/problems gen-atp.log
 generation_status=0
-run_compile_make gen-atp atp "$coqc_cmd" "" logs/atp 2>&1 | tee gen-atp.log.bak || generation_status=$?
-cleanup_paired_output_temporaries atp/problems
+compile atp 2>&1 | tee gen-atp.log.bak || generation_status=$?
 grep Error gen-atp.log.bak > gen-atp.log || true
 rm gen-atp.log.bak
 [ "$generation_status" -eq 0 ] || exit "$generation_status"
@@ -151,7 +153,7 @@ mv "atp/o/$prover" "atp/o/$prover-$premise"
 make clean-vo
 echo "reconstr" > coqhammer.opt
 reconstr_jobs=$(echo "($jobs-4)/4+1" | bc)
-jobs=$reconstr_jobs run_compile_make reconstruction reconstr "$coqc_cmd" "" logs/reconstr
+jobs=$reconstr_jobs compile reconstr
 
 result_dir="results/$label/$corpus"
 rm -rf "$result_dir"
@@ -166,11 +168,9 @@ find out -type f | sort > "$result_dir/reconstruction-outputs.lst"
   echo "prover=$prover"
   echo "premise=$premise"
   echo "compile_timeout=$compile_timeout"
-  echo "compile_timeout_grace=$compile_timeout_grace"
-  echo "compile_supervisor_sha256=$(hash_file "$compile_supervisor")"
   echo "generated=$(wc -l < "$result_dir/generated.lst")"
   echo "prover_outputs=$(wc -l < "$result_dir/prover-outputs.lst")"
-  echo "theorems=$( (grep -R "SZS status Theorem" "atp/o/$prover-$premise" 2>/dev/null || true) | wc -l )"
+  echo "theorems=$( (grep -RE "SZS status (Theorem|ContradictoryAxioms)" "atp/o/$prover-$premise" 2>/dev/null || true) | wc -l )"
   echo "reconstruction_outputs=$(wc -l < "$result_dir/reconstruction-outputs.lst")"
   echo "reconstruction_successes=$( (grep -R "^Success" out 2>/dev/null || true) | wc -l )"
 } | tee "$result_dir/summary.txt"

@@ -10,8 +10,6 @@ Evaluate the CoqHammer checkout containing this eval/ directory.
 Modes:
   sample       run a small current-version smoke evaluation
   library      evaluate the prepared library in problems/
-  screening    compare current extraction configurations on the sample corpora
-  confirmation run the full current-version extraction evaluation
 
 sample options:
   --corpus NAME          corpus to use (required)
@@ -22,15 +20,8 @@ sample options:
 library options:
   N [MAIL]               parallel jobs and optional progress email
 
-screening and confirmation accept the options shown by:
-  ./run-screening-grid.sh --help
-  ./run-confirmation-grid.sh --help
-
-screening and confirmation options:
-  --setup                install the external libraries the full corpora need
-                         (rocq-stdpp, rocq-color, rocq-equations, and the
-                         Coq-Equations examples checkout) before running; see
-                         ./install-external-libs.sh
+To compare configurations on a corpus, see ./run-configs.py --help.  It runs
+the installed plugin, so run make install first.
 
 All modes build or use the current checkout. No other repository revision is
 required.
@@ -50,24 +41,6 @@ eval_dir="$repo/eval"
 build_current() {
   (cd "$eval_dir" && ./rebuild-config.sh current --label current)
 }
-
-setup_external() {
-  (cd "$eval_dir" && ./install-external-libs.sh)
-}
-
-# --setup is an evaluate.sh preflight, not a grid option: strip it from the
-# arguments forwarded to the grid scripts, which would reject it.
-run_setup=false
-args=()
-for arg in ${1+"$@"}; do
-  if [ "$arg" = --setup ]; then run_setup=true; else args+=("$arg"); fi
-done
-set -- ${args[@]+"${args[@]}"}
-
-if [ "$run_setup" = true ] && [ "$mode" != screening ] && [ "$mode" != confirmation ]; then
-  echo "--setup is only valid for screening and confirmation" >&2
-  exit 2
-fi
 
 case "$mode" in
   sample)
@@ -101,18 +74,12 @@ case "$mode" in
     build_current
     prefix="$eval_dir/_installs/current"
     cd "$eval_dir"
+    # Each step below skips what an earlier evaluation has left an output of.
+    rm -rf logs/reconstr atp/i atp/o out
     PATH="$prefix/bin:$PATH" \
     OCAMLPATH="$prefix${OCAMLPATH:+:$OCAMLPATH}" \
     COQFLAGS="-coqlib $prefix/coq${COQFLAGS:+ $COQFLAGS}" \
       exec ./run-eval.sh "$@"
-    ;;
-  screening)
-    [ "$run_setup" = true ] && setup_external
-    exec "$eval_dir/run-screening-grid.sh" "$@"
-    ;;
-  confirmation)
-    [ "$run_setup" = true ] && setup_external
-    exec "$eval_dir/run-confirmation-grid.sh" "$@"
     ;;
   *)
     echo "Unknown mode: $mode" >&2

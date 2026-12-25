@@ -12,7 +12,9 @@ type hhdef =
     bool (* is opaque? *) *
     hhterm (* kind; Comb(Id "$Sort", Id "$Prop") if type is a proposition *) *
     hhterm_thunk (* type *) *
-    hhterm_thunk (* term: definiens (value or proof term) *)
+    hhterm_thunk (* term: definiens (value or proof term); of an inductive, its
+                    arity with the indices that a definition in its type hides,
+                    such as [relation A] *)
 
 let delay_hhterm make = { ht_make = make; ht_value = None }
 
@@ -27,6 +29,13 @@ let force_hhterm thunk =
 let release_hhdef ((_, _, _, ty, term) : hhdef) =
   ty.ht_value <- None;
   term.ht_value <- None
+
+(* The value of [thunk], computed without caching it when it is not
+   cached. *)
+let peek_hhterm thunk =
+  match thunk.ht_value with
+  | Some value -> value
+  | None -> thunk.ht_make ()
 
 let get_hhterm_name (c : hhterm) : string =
   match c with

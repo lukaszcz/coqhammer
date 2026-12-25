@@ -160,21 +160,29 @@ Ltac uip_hyp_used p :=
    to [UIP_refl] (axiom [eq_rect_eq]) -- [dep:] already admits UIP-strength
    axioms via [dependent destruction]/[JMeq_eq]. Never synthesizes
    decidability with [decide equality]. *)
-Ltac uip_rewrite_once :=
+Ltac uip_rewrite_dec_eq p x :=
+  let A := type of x in
+  let dec := fresh "uip_eq_dec" in
+  assert (dec : forall a b : A, {a = b} + {a <> b})
+    by (solve [ auto with hammer_eqdec nocore ]);
+  progress rewrite (UIP_dec dec p eq_refl) in *;
+  clear dec.
+
+Ltac uip_rewrite_once_gen tac :=
   match goal with
-  | [ p : ?x = ?x |- _ ] =>
-      uip_hyp_used p;
-      first
-        [ let A := type of x in
-          let dec := fresh "uip_eq_dec" in
-          assert (dec : forall a b : A, {a = b} + {a <> b})
-            by (solve [ auto with hammer_eqdec nocore ]);
-          progress rewrite (UIP_dec dec p eq_refl) in *;
-          clear dec
-        | progress rewrite (UIP_refl _ _ p) in * ]
+  | [ p : ?x = ?x |- _ ] => uip_hyp_used p; tac p x
   end.
 
+Ltac uip_rewrite_once :=
+  uip_rewrite_once_gen
+    ltac:(fun p x =>
+            first [ uip_rewrite_dec_eq p x
+                  | progress rewrite (UIP_refl _ _ p) in * ]).
+
 Ltac uip_rewrite := repeat uip_rewrite_once; simpl in *.
+
+(* [uip_rewrite] without the axiom. *)
+Ltac uip_rewrite_dec := repeat uip_rewrite_once_gen uip_rewrite_dec_eq; simpl in *.
 
 Ltac subst_simpl := ssubst; simpl in *.
 
@@ -598,6 +606,15 @@ Ltac bnat_reflect :=
 
 Ltac bool_reflect := bsimpl in *; breflect in *.
 
+(* Clears the hypothesis [H] of type [ty] after its inversion.  [depelim]
+   removes [H] itself and may give its name to a premise of the constructor,
+   which must stay. *)
+Ltac clear_inverted dep H ty :=
+  lazymatch dep with
+  | true => lazymatch type of H with ty => clear H end
+  | false => clear H
+  end.
+
 Ltac invert_one_subgoal_nored_gen tac H :=
   let ty := type of H in
   tac H; [idtac]; clear H; notHyp ty; ssubst.
@@ -610,10 +627,14 @@ Ltac simple_invert H :=
   solve [ inversion H ] || invert_one_subgoal_gen invert H.
 Ltac simple_invert_nored H :=
   solve [ inversion H ] || invert_one_subgoal_nored_gen invert H.
-Ltac simple_invert_dep H :=
-  solve [ depelim H ] || invert_one_subgoal_gen depelim H.
+(* The inversion keeps the premises of the constructor, so repeating it on a
+   recursive type might not end. *)
 Ltac simple_invert_dep_nored H :=
-  solve [ depelim H ] || invert_one_subgoal_nored_gen depelim H.
+  solve [ depelim H ] ||
+  let ty := type of H in
+  isNonRecursiveInd ty;
+  depelim H; [idtac]; try clear_inverted true H ty; notHyp ty; ssubst.
+Ltac simple_invert_dep H := simple_invert_dep_nored H; simpl in *.
 
 Ltac simple_inverting_gen tac :=
   repeat match goal with
@@ -742,7 +763,9 @@ Ltac sdestr_gen dep H :=
 Ltac sinvert_gen dep H :=
   let intro_invert tt :=
     let H1 := fresh "H" in
-    intro H1; sinv_gen dep H1; try clear H1
+    intro H1;
+    let ty := type of H1 in
+    sinv_gen dep H1; try clear_inverted dep H1 ty
   in
   lazymatch type of H with
   | _ -> _ =>
@@ -752,7 +775,7 @@ Ltac sinvert_gen dep H :=
     | [ |- context[H] ] => sdestr_gen dep H
     | [ |- _ ] =>
       let ty := type of H in
-      sinv_gen dep H; tryif clear H then notHyp ty else idtac
+      sinv_gen dep H; tryif clear_inverted dep H ty then notHyp ty else idtac
     end
   end.
 
@@ -781,7 +804,9 @@ Ltac full_einst e tac :=
 Ltac seinvert_gen dep H :=
   let intro_invert tt :=
     let H1 := fresh "H" in
-    intro H1; sinv_gen dep H1; try clear H1
+    intro H1;
+    let ty := type of H1 in
+    sinv_gen dep H1; try clear_inverted dep H1 ty
   in
   lazymatch type of H with
   | _ -> _ =>
@@ -791,7 +816,7 @@ Ltac seinvert_gen dep H :=
     | [ |- context[H] ] => sdestr_gen dep H
     | [ |- _ ] =>
       let ty := type of H in
-      sinv_gen dep H; tryif clear H then noteHyp ty else idtac
+      sinv_gen dep H; tryif clear_inverted dep H ty then noteHyp ty else idtac
     end
   end.
 

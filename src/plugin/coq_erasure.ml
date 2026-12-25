@@ -55,17 +55,19 @@ type arg_info = {
 type ctor_info = {
   ctor_name : string;
   ctor_args : arg_info list;
-  ctor_solved : (int * int) list;
+  ctor_solved : (string * int) list;
   ctor_eqs : index_eqs;
   ctor_index_formals : index_formals;
 }
 
-type memo_class =
-  | MEmpty
-  | MPropSingleton
-  | MSubset of int * int list
-  | MEnum of (string * int list) list
-  | MRegular
+type class_tag = TEmpty | TPropSingleton | TSubset | TEnum | TRegular
+
+let class_tag = function
+  | CEmpty -> TEmpty
+  | CPropSingleton -> TPropSingleton
+  | CSubset _ -> TSubset
+  | CEnum _ -> TEnum
+  | CRegular -> TRegular
 
 (* The bindings of [ctx] that the classification of an occurrence at [params]
    can read: the free variables of the parameters, closed under the free
@@ -83,22 +85,12 @@ let context_slice ctx params =
   in
   hlp params [] ctx
 
-type memo_entry = {
-  memo_shape : memo_class;
-  (** The declaration-level shape, which the recognized occurrence data is
-      rebuilt against. *)
-  memo_erasable : bool;
-  (** [is_erasable_class] of the validated verdict this key produced.  A false
-      bit is the whole answer -- the verdict was [CRegular] -- and it is not
-      implied by the shape: [expand] demotes an [MSubset] to [CRegular] for a
-      parameter-dependent indexed family. *)
-}
-
 (* Keyed on the occurrence itself -- the inductive, its actual parameters and
    the context slice those parameters are typed in -- so that the shape can be
    looked up before any constructor telescope is destructed.  The shapes
-   carrying no occurrence-specific data, and every key whose verdict was
-   [CRegular], are then answered from the key alone.
+   carrying no occurrence-specific data are then answered from the key alone;
+   so is every key whose validated verdict was [CRegular], since it is stored
+   as [MRegular] whatever its declaration-level shape.
 
    The slice is part of the key, and not merely the propositional verdicts of
    the parameters themselves: binder names come verbatim from Rocq, so two
@@ -122,56 +114,67 @@ type memo_entry = {
    changes: [Coq_transl.reinit], [Coq_transl.remove_def] and
    [Coq_transl.cleanup]. *)
 let memo :
-      ((string * coqterm list * (string * coqterm) list), memo_entry) Hashtbl.t =
+      ((string * coqterm list * (string * coqterm) list), class_tag) Hashtbl.t =
   Hashtbl.create 257
 
-let clear () = Hashtbl.clear memo
+(* The answers of [fixpoint_siblings], by the name of the definition. *)
+let fixpoint_siblings_memo : (string, string option list) Hashtbl.t =
+  Hashtbl.create 64
+
+(* The readings of [read_constructor], by the name of the constructor, each
+   as the number of its fields and the closed term binding them over its
+   result. *)
+let constructor_readings : (string, int * coqterm) Hashtbl.t =
+  Hashtbl.create 64
+
+(* The answers of [is_subset_decl], by the name of the inductive. *)
+let subset_decls : (string, bool) Hashtbl.t = Hashtbl.create 64
+
+(* The argument telescopes of the declarations that can be converted, each with
+   the target of the type as its last entry. *)
+let telescopes : (string, (string * coqterm) list option) Hashtbl.t =
+  Hashtbl.create 64
+
+(* The answers of [is_plain_data]. *)
+let plain_types : (coqcontext * coqterm, bool) Hashtbl.t = Hashtbl.create 64
+
+let clear () =
+  Hashtbl.clear memo;
+  Hashtbl.clear subset_decls;
+  Hashtbl.clear telescopes;
+  Hashtbl.clear plain_types;
+  Hashtbl.clear fixpoint_siblings_memo;
+  Hashtbl.clear constructor_readings
 
 exception Not_classifiable
 
 let check_prop ctx ty =
-  try Coq_typing.check_prop ctx ty with _ -> raise Not_classifiable
+  try Coq_typing.check_prop ctx ty
+  with e when Hammer_errors.recoverable e -> raise Not_classifiable
 
 let get_inductive name =
-  if Defhash.mem name then
-    match Defhash.find name with
-    | (_, IndType(_, constrs, params_num), ind_ty, ind_sort) ->
-        Some (constrs, params_num, ind_ty, ind_sort)
-    | _ -> None
-  else
-    None
+  match Coq_typing.find_def name with
+  | Some (_, IndType(_, constrs, params_num), ind_ty, ind_sort) ->
+      Some (constrs, params_num, ind_ty, ind_sort)
+  | _ -> None
 
-(* Premise selection can omit a constructor independently of its inductive, so
-   this lookup fails on well-formed input.  Report it the way the case path
-   always did, instead of letting the bare [Failure] surface as an unexplained
-   internal bug. *)
+let complete_inductive constrs = List.for_all Defhash.mem constrs
+
+(* A blacklisted constructor of a visible inductive (see [complete_inductive])
+   makes this lookup fail on well-formed input.  Report it the way the case
+   path always did, instead of letting the bare [Failure] surface as an
+   unexplained internal bug. *)
 let constructor_def cname =
   try Defhash.find cname with Failure _ ->
-    raise (Hammer_errors.HammerError
-             ("internal translation error: missing constructor declaration: " ^ cname))
-
-let constructor_index_data params params_num cname =
-  let (target, targs, cargs) =
-    Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
-  in
-  let param_formals = Hhlib.take params_num cargs in
-  let instantiate_params tm = subst_params param_formals params tm in
-  let patterns =
-    match target with
-    | Equal (_, rhs) -> [rhs]
-    | _ -> Hhlib.drop params_num targs
-  in
-  let args =
-    List.map
-      (fun (name, ty) -> (name, instantiate_params ty))
-      (Hhlib.drop params_num cargs)
-  in
-  (List.map instantiate_params patterns, args)
+    internal_error ("missing constructor declaration: " ^ cname)
 
 let rec telescope_length = function
   | Prod (_, _, body) -> 1 + telescope_length body
   | Let (_, (_, _, body)) -> telescope_length body
   | _ -> 0
+
+let is_prop_inductive ind_sort ind_ty =
+  ind_sort = SortProp || Coq_typing.check_type_target_is_prop ind_ty
 
 (* The index suffix of an inductive's declared telescope [type_args],
    instantiated at the occurrence [params].  [type_args] is taken rather than
@@ -198,9 +201,20 @@ let informative_index_mask ctx index_formals =
   in
   hlp ctx [] index_formals
 
+let is_sort = function
+  | SortProp | SortSet | SortType -> true
+  | _ -> false
+
+(* For every position of an index telescope, whether its type is neither a
+   proposition nor a sort: [informative_index_mask] without the positions
+   that hold types. *)
+let term_index_mask ctx index_formals =
+  List.map2
+    (fun (_, ty) informative -> informative && not (is_sort ty))
+    index_formals (informative_index_mask ctx index_formals)
+
 type forded_index = {
   ford_arg : string;
-  ford_arg_index : int;
   ford_index_pos : int;
   ford_value : coqterm;
 }
@@ -237,13 +251,6 @@ type fording = {
    a pattern come from the global binder refresh of [constructor_index_data],
    so none of them can capture a free variable of a replacement. *)
 let ford_indices mask replacements args patterns =
-  let find_arg name =
-    let rec find idx = function
-      | [] -> None
-      | (name2, _) :: args2 -> if name = name2 then Some idx else find (idx + 1) args2
-    in
-    find 0 args
-  in
   let rec hlp pos solved eqs seen mask replacements patterns =
     match mask, replacements, patterns with
     | keep :: mask2, value :: replacements2, pattern :: patterns2 ->
@@ -253,21 +260,17 @@ let ford_indices mask replacements args patterns =
         in
         begin match pattern with
         | Var arg_name
-             when keep && not (List.exists (fun s -> s.ford_arg = arg_name) solved) ->
-            begin match find_arg arg_name with
-            | Some arg_idx ->
-                let entry =
-                  { ford_arg = arg_name; ford_arg_index = arg_idx;
-                    ford_index_pos = pos; ford_value = value }
-                in
-                let subst = simple_subst arg_name value in
-                hlp (pos + 1) (entry :: solved)
-                  (List.map (fun (pos2, tm) -> (pos2, subst tm)) eqs)
-                  (value :: List.map subst seen)
-                  mask2 replacements2
-                  (List.map subst patterns2)
-            | None -> residual ()
-            end
+             when keep && List.mem_assoc arg_name args &&
+                  not (List.exists (fun s -> s.ford_arg = arg_name) solved) ->
+            let entry =
+              { ford_arg = arg_name; ford_index_pos = pos; ford_value = value }
+            in
+            let subst = simple_subst arg_name value in
+            hlp (pos + 1) (entry :: solved)
+              (List.map (fun (pos2, tm) -> (pos2, subst tm)) eqs)
+              (value :: List.map subst seen)
+              mask2 replacements2
+              (List.map subst patterns2)
         | _ -> residual ()
         end
     | _ ->
@@ -284,12 +287,12 @@ let ford_indices mask replacements args patterns =
    answer a question about its head.  Running out is not an error: the term
    comes back unreduced, and the caller reads the head it failed to expose as
    the negative answer, which for every caller is the conservative one. *)
-let budgeted_whnf tm =
-  let unfold name =
-    try Some (coqdef_value (Defhash.find name)) with Failure _ -> None
-  in
-  whnf_head ~budget:opt_whnf_budget ~unfold
+let reduce_head ?refold ?sibling ?exhausted tm =
+  let unfold name = Option.map coqdef_value (Coq_typing.find_def name) in
+  whnf_head ?refold ?sibling ?exhausted ~budget:opt_whnf_budget ~unfold
     ~is_constructor:Coq_typing.is_constructor tm
+
+let budgeted_whnf tm = reduce_head tm
 
 (* The single notion of "exactly saturated occurrence" shared by the guard and
    the case paths.  Both must agree: a family recognized on one side of the
@@ -307,6 +310,346 @@ let saturated_occurrence ty =
       | _ -> None
       end
   | _ -> None
+
+(* The raw value of the declaration [name] ([Defhash.source]), when it is a
+   constant that is neither opaque nor a proof and both its type and its
+   value can be encoded (an array of a type without [make] and [set] cannot).
+   [peek_hhterm] leaves the raw definition as it found it.  A raw term holds no
+   fresh identifier, which only its conversion mints, so two raw values are
+   equal exactly when the kernel terms agree but for what the translation does
+   not tell apart either. *)
+let raw_value name =
+  let open Hh_term in
+  match Defhash.source name with
+  | Some (Comb(Id "$Const", Id _), false, kind, ty, value)
+      when kind <> Comb(Id "$Sort", Id "$Prop") ->
+     begin
+       try
+         ignore (peek_hhterm ty);
+         match peek_hhterm value with
+         | Id "$Axiom" -> None
+         | value -> Some value
+       with Hammer_errors.HammerError _ -> None
+     end
+  | _ ->
+     None
+
+(* A sibling is accepted by its raw value, a name alone not being enough.
+   Without the siblings a reading of the constructor result indices through
+   another component falls back to the index as written. *)
+let fixpoint_siblings name =
+  let find () =
+    match Option.bind (raw_value name) Coq_convert.fixpoint_block with
+    | Some (binders, k, at) when List.length binders > 1 ->
+       let modname =
+         match String.rindex_opt name '.' with
+         | Some i -> String.sub name 0 (i + 1)
+         | None -> ""
+       in
+       List.mapi
+         begin fun j binder ->
+           let candidate = modname ^ binder in
+           if j <> k && raw_value candidate = Some (at j) then
+             Some candidate
+           else
+             None
+         end
+         binders
+    | _ ->
+       []
+  in
+  if not !opt_mutual_fixpoints then []
+  else
+    Hhlib.find_or_add fixpoint_siblings_memo name find
+
+(* The result type of a constructor ([read_constructor]): its head (the
+   inductive, or the whole [Equal (a, b)] for the lowered equality), its
+   arguments, parameters included, with the indices at term positions
+   exposed, and its telescope, parameters included. *)
+type constructor_result = {
+  result_head : coqterm;
+  result_exposed : coqterm list;
+  result_fields : (string * coqterm) list;
+}
+
+(* A term convertible to component [m] of the block that [folded] reduces
+   to: the sibling at [m] applied to the arguments of [folded], when
+   [folded] applies a definition [fun xs => fix ...] to exactly [xs]. *)
+let sibling_term folded m =
+  match flatten_app folded with
+  | Const c, args ->
+      begin match fixpoint_siblings c with
+      | [] -> None
+      | components ->
+          let rec block arity = function
+            | Lam (_, _, body) -> block (arity + 1) body
+            | Fix (_, _, _, names, _, _)
+                 when arity = List.length args &&
+                      List.length names = List.length components ->
+                Option.map (fun s -> mk_long_app (Const s) args)
+                  (Option.flatten (List.nth_opt components m))
+            | _ -> None
+          in
+          block 0 (coqdef_value (Defhash.find c))
+      end
+  | _ -> None
+
+(* The declared type of the constructor [cname] split syntactically, when
+   its result is an application of its own inductive: that inductive with
+   its [get_inductive] data, the arguments of the result and the
+   telescope.  [refresh_bvars] makes the binders globally fresh, named as
+   [Coq_typing.destruct_type_app] names them, so substituting a [let] with
+   [simple_subst] is capture-free. *)
+let split_constructor cname =
+  let rec peel ty acc =
+    match ty with
+    | Prod (name, aty, body) -> peel body ((name, aty) :: acc)
+    | Let (value, (name, _, body)) -> peel (simple_subst name value body) acc
+    | Cast (tm, _) -> peel tm acc
+    | _ -> (ty, List.rev acc)
+  in
+  let (result, fields) =
+    peel (refresh_bvars (coqdef_type (constructor_def cname))) []
+  in
+  match flatten_app result with
+  | Const indname, args ->
+      begin match get_inductive indname with
+      | Some ((constrs, _, _, _) as ind) when List.mem cname constrs ->
+          Some (indname, ind, args, fields)
+      | _ -> None
+      end
+  | _ -> None
+
+(* The first [n] binders of the arity [ty], split as [split_constructor]
+   splits; only a type that is not yet a product is head-reduced, so that
+   no domain is evaluated.  [None] when [n] products cannot be reached. *)
+let split_arity n ty =
+  let rec peel n ty acc =
+    if n = 0 then Some (List.rev acc) else
+      match ty with
+      | Prod (name, aty, body) -> peel (n - 1) body ((name, aty) :: acc)
+      | Let (value, (name, _, body)) ->
+          peel n (simple_subst name value body) acc
+      | Cast (tm, _) -> peel n tm acc
+      | _ ->
+          let exhausted = ref false in
+          begin match reduce_head ~exhausted ty with
+          | Prod _ | Let _ | Cast _ as ty2 when not !exhausted -> peel n ty2 acc
+          | _ -> None
+          end
+  in
+  peel n (refresh_bvars ty) []
+
+(* [term_index_mask] at one position; a type [check_prop] cannot decide
+   holds no term. *)
+let is_term_position ctx ty =
+  Coq_typing.is_informative ctx ty && not (is_sort ty)
+
+(* Whether the translation lifts [tm] itself, at a term position, to a symbol
+   of its own ([$_lam_], [$_case_], [$_fix_], [$_cast_], [$_let_], [$_type_]
+   or [$_prop_]); a cast of [$Proof] is the proof itself.  It must hold of
+   every form that [Transl_terms.convert] and [convert_term] lift. *)
+let is_lifted_form = function
+  | Cast (Const "$Proof", _) -> false
+  | Lam _ | Case _ | Fix _ | Cast _ | Let _ | Prod _ | Quant _ | Equal _ ->
+      true
+  | App (App (Const c, _), _) -> is_bin_logop c
+  | App (Const "~", _) -> true
+  | _ -> false
+
+(* The outermost subterms of [tm] that [is_lifted_form] holds of: every other
+   compound term is an application. *)
+let lifted_subterms tm =
+  let rec collect tm acc =
+    if is_lifted_form tm then tm :: acc else
+      match tm with
+      | App (x, y) -> collect x (collect y acc)
+      | _ -> acc
+  in
+  collect tm []
+
+exception Exposure_exhausted
+
+(* The exposed nodes allowed in one index. *)
+let exposure_limit = 256
+
+let free_occurrences name =
+  fold_coqterm
+    (fun ctx n tm ->
+       match tm with
+       | Var v when v = name && not (List.mem_assoc v ctx) -> n + 1
+       | _ -> n)
+    0
+
+(* [tm] with the lets and casts of its application spine contracted, where
+   the translation would lift them; a form under another binder is lifted
+   whole with it.  Raises [Exposure_exhausted] when a zeta-reduction could
+   exceed [exposure_limit] nodes. *)
+let rec contract_conversions tm =
+  match tm with
+  | App (x, y) -> App (contract_conversions x, contract_conversions y)
+  | Cast (Const "$Proof", _) -> tm
+  | Cast (tm2, _) -> contract_conversions tm2
+  | Let (value, (name, _, body)) ->
+      if term_size body + free_occurrences name body * term_size value >
+           exposure_limit
+      then raise Exposure_exhausted;
+      contract_conversions (substvar name value body)
+  | _ -> tm
+
+(* The result index [tm], typed in the constructor telescope [ctx], with its
+   constructor heads exposed: each term met is contracted and head-reduced,
+   refolding named fixpoints, under its own [opt_whnf_budget], and the term
+   arguments of a saturated constructor application are exposed in turn,
+   the constructor's declaration being read as written.  The exposure is
+   all or nothing: when the fuel or [exposure_limit] runs out, or when the
+   exposed term has a lifted subterm that the index as written lacks, the
+   index as written is returned.  So the exposed index lifts no form that
+   the written one does not. *)
+let expose_index ctx tm =
+  let nodes = ref 0 in
+  let rec expose tm =
+    incr nodes;
+    if !nodes > exposure_limit then raise Exposure_exhausted;
+    let tm = contract_conversions tm in
+    let exhausted = ref false in
+    let head =
+      reduce_head ~refold:true ~sibling:sibling_term ~exhausted tm
+    in
+    if !exhausted then raise Exposure_exhausted;
+    match flatten_app head with
+    | Var _, [] -> head
+    | Const c, args when Coq_typing.is_constructor c ->
+        begin match split_constructor c with
+        | Some (_, (_, params_num, _, _), _, formals)
+             when List.length formals = List.length args ->
+            mk_long_app (Const c) (expose_args params_num 0 formals args)
+        | _ -> tm
+        end
+    | _ -> tm
+  and expose_args params_num pos formals args =
+    match formals, args with
+    | (name, ty) :: formals2, arg :: args2 ->
+        let arg2 =
+          if pos >= params_num && is_term_position ctx ty then expose arg
+          else contract_conversions arg
+        in
+        let formals2 =
+          List.map
+            (fun (name2, ty2) -> (name2, simple_subst name arg ty2))
+            formals2
+        in
+        arg2 :: expose_args params_num (pos + 1) formals2 args2
+    | _ -> args
+  in
+  match contract_conversions tm with
+  | exception Exposure_exhausted -> tm
+  | written ->
+      match expose written with
+      | exception Exposure_exhausted -> written
+      | exposed ->
+          let lifted = lifted_subterms written in
+          if List.for_all (fun t -> List.mem t lifted) (lifted_subterms exposed)
+          then exposed
+          else written
+
+(* The indices [indices] of the index telescope [index_formals] in [ctx],
+   each at a position of [term_index_mask] exposed ([expose_index]), and
+   all as written where the mask cannot be decided. *)
+let expose_indices ctx index_formals indices =
+  let mask =
+    try term_index_mask ctx index_formals
+    with e when Hammer_errors.recoverable e -> List.map (fun _ -> false) indices
+  in
+  List.map2
+    (fun keep tm -> if keep then expose_index ctx tm else tm)
+    mask indices
+
+(* The one reader of constructor result indices.  With [Hammer IndexTerms]
+   set, the declared type is split syntactically and its term indices
+   exposed ([expose_indices]); otherwise, or when it cannot be split, it is
+   evaluated by [Coq_typing.destruct_type_app]. *)
+let read_constructor_afresh cname =
+  let evaluated () =
+    let (head, args, fields) =
+      Coq_typing.destruct_type_app (coqdef_type (constructor_def cname))
+    in
+    { result_head = head; result_exposed = args; result_fields = fields }
+  in
+  if not !opt_index_terms then
+    evaluated ()
+  else
+    match split_constructor cname with
+    | Some (indname, (_, params_num, ind_ty, _), args, fields) ->
+        begin match split_arity (List.length args) ind_ty with
+        | None -> evaluated ()
+        | Some formals ->
+            let ctx = List.rev fields in
+            let params = Hhlib.take params_num args in
+            let indices = Hhlib.drop params_num args in
+            let exposed =
+              expose_indices ctx
+                (index_formals_of formals params params_num) indices
+            in
+            { result_head = Const indname; result_exposed = params @ exposed;
+              result_fields = fields }
+        end
+    | None ->
+        evaluated ()
+
+(* [read_constructor_afresh], made once per constructor: a reading depends
+   on nothing but the declarations it reads from [Defhash] and the options.
+   The options change only where [clear] runs, and within a translation
+   [Defhash] gains only the freshly named lifts, which no constructor type
+   or definition it unfolds can mention.  Every later call gets a copy with
+   all its binders renamed ([refresh_bvars]), since the callers rely
+   on binders that are globally fresh at every call ([ford_indices],
+   [classify_tagged]).  A reading that raises, only for a missing or
+   malformed declaration, is not kept. *)
+let read_constructor cname =
+  match Hashtbl.find_opt constructor_readings cname with
+  | Some (fields_num, reading) ->
+      let rec unpack n tm fields =
+        match tm with
+        | Prod (name, ty, body) when n > 0 ->
+            unpack (n - 1) body ((name, ty) :: fields)
+        | _ ->
+            match flatten_app tm with
+            | _, head :: exposed ->
+                { result_head = head; result_exposed = exposed;
+                  result_fields = List.rev fields }
+            | _ -> assert false
+      in
+      unpack fields_num (refresh_bvars reading) []
+  | None ->
+      let result = read_constructor_afresh cname in
+      Hashtbl.add constructor_readings cname
+        (List.length result.result_fields,
+         mk_long_prod result.result_fields
+           (mk_long_app (Const "$reading")
+              (result.result_head :: result.result_exposed)));
+      result
+
+let read_occurrence ctx index_formals indices =
+  if !opt_index_terms then expose_indices ctx index_formals indices
+  else indices
+
+let constructor_index_data params params_num cname =
+  let result = read_constructor cname in
+  let cargs = result.result_fields in
+  let param_formals = Hhlib.take params_num cargs in
+  let instantiate_params tm = subst_params param_formals params tm in
+  let patterns =
+    match result.result_head with
+    | Equal (_, rhs) -> [rhs]
+    | _ -> Hhlib.drop params_num result.result_exposed
+  in
+  let args =
+    List.map
+      (fun (name, ty) -> (name, instantiate_params ty))
+      (Hhlib.drop params_num cargs)
+  in
+  (List.map instantiate_params patterns, args)
 
 let occurrence_indices indname ty =
   match indname = Hhutils.lib_ref_name "core.eq.type", ty with
@@ -328,8 +671,12 @@ let occurrence_indices indname ty =
         end
     | None -> None
 
-let arg_at infos idx =
-  try Some (List.find (fun info -> info.arg_index = idx) infos) with Not_found -> None
+let occurrence_indexing ctx indname ty index_formals =
+  Option.bind (occurrence_indices indname ty)
+    (fun indices ->
+       let index_formals = Lazy.force index_formals in
+       try Some (indices, informative_index_mask ctx index_formals)
+       with e when Hammer_errors.recoverable e -> None)
 
 (* Letouzey's non-recursive-carrier condition applies to the whole inductive
    dependency graph, not just direct self references.  Serialized declarations
@@ -354,8 +701,8 @@ let rec carrier_reaches_inductive target visited ty =
             List.exists
               (fun cname ->
                  try
-                   let (_, _, cargs) =
-                     Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
+                   let cargs =
+                     Coq_typing.get_type_args (coqdef_type (Defhash.find cname))
                    in
                    let cparams = Hhlib.take params_num cargs in
                    List.exists
@@ -368,7 +715,7 @@ let rec carrier_reaches_inductive target visited ty =
                         in
                         carrier_reaches_inductive target (name :: visited) field_ty)
                      (Hhlib.drop params_num cargs)
-                 with _ ->
+                 with e when Hammer_errors.recoverable e ->
                    (* A malformed or unavailable telescope cannot justify
                       refinement collapse. *)
                    true)
@@ -401,24 +748,20 @@ let rec carrier_reaches_inductive target visited ty =
           List.exists (carrier_reaches_inductive target visited) types ||
           List.exists (carrier_reaches_inductive target visited) bodies
 
-let is_solved ctor info =
-  List.exists (fun (arg_idx, _) -> arg_idx = info.arg_index) ctor.ctor_solved
-
 let residual_informative ctor =
   List.filter
-    (fun info -> not info.arg_is_prop && not (is_solved ctor info))
+    (fun info ->
+       not info.arg_is_prop && not (List.mem_assoc info.arg_name ctor.ctor_solved))
     ctor.ctor_args
 
-let solved_names ctor =
-  List.fold_right
-    (fun (arg_idx, index_pos) acc ->
-       match arg_at ctor.ctor_args arg_idx with
-       | Some info -> (info.arg_name, index_pos) :: acc
-       | None -> raise Not_classifiable)
-    ctor.ctor_solved []
+let arg_telescope = List.map (fun info -> (info.arg_name, info.arg_ty))
 
-let validate_subset indname ctor carrier_idx prop_indices =
-  let infos = ctor.ctor_args in
+let proof_args ctor =
+  arg_telescope (List.filter (fun info -> info.arg_is_prop) ctor.ctor_args)
+
+(* The class of a family whose only constructor [ctor] has the one informative
+   residual argument [carrier]. *)
+let subset_class indname ctor carrier =
   let no_erased_payload_dependencies prop_args =
     let prop_names = List.map fst prop_args in
     List.for_all
@@ -427,10 +770,6 @@ let validate_subset indname ctor carrier_idx prop_indices =
            (fun prop_name -> prop_name = name || not (var_occurs prop_name ty))
            prop_names)
       prop_args
-  in
-  let is_sort = function
-    | SortProp | SortSet | SortType -> true
-    | _ -> false
   in
   (* Refinement collapse exposes the erased carrier itself in place of the
      carrier binder, so every remaining proof payload has to stay a proposition
@@ -454,162 +793,93 @@ let validate_subset indname ctor carrier_idx prop_indices =
          | _ -> false)
       prop_args
   in
-  match arg_at infos carrier_idx with
-  | Some carrier when residual_informative ctor = [carrier] &&
-                       not (is_sort carrier.arg_ty) &&
-                       not (carrier_reaches_inductive indname [indname] carrier.arg_ty) ->
-      let prop_args =
-        List.fold_right
-          (fun idx acc ->
-             match arg_at infos idx with
-             | Some info when info.arg_is_prop -> (info.arg_name, info.arg_ty) :: acc
-             | _ -> acc)
-          prop_indices []
-      in
-      if List.length prop_args = List.length prop_indices && prop_args <> [] &&
-         no_erased_payload_dependencies prop_args &&
-         not (carrier_heads_a_proof carrier.arg_name prop_args) &&
-         List.for_all
-           (fun (prop_name, _) -> not (var_occurs prop_name carrier.arg_ty))
-           prop_args
-      then
-        CSubset {
-          carrier_idx;
-          carrier_name = carrier.arg_name;
-          subset_args =
-            List.map (fun info -> (info.arg_name, info.arg_ty)) ctor.ctor_args;
-          prop_args;
-          solved = solved_names ctor;
-          index_eqs = ctor.ctor_eqs;
-          index_formals = ctor.ctor_index_formals;
-        }
-      else
-        CRegular
-  | _ -> CRegular
+  let prop_args = proof_args ctor in
+  if prop_args <> [] &&
+     not (is_sort carrier.arg_ty) &&
+     not (carrier_reaches_inductive indname [indname] carrier.arg_ty) &&
+     no_erased_payload_dependencies prop_args &&
+     not (carrier_heads_a_proof carrier.arg_name prop_args) &&
+     List.for_all
+       (fun (prop_name, _) -> not (var_occurs prop_name carrier.arg_ty))
+       prop_args
+  then
+    CSubset {
+      carrier_idx = carrier.arg_index;
+      carrier_name = carrier.arg_name;
+      subset_args = arg_telescope ctor.ctor_args;
+      prop_args;
+      solved = ctor.ctor_solved;
+      index_eqs = ctor.ctor_eqs;
+      index_formals = ctor.ctor_index_formals;
+    }
+  else
+    CRegular
 
-let validate_enum ctor_infos ctor_prop_indices =
-  let find_ctor name =
-    try Some (List.find (fun info -> info.ctor_name = name) ctor_infos) with Not_found -> None
+(* The class of a family whose constructors [ctor_infos], at least one, have no
+   informative residual argument. *)
+let enum_class ctor_infos =
+  let enum_constructor ctor =
+    let enum_payloads = proof_args ctor in
+    if List.exists
+         (fun (_, prop_ty) ->
+            List.exists (fun info -> var_occurs info.arg_name prop_ty) ctor.ctor_args)
+         enum_payloads
+    then
+      None
+    else
+      Some {
+        enum_name = ctor.ctor_name;
+        enum_args = arg_telescope ctor.ctor_args;
+        enum_payloads;
+        enum_solved = ctor.ctor_solved;
+        enum_index_eqs = ctor.ctor_eqs;
+      }
   in
-  let one_ctor (name, prop_indices) =
-    match find_ctor name with
-    | None -> None
-    | Some ctor ->
-        let prop_tys =
-          List.fold_right
-            (fun idx acc ->
-               match arg_at ctor.ctor_args idx with
-               | Some info when info.arg_is_prop -> info.arg_ty :: acc
-               | _ -> acc)
-            prop_indices []
-        in
-        let local_arg_names = List.map (fun info -> info.arg_name) ctor.ctor_args in
-        if List.length prop_tys = List.length prop_indices &&
-           residual_informative ctor = [] &&
-           List.for_all
-             (fun prop_ty ->
-                List.for_all
-                  (fun arg_name -> not (var_occurs arg_name prop_ty))
-                  local_arg_names)
-             prop_tys
-        then
-          Some {
-            enum_name = name;
-            enum_args =
-              List.map (fun info -> (info.arg_name, info.arg_ty)) ctor.ctor_args;
-            enum_payloads =
-              List.map2 (fun idx ty ->
-                  match arg_at ctor.ctor_args idx with
-                  | Some info -> (info.arg_name, ty)
-                  | None -> raise Not_classifiable)
-                prop_indices prop_tys;
-            enum_solved = solved_names ctor;
-            enum_index_eqs = ctor.ctor_eqs;
-          }
-        else
-          None
-  in
-  let rec collect acc = function
-    | [] -> Some (List.rev acc)
-    | h :: t ->
-        begin match one_ctor h with
-        | Some c -> collect (c :: acc) t
-        | None -> None
-        end
-  in
-  match collect [] ctor_prop_indices, ctor_infos with
-  | Some enum_constructors, ctor :: _ ->
+  match Option.List.map enum_constructor ctor_infos with
+  | Some enum_constructors ->
       CEnum {
         enum_constructors;
-        enum_index_formals = ctor.ctor_index_formals;
+        enum_index_formals = (List.hd ctor_infos).ctor_index_formals;
       }
-  | _ -> CRegular
-
-let instantiate_class indname ctor_infos = function
-  | MEmpty -> CEmpty
-  | MPropSingleton ->
-      begin match ctor_infos with
-      | [_] -> CPropSingleton
-      | _ -> CRegular
-      end
-  | MSubset (carrier_idx, prop_indices) ->
-      begin match ctor_infos with
-      | [ctor] -> validate_subset indname ctor carrier_idx prop_indices
-      | _ -> CRegular
-      end
-  | MEnum ctor_prop_indices -> validate_enum ctor_infos ctor_prop_indices
-  | MRegular -> CRegular
+  | None -> CRegular
 
 let constructor_fields_depend_on_params params_num cname =
   try
-    let (_, _, cargs) =
-      Coq_typing.destruct_type_app (coqdef_type (Defhash.find cname))
-    in
+    let cargs = Coq_typing.get_type_args (coqdef_type (Defhash.find cname)) in
     let param_names = List.map fst (Hhlib.take params_num cargs) in
     List.exists
       (fun (_, ty) -> List.exists (fun name -> var_occurs name ty) param_names)
       (Hhlib.drop params_num cargs)
-  with _ ->
+  with e when Hammer_errors.recoverable e ->
     true
 
-let classify_shape is_prop_ind has_indices ctor_infos =
+let class_of_constructors indname is_prop_ind has_indices ctor_infos =
   (* Singleton proof matches can be erased, and refinement/enum occurrences
      can be expanded from their residual informative arguments.  Solved
      constructor arguments remain in the retained telescope but are not
      residual data.  Anything not recognized stays on the ordinary path for
      totality. *)
-  let prop_indices ctor =
-    List.fold_right
-      (fun info acc -> if info.arg_is_prop then info.arg_index :: acc else acc)
-      ctor.ctor_args []
-  in
   match ctor_infos with
-  | [] -> MEmpty
+  | [] -> CEmpty
   | [ctor] when is_prop_ind && List.for_all (fun info -> info.arg_is_prop) ctor.ctor_args ->
-      MPropSingleton
-  | _ when has_indices && not opt_dependent_types -> MRegular
-  | _ when is_prop_ind -> MRegular
+      CPropSingleton
+  | _ when is_prop_ind || (has_indices && not opt_dependent_types) -> CRegular
+  | _ when List.for_all (fun ctor -> residual_informative ctor = []) ctor_infos ->
+      enum_class ctor_infos
   | [ctor] ->
-      let informative = residual_informative ctor in
-      let prop_args = prop_indices ctor in
-      begin match informative, prop_args with
-      | [carrier], _ :: _ ->
-          MSubset (carrier.arg_index, prop_args)
-      | [], _ ->
-          MEnum [ctor.ctor_name, prop_args]
-      | _ -> MRegular
+      begin match residual_informative ctor with
+      | [carrier] -> subset_class indname ctor carrier
+      | _ -> CRegular
       end
-  | _ ->
-      if List.for_all (fun ctor -> residual_informative ctor = []) ctor_infos then
-        MEnum (List.map (fun ctor -> (ctor.ctor_name, prop_indices ctor)) ctor_infos)
-      else
-        MRegular
+  | _ -> CRegular
 
 let constructor_info ctx params params_num index_formals cname =
-  let patterns, args = constructor_index_data params params_num cname in
+  let patterns, args =
+    constructor_index_data params params_num cname
+  in
   let mask =
     try informative_index_mask ctx index_formals
-    with _ -> raise Not_classifiable
+    with e when Hammer_errors.recoverable e -> raise Not_classifiable
   in
   (* [ford_indices] stops with the shortest of its three lists; a declaration
      whose result-index patterns do not align with its own index telescope is
@@ -618,10 +888,9 @@ let constructor_info ctx params params_num index_formals cname =
     raise Not_classifiable;
   let fording = ford_indices mask (mk_vars index_formals) args patterns in
   let eqs = fording.ford_eqs in
-  let apply_solved tm =
-    List.fold_left
-      (fun tm solved -> simple_subst solved.ford_arg solved.ford_value tm)
-      tm fording.ford_solved
+  let apply_solved =
+    simple_substs
+      (List.map (fun s -> (s.ford_arg, s.ford_value)) fording.ford_solved)
   in
   let args = List.map (fun (name, ty) -> (name, apply_solved ty)) args in
   let rec collect arg_ctx idx acc = function
@@ -636,9 +905,7 @@ let constructor_info ctx params params_num index_formals cname =
   let rec erase_proofs substitutions eqs = function
     | [] -> eqs
     | info :: infos ->
-        let ty = List.fold_left (fun ty (name, value) -> simple_subst name value ty)
-                   info.arg_ty substitutions
-        in
+        let ty = simple_substs substitutions info.arg_ty in
         if info.arg_is_prop then
           (* [destruct_type_app] globally refreshes the binders in the patterns
              and constructor telescope returned by [constructor_index_data], and
@@ -657,7 +924,7 @@ let constructor_info ctx params params_num index_formals cname =
   in
   let ctor_solved =
     List.map
-      (fun solved -> (solved.ford_arg_index, solved.ford_index_pos))
+      (fun solved -> (solved.ford_arg, solved.ford_index_pos))
       fording.ford_solved
   in
   let proof_occurs =
@@ -675,162 +942,365 @@ let constructor_info ctx params params_num index_formals cname =
     ctor_index_formals = index_formals;
   }
 
-let is_erasable_class = function
-  | CRegular -> false
-  | CEmpty | CPropSingleton | CSubset _ | CEnum _ -> true
-
 (* The memo key of an occurrence, from its already truncated parameters. *)
 let occurrence_key ctx indname params =
   (indname, params, context_slice ctx params)
 
-(* The key [is_erasable_instance] may look up, or [None] when [classify] would
-   not have keyed the occurrence at all.  The guards repeated here are the ones
-   [classify] applies before building its own key, so that a lookup cannot
-   answer for a key no classification ever filled. *)
-let classifiable_key ctx indname params =
+(* The declaration of the instance [indname params] that [classify] keys and
+   classifies, with [params] truncated to the declared parameters, or [None]
+   for an instance it leaves on the ordinary path. *)
+let classifiable_instance indname params =
   match get_inductive indname with
-  | Some (constrs, params_num, _, _)
-       when List.length params >= params_num && List.for_all Defhash.mem constrs ->
-      Some (occurrence_key ctx indname (Hhlib.take params_num params))
-  | _ -> None
+  | None -> None
+  | Some (_, params_num, _, _) when List.length params < params_num ->
+      (* A partially applied inductive is not a classifiable instance: its
+         parameters are not all determined, so [constructor_info] could not
+         substitute them and [check_prop] would be handed unbound formals.
+         Such occurrences stay on the status-quo path. *)
+      None
+  | Some (constrs, _, _, _) when not (complete_inductive constrs) ->
+      (* There is then no complete set of telescopes to classify, and an
+         occurrence outside a match must not be turned into the
+         missing-declaration error the case path reports. *)
+      None
+  | Some (constrs, params_num, ind_ty, ind_sort) ->
+      Some (constrs, params_num, ind_ty, ind_sort, Hhlib.take params_num params)
 
-let classify ctx indname params =
+(* The class of a [classifiable_instance] of [indname] in [ctx], with binders
+   made for this occurrence. *)
+let occurrence_class ctx indname (constrs, params_num, ind_ty, ind_sort, params) =
+  let all_formals = Coq_typing.get_type_args ind_ty in
+  let index_formals = index_formals_of all_formals params params_num in
+  let has_indices = List.length all_formals > params_num in
+  let cls =
+    class_of_constructors indname (is_prop_inductive ind_sort ind_ty) has_indices
+      (List.map (constructor_info ctx params params_num index_formals) constrs)
+  in
+  (* Occurrence-level subset collapse must agree with the declaration
+     axioms.  Parameter-dependent declarations cannot be classified
+     uniformly (a parameter may later be instantiated by [Prop]), so
+     [is_subset_decl] retains constructor injectivity.  For an indexed
+     subset that axiom also recovers solved indices from constructor
+     equality; collapsing two constructor occurrences to the same
+     carrier would therefore make distinct indices equal.  Keep these
+     families regular at every occurrence. *)
+  match cls with
+  | CSubset _ when has_indices &&
+                   List.exists
+                     (constructor_fields_depend_on_params params_num)
+                     constrs ->
+      CRegular
+  | _ -> cls
+
+(* The memo answers the tag of a key, and with it every class but [CSubset]
+   and [CEnum], whose record is rebuilt only where it is forced.  The record
+   is not memoized: it escapes into emitted terms -- guard expansion
+   substitutes through [subset_args] and instantiates [enum_args] into
+   constructor tags -- and its binders are globally fresh per
+   classification, which nested guards over one formula rely on.  (The
+   [constructor_formals_hash] of [Transl_case] caches such a telescope, but
+   only [Coq_typing.check_prop] ever reads it and nothing from it reaches an
+   axiom.)  Returning one record twice would put the same binder names in
+   two places of one formula. *)
+let classify_tagged ctx indname params =
+  let regular = (TRegular, Lazy.from_val CRegular) in
   try
-    match get_inductive indname with
-    | None -> CRegular
-    | Some (_, params_num, _, _) when List.length params < params_num ->
-        (* A partially applied inductive is not a classifiable instance: its
-           parameters are not all determined, so [constructor_info] could not
-           substitute them and [check_prop] would be handed unbound formals.
-           Such occurrences stay on the status-quo path. *)
-        CRegular
-    | Some (constrs, _, _, _) when not (List.for_all Defhash.mem constrs) ->
-        (* Premise selection can omit a constructor independently of its
-           inductive.  There is then no complete set of telescopes to classify,
-           and an occurrence outside a match must not be turned into the
-           missing-declaration error the case path reports. *)
-        CRegular
-    | Some (constrs, params_num, ind_ty, ind_sort) ->
-        let params = Hhlib.take params_num params in
+    match classifiable_instance indname params with
+    | None -> regular
+    | Some ((_, _, _, _, params) as instance) ->
         let key = occurrence_key ctx indname params in
         (* Destructing the constructor telescopes is by far the expensive part
            of the classification, and [classify] runs at every occurrence of
            every premise type.  It is therefore reached only when the memo
            misses or when the recognized shape genuinely carries occurrence
            terms; the remaining shapes are decided from the declaration. *)
-        let constructor_infos () =
-          let all_formals = Coq_typing.get_type_args ind_ty in
-          let index_formals = index_formals_of all_formals params params_num in
-          (List.length all_formals > params_num,
-           List.map (constructor_info ctx params params_num index_formals) constrs)
-        in
-        let expand has_indices ctor_infos shape =
-          let cls = instantiate_class indname ctor_infos shape in
-          (* Occurrence-level subset collapse must agree with the declaration
-             axioms.  Parameter-dependent declarations cannot be classified
-             uniformly (a parameter may later be instantiated by [Prop]), so
-             [classify_decl] retains constructor injectivity.  For an indexed
-             subset that axiom also recovers solved indices from constructor
-             equality; collapsing two constructor occurrences to the same
-             carrier would therefore make distinct indices equal.  Keep these
-             families regular at every occurrence. *)
-          match cls with
-          | CSubset _ when has_indices &&
-                           List.exists
-                             (constructor_fields_depend_on_params params_num)
-                             constrs ->
-              CRegular
-          | _ -> cls
-        in
         begin match Hashtbl.find_opt memo key with
-        | Some { memo_erasable = false; _ } ->
-            (* The validated verdict was [CRegular], whatever the shape:
-               [MRegular], or a shape [validate_subset]/[validate_enum] or the
-               parameter-dependence demotion of [expand] rejected.  There is
-               nothing to rebuild the telescopes for. *)
-            CRegular
-        | Some { memo_shape = MEmpty; _ } -> CEmpty
-        | Some { memo_shape = MPropSingleton; _ } -> CPropSingleton
-        | Some { memo_shape = (MSubset _ | MEnum _) as shape; _ } ->
-            let (has_indices, ctor_infos) = constructor_infos () in
-            expand has_indices ctor_infos shape
-        | Some { memo_shape = MRegular; _ } -> CRegular
+        | Some TRegular -> regular
+        | Some TEmpty -> (TEmpty, Lazy.from_val CEmpty)
+        | Some TPropSingleton -> (TPropSingleton, Lazy.from_val CPropSingleton)
+        | Some ((TSubset | TEnum) as tag) ->
+            (tag,
+             lazy (try occurrence_class ctx indname instance
+                   with Not_classifiable | Failure _ -> CRegular))
         | None ->
-            let (has_indices, ctor_infos) = constructor_infos () in
-            let is_prop_ind =
-              ind_sort = SortProp || Coq_typing.check_type_target_is_prop ind_ty
-            in
-            let shape = classify_shape is_prop_ind has_indices ctor_infos in
-            let cls = expand has_indices ctor_infos shape in
-            Hashtbl.add memo key
-              { memo_shape = shape; memo_erasable = is_erasable_class cls };
-            cls
+            let cls = occurrence_class ctx indname instance in
+            let tag = class_tag cls in
+            Hashtbl.add memo key tag;
+            (tag, Lazy.from_val cls)
         end
-  with Not_classifiable | Failure _ -> CRegular
+  with Not_classifiable | Failure _ -> regular
+
+let classify ctx indname params =
+  Lazy.force (snd (classify_tagged ctx indname params))
 
 (* [has_erasable_content] asks for nothing but this bit at every application
    node of every premise type, and discards the rest of the classification.
    Answering it from the memo is what keeps a [bool] or [sumbool] occurrence
    from rebuilding a constructor telescope per occurrence; only the first
-   occurrence of a key runs the classification.
-
-   The bit is memoized rather than the [CSubset]/[CEnum] record itself.  Those
-   records escape into emitted terms -- guard expansion substitutes through
-   [subset_args] and instantiates [enum_args] into constructor tags -- and
-   their binders are globally fresh per classification, which nested guards
-   over one formula rely on.  (The [constructor_formals_hash] of [Coq_transl]
-   caches such a telescope, but only [Coq_typing.check_prop] ever reads it and
-   nothing from it reaches an axiom.)  Returning one record twice would put the
-   same binder names in two places of one formula, so the record is rebuilt and
-   only the verdict is remembered. *)
+   occurrence of a key runs the classification. *)
 let is_erasable_instance ctx indname params =
-  match classifiable_key ctx indname params with
-  | None -> false
-  | Some key ->
-      begin match Hashtbl.find_opt memo key with
-      | Some entry -> entry.memo_erasable
-      | None -> is_erasable_class (classify ctx indname params)
-      end
+  fst (classify_tagged ctx indname params) <> TRegular
 
-let classify_decl indname =
-  match get_inductive indname with
+(* Not a declaration invariant, and answered [false], where a constructor
+   field mentions a parameter: a formal parameter can later be instantiated by
+   a proposition or a proposition-valued family, which changes the
+   proof/content masks of such fields.  Memoized by name, since
+   [get_type_args] refreshes the formals, so that no two calls would share a
+   key of [memo]. *)
+let is_subset_decl indname =
+  Hhlib.find_or_add subset_decls indname
+    (fun () ->
+       match get_inductive indname with
+       | Some (constrs, params_num, ind_ty, _)
+            when not (List.exists
+                        (constructor_fields_depend_on_params params_num)
+                        constrs) ->
+           begin try
+             let formals =
+               Hhlib.take params_num (Coq_typing.get_type_args ind_ty)
+             in
+             fst (classify_tagged (List.rev formals) indname
+                    (mk_vars formals)) = TSubset
+           with Failure _ -> false
+           end
+       | _ -> false)
+
+(* The inductive is read from the name term of the constructor's source in
+   [Defhash], which is never delayed, so that asking it does not force the
+   conversion of the entry. *)
+let ctor_inductive cname =
+  match Option.bind (Defhash.source cname) Hh_term.constructor_inductive with
+  | Some indname -> indname
+  | None -> assert false
+
+(* The types of the arguments [args] of the telescope [telescope], each
+   instantiated with the arguments before it. *)
+let argument_types telescope args =
+  let rec hlp formals actuals acc telescope args =
+    match telescope, args with
+    | (name, ty) :: telescope', arg :: args' ->
+        hlp ((name, ty) :: formals) (arg :: actuals)
+          (subst_params formals actuals ty :: acc) telescope' args'
+    | _ -> List.rev acc
+  in
+  hlp [] [] [] telescope args
+
+(* Whether each argument of the types [types] in [ctx] is informative: its
+   type is not a proposition.  [Not_classifiable] when that is not
+   decided. *)
+let mask_of_types ctx types =
+  List.map (fun ty -> not (check_prop ctx ty)) types
+
+(* Whether an informative argument of type [ty] stays informative at every
+   instance of the variables [varying]: the conclusion of [ty], head-reduced
+   as [reduce_head] reduces it, is a sort, a constant or a variable not in
+   [varying]; or it is any other term (a stuck elimination, or one that the
+   reduction could not finish) that mentions no variable of [varying].  A
+   constructor pattern is read once, at the variables of [ctx], and the rule
+   that states it applies at every instance of [varying]; where an
+   informative field became a proof, the translation would drop it and the
+   constructor's spine would no longer match the pattern.  So a field of
+   type [A] with [A] in [varying] is rejected, as [A] may be a proposition
+   at one instance and data at another, while one of type [list A] is
+   data at every instance. *)
+let informative_at_every_instance ~varying ty =
+  let rec determined varying ty =
+    let exhausted = ref false in
+    match reduce_head ~exhausted ty with
+    | Prod (name, _, body) ->
+        determined (List.filter (fun x -> x <> name) varying) body
+    | Cast (tm, _) -> determined varying tm
+    | head ->
+        let stays () = not (List.exists (fun x -> var_occurs x head) varying)
+        in
+        if !exhausted then stays () else
+          match flatten_app head with
+          | (SortProp | SortSet | SortType), [] | Const _, _ -> true
+          | Var x, _ -> not (List.mem x varying)
+          | _ -> stays ()
+  in
+  determined varying ty
+
+let constructor_argument_mask ~varying ctx cname args =
+  (* a constant that is no constructor is not split, which would refresh
+     its binders *)
+  if not (Defhash.mem cname && Coq_typing.is_constructor cname) then None
+  else
+    try
+      match split_constructor cname with
+      | Some (indname, (constrs, params_num, ind_ty, ind_sort), _, telescope)
+           when List.compare_lengths args telescope = 0 &&
+                not (is_prop_inductive ind_sort ind_ty) &&
+                complete_inductive constrs ->
+          begin match
+            fst (classify_tagged ctx indname (Hhlib.take params_num args))
+          with
+          | TSubset | TPropSingleton | TEmpty -> None
+          | TEnum | TRegular ->
+              let types = argument_types telescope args in
+              let mask = mask_of_types ctx types in
+              if
+                List.for_all2
+                  (fun informative ty ->
+                     not informative ||
+                       informative_at_every_instance ~varying ty)
+                  (Hhlib.drop params_num mask)
+                  (Hhlib.drop params_num types)
+              then
+                Some (params_num, mask)
+              else
+                None
+          end
+      | _ -> None
+    with Not_classifiable -> None
+
+let family_argument_mask ctx family args =
+  match get_inductive family with
+  | Some (_, _, ind_ty, _) ->
+      begin try
+        if List.compare_lengths args (Coq_typing.get_type_args ind_ty) <> 0
+        then None
+        else
+          Option.map
+            (fun formals -> mask_of_types ctx (argument_types formals args))
+            (split_arity (List.length args) ind_ty)
+      with Not_classifiable -> None
+      end
   | None -> None
-  | Some (constrs, params_num, ind_ty, _) ->
-      (* A formal parameter can later be instantiated by a proposition or a
-         proposition-valued family.  If constructor fields mention parameters,
-         their proof/content masks (and therefore subset classification) are not
-         declaration invariants.  Declaration-level skips are optional, so use
-         the conservative occurrence-independent subset only. *)
-      if List.exists (constructor_fields_depend_on_params params_num) constrs then
-        None
-      else
-        (try
-           let formals = Hhlib.take params_num (Coq_typing.get_type_args ind_ty) in
-           (* [get_type_args] refreshes every binder, so the same declaration
-              yields different formal names at every call.  Those names are part
-              of the memo key, through both the parameters and the context slice
-              they are typed in, so keying on them would file one entry no later
-              call can ever look up and re-run the classification every time.
-              Rename them positionally instead: the key then depends on the
-              declaration alone.  The names cannot collide -- a refreshed binder
-              is [var_<name>_<id>] and a Rocq identifier holds no [$] -- and
-              they stay inside the classification, which reads their types and
-              returns no term built over them. *)
-           let rec canonical i renaming acc = function
-             | [] -> List.rev acc
-             | (name, ty) :: formals2 ->
-                 let name2 = "$decl_param_" ^ string_of_int i in
-                 let ty2 =
-                   List.fold_left
-                     (fun ty (n, n2) -> simple_subst n (Var n2) ty) ty renaming
-                 in
-                 canonical (i + 1) ((name, name2) :: renaming)
-                   ((name2, ty2) :: acc) formals2
-           in
-           let params = canonical 0 [] [] formals in
-           let ctx = List.rev params in
-           Some (classify ctx indname (mk_vars params))
-         with Failure _ -> None)
+
+(* Whether no reduction of Rocq unfolds the constant or the hypothesis [name].
+   The value of another one may be missing from [Defhash]. *)
+let is_irreducible name =
+  match Hhutils.find_global_name name with
+  | Some (Names.GlobRef.ConstRef c) ->
+      begin match (Environ.lookup_constant c (Global.env ())).const_body with
+      | Declarations.(Undef _ | OpaqueDef _ | Primitive _) -> true
+      | _ -> false
+      end
+  | _ ->
+      (* Only a hypothesis of the goal is a [$Const] here, not the variable of a
+         section, which may have a value that [Defhash] lacks. *)
+      match Defhash.source name with
+      | Some (Comb(Id "$Const", _), opaque, _, _, _) -> opaque
+      | _ -> false
+
+let argument_telescope name =
+  Hhlib.find_or_add telescopes name
+    (fun () ->
+       Option.map
+         (fun def ->
+            let (target, formals) = Coq_typing.destruct_type (coqdef_type def) in
+            formals @ [("", target)])
+         (Coq_typing.find_def name))
+
+(* The kernel declaration of the mutual block of the inductive [indname]. *)
+let kernel_block indname =
+  let (mind, _) = Hhutils.get_inductive indname in
+  (mind, Environ.lookup_mind mind (Global.env ()))
+
+(* Whether the parameter [i] of the inductive [indname] occurs in the type of an
+   argument of a constructor of the block, other than as a parameter of one of
+   the inductives of the block. *)
+let is_relevant_parameter indname i =
+  let (_, mib) = kernel_block indname in
+  let params_num = mib.Declarations.mind_nparams in
+  (* [k] is the number of the binders passed *)
+  let rec occurs k t =
+    match Constr.kind t with
+    | Constr.Rel n -> n = k - i
+    | Constr.App (f, args) when Constr.isRel f && Constr.destRel f > k ->
+       List.exists (occurs k) (Hhlib.drop params_num (Array.to_list args))
+    | _ ->
+       Constr.fold_constr_with_binders succ
+         (fun k found t -> found || occurs k t) k false t
+  in
+  let rec in_arguments k t =
+    match Constr.kind t with
+    | Constr.Prod (_, ty, t) ->
+       k >= params_num && occurs k ty || in_arguments (k + 1) t
+    | Constr.LetIn _ -> true
+    | _ -> false
+  in
+  Array.exists
+    (fun mip -> Array.exists (in_arguments 0) mip.Declarations.mind_user_lc)
+    mib.mind_packets
+
+(* Whether a term of type [ty] in [ctx] is certainly neither a proof nor an
+   element of a subset, nor a function that takes or returns one. *)
+let rec is_plain_data ctx ty =
+  Hhlib.find_or_add plain_types (ctx, ty) (fun () -> compute_plain_data ctx ty)
+
+and compute_plain_data ctx ty =
+  let exhausted = ref false in
+  match flatten_app (reduce_head ~exhausted ty) with
+  | _ when !exhausted -> false
+  | (SortProp | SortSet | SortType), [] -> true
+  | Var name, [] ->
+      begin match List.assoc_opt name ctx with
+      | Some (SortSet | SortType) -> true
+      | _ -> false
+      end
+  | Prod (_, domain, codomain), [] ->
+      is_plain_data ctx domain && is_plain_data ctx codomain
+  | (Const c as head), args when Option.has_some (Defhash.source c) ->
+      not (check_prop ctx (mk_long_app head args)) &&
+        begin match get_inductive c with
+        | Some (_, params_num, _, _) ->
+            are_plain_parameters ctx ~is_relevant:(is_relevant_parameter c) c
+              (Hhlib.take params_num args)
+            && fst (classify_tagged ctx c args) <> TSubset
+        | None -> is_irreducible c
+        end
+  | _ -> false
+
+(* Whether the first arguments [args] of the inductive or constructor [c]
+   leave no doubt what the type with these parameters is.  An inductive with a
+   proposition as a parameter may be a proposition itself, as [True * True] is by
+   template polymorphism.  One with a family or a value as a parameter may be a
+   subset at another form of it, unless the value has only one form: it is made
+   of constructors and literals.  A value that is not relevant to the type may
+   be any. *)
+and are_plain_parameters ctx ?(is_relevant = fun _ -> true) c args =
+  match argument_telescope c with
+  | Some telescope ->
+      List.combine (argument_types telescope args) args
+      |> CList.for_all_i
+           (fun i (ty, arg) ->
+              if is_sort ty then
+                is_plain_data ctx arg
+              else
+                is_plain_data ctx ty &&
+                  (not (is_relevant i) ||
+                     match flatten_app arg with
+                     | Const c, args when Coq_typing.is_constructor c ->
+                         are_plain_parameters ctx c args
+                     | Const c, [] ->
+                         Option.has_some (Coq_convert.literal_value c)
+                     | _ -> false))
+           0
+  | None -> false
+
+let keeps_arguments ctx name args =
+  match argument_telescope name with
+  | Some telescope ->
+      begin try
+        (* the types of the arguments and of what follows them *)
+        let types = argument_types telescope (args @ [Const "$Proof"]) in
+        List.compare_lengths types args > 0
+        && List.for_all (is_plain_data ctx) types
+      with Not_classifiable -> false
+      end
+  | None -> args = [] && not (Defhash.mem name)
+
+let mutual_block indname =
+  let (mind, mib) = kernel_block indname in
+  List.init (Array.length mib.Declarations.mind_packets)
+    (fun k -> Hhutils.get_ind_name (mind, k))
+
+let finite_inductive indname =
+  Defhash.mem indname &&
+    (snd (kernel_block indname)).Declarations.mind_finite
+    <> Declarations.CoFinite
 
 (* The retained telescope of a classified constructor refers to every solved
    argument through the index formal that fords it, which only a consumer
@@ -845,13 +1315,7 @@ let unford_telescope index_formals solved args =
          (fst (List.nth index_formals index_pos), Var arg_name))
       solved
   in
-  List.map
-    (fun (name, ty) ->
-       (name,
-        List.fold_left
-          (fun ty (formal, value) -> simple_subst formal value ty)
-          ty substitutions))
-    args
+  List.map (fun (name, ty) -> (name, simple_substs substitutions ty)) args
 
 let rec has_erasable_content ctx tm =
   let classifies_here =

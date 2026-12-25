@@ -1,188 +1,56 @@
 open Hammer_lib
 open Goptions
 
-let predictions_num = ref 1024
-
-let _ =
-  let gdopt=
+(* The value of the option [Hammer key], which Unset sets back to [default]. *)
+let int_option ?(min = 0) key default =
+  let value = ref default in
+  declare_int_option
     { optdepr=None;
       optstage = Interp;
-      optkey=["Hammer";"Predictions"];
-      optread=(fun ()->Some !predictions_num);
-      optwrite=
-   (function
-        None -> predictions_num := 128
-      |	Some i -> predictions_num := (max i 16))}
-  in
-  declare_int_option gdopt
+      optkey=["Hammer"; key];
+      optread=(fun () -> Some !value);
+      optwrite=(fun v -> value := Option.cata (max min) default v)};
+  value
 
-let definition_premises = ref 32
-
-let _ =
-  let gdopt=
+(* Declares the boolean option [Hammer <key>] reading and writing [r]. *)
+let declare_hammer_flag key r =
+  declare_bool_option
     { optdepr=None;
       optstage = Interp;
-      optkey=["Hammer";"DefinitionPremises"];
-      optread=(fun ()->Some !definition_premises);
-      optwrite=
-   (function
-        None -> definition_premises := 32
-      | Some i -> definition_premises := (max i 0))}
-  in
-  declare_int_option gdopt
+      optkey=["Hammer"; key];
+      optread=(fun () -> !r);
+      optwrite=(fun b -> r := b)}
 
-let definition_features = ref 16
+let bool_option key default =
+  let value = ref default in
+  declare_hammer_flag key value;
+  value
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"DefinitionFeatures"];
-      optread=(fun ()->Some !definition_features);
-      optwrite=
-   (function
-        None -> definition_features := 16
-      | Some i -> definition_features := (max i 0))}
-  in
-  declare_int_option gdopt
+let predictions_num = int_option ~min:16 "Predictions" 1024
 
-let sauto_timelimit = ref 1
+let definition_premises = int_option "DefinitionPremises" 32
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"SAutoLimit"];
-      optread=(fun ()->Some !sauto_timelimit);
-      optwrite=
-   (function
-        None -> sauto_timelimit := 1
-      |	Some i -> sauto_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
+let definition_features = int_option "DefinitionFeatures" 16
 
-let atp_timelimit = ref 20
+let sauto_timelimit = int_option "SAutoLimit" 1
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ATPLimit"];
-      optread=(fun ()->Some !atp_timelimit);
-      optwrite=
-   (function
-        None -> atp_timelimit := 10
-      |	Some i -> atp_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
+let atp_timelimit = int_option "ATPLimit" 20
 
-let reconstr_timelimit = ref 5
+let reconstr_timelimit = int_option "ReconstrLimit" 5
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ReconstrLimit"];
-      optread=(fun ()->Some !reconstr_timelimit);
-      optwrite=
-   (function
-        None -> reconstr_timelimit := 10
-      |	Some i -> reconstr_timelimit := (max i 0))}
-  in
-  declare_int_option gdopt
+let reconstr_retries = int_option "ReconstrRetries" 3
 
-let reconstr_retries = ref 3
+let minimize_threshold = int_option "MinimizationThreshold" 8
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ReconstrRetries"];
-      optread=(fun ()->Some !reconstr_retries);
-      optwrite=
-   (function
-        None -> reconstr_retries := 3
-      | Some i -> reconstr_retries := (max i 0))}
-  in
-  declare_int_option gdopt
+let gs_mode = int_option "GSMode" 8
 
-let minimize_threshold = ref 8
+let eprover_enabled = bool_option "Eprover" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"MinimizationThreshold"];
-      optread=(fun ()->Some !minimize_threshold);
-      optwrite=
-   (function
-        None -> minimize_threshold := 0
-      |	Some i -> minimize_threshold := (max i 0))}
-  in
-  declare_int_option gdopt
+let vampire_enabled = bool_option "Vampire" true
 
-let gs_mode = ref 8
+let z3_enabled = bool_option "Z3" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"GSMode"];
-      optread=(fun ()->Some !gs_mode);
-      optwrite=
-   (function
-        None -> gs_mode := 16
-      |	Some i -> gs_mode := i)}
-  in
-  declare_int_option gdopt
-
-let eprover_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Eprover"];
-      optread=(fun () -> !eprover_enabled);
-      optwrite=(fun b -> eprover_enabled := b)}
-  in
-  declare_bool_option gdopt
-
-let vampire_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Vampire"];
-      optread=(fun () -> !vampire_enabled);
-      optwrite=(fun b -> vampire_enabled := b)}
-  in
-  declare_bool_option gdopt
-
-let z3_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Z3"];
-      optread=(fun () -> !z3_enabled);
-      optwrite=(fun b -> z3_enabled := b)}
-  in
-  declare_bool_option gdopt
-
-let cvc5_enabled = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"CVC5"];
-      optread=(fun () -> !cvc5_enabled);
-      optwrite=(fun b -> cvc5_enabled := b)}
-  in
-  declare_bool_option gdopt
+let cvc5_enabled = bool_option "CVC5" true
 
 (* CVC5 replaced CVC4: the old name still controls the SMT prover, so that
    scripts which disable it keep doing so. *)
@@ -226,29 +94,9 @@ let _ =
   in
   declare_string_option gdopt
 
-let parallel_mode = ref true
+let parallel_mode = bool_option "Parallel" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Parallel"];
-      optread=(fun () -> !parallel_mode);
-      optwrite=(fun b -> parallel_mode := b)}
-  in
-  declare_bool_option gdopt
-
-let debug_mode = ref false
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Debug"];
-      optread=(fun () -> !debug_mode);
-      optwrite=(fun b -> debug_mode := b)}
-  in
-  declare_bool_option gdopt
+let debug_mode = bool_option "Debug" false
 
 (* Target directory for the files written by [Hammer_dump]. Unset by
    default, in which case COQHAMMER_DUMP_DIR may redirect relative dump
@@ -425,22 +273,32 @@ let sweep_stale_temp_dirs parent =
       with _ -> ()
     end
 
-(* Run [f] with a fresh invocation directory active, removing it (and
-   everything left inside it) afterwards. In debug mode, or when a
-   directory is already active (nested call), [f] is run as-is. *)
-let with_temp_dir (f : unit -> 'a) : 'a =
+(* Run [f] with a fresh invocation directory active and return its result
+   with a function removing the directory (and everything left inside it),
+   which children forked by [f] may go on using until then.  The directory is
+   removed at once if [f] raises. In debug mode, or when a directory is
+   already active (nested call), [f] is run as-is. *)
+let with_kept_temp_dir (f : unit -> 'a) : 'a * (unit -> unit) =
   if !debug_mode || !temp_dir_ref <> None then
-    f ()
+    (f (), fun () -> ())
   else
     begin
       let parent = temp_parent_dir () in
       let base = make_temp_dir parent in
       sweep_stale_temp_dirs parent;
       temp_dir_ref := Some base;
-      Fun.protect
-        ~finally:(fun () -> temp_dir_ref := None; remove_temp_dir base)
-        f
+      let remove () = remove_temp_dir base in
+      match f () with
+      | ret -> temp_dir_ref := None; (ret, remove)
+      | exception e -> temp_dir_ref := None; remove (); raise e
     end
+
+(* Run [f] with a fresh invocation directory active, removing it
+   afterwards. *)
+let with_temp_dir (f : unit -> 'a) : 'a =
+  let (ret, remove) = with_kept_temp_dir f in
+  remove ();
+  ret
 
 let error_log_file_ref = ref None
 
@@ -466,75 +324,31 @@ let stderr_redirect () =
   else
     "2>/dev/null"
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ClosureGuards"];
-      optread=(fun () -> !Coq_transl_opts.opt_closure_guards);
-      optwrite=(fun b -> Coq_transl_opts.opt_closure_guards := b)}
-  in
-  declare_bool_option gdopt
+let () =
+  let open Coq_transl_opts in
+  declare_hammer_flag "ClosureGuards" opt_closure_guards;
+  declare_hammer_flag "InversionGuardOmission" opt_inversion_guard_omission;
+  declare_hammer_flag "AppliedTyping" opt_applied_typing;
+  declare_hammer_flag "MutualFixpoints" opt_mutual_fixpoints;
+  declare_hammer_flag "IndexTerms" opt_index_terms;
+  declare_hammer_flag "InversionSimplification" opt_inversion_simplification;
+  declare_hammer_flag "LocalFacts" opt_local_facts
 
-let filter_program = ref true
+let filter_program = bool_option "FilterProgram" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterProgram"];
-      optread=(fun () -> !filter_program);
-      optwrite=(fun b -> filter_program := b)}
-  in
-  declare_bool_option gdopt
+let filter_classes = bool_option "FilterClasses" true
 
-let filter_classes = ref true
+let filter_hurkens = bool_option "FilterHurkens" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterClasses"];
-      optread=(fun () -> !filter_classes);
-      optwrite=(fun b -> filter_classes := b)}
-  in
-  declare_bool_option gdopt
+let search_blacklist = bool_option "Blacklist" true
 
-let filter_hurkens = ref true
+let clear_unused = bool_option "ClearUnused" true
 
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"FilterHurkens"];
-      optread=(fun () -> !filter_hurkens);
-      optwrite=(fun b -> filter_hurkens := b)}
-  in
-  declare_bool_option gdopt
-
-let search_blacklist = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"Blacklist"];
-      optread=(fun () -> !search_blacklist);
-      optwrite=(fun b -> search_blacklist := b)}
-  in
-  declare_bool_option gdopt
-
-let clear_unused = ref true
-
-let _ =
-  let gdopt=
-    { optdepr=None;
-      optstage = Interp;
-      optkey=["Hammer";"ClearUnused"];
-      optread=(fun () -> !clear_unused);
-      optwrite=(fun b -> clear_unused := b)}
-  in
-  declare_bool_option gdopt
+(* When the context is cleared before reconstruction, also keep the
+   hypotheses that own an axiom of the ATP core (Atp_names.get_owners), not
+   only those it uses as dependencies and what they and the goal depend
+   on. *)
+let owner_retention = bool_option "OwnerRetention" true
 
 module FilterSet = Set.Make(Names.ModPath)
 

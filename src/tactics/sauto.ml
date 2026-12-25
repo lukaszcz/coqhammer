@@ -11,6 +11,19 @@ open Hammer_lib
 module Utils = Hhutils
 module Lpo = Hhlpo
 
+(* Whether "dep: on" may use the tactics that introduce UIP as an axiom.  UIP
+   for types with decidable equality is a theorem and always used. *)
+let uip_axiom = ref true
+
+let () =
+  let open Goptions in
+  declare_bool_option
+    { optdepr = None;
+      optstage = Summary.Stage.Interp;
+      optkey = ["Hammer"; "UIPAxiom"];
+      optread = (fun () -> !uip_axiom);
+      optwrite = (fun b -> uip_axiom := b) }
+
 type 'a soption = SNone | SAll | SSome of 'a
 
 type s_opts = {
@@ -176,28 +189,6 @@ let split_inductives = lazy [
   Utils.get_inductive "Init.Specif.sigT";
 ]
 
-type 'a in_lazy_ref =
-  | LazyRef of 'a Lazy.t
-  | NotLazy of 'a
-
-let lazyref x = ref (LazyRef x)
-let lazyget x = match !x with
-  | LazyRef (lazy v) -> x := NotLazy v; v
-  | NotLazy v -> v
-let lazyset x v = x := NotLazy v
-
-let unfolding_hints = lazyref logic_constants
-let constructor_hints = lazyref logic_inductives
-let simple_split_hints = lazyref split_inductives
-let case_split_hints = ref []
-let inversion_hints = lazyref logic_inductives
-
-let add_unfold_hint c = lazyset unfolding_hints (c :: lazyget unfolding_hints)
-let add_ctrs_hint c = lazyset constructor_hints (c :: lazyget constructor_hints)
-let add_simple_split_hint c = lazyset simple_split_hints (c :: lazyget simple_split_hints)
-let add_case_split_hint c = case_split_hints := c :: !case_split_hints
-let add_inversion_hint c = lazyset inversion_hints (c :: lazyget inversion_hints)
-
 (*****************************************************************************************)
 
 type action =
@@ -250,9 +241,12 @@ let ssubst_tac () = Utils.ltac_apply "Tactics.ssubst" []
 let subst_simpl_tac () = Utils.ltac_apply "Tactics.subst_simpl" []
 let srewrite_tac id = Tacticals.tclPROGRESS (Utils.ltac_apply "Tactics.srewrite" [mk_tac_arg_id id])
 let intros_until_atom_tac () = Utils.ltac_apply "Tactics.intros_until_atom" []
+(* Whether to use the dependent elimination tactics, which introduce UIP
+   (Eqdep.Eq_rect_eq.eq_rect_eq). *)
+let use_dep opts = opts.s_dep && !uip_axiom
 let simple_inverting_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.simple_inverting_dep"
          "Tactics.simple_inverting_dep_nored"
@@ -263,7 +257,7 @@ let simple_inverting_tac opts =
     []
 let simple_invert_tac opts id =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.simple_invert_dep"
          "Tactics.simple_invert_dep_nored"
@@ -275,7 +269,7 @@ let simple_invert_tac opts id =
 let sapply_tac id = Utils.ltac_apply "Tactics.sapply" [mk_tac_arg_id id]
 let case_splitting_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_dep"
          "Tactics.case_splitting_dep_nored"
@@ -286,7 +280,7 @@ let case_splitting_tac opts =
     []
 let case_splitting_concl_tac opts =
   Utils.ltac_apply
-    (if opts.s_dep then
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_concl_dep"
          "Tactics.case_splitting_concl_dep_nored"
@@ -295,9 +289,12 @@ let case_splitting_concl_tac opts =
          "Tactics.case_splitting_concl"
          "Tactics.case_splitting_concl_nored")
     []
+let ltac_eval_ind tac ind =
+  Utils.with_globals [GlobRef.IndRef ind]
+    (fun inds -> Utils.ltac_eval tac (List.map Tacinterp.Value.of_constr inds))
 let case_splitting_on_tac opts ind =
-  Utils.ltac_eval
-    (if opts.s_dep then
+  ltac_eval_ind
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_on_dep"
          "Tactics.case_splitting_on_dep_nored"
@@ -305,10 +302,10 @@ let case_splitting_on_tac opts ind =
        with_reduction opts
          "Tactics.case_splitting_on"
          "Tactics.case_splitting_on_nored")
-    [Tacinterp.Value.of_constr (EConstr.UnsafeMonomorphic.mkInd ind)]
+    ind
 let case_splitting_concl_on_tac opts ind =
-  Utils.ltac_eval
-    (if opts.s_dep then
+  ltac_eval_ind
+    (if use_dep opts then
        with_reduction opts
          "Tactics.case_splitting_concl_on_dep"
          "Tactics.case_splitting_concl_on_dep_nored"
@@ -316,7 +313,7 @@ let case_splitting_concl_on_tac opts ind =
        with_reduction opts
          "Tactics.case_splitting_concl_on"
          "Tactics.case_splitting_concl_on_nored")
-    [Tacinterp.Value.of_constr (EConstr.UnsafeMonomorphic.mkInd ind)]
+    ind
 let forwarding_tac () = Utils.ltac_apply "Tactics.forwarding" []
 let forwarding_nored_tac () = Utils.ltac_apply "Tactics.forwarding_nored" []
 let srewriting_tac () = Utils.ltac_apply "Tactics.srewriting" []
@@ -332,7 +329,9 @@ let einstering_tac () = Utils.ltac_apply "Tactics.einstering" []
 let f_equal_tac () = Utils.ltac_apply "Tactics.f_equal_tac" []
 let simpl_sigma_tac () = Utils.ltac_apply "Tactics.simpl_sigma" []
 let generalize_proofs_tac () = Utils.ltac_apply "Tactics.generalize_proofs" []
-let uip_rewrite_tac () = Utils.ltac_apply "Tactics.uip_rewrite" []
+let uip_rewrite_tac () =
+  Utils.ltac_apply
+    (if !uip_axiom then "Tactics.uip_rewrite" else "Tactics.uip_rewrite_dec") []
 let unfold_local_defs_tac () = Utils.ltac_apply "Tactics.unfold_local_defs" []
 
 (*****************************************************************************************)
@@ -381,12 +380,12 @@ let subst_simpl opts =
 let sinvert opts id =
   let sinv =
     if opts.s_exhaustive then
-      if opts.s_dep then
+      if use_dep opts then
         sedepinvert_tac id
       else
         seinvert_tac id
     else
-      if opts.s_dep then
+      if use_dep opts then
         sdepinvert_tac id
       else
         sinvert_tac id
@@ -477,7 +476,7 @@ let sunfold b_aggressive c =
     Tacticals.tclIDTAC
 
 let sdestruct opts t =
-  if opts.s_dep then
+  if use_dep opts then
     Utils.ltac_eval "Tactics.sdepdestruct" [Tacinterp.Value.of_constr t]
   else
     Utils.ltac_eval "Tactics.sdestruct" [Tacinterp.Value.of_constr t]
@@ -494,7 +493,7 @@ let unfolding opts =
   match opts.s_unfolding with
   | SSome lst ->
      if opts.s_hints then
-       do_unfolding (lazyget unfolding_hints @ lst)
+       do_unfolding (Lazy.force logic_constants @ lst)
      else
        do_unfolding lst
   | SAll ->
@@ -584,7 +583,7 @@ let is_simple_split opts evd t =
   let head = Utils.get_head_red evd t in
   match kind evd head with
   | Ind (ind, _) when is_simple_ind ind ->
-     in_sopt_list_ind opts.s_hints (lazyget simple_split_hints) ind opts.s_simple_splits
+     in_sopt_list_ind opts.s_hints (Lazy.force split_inductives) ind opts.s_simple_splits
   | _ -> false
 
 let is_case_split opts evd t =
@@ -597,7 +596,7 @@ let is_case_split opts evd t =
         let open EConstr in
         match kind evd t with
         | Case (ci, _, _, _, _, _, _) when
-               in_sopt_list_ind opts.s_hints !case_split_hints ci.ci_ind opts.s_case_splits ->
+               in_sopt_list_ind opts.s_hints [] ci.ci_ind opts.s_case_splits ->
            raise Exit
         | _ -> acc
       end false evd t
@@ -605,7 +604,7 @@ let is_case_split opts evd t =
       true
 
 let is_inversion opts evd ind args =
-  in_sopt_list_ind opts.s_hints (lazyget inversion_hints) ind opts.s_inversions &&
+  in_sopt_list_ind opts.s_hints (Lazy.force logic_inductives) ind opts.s_inversions &&
     if eq_ind ind (Lazy.force coq_equality) then
       match args with
       | [|_; t1; t2|] ->
@@ -779,7 +778,7 @@ let case_splitting b_all opts =
          case_splitting_concl_on_tac opts
      in
      List.fold_left (fun tac ind -> tac <*> csplit ind) Tacticals.tclIDTAC
-       (!case_split_hints @ lst)
+       lst
 
 let eager_inverting opts =
   match opts.s_inversions with
@@ -929,7 +928,7 @@ let create_case_actions opts evd t acc =
     let open EConstr in
     match kind evd t with
     | Case (ci, _, _, _, _, c, _) when
-           in_sopt_list_ind opts.s_hints !case_split_hints ci.ci_ind opts.s_case_splits ->
+           in_sopt_list_ind opts.s_hints [] ci.ci_ind opts.s_case_splits ->
        let num_ctrs = Utils.get_ind_nconstrs ci.ci_ind in
        (40 + num_ctrs * 5, num_ctrs, ActDestruct c) :: acc
     | _ -> acc
@@ -1011,7 +1010,7 @@ let create_case_unfolding_actions opts evd goal hyps =
     match opts.s_unfolding with
     | SSome lst ->
        if opts.s_hints then
-         create (lazyget unfolding_hints @ lst)
+         create (Lazy.force logic_constants @ lst)
        else
          create lst
     | SAll -> create (get_consts evd (goal :: List.map (fun (_, x, _, _, _) -> x) hyps))
@@ -1076,7 +1075,7 @@ let create_actions extra opts evd goal hyps gl =
     let open EConstr in
     match kind evd ghead with
     | Ind (ind, _) when
-           in_sopt_list_ind opts.s_hints (lazyget constructor_hints) ind opts.s_constructors ->
+           in_sopt_list_ind opts.s_hints (Lazy.force logic_inductives) ind opts.s_constructors ->
        (constrs_cost ind, constrs_nsubgoals ind, ActConstructor) :: actions
     | _ ->
        actions
@@ -1100,7 +1099,7 @@ let create_actions extra opts evd goal hyps gl =
     let open EConstr in
     match kind evd ghead0 with
     | Const (c, _) when
-           in_sopt_list_const opts.s_hints (lazyget unfolding_hints) c opts.s_unfolding ->
+           in_sopt_list_const opts.s_hints (Lazy.force logic_constants) c opts.s_unfolding ->
        (60, 1, ActUnfold c) :: actions
     | _ ->
        actions

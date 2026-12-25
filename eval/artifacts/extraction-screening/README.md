@@ -19,6 +19,8 @@ hits, all on `dep_ibval_bound` in four no-declaration-skip configurations;
 the precise scope and interpretation.
 
 These files are tracked because the branch's indexed-families claims cite this
-option sweep. Regenerate them
-with `./evaluate.sh screening` from `eval/`; do not combine a regenerated
-summary or analysis with the existing provenance.
+option sweep. The grid script that wrote them has since been removed. To repeat
+the sweep, check out the commit above and run `./evaluate.sh screening` from
+`eval/` there, with the timeouts that `provenance.env` records; do not combine a
+regenerated summary or analysis with the existing provenance. To compare
+configurations of the current checkout, use `eval/run-configs.py`.

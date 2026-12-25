@@ -7,7 +7,7 @@ From Hammer Require Import Hammer.
 
 From Stdlib Require Import Arith.PeanoNat Strings.String Vectors.Fin.
 
-Require Import extraction_deptypes.
+Require Import extraction_deptypes spec_defs.
 
 Open Scope string_scope.
 
@@ -190,4 +190,57 @@ Abort.
 Goal 2 + 2 = 4.
   hammer_dump "consistency-nat-add.p".
   hammer_dump "consistency-nat-add.smt2".
+Abort.
+
+(* The translation options: one goal over indexed families dumped with every
+   option at its default, with the options that are off by default set, and
+   with the options that are on by default unset. *)
+Inductive canary_wrap (A : Type) : Type := CanaryWrap : A -> canary_wrap A.
+
+Set Hammer Predictions 64.
+Goal forall n (h : ev (S (S n))) (v : vec bool (S n)) (x : fin (S n))
+    (p : packet n) (R : Prop) (w : canary_wrap R) (b : bool),
+    ev n /\ v = v /\ andb b true = b.
+  hammer_dump "consistency-options-default.p".
+  hammer_dump "consistency-options-default.smt2".
+  Set Hammer ClosureGuards.
+  hammer_dump "consistency-options-on.p".
+  hammer_dump "consistency-options-on.smt2".
+  Unset Hammer ClosureGuards.
+  Unset Hammer InversionGuardOmission.
+  Unset Hammer InversionSimplification.
+  Unset Hammer MutualFixpoints.
+  Unset Hammer IndexTerms.
+  Unset Hammer AppliedTyping.
+  Unset Hammer LocalFacts.
+  hammer_dump "consistency-options-off.p".
+  hammer_dump "consistency-options-off.smt2".
+  Set Hammer InversionGuardOmission.
+  Set Hammer InversionSimplification.
+  Set Hammer MutualFixpoints.
+  Set Hammer IndexTerms.
+  Set Hammer AppliedTyping.
+  Set Hammer LocalFacts.
+Abort.
+
+(* Types whose guards nest through their payloads, each stated by its
+   membership atom and definition, a type whose guard refers to itself, which
+   has a recursive definition, and a constructor index whose value, 512
+   successors, is past the bound of index exposure. *)
+Inductive E0 : Set := e0a | e0b.
+Inductive E1 : Set := c1 : (exists x : E0, x = x) -> (exists x : E0, True) -> E1.
+Inductive E2 : Set := c2 : (exists x : E1, x = x) -> (exists x : E1, True) -> E2.
+Inductive E3 : Set := c3 : (exists x : E2, x = x) -> (exists x : E2, True) -> E3.
+Inductive E4 : Set := c4 : (exists x : E3, x = x) -> (exists x : E3, True) -> E4.
+Inductive E5 : Set := c5 : (exists x : E4, x = x) -> (exists x : E4, True) -> E5.
+Inductive E6 : Set := c6 : (exists x : E5, x = x) -> (exists x : E5, True) -> E6.
+Inductive E7 : Set := c7 : (exists x : E6, x = x) -> (exists x : E6, True) -> E7.
+Inductive loopE : Set := baseE : loopE | rollE : (exists _ : loopE, True) -> loopE.
+Parameter x7 : E7.
+Parameter le0 : loopE.
+Inductive fam_p : nat -> Set := mkp : fam_p (Nat.pow 2 9).
+
+Goal forall z : fam_p 512, x7 = x7 /\ le0 = le0 /\ z = z.
+  hammer_dump "consistency-nested-guards.p".
+  hammer_dump "consistency-nested-guards.smt2".
 Abort.

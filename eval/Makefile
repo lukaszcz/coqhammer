@@ -6,21 +6,16 @@ OFILES=$(patsubst problems/%.v,problems/%.vo,$(FFILES))
 # environment and silently evaluate against the active switch instead.
 COQFLAGS ?=
 COQC=rocq c $(COQFLAGS) $(shell find problems/ -name "*.conf" -exec cat {} + | tr "\n" " ")
-COMPILE_SUPERVISOR ?= tools/rocq-compile-supervisor.sh
-COMPILE_TIMEOUT ?= 600
-COMPILE_TIMEOUT_GRACE ?= 10
-COMPILE_PHASE ?= compile
-SUPERVISED_COQC=$(COMPILE_SUPERVISOR) --timeout "$(COMPILE_TIMEOUT)" \
-	--grace "$(COMPILE_TIMEOUT_GRACE)" --phase "$(COMPILE_PHASE)"
-# Each Rocq recipe names the phase the grid harness reports for it, so that a
-# timeout on the direct `make`, `check.sh`, `gen-atp.sh`, `run-reconstr.sh` and
-# `run-prove.sh` path is as diagnosable as one inside a grid. A COMPILE_PHASE=
-# on the command line -- what grid-checkpoint-lib.sh passes -- still wins.
-problems/%.vo: COMPILE_PHASE = init
-logs/check/%.log: COMPILE_PHASE = check
-logs/atp/%.log: COMPILE_PHASE = gen-atp
-logs/reconstr/%.log: COMPILE_PHASE = reconstruction
-logs/prove/%.log: COMPILE_PHASE = prove
+# The limit of a compilation in seconds, unless COMPILE_TIMEOUT is set: 600, and
+# where the hook works on the goals GOAL_TIME more for each goal of the file: the
+# time that replays of 50 prover outputs take at 46 each (see run-configs.py), or
+# 60 to generate the problems of a goal, which takes about 7.
+GOAL_TIME=2300
+logs/atp/%.log: GOAL_TIME=60
+LIMIT=$(dir $(firstword $(MAKEFILE_LIST)))tools/limit.sh
+LIMITED_COQC=$(LIMIT) $(or $(COMPILE_TIMEOUT),600) $(COQC)
+LIMITED_HOOK=$(LIMIT) $(or $(COMPILE_TIMEOUT),$(shell \
+  expr 600 + $(GOAL_TIME) \* $$(grep -c hammer_hook "$<"))) $(COQC)
 
 all:
 	@echo "See README on how to invoke make."
@@ -28,56 +23,48 @@ all:
 test-prepare-corpus:
 	python3 tests/test_insert_committed_preamble.py
 
-test-grid-engine:
-	bash tests/test_grid_engine.sh
-
 test-rebuild-config:
 	bash tests/test_rebuild_config.sh
 
-test-compile-supervisor:
-	bash tests/test_compile_supervisor.sh
+test-limit:
+	bash tests/test_limit.sh
 
 test-atp-makefile:
 	bash tests/test_atp_makefile.sh
 
-test-premise-grid-spec:
-	bash tests/test_premise_grid_spec.sh
+test-check-consistency:
+	python3 tests/test_check_consistency.py
 
-test-confirmation-option-probe:
-	bash tests/test_confirmation_option_probe.sh
+test-run-configs:
+	python3 tests/test_run_configs.py
 
-test-premise-summarizer:
-	python3 tests/test_summarize_premise_screening.py
-
-test: test-prepare-corpus test-grid-engine test-rebuild-config \
-      test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-      test-confirmation-option-probe test-premise-summarizer
+test: test-prepare-corpus test-rebuild-config test-limit \
+      test-atp-makefile test-check-consistency test-run-configs
 
 init: $(OFILES)
 problems/%.vo: problems/%.v
 	@mkdir -p logs/init
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" \
-		> logs/init/`basename "$@" .vo`.log 2>&1
+	$(LIMITED_COQC) "$<" > logs/init/`basename "$@" .vo`.log 2>&1
 
 check: $(patsubst problems/%.v,logs/check/%.log,$(FFILES))
 logs/check/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_COQC) "$<" > "$@" 2>&1
 
 atp: $(patsubst problems/%.v,logs/atp/%.log,$(FFILES))
 logs/atp/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 reconstr: $(patsubst problems/%.v,logs/reconstr/%.log,$(FFILES))
 logs/reconstr/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 prove: $(patsubst problems/%.v,logs/prove/%.log,$(FFILES))
 logs/prove/%.log: problems/%.v
 	@mkdir -p `dirname "$@"`
-	$(SUPERVISED_COQC) --source "$<" -- $(COQC) "$<" > "$@" 2>&1
+	$(LIMITED_HOOK) "$<" > "$@" 2>&1
 
 clean-vo:
 	rm -f $(OFILES)
@@ -91,8 +78,7 @@ clean-problems: clean-vo
 	rm -f $(patsubst problems/%.v,problems/%.v.bak,$(FFILES))
 	rm -f $(patsubst problems/%.v,problems/%.glob,$(FFILES))
 
-.PHONY: clean clean-vo clean-problems test test-prepare-corpus test-grid-engine \
-        test-rebuild-config test-compile-supervisor test-atp-makefile test-premise-grid-spec \
-        test-confirmation-option-probe \
-        test-premise-summarizer \
+.PHONY: clean clean-vo clean-problems test test-prepare-corpus \
+        test-rebuild-config test-limit test-atp-makefile \
+        test-check-consistency test-run-configs \
         check atp reconstr prove init all

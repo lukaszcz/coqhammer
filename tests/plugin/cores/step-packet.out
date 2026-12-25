@@ -1,0 +1,8 @@
+unsat
+(
+|'h0'|
+|'fake_retries.step1'|
+|'fake_retries.step2'|
+|'fake_retries.step3'|
+|'_HAMMER_GOAL'|
+)

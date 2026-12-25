@@ -1,16 +1,8 @@
-open Util
 open Names
 open Ltac_plugin
 
 let intern_constr env evd cexpr =
   Constrintern.interp_constr_evars env evd cexpr
-
-let to_constr r =
-  match r with
-  | Names.GlobRef.VarRef(v) -> EConstr.mkVar v
-  | Names.GlobRef.ConstRef(c) -> EConstr.UnsafeMonomorphic.mkConst c
-  | Names.GlobRef.IndRef(i) -> EConstr.UnsafeMonomorphic.mkInd i
-  | Names.GlobRef.ConstructRef(cr) -> EConstr.UnsafeMonomorphic.mkConstruct cr
 
 (* Access the (possibly opaque) body of a constant. [Library.indirect_accessor]
    is deprecated (Rocq 8.20) in favour of coqpp's "opaque_access" state
@@ -23,17 +15,8 @@ let body_of_constant c =
   Global.body_of_constant Library.indirect_accessor c
   [@@alert "-deprecated"]
 
-let get_global_from_id id =
-  Nametab.locate (Libnames.qualid_of_ident id)
-
 let get_global s =
   Nametab.locate (Libnames.qualid_of_string s)
-
-let exists_global s =
-  try
-    ignore (get_global s);
-    true
-  with Not_found -> false
 
 let match_globref m g =
   let (p2, id2) = Libnames.repr_path (Nametab.path_of_global g)
@@ -49,16 +32,8 @@ let match_globref m g =
   in
   pom l1 l2
 
-let get_constr s =
-  to_constr (get_global s)
-
 let get_inductive s =
   match get_global s with
-  | Names.GlobRef.IndRef(i) -> i
-  | _ -> failwith "not an inductive type"
-
-let get_inductive_from_id id =
-  match get_global_from_id id with
   | Names.GlobRef.IndRef(i) -> i
   | _ -> failwith "not an inductive type"
 
@@ -75,20 +50,12 @@ let get_const s =
   | Names.GlobRef.ConstRef(c) -> c
   | _ -> failwith "not a constant"
 
-let get_const_from_id id =
-  match get_global_from_id id with
-  | Names.GlobRef.ConstRef(c) -> c
-  | _ -> failwith "not a constant"
-
-let get_const_from_qualid q =
-  (* [~head:true] resolves abbreviations that expand to a (partially) applied
-     constant to the head constant (e.g. for [unfold:]). *)
-  match Smartlocate.global_with_alias ~head:true q with
-  | Names.GlobRef.ConstRef(c) -> c
-  | _ -> failwith "not a constant"
-
 let get_global_name gr =
   Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr gr))
+
+let find_global_name name =
+  try Some (Nametab.global_of_path (Libnames.path_of_string name))
+  with Not_found -> None
 
 let get_ind_name ind = get_global_name (Names.GlobRef.IndRef ind)
 
@@ -105,11 +72,6 @@ let lib_ref_name =
        let name = get_global_name (Rocqlib.lib_ref s) in
        Hashtbl.add cache s name;
        name
-
-let get_ind_nparams ind =
-  let mind = fst (Inductive.lookup_mind_specif (Global.env ()) ind) in
-  let open Declarations in
-  mind.mind_nparams
 
 let get_ind_constrs ind =
   let mind = fst (Inductive.lookup_mind_specif (Global.env ()) ind) in
@@ -130,6 +92,10 @@ let is_indexed_ind ind =
   let mind = fst (Inductive.lookup_mind_specif (Global.env ()) ind) in
   let open Declarations in
   mind.mind_packets.(snd ind).mind_nrealargs > 0
+
+let is_recursive_ind ind =
+  Inductiveops.mis_is_recursive
+    (snd (Inductive.lookup_mind_specif (Global.env ()) ind))
 
 (***************************************************************************************)
 
@@ -165,6 +131,15 @@ let ltac_eval tac (args: Tacinterp.Value.t list) =
   let ist = { (Tacinterp.default_ist ()) with Tacinterp.lfun = lfun; } in
   Tacinterp.eval_tactic_ist ist (get_tacexpr tac args)
 
+let with_globals refs tac =
+  Proofview.Goal.enter begin fun gl ->
+    let (sigma, terms) =
+      List.fold_left_map (Evd.fresh_global (Proofview.Goal.env gl))
+        (Proofview.Goal.sigma gl) refs
+    in
+    Proofview.tclTHEN (Proofview.Unsafe.tclEVARS sigma) (tac terms)
+  end
+
 let get_hyps gl =
   List.map
     (function
@@ -173,46 +148,6 @@ let get_hyps gl =
     (Proofview.Goal.hyps gl)
 
 (***************************************************************************************)
-
-let rec drop_lambdas evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    t
-  else
-    match kind evd t with
-    | Lambda (na, ty, body) -> drop_lambdas evd (n - 1) body
-    | _ -> t
-
-let rec take_lambdas evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    []
-  else
-    match kind evd t with
-    | Lambda (na, ty, body) -> (na, ty) :: take_lambdas evd (n - 1) body
-    | _ -> []
-
-let rec drop_prods evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    t
-  else
-    match kind evd t with
-    | Prod (na, ty, body) -> drop_prods evd (n - 1) body
-    | _ -> t
-
-let rec take_prods evd n t =
-  let open Constr in
-  let open EConstr in
-  if n = 0 then
-    []
-  else
-    match kind evd t with
-    | Prod (na, ty, body) -> (na, ty) :: take_prods evd (n - 1) body
-    | _ -> []
 
 let rec drop_all_lambdas evd t =
   let open Constr in
@@ -277,86 +212,6 @@ let destruct_prod_red evd t =
   (prods, h0, h, args)
 
 (***************************************************************************************)
-
-let map_fold_constr f acc evd t =
-  let open Constr in
-  let open EConstr in
-  let rec hlp m acc t =
-    let fold_arr k ac ar =
-      let (ac1, lst) =
-        Array.fold_left
-          (fun (ac,l) x -> let (ac',x') = hlp k ac x in (ac',x'::l))
-          (ac, [])
-          ar
-      in
-      (ac1, Array.of_list (List.rev lst))
-    in
-    let fold_list k ac lst =
-      let (ac, ar) = fold_arr k ac (Array.of_list lst) in
-      (ac, Array.to_list ar)
-    in
-    let fold_ctx k ac (nas, c) =
-      let (ac, c') = hlp (k + Array.length nas) ac c in
-      (ac, (nas, c'))
-    in
-    match kind evd t with
-    | Rel _ | Meta _ | Var _ | Sort _ | Const _ | Ind _ | Construct _ | Int _ | Float _ | String _ ->
-       f m acc t
-    | Cast (ty1,ck,ty2) ->
-       let (acc1, ty1') = hlp m acc ty1 in
-       let (acc2, ty2') = hlp m acc1 ty2 in
-       f m acc2 (mkCast(ty1',ck,ty2'))
-    | Prod (na,ty,c)    ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkProd(na,ty',c'))
-    | Lambda (na,ty,c)  ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkLambda(na,ty',c'))
-    | LetIn (na,b,ty,c) ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, c') = hlp (m+1) acc2 c in
-       f m acc3 (mkLetIn(na,b',ty',c'))
-    | App (a,args) ->
-       let (acc1, a') = hlp m acc a in
-       let (acc2, args') = fold_arr m acc1 args in
-       f m acc2 (mkApp(a',args'))
-    | Proj (p,r,c) ->
-       let (acc1, c') = hlp m acc c in
-       f m acc1 (mkProj(p,r,c'))
-    | Evar ((evk, _) as ev) ->
-       let cl = Evd.expand_existential evd ev in
-       let (acc1, cl') = fold_list m acc cl in
-       f m acc1 (mkLEvar evd (evk,cl'))
-    | Case (ci,u,pms,(p,r),iv,c,bl) ->
-       let (acc, pms') = fold_arr m acc pms in
-       let (acc, p') = fold_ctx m acc p in
-       let (acc, iv') = Constr.fold_map_invert (hlp m) acc iv in
-       let (acc, c') = hlp m acc c in
-       let (acc, bl') = CArray.fold_left_map (fun acc c -> fold_ctx m acc c) acc bl in
-       f m acc (mkCase(ci,u,pms',(p',r),iv',c',bl'))
-    | Fix (nvn,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkFix(nvn,(fnames,typs',bodies')))
-    | CoFix (n,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkCoFix(n,(fnames,typs',bodies')))
-    | Array (u,arr,b,ty) ->
-       let (acc1, arr') = fold_arr m acc arr in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, ty') = hlp m acc2 ty in
-       f m acc3 (mkArray(u,arr',b',ty'))
-
-  in
-  hlp 0 acc t
-
-let map_constr f evd x = snd (map_fold_constr (fun m () t -> ((), f m t)) () evd x)
 
 let fold_constr f acc evd t =
   let open Constr in
@@ -487,79 +342,6 @@ let fold_constr_shallow f acc evd t =
   in
   hlp acc t
 
-let map_fold_constr_ker f acc t =
-  let open Constr in
-  let rec hlp m acc t =
-    let fold_arr k ac ar =
-      let (ac1, lst) =
-        Array.fold_left
-          (fun (ac,l) x -> let (ac',x') = hlp k ac x in (ac',x'::l))
-          (ac, [])
-          ar
-      in
-      (ac1, Array.of_list (List.rev lst))
-    in
-    let fold_ctx k ac (nas, c) =
-      let (ac, c') = hlp (k + Array.length nas) ac c in
-      (ac, (nas, c'))
-    in
-    match kind t with
-    | Rel _ | Meta _ | Var _ | Sort _ | Const _ | Ind _ | Construct _ | Int _ | Float _ | String _ ->
-       f m acc t
-    | Cast (ty1,ck,ty2) ->
-       let (acc1, ty1') = hlp m acc ty1 in
-       let (acc2, ty2') = hlp m acc1 ty2 in
-       f m acc2 (mkCast(ty1',ck,ty2'))
-    | Prod (na,ty,c)    ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkProd(na,ty',c'))
-    | Lambda (na,ty,c)  ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, c') = hlp (m+1) acc1 c in
-       f m acc2 (mkLambda(na,ty',c'))
-    | LetIn (na,b,ty,c) ->
-       let (acc1, ty') = hlp m acc ty in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, c') = hlp (m+1) acc2 c in
-       f m acc3 (mkLetIn(na,b',ty',c'))
-    | App (a,args) ->
-       let (acc1, a') = hlp m acc a in
-       let (acc2, args') = fold_arr m acc1 args in
-       f m acc2 (mkApp(a',args'))
-    | Proj (p,r,c) ->
-       let (acc1, c') = hlp m acc c in
-       f m acc1 (mkProj(p,r,c'))
-    | Evar _ -> assert false
-    | Case (ci,u,pms,(p,r),iv,c,bl) ->
-       let (acc, pms') = fold_arr m acc pms in
-       let (acc, p') = fold_ctx m acc p in
-       let (acc, iv') = Constr.fold_map_invert (hlp m) acc iv in
-       let (acc, c') = hlp m acc c in
-       let (acc, bl') = CArray.fold_left_map (fun acc c -> fold_ctx m acc c) acc bl in
-       f m acc (mkCase(ci,u,pms',(p',r),iv',c',bl'))
-    | Fix (nvn,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkFix(nvn,(fnames,typs',bodies')))
-    | CoFix (n,recdef) ->
-       let (fnames,typs,bodies) = recdef in
-       let (acc1, typs') = fold_arr m acc typs in
-       let (acc2, bodies') = fold_arr (m + Array.length typs) acc1 bodies in
-       f m acc2 (mkCoFix(n,(fnames,typs',bodies')))
-    | Array (u,arr,b,ty) ->
-       let (acc1, arr') = fold_arr m acc arr in
-       let (acc2, b') = hlp m acc1 b in
-       let (acc3, ty') = hlp m acc2 ty in
-       f m acc3 (mkArray(u,arr',b',ty'))
-  in
-  hlp 0 acc t
-
-let map_constr_ker f x = snd (map_fold_constr_ker (fun m () t -> ((), f m t)) () x)
-
-let fold_constr_ker f acc x = fst (map_fold_constr_ker (fun m acc t -> (f m acc t, t)) acc x)
-
 let rel_occurs evd t lst =
   let open Constr in
   let open EConstr in
@@ -572,32 +354,6 @@ let rel_occurs evd t lst =
     false
     evd
     t
-
-let do_shift evd k t =
-  let open Constr in
-  let open EConstr in
-  map_constr
-    begin fun n t ->
-      match kind evd t with
-      | Rel i when i > n -> mkRel (i + k)
-      | _ -> t
-    end
-    evd
-    t
-
-let shift_binders_down evd k t =
-  assert (k >= 0);
-  if k = 0 then
-    t
-  else
-    do_shift evd (-k) t
-
-let shift_binders_up evd k t =
-  assert (k >= 0);
-  if k = 0 then
-    t
-  else
-    do_shift evd k t
 
 let is_False evd t =
   let open Constr in
@@ -627,23 +383,9 @@ let rec is_ind_atom evd t =
   | Ind _ -> true
   | _ -> false
 
-let is_product evd t =
-  let open Constr in
-  let open EConstr in
-  match kind evd t with
-  | Prod _ when not (is_atom evd t) -> true
-  | _ -> false
-
 let get_app_head evd t = match destruct_app evd t with (h, _) -> h
 
-let get_head evd t = match destruct_prod evd t with (_, h, _) -> h
-
-let get_app_head_red evd t = match destruct_app_red evd t with (_, h, _) -> h
-
 let get_head_red evd t = match destruct_prod_red evd t with (_, _, h, _) -> h
-
-let print_constr evd t =
-  Feedback.msg_notice (Printer.pr_constr_env (Global.env ()) evd (EConstr.to_constr evd t))
 
 let constr_to_string evd t =
   Pp.string_of_ppcmds (Printer.pr_constr_env (Global.env ()) evd (EConstr.to_constr evd t))
@@ -656,9 +398,6 @@ let constant_to_string c =
 
 let inductive_to_string ind =
   Pp.string_of_ppcmds (Printer.pr_inductive (Global.env ()) ind)
-
-let globref_to_string g =
-  Pp.string_of_ppcmds (Printer.pr_global g)
 
 (******************************************************************************************)
 (* Code copied from eauto.ml with minor modifications *)

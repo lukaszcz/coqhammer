@@ -24,22 +24,13 @@ let logic_all = lazy (Hhutils.lib_ref_name "core.all")
    parameters of matches on [ex], [or], and similar propositions. *)
 let preserving_case_predicate = ref false
 
-let with_case_predicate f =
-  let previous = !preserving_case_predicate in
-  preserving_case_predicate := true;
-  try
-    let result = f () in
-    preserving_case_predicate := previous;
-    result
-  with e ->
-    preserving_case_predicate := previous;
-    raise e
+let with_case_predicate f = Hhlib.with_ref preserving_case_predicate true f
 
 (***************************************************************************************)
 (* Check input *)
 
 let is_valid_name name =
-  not (is_logop name) && (String.length name < 2 || String.sub name 0 2 <> "$_")
+  not (is_logop name) && not (Atp_names.is_generated_name name)
 let check_name name = if not (is_valid_name name) then failwith ("check_name: " ^ name) else ()
 
 (***************************************************************************************)
@@ -53,57 +44,142 @@ let to_coqsort kind =
   | _ -> SortType
 (* the last case may happen with e.g.: Let U := Type. Variable A : U. Variable x : A. *)
 
-let rec to_coqterm tm =
-  let is_fix = function Comb(Id "$Fix", _) -> true | _ -> false
-  and is_cofix = function Id "$CoFix" -> true | _ -> false
+(* The elements of a raw [$ConstrArray], [$NameArray] or [$IntArray], each
+   read by [f], prepended to [acc]. *)
+let rec build_lst f (trm : hhterm) acc =
+  match trm with
+  | Comb(trm2, arg) ->
+    build_lst f trm2 ((f arg) :: acc)
+  | Id "$ConstrArray" | Id "$NameArray" | Id "$IntArray" ->
+    acc
+  | _ ->
+    failwith "to_coqterm: build_lst"
+
+let name_to_str = function
+  | Comb(Id "$Name", Id name) -> check_name name; name
+  | _ -> failwith "name_to_str"
+
+let int_to_int = function
+  | Id n -> int_of_string n
+  | _ -> failwith "int_to_int"
+
+(* A raw [fix] or [cofix]: its head ([$Fix] applied to the indices of the
+   recursive arguments, or [$CoFix]), the index of the selected component,
+   its block ([$PrecDeclaration]), and the block's names, types and bodies. *)
+let dest_fix tm =
+  match tm with
+  | Comb(Comb(((Comb(Id "$Fix", _) | Id "$CoFix") as head), Id index),
+         (Comb(Comb(Comb(Id "$PrecDeclaration", names), types), bodies)
+          as block)) ->
+     Some (head, index, block, names, types, bodies)
+  | _ ->
+     None
+
+let rec fixpoint_block tm =
+  match tm with
+  | Comb((Comb(Comb(Id "$Lambda", _), _) as binder), body) ->
+     Option.map
+       (fun (names, k, at) -> (names, k, fun j -> Comb(binder, at j)))
+       (fixpoint_block body)
+  | _ ->
+     Option.map
+       (fun (head, index, block, names, _, _) ->
+          (build_lst name_to_str names [], int_of_string index,
+           fun j -> Comb(Comb(head, Id (string_of_int j)), block)))
+       (dest_fix tm)
+
+(* Whether [name] is the logical constant [logic] at a place where
+   [to_coqterm] converts it to a connective. *)
+let lowers logic name =
+  not !preserving_case_predicate && name = Lazy.force logic
+
+(* Whether [to_coqterm] converts the inductive [name] to the equality [=]
+   of the translation: Leibniz equality outside a case predicate, when
+   [opt_translate_eq] is set. *)
+let lowered_to_equation name =
+  opt_translate_eq && lowers logic_eq name
+
+(* A primitive literal is a constant named by its value, the same at each
+   occurrence.  Distinct values have distinct names: 17 digits determine a
+   float, 0 and -0 differ, and nan is one value. *)
+let int_prefix = "$int_"
+let float_prefix = "$float_"
+let string_prefix = "$string_"
+
+let literal_name tm =
+  match Constr.kind tm with
+  | Constr.Int n -> Some (int_prefix ^ Uint63.to_string n)
+  | Constr.Float n -> Some (float_prefix ^ Float64.to_string n)
+  | Constr.String s -> Some (string_prefix ^ Pstring.to_string s)
+  | _ -> None
+
+let literal_value name =
+  let int_value s = Constr.mkInt (Uint63.of_int64 (Int64.of_string s)) in
+  let float_value = function
+    | "neg_infinity" -> Constr.mkFloat (Float64.of_float neg_infinity)
+    | s -> Constr.mkFloat (Float64.of_string s)
   in
+  let string_value s = Constr.mkString (Pstring.unsafe_of_string s) in
+  List.find_map
+    (fun (prefix, value) ->
+       if String.starts_with ~prefix name then
+         Some (value (Hhlib.drop_prefix name prefix))
+       else
+         None)
+    [ (int_prefix, int_value); (float_prefix, float_value);
+      (string_prefix, string_value) ]
+
+let converted_literal = ref false
+
+let clear () = converted_literal := false
+
+let rec to_coqterm tm =
   match tm with
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_True ->
+      when lowers logic_True name ->
     Const("$True")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_False ->
+      when lowers logic_False name ->
     Const("$False")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_and ->
+      when lowers logic_and name ->
     Const("&")
 
   | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && name = Lazy.force logic_or ->
+      when lowers logic_or name ->
     Const("|")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_not ->
+      when lowers logic_not name ->
     Const("~")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_iff ->
+      when lowers logic_iff name ->
     Const("<=>")
 
-  | Comb(Comb(Id "$Ind", Id name), _)
-      when not !preserving_case_predicate && opt_translate_eq && name = Lazy.force logic_eq ->
+  | Comb(Comb(Id "$Ind", Id name), _) when lowered_to_equation name ->
     Const("=")
 
   | Comb(Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _)),
          Comb(Comb(Id "$ConstrArray", _),
               Comb(Comb(Comb(Id "$Lambda", Comb(Id "$Name", Id varname)), vartype), body)))
-      when not !preserving_case_predicate && name = Lazy.force logic_ex ->
+      when lowers logic_ex name ->
     Quant("?", (varname, to_coqterm vartype, to_coqterm body))
 
   | Comb(Comb(Id "$App", Comb(Id "$Const", Id name)),
          Comb(Comb(Id "$ConstrArray", _),
               Comb(Comb(Comb(Id "$Lambda", Comb(Id "$Name", Id varname)), vartype), body)))
-      when not !preserving_case_predicate && name = Lazy.force logic_all ->
+      when lowers logic_all name ->
     Quant("!", (varname, to_coqterm vartype, to_coqterm body))
 
   | Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _))
-      when not !preserving_case_predicate && name = Lazy.force logic_ex ->
+      when lowers logic_ex name ->
     Const("?")
 
   | Comb(Id "$Const", Id name)
-      when not !preserving_case_predicate && name = Lazy.force logic_all ->
+      when lowers logic_all name ->
     Const("!")
 
   | Comb(Id "$Rel", Id num) ->
@@ -161,35 +237,6 @@ let rec to_coqterm tm =
   | Comb(Comb(Id "$Cast", trm), ty) ->
     Cast(to_coqterm trm, to_coqterm ty)
 
-  | Comb(Comb(fix_or_cofix, Id result_index),
-         Comb(Comb(Comb(Id "$PrecDeclaration", names), types), bodies))
-      when
-        (is_fix fix_or_cofix || is_cofix fix_or_cofix) ->
-    let rec build_lst f (trm : hhterm) acc =
-      match trm with
-      | Comb(trm2, arg) ->
-        build_lst f trm2 ((f arg) :: acc)
-      | Id "$ConstrArray" | Id "$NameArray" | Id "$IntArray" ->
-        acc
-      | _ ->
-        failwith "to_coqterm: build_lst"
-    and name_to_str = function
-      | Comb(Id "$Name", Id name) -> check_name name; name
-      | _ -> failwith "name_to_str"
-    and int_to_int = function
-      | Id n -> int_of_string n
-      | _ -> failwith "int_to_int"
-    in
-    let cft, recargs =
-      match fix_or_cofix with
-      | Comb(Id "$Fix", recargs) -> CoqFix, build_lst int_to_int recargs []
-      | Id "$CoFix" -> CoqCoFix, []
-      | _ -> failwith "to_coqterm: fix_or_cofix"
-    in
-    Fix(cft, int_of_string result_index, recargs,
-        build_lst name_to_str names [], build_lst to_coqterm types [],
-        build_lst to_coqterm bodies [])
-
   | Comb(Comb(Comb(Id "$Prod", Comb(Id "$Name", Id varname)), vartype), body) ->
     check_name varname;
     Prod(varname, to_coqterm vartype, to_coqterm body)
@@ -210,15 +257,23 @@ let rec to_coqterm tm =
   | Comb(Comb(Comb(Id "$Proj", _), _), _) ->
      Const("unsupported__" ^ unique_id ())
   (* TODO: primitive projections not really supported *)
-  | Comb(Id "$Int", _) ->
-     Const("unsupported__" ^ unique_id ())
-  (* TODO: primitive integers not really supported *)
-  | Comb(Id "$Float", _) ->
-     Const("unsupported__" ^ unique_id ())
-  (* TODO: primitive floats not really supported *)
+  | Comb(Id "$Literal", Id name) ->
+     converted_literal := true;
+     Const(name)
   | _ ->
-     print_endline (string_of_hhterm tm);
-     failwith ("to_coqterm")
+     match dest_fix tm with
+     | Some (head, result_index, _, names, types, bodies) ->
+        let cft, recargs =
+          match head with
+          | Comb(Id "$Fix", recargs) -> CoqFix, build_lst int_to_int recargs []
+          | _ -> CoqCoFix, []
+        in
+        Fix(cft, int_of_string result_index, recargs,
+            build_lst name_to_str names [], build_lst to_coqterm types [],
+            build_lst to_coqterm bodies [])
+     | None ->
+        print_endline (string_of_hhterm tm);
+        failwith ("to_coqterm")
 
 and to_case_predicate tm =
   match tm with
@@ -228,20 +283,27 @@ and to_case_predicate tm =
          to_case_predicate body)
   | _ -> to_coqterm tm
 
-let to_coqdef (def : hhdef) (lst : hhdef list) =
-  let rec parse_constrs lst cacc =
-    match lst with
-    | (Comb(Comb(Id "$Construct", _), Id constrname), _, kind, ty, _) :: t ->
-       parse_constrs t (constrname :: cacc)
-    | _ -> List.rev cacc
-  in
+let equality_carrier ty =
+  match ty with
+  | Comb(Comb(Id "$App", Comb(Comb(Id "$Ind", Id name), _)),
+         Comb(Comb(Comb(Id "$ConstrArray", carrier), _), _))
+       when lowered_to_equation name ->
+     Some (to_coqterm carrier)
+  | _ -> None
+
+let to_coqdef (def : hhdef) =
   match def with
-  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, ty, _) ->
-      let constrs = parse_constrs lst []
+  | (Comb(Comb(Id "$Ind", Id indname), Id params_num), _, kind, _, arity) ->
+      (* Search filters apply to each global independently. Exhaustiveness and
+         case branch numbers both need the kernel's full constructor order. *)
+      let ind = Hhutils.get_inductive indname in
+      let constrs =
+        List.init (Hhutils.get_ind_nconstrs ind)
+          (fun i -> Hhutils.get_global_name (Names.GlobRef.ConstructRef (ind, i + 1)))
       in
       log 2 ("to_coqdef: " ^ indname);
       (indname, IndType(indname, constrs, int_of_string params_num),
-       to_coqterm (force_hhterm ty), to_coqsort kind)
+       to_coqterm (force_hhterm arity), to_coqsort kind)
   | (Comb(Id "$Const", Id name), _, Comb(Id "$Sort", Id "$Prop"), ty, _) ->
       log 2 ("to_coqdef (omit proof): " ^ name);
       (name, Const(name), to_coqterm (force_hhterm ty), SortProp)

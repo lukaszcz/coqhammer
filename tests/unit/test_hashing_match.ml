@@ -246,14 +246,11 @@ let () =
   check_bool "kinds do not link" true
     (Hashing.find_lift_link "lam" [] list_instance = None)
 
-(* Clearing drops the entries but keeps the counters. *)
+(* Clearing drops the entries. *)
 let () =
   Hashing.clear_lifts ();
-  let registered = (Hashing.counters "type").Hashing.lc_registered in
   Hashing.register_lift "type" "$_type_2" list_schema_ctx list_schema;
   Hashing.clear_lifts ();
-  check_int "clear_lifts keeps the counters" (registered + 1)
-    (Hashing.counters "type").Hashing.lc_registered;
   check_bool "clear_lifts drops the entries" true
     (Hashing.find_lift_link "type" [] list_instance = None)
 
@@ -262,16 +259,12 @@ let () =
 
 (* A partner sharing a constant with the query sits in a probed bucket, but its
    own constants are not included in the query's: it can be neither a schema
-   nor an instance of the query, so it must be dropped without an attempt. *)
+   nor an instance of the query. *)
 let () =
   Hashing.clear_lifts ();
   Hashing.register_lift "filter" "$_type_f1" [] (App(Const "f", Const "extra"));
   check_bool "constants not a subset: no link" true
-    (Hashing.find_lift_link "filter" [] (App(Const "f", Const "z")) = None);
-  check_int "constants not a subset: filtered" 1
-    (Hashing.counters "filter").Hashing.lc_filtered;
-  check_int "constants not a subset: not attempted" 0
-    (Hashing.counters "filter").Hashing.lc_attempts
+    (Hashing.find_lift_link "filter" [] (App(Const "f", Const "z")) = None)
 
 (* [f (g a)] is larger than the query [f v0], so it cannot be a schema of it,
    but the query is a schema of it.  An inverted size comparison would attempt
@@ -280,7 +273,7 @@ let () =
   Hashing.clear_lifts ();
   Hashing.register_lift "size" "$_type_s1" []
     (App(Const "f", App(Const "g", Const "a")));
-  begin match
+  match
     Hashing.find_lift_link "size" (mk_ctx [SortType]) (App(Const "f", Var(v 0)))
   with
   | None -> report "larger partner is an instance" "a link" "None"
@@ -289,12 +282,6 @@ let () =
       l.Hashing.ll_new_is_schema;
     check_subst "larger partner is an instance: subst"
       (Some [App(Const "g", Const "a")]) (Some l.Hashing.ll_subst)
-  end;
-  (* only the reverse direction is viable, so only it is attempted *)
-  check_int "larger partner is an instance: one attempt" 1
-    (Hashing.counters "size").Hashing.lc_attempts;
-  check_int "larger partner is an instance: nothing filtered" 0
-    (Hashing.counters "size").Hashing.lc_filtered
 
 (* A constant-free entry passes the subset test against every query, so it
    still links to an instance which does contain constants. *)
@@ -302,33 +289,33 @@ let () =
   Hashing.clear_lifts ();
   Hashing.register_lift "nocst" "$_type_nc" (mk_ctx [SortType])
     (Prod(v 1, Var(v 0), Var(v 0)));
-  begin match Hashing.find_lift_link "nocst" [] (Prod(v 0, Const "A", Const "A")) with
+  match Hashing.find_lift_link "nocst" [] (Prod(v 0, Const "A", Const "A")) with
   | None -> report "constant-free schema links" "a link" "None"
   | Some l ->
     check_bool "constant-free schema links: direction" false
       l.Hashing.ll_new_is_schema;
     check_subst "constant-free schema links: subst"
       (Some [Const "A"]) (Some l.Hashing.ll_subst)
-  end;
-  check_int "constant-free schema links: nothing filtered" 0
-    (Hashing.counters "nocst").Hashing.lc_filtered
 
-(* More candidates in one bucket than the per-call cap.  The candidates have to
-   pass the pre-filters to reach the cap, so they carry exactly the query's
-   constants and its size while differing from it structurally. *)
+(* A partner behind more candidates than the per-call cap of 64 is not reached;
+   behind fewer it is.  Entries are prepended, so the partner is registered
+   first.  The candidates have to pass the pre-filters to reach the cap, so they
+   carry exactly the query's constants and its size while differing from it
+   structurally. *)
 let () =
-  Hashing.clear_lifts ();
-  for i = 0 to 70 do
-    Hashing.register_lift "cap" ("$_type_cap_" ^ string_of_int i) []
-      (App(App(Const "c", Const "k"), Const "k"))
-  done;
-  ignore (Hashing.find_lift_link "cap" [] (App(Const "c", App(Const "k", Const "k"))));
-  check_int "candidate cap counted" 1 (Hashing.counters "cap").Hashing.lc_truncated;
-  check_int "candidate cap: nothing filtered" 0
-    (Hashing.counters "cap").Hashing.lc_filtered;
-  (* no candidate matches in either direction and both are viable, so both are
-     attempted on each of the 64 candidates examined *)
-  check_int "candidate cap honoured" 128 (Hashing.counters "cap").Hashing.lc_attempts
+  let links candidates =
+    Hashing.clear_lifts ();
+    Hashing.register_lift "cap" "$_type_cap_schema" (mk_ctx [SortType])
+      (App(Const "c", Var(v 0)));
+    for i = 1 to candidates do
+      Hashing.register_lift "cap" ("$_type_cap_" ^ string_of_int i) []
+        (App(App(Const "c", Const "k"), Const "k"))
+    done;
+    Hashing.find_lift_link "cap" [] (App(Const "c", App(Const "k", Const "k")))
+    <> None
+  in
+  check_bool "candidate cap: partner within reach" true (links 63);
+  check_bool "candidate cap: partner out of reach" false (links 64)
 
 (* Entries the pre-filters reject never become candidates, so the candidate cap
    alone would let a bucket of them be walked in full.  The walk is bounded by
@@ -347,58 +334,55 @@ let () =
     Hashing.register_lift "walk" ("$_type_walk_" ^ string_of_int i) [] (mk_reject i)
   done;
   check_bool "examined cap: partner out of reach" true
-    (Hashing.find_lift_link "walk" [] walk_query = None);
-  check_int "examined cap: rejects examined" 512
-    (Hashing.counters "walk").Hashing.lc_filtered;
-  check_int "examined cap counted" 1 (Hashing.counters "walk").Hashing.lc_truncated;
-  check_int "examined cap: nothing attempted" 0
-    (Hashing.counters "walk").Hashing.lc_attempts
+    (Hashing.find_lift_link "walk" [] walk_query = None)
 
 (* The same partner behind a stretch of rejects the walk does get through: it is
-   the bound that loses the link above, not the pre-filters. *)
+   the bound that loses the link above, not the pre-filters.  There are more
+   rejects than the candidate cap, so they do not count against it. *)
 let () =
   Hashing.clear_lifts ();
   Hashing.register_lift "walk2" "$_type_walk2_schema" walk_schema_ctx walk_schema;
   for i = 0 to 99 do
     Hashing.register_lift "walk2" ("$_type_walk2_" ^ string_of_int i) [] (mk_reject i)
   done;
-  begin match Hashing.find_lift_link "walk2" [] walk_query with
+  match Hashing.find_lift_link "walk2" [] walk_query with
   | None -> report "partner behind rejects" "a link" "None"
   | Some l ->
     check_bool "partner behind rejects: direction" false l.Hashing.ll_new_is_schema;
     check_subst "partner behind rejects: subst"
       (Some [Const "q"]) (Some l.Hashing.ll_subst)
-  end;
-  check_int "partner behind rejects: nothing truncated" 0
-    (Hashing.counters "walk2").Hashing.lc_truncated
 
 (* Context types are part of an alpha-canonical cache key too.  Rocq gives
    anonymous product binders fresh names in each declaration; leaving those
    names raw makes exact hits (and therefore owner-bundle replay) depend on
    declaration order. *)
 let () =
-  let made = ref 0 in
-  let table = Hashing.create (fun _ x -> x) in
+  let table = Hashing.create () in
   let context binder =
     [ ("f", Prod(binder, Var "Z", Var "Z")); ("Z", SortType) ]
   in
   let term = Lam("x", Var "Z", App(Var "f", Var "x")) in
-  let make _ _ = incr made; !made in
-  check_int "context-type alpha cache first value" 1
-    (Hashing.find_or_insert table (context "anon1") term make);
+  let key binder = Hashing.canonical_key (context binder) term in
+  Hashing.insert_key "" table (key "anon1") 1;
   check_int "context-type alpha cache exact hit" 1
-    (Hashing.find_or_insert table (context "anon2") term make);
-  check_int "context-type alpha cache made once" 1 !made
+    (Option.value (Hashing.find_key "" table (key "anon2")) ~default:0)
 
-(* Entries with no constant at all are capped in number. *)
+(* At most 256 entries with no constant at all are kept: a later one is dropped,
+   although it would be the first one looked at. *)
 let () =
-  Hashing.clear_lifts ();
-  for i = 0 to 300 do
-    Hashing.register_lift "noconst" ("$_type_nc_" ^ string_of_int i)
-      (mk_ctx [SortType]) (Prod(v 1, Var(v 0), SortType))
-  done;
-  check_int "constant-free entries capped" (301 - 256)
-    (Hashing.counters "noconst").Hashing.lc_noconst_dropped
+  let links kept =
+    Hashing.clear_lifts ();
+    for i = 1 to kept do
+      Hashing.register_lift "noconst" ("$_type_nc_" ^ string_of_int i)
+        (mk_ctx [SortType]) (Prod(v 1, Var(v 0), SortType))
+    done;
+    Hashing.register_lift "noconst" "$_type_nc_schema" (mk_ctx [SortType])
+      (Prod(v 1, Var(v 0), Var(v 0)));
+    Hashing.find_lift_link "noconst" [] (Prod(v 0, Const "A", Const "A"))
+    <> None
+  in
+  check_bool "constant-free entry below the cap links" true (links 255);
+  check_bool "constant-free entry above the cap is dropped" false (links 256)
 
 let () =
   if !failures > 0 then

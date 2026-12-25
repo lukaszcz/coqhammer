@@ -1,19 +1,37 @@
 open Hh_term
 
-(* info about what the ATP used in the proof *)
+(* What the ATP used in the proof, read off the decoded names of the axioms
+   of its core (see Atp_names).  A bare name has no axiom-kind prefix; the
+   subject of a prefixed name is what follows the prefix, without the
+   suffix ($...) of a split axiom.  No field but [hinvs] holds a name
+   Atp_names reserves.  Every list but [deps] and [inversions] is sorted,
+   and none but [deps] has duplicates. *)
 type atp_info = {
-  deps : string list; (* dependencies: lemmas, theorems *)
-  defs : string list; (* definitions (non-propositional) *)
-  typings : string list;
-  cases : string list;
+  deps : string list; (* bare names, hypotheses included *)
+  defs : string list; (* subjects of $_def_ *)
+  typings : string list; (* subjects of $_typeof_ *)
+  cases : string list; (* suffixed subjects of $_case_, every such prefix peeled *)
+  (* [inversion_premises] and the mutual blocks of the families of [hinvs]
+     (Atp_names.inversion_hints) *)
   inversions : string list;
-  injections : string list;
-  discrims : (string * string) list;
-  types : string list; (* (co)inductive types *)
+  (* (co)inductive types: of the $_ctor_code_ axioms, and the heads of the
+     target types (in Defhash) of the subjects of $_inversion_, $_inj_,
+     $_discrim_ and $_case_ *)
+  types : string list;
+  (* bare names, subjects of $_typeof_ and of $_def_, and the hypotheses and
+     equalities of [hinvs] *)
+  owners : string list;
+  inversion_premises : string list; (* subjects of $_inversion_ *)
+  hinvs : Atp_names.hinv list; (* the $_hinv_ names *)
 }
 
 val prn_atp_info : atp_info -> string
 
+(* Whether the prover's output file announces a proof; [proved] is the grep
+   pattern of the announcement, by default a proof's SZS status. *)
+val proof_found : ?proved:string -> string (* file name *) -> bool
+
+(* What the proof in the output file used. *)
 val extract_eprover_data : string (* file name *) -> atp_info
 val extract_vampire_data : string (* file name *) -> atp_info
 val extract_z3_data : string (* file name *) -> atp_info

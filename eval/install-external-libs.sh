@@ -3,7 +3,7 @@
 # the active opam switch, and build the Coq-Equations checkout that the
 # equations-examples corpus reads.
 #
-# Corpora and what they need (see run-confirmation-grid.sh):
+# Corpora and what they need:
 #   stdpp             -> rocq-stdpp        (installed into the switch)
 #   color-vector      -> rocq-color        (installed into the switch)
 #   external-equations-> rocq-equations    (installed into the switch)
@@ -18,8 +18,8 @@
 # packages at their installed versions, and runs only after opam's plan for
 # that very command shows nothing but new installs, apart from the package it
 # installs or rebuilds.  Any other upgrade, downgrade, recompile or removal
-# aborts the script.  rocq-released is ranked below default, whose package
-# definitions it would otherwise override.
+# aborts the script.  rocq-released is ranked last so its package definitions
+# do not override the switch's other repositories.
 #
 # The pinned versions match eval/artifacts/extraction-confirmation/provenance.env
 # (commit bf435563).  The script is idempotent: it skips a package already
@@ -140,7 +140,7 @@ install_pkg() {
   fi
 }
 
-# --- 1. released repo, ranked below default --------------------------------
+# --- 1. released repo, ranked last -----------------------------------------
 # The repo may be registered, by another switch, without being attached to
 # this one: its URL comes from all registered repos, its rank from this
 # switch's.
@@ -152,18 +152,14 @@ if [ -n "$repo_url" ] && [ "$repo_url" != "$RELEASED_REPO_URL" ]; then
 fi
 repos=$(opam repo list --this-switch --color=never 2>/dev/null)
 repo_rank=$(awk -v name="$RELEASED_REPO_NAME" '$2 == name { print $1 }' <<<"$repos")
-default_rank=$(awk '$2 == "default" { print $1 }' <<<"$repos")
+last_rank=$(awk '$1 ~ /^[0-9]+$/ { rank = $1 } END { print rank }' <<<"$repos")
 if [ -z "$repo_rank" ]; then
-  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --this-switch \
-    --rank="$(( ${default_rank:-0} + 1 ))"
+  run opam repo add "$RELEASED_REPO_NAME" "$RELEASED_REPO_URL" --this-switch --rank=-1
+elif [ "$repo_rank" != "$last_rank" ]; then
+  log "$RELEASED_REPO_NAME ranked $repo_rank; moving it last"
+  run opam repo priority "$RELEASED_REPO_NAME" "$last_rank" --this-switch
 else
-  log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL"
-  if [ -n "$default_rank" ] && [ "$repo_rank" -lt "$default_rank" ]; then
-    log "$RELEASED_REPO_NAME ranked $repo_rank, above default; moving it below"
-    run opam repo priority "$RELEASED_REPO_NAME" "$default_rank" --this-switch
-  else
-    log "$RELEASED_REPO_NAME already ranked below default"
-  fi
+  log "$RELEASED_REPO_NAME repo already attached at $RELEASED_REPO_URL and ranked last"
 fi
 
 # --- 2. stdpp and CoLoR ----------------------------------------------------
@@ -222,4 +218,4 @@ fi
 run sh -c 'cd "$1" && opam exec -- dune build --root . examples' sh "$checkout"
 
 log "done."
-log "External corpora ready. Run the grid with:  ./evaluate.sh confirmation"
+log "External corpora ready. Prepare one with ./prepare-corpus.sh CORPUS."

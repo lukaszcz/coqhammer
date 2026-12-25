@@ -3,6 +3,10 @@ open Hammer_lib
 open Coq_transl_opts
 open Hhlib
 
+(* Raises the error of a broken invariant of the translation. *)
+let internal_error msg =
+  raise (Hammer_errors.HammerError ("internal translation error: " ^ msg))
+
 type coqfixtype = CoqFix | CoqCoFix
 
 type coqterm =
@@ -65,9 +69,7 @@ let compose_axioms bundles =
                duplicates this is here to tolerate are almost always the same
                object; the structural comparison then never has to walk them. *)
             if formula2 != formula && formula2 <> formula then
-              raise (Hammer_errors.HammerError
-                       ("internal translation error: axiom name collision for " ^
-                        name));
+              internal_error ("axiom name collision for " ^ name);
             consume tail
          | tail -> tail
        in
@@ -105,8 +107,6 @@ let type_any = Const("$Any")
 (***************************************************************************************)
 (* Miscellaneous helper functions *)
 
-let comp f g x = f (g x)
-
 let coqdef_name (name, _, _, _) = name
 let coqdef_value (_, value, _, _) = value
 let coqdef_type (_, _, ty, _) = ty
@@ -124,7 +124,20 @@ let unique_id () =
 
 let reset_unique_id () = unique_id_counter := 0
 
-let refresh_varname name = "var_" ^ name ^ "_" ^ unique_id ()
+(* A fresh name [var_x_n] for the variable [x].  A name [var_x_m] made here
+   before gives [var_x_n] again, not [var_var_x_m_n]. *)
+let refresh_varname name =
+  let is_digit c = c >= '0' && c <= '9' in
+  let base =
+    match String.rindex_opt name '_' with
+    | Some i when i >= 4 && i + 1 < String.length name &&
+                  String.starts_with ~prefix:"var_" name &&
+                  String.for_all is_digit
+                    (String.sub name (i + 1) (String.length name - i - 1)) ->
+        String.sub name 4 (i - 4)
+    | _ -> name
+  in
+  "var_" ^ base ^ "_" ^ unique_id ()
 
 let mk_vars l = List.map (fun (x, _) -> Var(x)) l
 
@@ -150,8 +163,6 @@ let mk_eq x y = Equal(x, y)
 let is_bin_logop c = (c = "&" || c = "|" || c = "=>" || c = "<=>")
 let is_logop c = is_bin_logop c || c = "~" || c = "?" || c = "!" || c = "="
 
-let strip_suffix name = try String.sub name 0 (String.rindex name '$') with Not_found -> name
-
 (* the last dot-separated segment of a (possibly qualified) name *)
 let short_name name =
   try
@@ -167,7 +178,6 @@ let rec mk_long f varlst body =
     body
 
 let mk_long_forall = mk_long mk_forall
-let mk_long_exists = mk_long mk_exists
 let mk_long_lam = mk_long (fun var varty body -> Lam(var, varty, body))
 let mk_long_prod = mk_long (fun var varty body -> Prod(var, varty, body))
 
@@ -206,6 +216,28 @@ let flatten_fol_quant op tm =
     | _ -> (tm, List.rev acc)
   in
   hlp tm []
+
+(* Whether the formula [fm] is [a1 => ... => an => c1 & ... & ck], with
+   universal quantifiers among the implications, where every [ci] is
+   syntactically one of the [aj], so that [fm] is a tautology.  A formula
+   with a shadowing binder is rejected: there equal terms may speak of
+   different variables. *)
+let concludes_its_antecedents fm =
+  let rec conjuncts tm =
+    match tm with
+    | App(App(Const("&"), x), y) -> conjuncts x @ conjuncts y
+    | _ -> [tm]
+  in
+  let rec hlp bound antecedents tm =
+    match tm with
+    | Quant("!", (vname, _, body)) ->
+       not (List.mem vname bound) && hlp (vname :: bound) antecedents body
+    | App(App(Const("=>"), a), b) ->
+       hlp bound (a :: antecedents) b
+    | _ ->
+       List.for_all (fun c -> List.mem c antecedents) (conjuncts tm)
+  in
+  hlp [] [] fm
 
 let mk_def name value ty srt = (name, value, ty, srt)
 let mk_axiom name thm = (name, thm)
@@ -336,13 +368,27 @@ let map_fold_coqterm0 f acc tm =
   in
   do_map_fold 0 [] acc tm
 
-let map_fold_coqterm f = map_fold_coqterm0 (fun _ ctx acc x -> f ctx acc x)
-
 let map_coqterm0 f tm = fst (map_fold_coqterm0 (fun n ctx acc x -> (f n ctx x, acc)) () tm)
 let map_coqterm f = map_coqterm0 (fun _ ctx x -> f ctx x)
 
 let fold_coqterm0 g acc tm = snd (map_fold_coqterm0 (fun n ctx acc x -> (x, g n ctx acc x)) acc tm)
 let fold_coqterm g acc = fold_coqterm0 (fun _ ctx acc x -> g ctx acc x) acc
+
+(* The number of term nodes of the tree of [tm]; a subterm shared
+   physically counts at each of its occurrences. *)
+let rec term_size tm =
+  match tm with
+  | Var _ | Const _ | IndType _ | SortProp | SortSet | SortType -> 1
+  | App(t1, t2) | Cast(t1, t2) | Equal(t1, t2)
+  | Lam(_, t1, t2) | Prod(_, t1, t2) | Quant(_, (_, t1, t2)) ->
+    1 + term_size t1 + term_size t2
+  | Let(t1, (_, t2, t3)) -> 1 + term_size t1 + term_size t2 + term_size t3
+  | Case(_, t1, t2, raw_t2, _, cs) ->
+    List.fold_left (fun n (_, u) -> n + term_size u)
+      (1 + term_size t1 + term_size t2 + term_size raw_t2) cs
+  | Fix(_, _, _, _, ts1, ts2) ->
+    let add n t = n + term_size t in
+    List.fold_left add (List.fold_left add 1 ts1) ts2
 
 let term_mentions_const names tm =
   fold_coqterm
@@ -433,7 +479,7 @@ let dsubst lst tm =
   let getname x i acc =
     try
       (List.assoc i acc, acc)
-    with _ ->
+    with Not_found ->
       let name = refresh_varname x
       in
       (name, (i, name) :: acc)
@@ -443,7 +489,7 @@ let dsubst lst tm =
       let name2 = List.assoc n acc
       in
       ((name2, ty, v), List.remove_assoc n acc)
-    with _ ->
+    with Not_found ->
       (* we're in this case if Var(name) does not occur free *)
       ((refresh_varname name, ty, v), acc)
   in
@@ -455,7 +501,7 @@ let dsubst lst tm =
             let name2 = List.assoc k acc
             in
             (name2 :: names2, List.remove_assoc k acc, k + 1)
-          with _ ->
+          with Not_found ->
             (name :: names2, acc, k + 1)
         end
         ([], acc, n)
@@ -480,7 +526,7 @@ let dsubst lst tm =
                      in
                      (Var(name), acc2)
                    end
-                 with _ ->
+                 with Failure _ ->
                    begin
                      match Hhlib.massoc x lst with
                      | Some v -> (Lazy.force v, acc)
@@ -540,6 +586,11 @@ let simple_subst vname value =
    meaningful in the context the cast is placed in. *)
 let mk_proof_cast ty = Cast(Const("$Proof"), refresh_bvars ty)
 
+(* [simple_subst] for each binding of [env] in turn: a later one also applies
+   in the values of the earlier ones. *)
+let simple_substs env tm =
+  List.fold_left (fun tm (name, value) -> simple_subst name value tm) tm env
+
 let subst_proof name ty = simple_subst name (mk_proof_cast ty)
 
 let simpl =
@@ -572,13 +623,26 @@ let simpl =
    abstract accessibility proof forever -- see `Coq_typing.is_constructor_headed'
    for the same guard on the full evaluator).  The shared fuel counter bounds
    the reduction regardless, closed recursions included.  A `CoFix' has no
-   decreasing argument to guard on and is never unfolded. *)
-let whnf_head ~budget ~unfold ~is_constructor tm =
+   decreasing argument to guard on and is never unfolded.  When `exhausted' is
+   given, it is set once a step was due and the fuel had run out.
+
+   With `refold', the head carries the folded term it came from (the unfolded
+   constant applied to the arguments beta has consumed since).  A fixpoint
+   reached from it binds its own component to that term, so that a recursive
+   call keeps the name of the function, and component `m' to `sibling folded
+   m' when that is given (it must be convertible to the block at `m').  A
+   stuck `Case', `Fix' or unapplied abstraction is then returned folded.  The
+   heads reached are the same either way. *)
+let whnf_head ?(refold = false) ?(sibling = fun _ _ -> None) ?exhausted ~budget
+      ~unfold ~is_constructor tm =
   let fuel = ref budget
   in
   let step () =
     if !fuel <= 0 then
-      false
+      begin
+        Option.iter (fun r -> r := true) exhausted;
+        false
+      end
     else
       begin
         decr fuel;
@@ -593,14 +657,17 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
     in
     hlp 0 constrs
   in
-  let rec whnf tm args =
+  (* [folded] is the folded term of the head [tm], always [None] without
+     [refold]. *)
+  let rec whnf folded tm args =
     match tm with
     | App(x, y) ->
-      whnf x (y :: args)
+      whnf None x (y :: args)
     | Lam(vname, _, body) when args <> [] && step () ->
-      whnf (substvar vname (List.hd args) body) (List.tl args)
+      whnf (Option.map (fun f -> App(f, List.hd args)) folded)
+        (substvar vname (List.hd args) body) (List.tl args)
     | Let(value, (vname, _, body)) when step () ->
-      whnf (substvar vname value body) args
+      whnf folded (substvar vname value body) args
     | Const(c) ->
       begin
         match unfold c with
@@ -608,28 +675,35 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
            the head we are trying to expose; self-referential entries (e.g. the
            logical operators above) must not loop *)
         | Some(IndType(_)) | None -> mk_long_app tm args
-        | Some(value) when value <> tm && step () -> whnf value args
+        | Some(value) when value <> tm && step () ->
+          whnf (if refold then Some tm else None) value args
         | Some(_) -> mk_long_app tm args
       end
     | Case(indname, matched, _, _, params_num, branches) ->
       begin
         match iota indname matched params_num branches with
-        | Some(tm2) -> whnf tm2 args
-        | None -> mk_long_app tm args
+        | Some(tm2) -> whnf None tm2 args
+        | None -> stuck folded tm args
       end
     | Fix(CoqFix, k, recargs, names, types, bodies) ->
       begin
-        match fix_iota k recargs names types bodies args with
-        | Some(body, args2) -> whnf body args2
-        | None -> mk_long_app tm args
+        match fix_iota folded k recargs names types bodies args with
+        | Some(body, args2) -> whnf None body args2
+        | None -> stuck folded tm args
       end
+    | Lam(_) | Let(_) ->
+      stuck folded tm args
     | _ ->
       mk_long_app tm args
+  and stuck folded tm args =
+    match folded with
+    | Some(f) -> mk_long_app f args
+    | None -> mk_long_app tm args
   and iota indname matched params_num branches =
     match unfold indname with
     | Some(IndType(_, constrs, _)) ->
       begin
-        match flatten_app (whnf matched []) with
+        match flatten_app (whnf None matched []) with
         | (Const(cname), cargs) ->
           begin
             match find_branch constrs branches cname with
@@ -646,21 +720,29 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
      recursive argument is put back into the spine: the body is about to match
      on it, and paying for the same normalization twice is what the fuel is
      scarcest against. *)
-  and fix_iota k recargs names types bodies args =
+  and fix_iota folded k recargs names types bodies args =
     match List.nth_opt recargs k with
     | Some(recarg) when recarg >= 0 && List.length args > recarg ->
       begin
-        let arg = whnf (List.nth args recarg) [] in
+        let arg = whnf None (List.nth args recarg) [] in
         match flatten_app arg with
         | (Const(cname), _) when is_constructor cname && step () ->
           begin
             match List.nth_opt bodies k with
             | Some(body) ->
+              let block m = Fix(CoqFix, m, recargs, names, types, bodies) in
+              let component m =
+                match folded with
+                | Some(f) when m = k -> f
+                | Some(f) ->
+                  begin match sibling f m with
+                  | Some(g) -> g
+                  | None -> block m
+                  end
+                | None -> block m
+              in
               let components =
-                List.mapi
-                  (fun m name ->
-                     (name, lazy (Fix(CoqFix, m, recargs, names, types, bodies))))
-                  names
+                List.mapi (fun m name -> (name, lazy (component m))) names
               in
               Some(dsubst components body,
                    List.mapi (fun i x -> if i = recarg then arg else x) args)
@@ -670,7 +752,7 @@ let whnf_head ~budget ~unfold ~is_constructor tm =
       end
     | _ -> None
   in
-  whnf tm []
+  whnf None tm []
 
 (***************************************************************************************)
 (* Printing *)

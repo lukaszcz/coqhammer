@@ -69,7 +69,8 @@ make tests             # all tests except the deprecated legacy tactics ones
 make tests-plugin      # complete plugin suite and ATP consistency canaries
 make tests-tactics     # complete tactics suite
 make quicktest         # the fast prover-free check: unit, plugin and tactics
-make test-extraction   # the translation-shape assertions and the ATP consistency canaries
+make test-plugin       # the plugin tests that start no ATP
+make test-extraction   # what the translated axioms state and the ATP consistency canaries
 make dune-test-plugin  # complete plugin suite via Dune
 just check             # install both packages, then run quicktest
 just check-extra       # clean, then run the complete Dune plugin suite
@@ -81,14 +82,16 @@ installed Rocq and CoqHammer packages from the workspace's `_opam/` switch;
 they do not create a separate test installation.
 `make dune-test-plugin` performs `make install` first for the same reason.
 
-`just check` does **not** cover the translation-shape assertions. `quicktest`'s
-plugin half is `test-no-provers`, and `extraction_matches.v`,
-`extraction_deptypes.v`, `case_prop_transl.v` and `extraction_transl.v` are
-outside its `NO_PROVER_VOS` set because they discharge goals through the ATPs.
-So a change to what `coq_transl.ml` emits can leave those assertions stale while
-`just check` still passes. Run `make test-extraction` yourself after such a
-change (it needs the provers, and takes about two minutes); `just check-extra`
-also reaches them, since its Dune rule builds the whole `tests/plugin` suite.
+`just check` is meant to be fast and must not start the ATPs. CI runs the same
+tests, by installing the opam packages with their tests: `make quicktest` and
+the opam files share the targets `check-plugin` and `check-tactics`, so add
+tests there and not to only one of the two. Heavy tests and tests that run the
+ATPs belong only to the complete plugin suite (`just check-extra`,
+`make tests-plugin`).
+
+After a change to what the translation (`coq_transl.ml`, `transl_*.ml`) emits,
+also run `make test-extraction`, which needs the provers and takes about two
+minutes.
 
 Run a single test file directly:
 
@@ -97,7 +100,13 @@ cd tests/plugin && rocq c bugs.v      # or basic.v, arith.v, lists.v, ...
 cd tests/tactics && rocq c tactics_test.v
 ```
 
-`tests/plugin/*.v` require external ATPs to be installed since they actually run `hammer`.
+`tests/plugin/*.v` require external ATPs to be installed.
+
+### Testing guidelines
+
+- Avoid brittle tests. Test user workflows, not implementation details.
+- Do NOT test the exact output of the translation.
+- Do NOT add heavy ungated validation or defensive assertions (defense-in-depth) to the code. Write appropriate tests instead.
 
 ## Automation (`just`)
 
@@ -112,7 +121,7 @@ Release conventions and the underlying scripts live in `scripts/` (see
 The `hammer` pipeline (entry point `src/plugin/hammer_main.ml`, vernacular/tactic syntax in `src/plugin/g_hammer.mlg`):
 
 1. **Premise selection** — `features.ml` extracts features from the goal and accessible lemmas; the external `predict` binary ranks the most relevant premises.
-2. **Translation** — Coq terms are converted to an intermediate `hh_term` representation (`hh_term.ml`, `coqterms.ml`, `coq_convert.ml`), then translated to untyped first-order logic (`coq_transl.ml`, driven by options in `coq_transl_opts.ml`) and emitted as TPTP or, for CVC5, SMT-LIB (`tptp_out.ml`).
+2. **Translation** — Coq terms are converted to an intermediate `hh_term` representation (`hh_term.ml`, `coqterms.ml`, `coq_convert.ml`), then translated to untyped first-order logic (`coq_transl.ml` for declarations and problems, over the `transl_*.ml` modules: state, case expressions, terms, literals, structural axioms, inverses, local facts; driven by options in `coq_transl_opts.ml`) and emitted as TPTP or, for CVC5, SMT-LIB (`tptp_out.ml`).
 3. **ATP invocation** — `provers.ml` runs the external provers in parallel (`parallel.ml`, `timeout.ml`) and parses back the list of premises used in the found proof.
 4. **Reconstruction** — the goal is re-proved inside Coq from the returned premises using `sauto`-based tactics (`src/tactics/tacbest.ml` searches over tactic/option combinations).
 
@@ -130,15 +139,15 @@ File conventions: `.mlg` files are Rocq grammar extensions (VERNAC/TACTIC EXTEND
 - Follow the existing indentation and formatting style.
 - Remove dead code instead of commenting it out.
 - Avoid code duplication. Abstract common logic into shared helper functions.
-- Keep commits focused; avoid unrelated or behavior-neutral changes unless the commit is explicitly a refactor.
+- Keep commits focused; avoid unrelated changes.
 
 ## Instructions
 
-- Do not edit CHANGES.md
+- Do not edit CHANGES.md or README.md
 - NEVER run `git clean`, never remove `.agent-files` or `_opam`
+- NEVER add files under `.agent-files` to the main repo
 - Do not include session links or coding agent attribution in commit messages
 - When finished, verify with `just check`; if the change alters what the
-  translation emits, also run `make test-extraction`, which `just check` does
-  not cover
+  translation emits, also run `make test-extraction`
 - Commit when done
 - Do not add steps to the `check` recipe in the justfile

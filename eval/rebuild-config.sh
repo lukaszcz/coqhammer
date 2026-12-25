@@ -231,7 +231,7 @@ make install \
   BINDIR="$prefix/bin/" \
   COQFLAGS="-coqlib $prefix/coq"
 
-# What the grids measure is the installed prefix, not the checkout, and
+# What an evaluation measures is the installed prefix, not the checkout, and
 # `make install` is incremental: a build that silently kept a stale artifact
 # would still be described by a manifest written from this script's intent.
 # So both configurations translate the shared singleton probe with the plugin

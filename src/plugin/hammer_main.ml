@@ -30,8 +30,7 @@ let tuple (l : Hh_term.hhterm list) =
   | h :: t ->
     List.fold_left mk_app h t
 
-let hhterm_of_global glob =
-  mk_id (Libnames.string_of_path (Nametab.path_of_global (Globnames.canonical_gr glob)))
+let hhterm_of_global glob = mk_id (Utils.get_global_name glob)
 
 let hhterm_of_sort s = match s with
   (* SProp is intentionally collapsed to Prop: like Prop it is
@@ -82,6 +81,29 @@ let hhterm_of_bool b =
   if b then mk_app (mk_id "$Bool") (mk_id "$True")
   else mk_app (mk_id "$Bool") (mk_id "$False")
 
+(* A primitive array literal as a convertible term over the constants of its
+   lemmas, which the library declares next to the type of arrays: [make] with
+   the default, then [set] for each element that differs from it. *)
+let array_term u elems default ty =
+  let env = Global.env () in
+  let array = Option.get (Environ.retroknowledge env).retro_array in
+  let app name prim args =
+    let c = Constant.change_label array (Id.of_string name) in
+    match Environ.lookup_constant_opt c env with
+    | Some { const_body = Primitive p; _ } when p = prim ->
+       mkApp (mkConstU (c, u), args)
+    | _ ->
+       raise (HammerError ("Primitive arrays not supported: " ^
+                             Constant.to_string c ^ " is not the primitive " ^
+                               CPrimitives.to_string prim ^ "."))
+  in
+  let int i = mkInt (Uint63.of_int i) in
+  let set (i, t) x =
+    (i + 1, if Constr.equal x default then t else app "set" Arrayset [| ty; t; int i; x |])
+  in
+  let make = app "make" Arraymake [| ty; int (Array.length elems); default |] in
+  snd (Array.fold_left set (0, make) elems)
+
 let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
   match Constr.kind t with
   | Rel n -> tuple [mk_id "$Rel"; mk_id (string_of_int n)]
@@ -116,12 +138,9 @@ let rec hhterm_of (t : Constr.t) : Hh_term.hhterm =
   | CoFix (n,recdef) -> tuple [mk_id "$CoFix";
                                mk_id (string_of_int n);
                                hhterm_of_precdeclaration recdef]
-  | Int n            -> tuple [mk_id "$Int";
-                               mk_id (Uint63.to_string n)]
-  | Float n          -> tuple [mk_id "$Float";
-                               mk_id (Float64.to_string n)]
-  | String _         -> raise (HammerError "Primitive strings not supported.")
-  | Array _          -> raise (HammerError "Primitive arrays not supported.")
+  | Int _ | Float _ | String _ ->
+     tuple [mk_id "$Literal"; mk_id (Option.get (Coq_convert.literal_name t))]
+  | Array (u, elems, default, ty) -> hhterm_of (array_term u elems default ty)
 
 and hhterm_of_constrarray a =
   tuple ((mk_id "$ConstrArray") :: List.map hhterm_of (Array.to_list a))
@@ -156,7 +175,7 @@ let expand_projections env sigma c =
 
 let without_projections env evmap t =
   try EConstr.to_constr evmap (expand_projections env evmap (EConstr.of_constr t))
-  with e when CErrors.noncritical e -> t
+  with e when recoverable e -> t
 
 (* A primitive projection's own compatibility constant is defined by that very
    projection ([fun params r => r.(p)]), so expanding it would rewrite the
@@ -179,6 +198,14 @@ let is_self_projection env c b =
   | Constr.Proj (p, _, _) -> Environ.QConstant.equal env (Projection.constant p) c
   | _ -> false
 
+let encode env sigma t = hhterm_of (without_projections env sigma t)
+
+(* A value that cannot be read, such as an array that [array_term] refuses, is
+   treated as that of an axiom. *)
+let hhvalue_of env sigma b =
+  try encode env sigma b
+  with e when recoverable e -> mk_id "$Axiom"
+
 (* only for constants *)
 let hhproof_of env sigma c =
   (* [body_of_constant] may raise [Not_found] when the opaque proof body
@@ -190,12 +217,12 @@ let hhproof_of env sigma c =
   begin match Utils.body_of_constant c with
   | Some (b, _, _) ->
      if is_self_projection env c b then mk_id "$Axiom"
-     else hhterm_of (without_projections env sigma b)
+     else hhvalue_of env sigma b
   | None -> mk_id "$Axiom"
   | exception Not_found -> mk_id "$Axiom"
   end
 
-let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
+let hhdef_of_global env sigma glob_ref : Hh_term.hhdef =
   let glob_ref = Globnames.canonical_gr glob_ref in
   let ty = fst (Typeops.type_of_global_in_context env glob_ref) in
   let kind = get_type_of env sigma ty in
@@ -205,33 +232,28 @@ let hhdef_of_global env sigma glob_ref : (string * Hh_term.hhdef) =
     | Names.GlobRef.ConstructRef cstr -> hhterm_of_construct cstr
     | Names.GlobRef.VarRef v -> hhterm_of_var v
   in
-  let filename_aux = match glob_ref with
-    | Names.GlobRef.ConstRef c -> Constant.to_string c
-    | Names.GlobRef.IndRef i   -> MutInd.to_string (fst i)
-    | Names.GlobRef.ConstructRef cstr -> MutInd.to_string ((Hhlib.comp fst fst) cstr)
-    | Names.GlobRef.VarRef v -> Id.to_string v
-  in
   let term = match glob_ref with
     | Names.GlobRef.ConstRef c -> Hh_term.delay_hhterm (fun () -> hhproof_of env sigma c)
+    | Names.GlobRef.IndRef i ->
+       Hh_term.delay_hhterm
+         (fun () ->
+           let mip = snd (Inductive.lookup_mind_specif env i) in
+           encode env sigma (Term.mkArity (mip.mind_arity_ctxt, mip.mind_sort)))
     | _ -> Hh_term.delay_hhterm (fun () -> mk_id "$Axiom")
   in
   let opaque = match glob_ref with
     | Names.GlobRef.ConstRef c -> Declareops.is_opaque (Global.lookup_constant c)
     | _ -> true
   in
-  let filename =
-     let l = Str.split (Str.regexp "\\.") filename_aux in
-     Filename.dirname (String.concat "/" l)
-  in
-  (filename,
-   (const, opaque, hhterm_of kind,
-    Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma ty)), term))
+  (const, opaque, hhterm_of kind,
+   Hh_term.delay_hhterm (fun () -> encode env sigma ty),
+   term)
 
 let hhdef_of_hyp env sigma (id, maybe_body, ty) =
   let kind = get_type_of env sigma ty in
   let body =
     match maybe_body with
-    | Some b -> Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma b))
+    | Some b -> Hh_term.delay_hhterm (fun () -> hhvalue_of env sigma b)
     | None -> Hh_term.delay_hhterm (fun () -> mk_id "$Axiom")
   in
   let opaque =
@@ -240,32 +262,79 @@ let hhdef_of_hyp env sigma (id, maybe_body, ty) =
     | None -> true
   in
   (mk_comb(mk_id "$Const", mk_id (Id.to_string id)), opaque, hhterm_of kind,
-   Hh_term.delay_hhterm (fun () -> hhterm_of (without_projections env sigma ty)), body)
+   Hh_term.delay_hhterm (fun () -> encode env sigma ty),
+   body)
 
-let get_hyps gl =
-  let env = Proofview.Goal.env gl in
-  let sigma = Proofview.Goal.sigma gl in
-  let make_good =
-    function
-    | Context.Named.Declaration.LocalAssum(x, y) ->
-       (x.binder_name, None, EConstr.to_constr sigma y)
-    | Context.Named.Declaration.LocalDef(x, y, z) ->
-       (x.binder_name, Some (EConstr.to_constr sigma y), EConstr.to_constr sigma z)
-  in
-  List.map (Hhlib.comp (hhdef_of_hyp env sigma) make_good) (Proofview.Goal.hyps gl)
-
-let get_goal gl =
-  let env = Proofview.Goal.env gl and sigma = Proofview.Goal.sigma gl in
+let hhdef_of_goal env sigma concl =
   (mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL"),
    true,
    mk_comb(mk_id "$Sort", mk_id "$Prop"),
    Hh_term.delay_hhterm (fun () ->
-     hhterm_of (without_projections env sigma
-                  (EConstr.to_constr sigma (Proofview.Goal.concl gl)))),
+     encode env sigma
+       (EConstr.to_constr ~abort_on_undefined_evars:false sigma concl)),
    Hh_term.delay_hhterm (fun () -> mk_comb(mk_id "$Const", mk_id "_HAMMER_GOAL")))
 
-let my_search env =
-  let save_in_list refl glob_ref env sigma c = refl := glob_ref :: !refl in
+let decls_of gl ids =
+  List.filter (fun decl -> Id.Set.mem (Named.Declaration.get_id decl) ids)
+    (Proofview.Goal.hyps gl)
+
+(* The names of the hypotheses in [ids], in the order of the goal *)
+let names_of_hyps gl ids =
+  String.concat ", "
+    (List.rev_map (fun decl -> Id.to_string (Named.Declaration.get_id decl)) (decls_of gl ids))
+
+let readable (_, _, _, ty, _) =
+  try ignore (Hh_term.force_hhterm ty); true
+  with e when recoverable e -> false
+
+let quantified_goal env sigma hyps concl =
+  hhdef_of_goal env sigma (Evar_goal.quantify env sigma hyps concl)
+
+(* The hypotheses whose type can be read, unlike that of one with an array that
+   [array_term] refuses: the names of those that mention an existential variable,
+   and the others.  The rest is reported. *)
+let read_hyps env sigma gl =
+  let open Context.Named.Declaration in
+  let hyps = Proofview.Goal.hyps gl in
+  let to_constr = EConstr.to_constr sigma in
+  let read decl =
+    match
+      hhdef_of_hyp env sigma
+        (get_id decl, Option.map to_constr (get_value decl), to_constr (get_type decl))
+    with
+    | def when readable def -> Either.Left def
+    | _ -> Either.Right (get_id decl)
+    | exception e when recoverable e -> Either.Right (get_id decl)
+  in
+  let evar_ids = Evar_goal.evar_hyps env sigma hyps in
+  (* what depends on a hypothesis that cannot be read is left out with it *)
+  let read_evar_hyp decl unread =
+    if Id.Set.disjoint unread (Termops.global_vars_set_of_decl env sigma decl) &&
+       readable (quantified_goal env sigma [decl] EConstr.mkProp)
+    then unread
+    else Id.Set.add (get_id decl) unread
+  in
+  let unread_evar_hyps =
+    List.fold_right read_evar_hyp (decls_of gl evar_ids) Id.Set.empty
+  in
+  let others = List.filter (fun decl -> not (Id.Set.mem (get_id decl) evar_ids)) hyps in
+  let (defs, unread) = List.partition_map read others in
+  let unread = List.fold_right Id.Set.add unread unread_evar_hyps in
+  if not (Id.Set.is_empty unread) then
+    Msg.info ("Ignoring the hypotheses that cannot be translated: " ^
+                names_of_hyps gl unread);
+  (Id.Set.diff evar_ids unread_evar_hyps, defs)
+
+(* The goal with the hypotheses [evar_ids], which mention existential variables,
+   as premises. *)
+let goal_with evar_ids env sigma gl =
+  let concl = Proofview.Goal.concl gl in
+  if Id.Set.is_empty evar_ids && not (Termops.occur_existential sigma concl) then
+    hhdef_of_goal env sigma concl
+  else
+    quantified_goal env sigma (decls_of gl evar_ids) concl
+
+let my_search () =
   let ans = ref [] in
   let filter_modules glob_ref =
     Opt.FilterSet.for_all (fun m -> not (Utils.match_globref m glob_ref))
@@ -280,45 +349,28 @@ let my_search env =
     filter_modules glob_ref
   in
   let iter glob_ref kind env sigma typ =
-    if filter glob_ref kind env sigma typ then save_in_list ans glob_ref env sigma typ
+    if filter glob_ref kind env sigma typ then ans := glob_ref :: !ans
   in
   let env = Global.env () in
-  let sigma = Evd.from_env env in
-  let () = Search.generic_search env sigma iter in
-  List.filter
-    begin fun glob_ref ->
-      try
-        ignore (Typeops.type_of_global_in_context env glob_ref);
-        true
-      with _ ->
-        false
-    end
-    (List.rev !ans)
+  Search.generic_search env (Evd.from_env env) iter;
+  List.rev !ans
 
-let unique_hhdefs hhdefs =
-  let hash = Hashtbl.create 128 in
-  List.filter
-    begin fun (_, def) ->
-      let name = Hh_term.get_hhdef_name def in
-      if Hashtbl.mem hash name then
-        false
-      else
-        begin
-          Hashtbl.add hash name true;
-          true
-        end
-    end
-    hhdefs
+let unique_hhdefs = List.uniquize_key Hh_term.get_hhdef_name
 
 let get_defs env sigma : Hh_term.hhdef list =
-  List.map snd (unique_hhdefs
-                  (List.map (hhdef_of_global env sigma) (my_search env)))
+  unique_hhdefs
+    (List.filter_map
+       (fun r ->
+          try Some (hhdef_of_global env sigma r)
+          with e when recoverable e -> None)
+       (my_search ()))
 
 (* The three views of a goal every entry point below starts from.  Building the
    selection context from them is left to the caller: it reads the filtering
    options, so some entry points must set those first. *)
 let get_goal_context env sigma gl =
-  (get_goal gl, get_hyps gl, get_defs env sigma)
+  let (evar_ids, hyps) = read_hyps env sigma gl in
+  (goal_with evar_ids env sigma gl, hyps, get_defs env sigma)
 
 (* The selection context for every path that goes on to extract features.
    [Features.prepare_def_slots] must run before [Features.extract]: extraction
@@ -341,11 +393,11 @@ let get_given_lemmas env sigma l : Hh_term.hhdef list =
                               " not found in the environment."))
     in
     try hhdef_of_global env sigma r
-    with e when CErrors.noncritical e ->
+    with e when recoverable e ->
       raise (HammerError ("Lemma " ^ Utils.constr_to_string sigma c ^
                             " cannot be used: " ^ Pp.string_of_ppcmds (CErrors.print e)))
   in
-  List.map snd (unique_hhdefs (List.map get_lemma l))
+  unique_hhdefs (List.map get_lemma l)
 
 let ltac_timeout tm tac (args: Tacinterp.Value.t list) =
   Hhpartac.ptimeout tm (Utils.ltac_eval tac args)
@@ -357,15 +409,12 @@ let globref_to_econstr r =
   | Names.GlobRef.IndRef(i) -> EConstr.UnsafeMonomorphic.mkInd i
   | Names.GlobRef.ConstructRef(cr) -> EConstr.UnsafeMonomorphic.mkConstruct cr
 
+let globref_to_string sigma r = Utils.constr_to_string sigma (globref_to_econstr r)
+
 let globref_to_const r =
   match r with
   | Names.GlobRef.ConstRef(c) -> c
   | _ -> failwith "globref: not a constant"
-
-let globref_to_inductive r =
-  match r with
-  | Names.GlobRef.IndRef(i) -> i
-  | _ -> failwith "globref: not an inductive type"
 
 let mk_lst_str pref lst =
   let get_name x =
@@ -375,24 +424,29 @@ let mk_lst_str pref lst =
   | [] -> ""
   | h :: t -> pref ^ " " ^ List.fold_right (fun x a -> get_name x ^ ", " ^ a) t (get_name h)
 
-let get_tac_args env sigma info =
-  let deps = info.Provers.deps in
-  let defs = info.Provers.defs in
+(* Whether [s] names a hypothesis of the goal; looked up in the named
+   context, since in Nametab a global of the same name shadows it. *)
+let is_hyp_name env s =
+  Id.is_valid s && Environ.mem_named (Id.of_string s) env
+
+let get_tac_args env info =
+  let is_hyp = is_hyp_name env in
+  (* A hypothesis name is local only: neither resolved as a global nor
+     unfolded.  So a local definition the core unfolds but does not list as a
+     dependency is kept only through the owners, with OwnerRetention on. *)
+  let (local_deps, deps) = List.partition is_hyp info.Provers.deps in
+  let defs = List.filter (fun s -> not (is_hyp s)) info.Provers.defs in
+  let owners =
+    if !Opt.owner_retention then List.filter is_hyp info.Provers.owners else []
+  in
   let inverts =
     Hhlib.sort_uniq Stdlib.compare (info.Provers.inversions @ info.Provers.cases)
   in
-  let map_locate =
-    List.map
-      begin fun s ->
-        try
-          Nametab.locate (Libnames.qualid_of_string s)
-        with Not_found ->
-          Names.GlobRef.VarRef(Id.of_string s)
-      end
-  in
-  let (deps, defs, inverts) = (map_locate deps, map_locate defs, map_locate inverts) in
-  let filter_vars =
-    List.filter (fun r -> match r with Names.GlobRef.VarRef(_) -> true | _ -> false)
+  let locate s =
+    try
+      Utils.get_global s
+    with Not_found ->
+      Names.GlobRef.VarRef(Id.of_string s)
   in
   let filter_nonvars =
     List.filter (fun r -> match r with Names.GlobRef.VarRef(_) -> false | _ -> true)
@@ -400,49 +454,30 @@ let get_tac_args env sigma info =
   let filter_consts =
     List.filter (fun r -> match r with Names.GlobRef.ConstRef(_) -> true | _ -> false)
   in
-  let (vars, deps) = (filter_vars deps, filter_nonvars deps) in
-  let used_ids =
-    List.map (function Names.GlobRef.VarRef(v) -> v | _ -> assert false) vars
+  let locate_inductive s =
+    match locate s with
+    | Names.GlobRef.IndRef(i) -> i
+    | _ -> raise (HammerError ("ATP premise " ^ s ^ " is not an inductive type."))
   in
-  let (deps, defs, inverts) =
-    (List.map globref_to_econstr deps,
-     List.map globref_to_const (filter_consts defs),
-     List.map globref_to_inductive inverts)
-  in
-  (deps, defs, inverts, used_ids)
-
-(* Backward dependency closure: extend `s` with all the hypotheses that
-   the hypotheses in `s` depend on (through their types and bodies). *)
-let rec close_deps env sigma s =
-  let s' =
-    Id.Set.fold
-      begin fun id acc ->
-        match EConstr.lookup_named id env with
-        | decl -> Id.Set.union acc (Termops.global_vars_set_of_decl env sigma decl)
-        | exception Not_found -> acc
-      end
-      s s
-  in
-  if Id.Set.equal s s' then s else close_deps env sigma s'
+  (filter_nonvars (List.map locate deps),
+   List.map globref_to_const (filter_consts (List.map locate defs)),
+   List.map locate_inductive inverts,
+   List.map Id.of_string (local_deps @ owners))
 
 (* The local hypotheses not needed by the ATP proof: neither used as
-   premises (`used_ids`) nor depended upon by a used premise or by the
+   premises (`used_ids`), nor put in the goal for their existential
+   variables (`evar_ids`), nor depended upon by one of these or by the
    goal. Clearing them before reconstruction considerably speeds up
    proof search (issue #118). Section variables are never cleared. *)
-let hyps_to_clear env sigma gl used_ids =
+let hyps_to_clear env sigma gl evar_ids used_ids =
   if not !Opt.clear_unused then
     []
   else
-    let seed =
-      List.fold_right Id.Set.add used_ids
-        (Termops.global_vars_set env sigma (Proofview.Goal.concl gl))
+    let keep =
+      Evar_goal.needed_hyps env sigma (List.fold_right Id.Set.add used_ids evar_ids)
+        (Proofview.Goal.concl gl)
     in
-    let keep = close_deps env sigma seed in
-    let section_ids =
-      List.fold_right
-        (fun d -> Id.Set.add (Named.Declaration.get_id d))
-        (Environ.named_context (Global.env ())) Id.Set.empty
-    in
+    let section_ids = Termops.vars_of_env (Global.env ()) in
     List.filter_map
       begin fun decl ->
         let id = Named.Declaration.get_id decl in
@@ -450,6 +485,11 @@ let hyps_to_clear env sigma gl used_ids =
         else Some id
       end
       (List.rev (Proofview.Goal.hyps gl))
+
+(* The arguments [run_tactics] reconstructs the ATP proof [info] with. *)
+let reconstruction_args env sigma gl evar_ids info =
+  let (deps, defs, inverts, used_ids) = get_tac_args env info in
+  (hyps_to_clear env sigma gl evar_ids used_ids, deps, defs, inverts)
 
 let check_goal_prop gl =
   let env = Proofview.Goal.env gl in
@@ -463,7 +503,146 @@ let check_goal_prop gl =
 
 (***************************************************************************************)
 
-let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
+(* Stops the batch of provers whose proofs a hammer call reconstructs. *)
+let stop_open_batch = ref (fun () -> ())
+
+(* The first success of [tac ()], stopping the open batch however [tac] ends:
+   also with an interrupt, an exception that the tactic monad does not catch
+   and that may arrive in any tactic run while the batch is open.  Such an
+   exception, or an assertion of Rocq that fails, also leaves a forked worker
+   through here, which must not stop the provers of the parent.  As in
+   [Proofview.tclTIMEOUT], the lifted unit makes [tac] run inside the
+   handler. *)
+let closing_batch tac =
+  let open Logic_monad in
+  let open BackState in
+  let pid = Unix.getpid () in
+  let close () = if Unix.getpid () = pid then !stop_open_batch () in
+  let tac =
+    lift (NonLogical.return ()) >>= fun () -> Proofview.UnsafeRepr.repr (tac ())
+  in
+  let run state () =
+    match NonLogical.run (BackState.repr (BackState.run tac state)) with
+    | result -> close (); result
+    | exception e ->
+       let e = Exninfo.capture e in
+       close ();
+       Exninfo.iraise e
+  in
+  Proofview.UnsafeRepr.make
+    (get >>= fun state ->
+     lift (NonLogical.make (run state)) >>= function
+     | Nil e -> zero e
+     | Cons ((result, state), _) -> set state >> return result)
+
+(* Whether the reconstruction of the goal of [gl] may need dependent elimination
+   ("dep: on"), given the inductive types inverted in the ATP proof.  Plain
+   inversion does not suffice for:
+   - an element of an inverted indexed family that the rest of the goal
+     mentions, unless its indices are variables that can be generalized;
+   - an inverted hypothesis or an equation whose inversion equates dependent
+     pairs: an index has a type that depends on another index, or is built by a
+     constructor with a dependent field;
+   - a proof of [x = x] that the rest of the goal mentions. *)
+let needs_dep_elim gl inverts =
+  let open EConstr in
+  let module R = Context.Rel.Declaration in
+  let evd = Proofview.Goal.sigma gl in
+  (* the hypotheses and the premises of the goal, the innermost first *)
+  let (ctx, concl) =
+    decompose_prod_decls evd
+      (it_mkNamedProd_or_LetIn evd (Proofview.Goal.concl gl) (Proofview.Goal.hyps gl))
+  in
+  let env = push_rel_context ctx (Proofview.Goal.env gl) in
+  (* does one of the last [n] arguments of [t] have a type, not a proposition,
+     that depends on another one of them? *)
+  let dependent_args n t =
+    let (args, _) =
+      Reductionops.whd_decompose_prod_decls env evd (Retyping.get_type_of env evd t)
+    in
+    let rec dependent = function
+      | [] -> false
+      | (k, d, before) :: rest ->
+        (List.exists (fun i -> not (Vars.noccurn evd i (R.get_type d))) (List.init k succ) &&
+         not (UnivGen.QualityOrSet.is_prop
+                (Retyping.get_sort_quality_of (push_rel_context before env) evd
+                   (R.get_type d)))) ||
+        dependent rest
+    in
+    dependent (List.init n (fun j -> (n - j - 1, List.nth args j, List.skipn (j + 1) args)))
+  in
+  let rec equates_pairs t =
+    let (head, args) = decompose_app_list evd t in
+    match kind evd head with
+    | Constr.Construct ((ind, _ as c), _) ->
+      dependent_args (Inductiveops.constructor_nrealdecls env c) head ||
+      (* a constructor may be applied to fewer arguments than its parameters *)
+      List.exists equates_pairs (Hhlib.drop (Inductiveops.inductive_nparams env ind) args)
+    | _ -> false
+  in
+  let mentioned i =
+    not (Vars.noccurn evd i concl) ||
+    List.exists (fun j -> not (Vars.noccurn evd (i - j - 1) (R.get_type (List.nth ctx j))))
+      (List.init (i - 1) Fun.id)
+  in
+  (* the hypotheses of an indexed family: the de Bruijn index, the family, and
+     its parameters and indices.  The types are reduced without the matches and
+     the fixpoints, which may compute for an unbounded time. *)
+  let elements =
+    List.concat
+      (List.mapi
+         (fun j d ->
+            let ty =
+              Reductionops.whd_betadeltazeta env evd (Vars.lift (j + 1) (R.get_type d))
+            in
+            let (head, args) = decompose_app_list evd ty in
+            match kind evd head with
+            | Constr.Ind (ind, _) when Inductiveops.inductive_nrealargs env ind > 0 ->
+              [ (j + 1, head, ind, List.chop (Inductiveops.inductive_nparams env ind) args) ]
+            | _ -> [])
+         ctx)
+  in
+  let is_eq ind = Names.Ind.CanOrd.equal ind (Utils.get_inductive "Init.Logic.eq") in
+  let (equations, elements) = List.partition (fun (_, _, ind, _) -> is_eq ind) elements in
+  let elements =
+    List.filter (fun (_, _, ind, _) -> List.exists (Names.Ind.CanOrd.equal ind) inverts) elements
+  in
+  let generalizes i (params, indices) =
+    let rec distinct_vars = function
+      | [] -> true
+      | t :: ts ->
+        isRel evd t && not (List.exists (eq_constr evd t) ts) && distinct_vars ts
+    in
+    distinct_vars indices &&
+    not (List.exists
+           (fun t ->
+              let v = destRel evd t in
+              List.exists (fun p -> not (Vars.noccurn evd v p)) params ||
+              List.exists
+                (fun (j, _, _, (_, indices)) ->
+                   j <> i && mentioned j &&
+                   List.exists (fun u -> not (Vars.noccurn evd v u)) indices)
+                elements)
+           indices)
+  in
+  let needs_element (i, head, ind, (_, indices as args)) =
+    not (generalizes i args) &&
+    (mentioned i ||
+     List.exists equates_pairs indices ||
+     dependent_args (Inductiveops.inductive_nrealdecls env ind) head)
+  in
+  let needs_equation (i, _, _, (params, indices)) =
+    match List.skipn 1 params, indices with
+    | [ x ], [ y ] ->
+      (eq_constr evd x y && mentioned i) || (equates_pairs x && equates_pairs y)
+    | _ -> false
+  in
+  List.exists needs_element elements || List.exists needs_equation equations
+
+(* Reconstruction goes by stages, the numbers of the batches of tactics from 0;
+   stage 0 also tries the pretactics.  Runs one of them, and when it fails
+   calls [msg_fail] with whether there is a next one. *)
+let run_tactics stage clear_ids deps defs inverts msg_success msg_fail msg_batch =
   let mkopts opts =
     let opts =
       if defs <> [] then { opts with s_unfolding = SSome defs } else opts
@@ -471,290 +650,100 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
     if inverts <> [] then { opts with s_inversions = SSome inverts } else opts
   in
   let use_deps =
-    (if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) <*>
-      Generalize.generalize deps <*>
+    Utils.with_globals deps Generalize.generalize <*>
       Tacticals.tclDO (List.length deps) (Tactics.intro_move None Logic.MoveFirst)
   in
-  let rhauto =
-    usolve (use_deps <*> sauto (mkopts (hauto_s_opts ())))
-  and rqauto =
-    usolve (use_deps <*> sauto (mkopts (qauto_s_opts ())))
-  and rhlqauto =
-    usolve (use_deps <*> sauto (mkopts
-                                  (set_quick_opts true
-                                     (set_eager_opts false (hauto_s_opts ())))))
-  and rhcrush =
-    usolve (use_deps <*> scrush (mkopts (hauto_s_opts ())))
-  and rhfcrush =
-    usolve (use_deps <*> fcrush (mkopts (hauto_s_opts ())))
-  and rqblast =
-    usolve (use_deps <*> qblast (mkopts (default_s_opts ())))
-  and rhecrush =
-    usolve (use_deps <*> ecrush (mkopts (hauto_s_opts ())))
-  and rlhauto =
-    usolve (use_deps <*> sauto (mkopts (set_eager_opts false (hauto_s_opts ()))))
-  and rhauto_l_nodrew =
-    usolve (use_deps <*> sauto (mkopts
-                                  { (set_eager_opts false (hauto_s_opts ())) with
-                                    s_directed_rewriting = false}))
-  and rhdauto6_lq =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_limit = 6; s_depth_cost_model = true }))
-  and rhdauto6_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_limit = 6; s_depth_cost_model = true;
-                     s_directed_rewriting = false }))
-  and rhdauto4 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (hauto_s_opts ()) with
-                     s_limit = 4; s_depth_cost_model = true }))
-  and rlqdauto4 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_eager_opts false (qauto_s_opts ())) with
-                     s_limit = 4; s_depth_cost_model = true }))
-  and rlqdauto4_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_eager_opts false (qauto_s_opts ())) with
-                     s_limit = 4; s_depth_cost_model = true;
-                     s_directed_rewriting = false }))
-  and rhbauto =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_brefl_opts true (hauto_s_opts ()))))
-  and rhbauto_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_brefl_opts true (hauto_s_opts ())) with
-                     s_directed_rewriting = false }))
-  and rhbauto_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_rew_opts false
-                      (set_brefl_opts true (hauto_s_opts ())))))
-  and rhauto_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts { (hauto_s_opts ()) with s_directed_rewriting = false }))
-  and rhfcrush_nodrew =
-    usolve (use_deps <*>
-              fcrush
-                (mkopts { (hauto_s_opts ()) with s_directed_rewriting = false }))
-  and rhauto_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_rew_opts false (hauto_s_opts ()))))
-  and rhauto_lq_norew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_quick_opts true
-                      (set_eager_opts false
-                         (set_rew_opts false (hauto_s_opts ()))))))
-  and rhauto_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false
-                           (hauto_s_opts ()))) with
-                     s_directed_rewriting = false}))
-  and rhbauto_lq =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_quick_opts true
-                      (set_eager_opts false
-                         (set_brefl_opts true (hauto_s_opts ()))))))
-  and rhbauto_lq_nodrew =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false
-                           (set_brefl_opts true (hauto_s_opts ())))) with
-                     s_directed_rewriting = false }))
-  and rhdauto_lq_dep =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_dep_opts true
-                      (set_quick_opts true
-                         (set_eager_opts false (hauto_s_opts ()))))))
-  and rhauto_dep =
-    usolve (use_deps <*>
-              sauto (mkopts (set_dep_opts true (hauto_s_opts ()))))
-  and rsdauto_lq_dep =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   (set_dep_opts true
-                      (set_quick_opts true
-                         (set_eager_opts false (default_s_opts ()))))))
-  and rsauto_dep =
-    usolve (use_deps <*>
-              sauto (mkopts (set_dep_opts true (default_s_opts ()))))
-  and rhbfcrush =
-    usolve (use_deps <*> fcrush (mkopts (set_brefl_opts true (hauto_s_opts ()))))
-  and rhbfcrush_nodrew =
-    usolve (use_deps <*> fcrush (mkopts
-                                   { (set_brefl_opts true (hauto_s_opts ())) with
-                                     s_directed_rewriting = false }))
-  and rheauto =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_quick_opts true
-                        (set_eager_opts false (hauto_s_opts ()))) with
-                     s_exhaustive = true; s_limit = 2; s_depth_cost_model = true }))
-  and rhbauto4000 =
-    usolve (use_deps <*>
-              sauto
-                (mkopts
-                   { (set_brefl_opts true (hauto_s_opts ())) with
-                     s_limit = 4000 }))
-  and reauto =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Tacticals.tclSOLVE [ Eauto.gen_eauto [] (Some []) ])
-  and rcongruence =
-    usolve (use_deps <*> scongruence (mkopts (default_s_opts ())))
-  and rfirstorder =
-    usolve (use_deps <*> sfirstorder (mkopts (default_s_opts ())))
-  and rtrivial =
-    usolve (use_deps <*> strivial (mkopts (default_s_opts ())))
-  and rreasy () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrreasy" [])
-  and rrsimple () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrsimple" [])
-  and rrcrush () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrcrush" [])
-  and rryelles4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryelles4" [])
-  and rryelles6 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryelles6" [])
-  and rrhreconstr4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhreconstr4" [])
-  and rrhreconstr6 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhreconstr6" [])
-  and rryreconstr () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrryreconstr" [])
-  and rrblast () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrblast" [])
-  and rrscrush () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrscrush" [])
-  and rrhrauto4 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrhrauto4" [])
-  and rrexhaustive1 () =
-    usolve (use_deps <*>
-              sinit (mkopts (hauto_s_opts ())) <*>
-              Utils.ltac_apply "Reconstr.qrrexhaustive1" [])
-  in
+  let reconstr tac opts = usolve (use_deps <*> tac (mkopts opts)) in
+  let hauto = hauto_s_opts () and qauto = qauto_s_opts ()
+  and default = default_s_opts () in
+  let lazily opts = set_eager_opts false opts in
+  let quick opts = set_quick_opts true (lazily opts) in
+  let brefl opts = set_brefl_opts true opts in
+  let dep opts = set_dep_opts true opts in
+  let no_rew opts = set_rew_opts false opts in
+  let no_drew opts = { opts with s_directed_rewriting = false } in
+  let depth n opts = { opts with s_limit = n; s_depth_cost_model = true } in
   let pretactics =
-    [ (reauto, "srun (eauto)"); (rcongruence, "scongruence");
-      (rtrivial, "strivial"); (rfirstorder, "sfirstorder") ]
+    [ (usolve (use_deps <*> sinit (mkopts hauto) <*>
+                 Tacticals.tclSOLVE [ Eauto.gen_eauto [] (Some []) ]),
+       "srun (eauto)");
+      (reconstr scongruence default, "scongruence");
+      (reconstr strivial default, "strivial");
+      (reconstr sfirstorder default, "sfirstorder") ]
   in
-  let tactics = [
-      [ (rhauto, "hauto");
-        (rqauto, "qauto");
-        (rhfcrush, "hfcrush");
-        (rhlqauto, "hauto lq: on")
-      ];
-      [ (rhcrush, "hcrush");
-        (rhbauto, "hauto brefl: on");
-        (rhauto_lq_nodrew, "hauto lq: on drew: off");
-        (rhecrush, "hecrush")
-      ];
-      [ (rhdauto6_lq, "hauto depth: 6 lq: on");
-        (rlqdauto4, "qauto depth: 4 l: on");
-        (rqblast, "qblast");
-        (rlhauto, "hauto l: on")
-      ];
-      [ (rhauto_nodrew, "hauto drew: off");
-        (rhfcrush_nodrew, "hfcrush drew: off");
-        (rhdauto4, "hauto depth: 4");
-        (rhauto_l_nodrew, "hauto l: on drew: off")
-      ];
-      [ (rhbauto_lq, "hauto brefl: on lq: on");
-        (rhbfcrush, "hfcrush brefl: on");
-        (rheauto, "hauto depth: 2 lq: on exh: on");
-        (rhbauto4000, "hauto limit: 4000 brefl: on")
-      ];
-      [ (rhauto_norew, "hauto rew: off");
-        (rlqdauto4_nodrew, "qauto depth: 4 l: on drew: off");
-        (rhauto_lq_norew, "hauto lq: on rew: off");
-        (rhdauto6_lq_nodrew, "hauto depth: 6 lq: on drew: off")
-      ];
-      [ (rhbauto_lq_nodrew, "hauto brefl: on lq: on drew: off");
-        (rhbfcrush_nodrew, "hfcrush brefl: on drew: off");
-        (rhbauto_nodrew, "hauto brefl: on drew: off");
-        (rhbauto_norew, "hauto brefl: on drew: off")
-      ];
-      [ (rhdauto_lq_dep, "hauto lq: on dep: on");
-        (rhauto_dep, "hauto dep: on");
-        (rsdauto_lq_dep, "sauto lq: on dep: on");
-        (rsauto_dep, "sauto dep: on")
-      ];
-  ]
+  let dep_batch =
+    [ (reconstr sauto (dep (quick hauto)), "hauto lq: on dep: on");
+      (reconstr sauto (dep hauto), "hauto dep: on");
+      (reconstr sauto (dep (quick default)), "sauto lq: on dep: on");
+      (reconstr sauto (dep default), "sauto dep: on") ]
   in
-  let tactics =
+  (* The first batch runs next to the provers and proves most of what can be
+     proved.  The later ones are wider: the time they take is mostly that of
+     the ATP proofs which no tactic reconstructs, and those cost the time limit
+     once per batch.  The second has what differs most from the first: no
+     directed rewriting, which gets in the way with a premise [v = c (f v)],
+     and [sauto] with its own defaults.  The dep: on tactics may introduce UIP,
+     so they come last unless the goal may need them. *)
+  let first =
+    [ (reconstr sauto hauto, "hauto");
+      (reconstr sauto qauto, "qauto");
+      (reconstr fcrush hauto, "hfcrush");
+      (reconstr sauto (quick hauto), "hauto lq: on") ]
+  and second =
+    [ (reconstr sauto default, "sauto");
+      (reconstr sauto (no_drew hauto), "hauto drew: off");
+      (reconstr fcrush (no_drew hauto), "hfcrush drew: off");
+      (reconstr sauto (no_drew (lazily hauto)), "hauto l: on drew: off");
+      (reconstr sauto (no_drew (quick hauto)), "hauto lq: on drew: off");
+      (reconstr sauto (no_drew (depth 4 (lazily qauto))),
+       "qauto depth: 4 l: on drew: off");
+      (reconstr sauto (no_drew (depth 6 (quick hauto))),
+       "hauto depth: 6 lq: on drew: off");
+      (reconstr sauto (no_drew (brefl hauto)), "hauto brefl: on drew: off") ]
+  and others =
+    [ [ (reconstr scrush hauto, "hcrush");
+        (reconstr sauto (brefl hauto), "hauto brefl: on");
+        (reconstr ecrush hauto, "hecrush");
+        (reconstr sauto (depth 6 (quick hauto)), "hauto depth: 6 lq: on");
+        (reconstr sauto (depth 4 (lazily qauto)), "qauto depth: 4 l: on");
+        (reconstr qblast default, "qblast");
+        (reconstr sauto (lazily hauto), "hauto l: on");
+        (reconstr sauto (depth 4 hauto), "hauto depth: 4") ];
+      [ (reconstr sauto (quick (brefl hauto)), "hauto brefl: on lq: on");
+        (reconstr fcrush (brefl hauto), "hfcrush brefl: on");
+        (reconstr sauto { (depth 2 (quick hauto)) with s_exhaustive = true },
+         "hauto depth: 2 lq: on exh: on");
+        (reconstr sauto { (brefl hauto) with s_limit = 4000 },
+         "hauto limit: 4000 brefl: on");
+        (reconstr sauto (no_rew hauto), "hauto rew: off");
+        (reconstr sauto (quick (no_rew hauto)), "hauto lq: on rew: off");
+        (reconstr sauto (no_drew (quick (brefl hauto))),
+         "hauto brefl: on lq: on drew: off");
+        (reconstr fcrush (no_drew (brefl hauto)), "hfcrush brefl: on drew: off");
+        (reconstr sauto (no_rew (brefl hauto)), "hauto brefl: on rew: off") ] ]
+  in
+  let tactics needs_dep =
+    if needs_dep then
+      first :: second :: dep_batch :: others
+    else
+      first :: second :: others @ [ dep_batch ]
+  in
+  let legacy =
+    let reconstr_tac name =
+      (usolve (use_deps <*> sinit (mkopts hauto) <*>
+                 Utils.ltac_apply ("Reconstr.q" ^ name) []),
+       "srun (Reconstr." ^ name ^ ")")
+    in
     catch_errors
       begin fun () ->
-        tactics @
-          [ [ (rreasy (), "srun (Reconstr.rreasy)");
-              (rrsimple (), "srun (Reconstr.rrsimple)");
-              (rrcrush (), "srun (Reconstr.rrcrush)");
-              (rryelles4 (), "srun (Reconstr.rryelles4)") ];
-            [ (rrblast (), "srun (Reconstr.rrblast)");
-              (rrscrush (), "srun (Reconstr.rrscrush)");
-              (rryreconstr (), "srun (Reconstr.rryreconstr)");
-              (rrhreconstr4 (), "srun (Reconstr.rrhreconstr4)") ];
-            [ (rryelles6 (), "srun (Reconstr.rryelles6)");
-              (rrhreconstr6 (), "srun (Reconstr.rrhreconstr6)");
-              (rrhrauto4 (), "srun (Reconstr.rrhrauto4)");
-              (rrexhaustive1 (), "srun (Reconstr.rrexhaustive1)") ] ]
+        List.map (List.map reconstr_tac)
+          [ [ "rreasy"; "rrsimple"; "rrcrush"; "rryelles4" ];
+            [ "rrblast"; "rrscrush"; "rryreconstr"; "rrhreconstr4" ];
+            [ "rryelles6"; "rrhreconstr6"; "rrhrauto4"; "rrexhaustive1" ] ]
       end
-      (fun _ -> tactics)
+      (fun _ -> [])
   in
+  let batches needs_dep = tactics needs_dep @ legacy in
   let run limit tacs f_success f_failure =
     Hhpartac.partac limit (List.map fst tacs)
       begin fun k tac ->
@@ -775,29 +764,25 @@ let run_tactics clear_ids deps defs inverts msg_success msg_fail msg_batch =
           f_failure ()
       end
   in
-  let rec hlp k lst =
-    match lst with
-    | [] -> msg_fail ()
-    | tacs :: ts ->
-       msg_batch k;
-       run !Opt.reconstr_timelimit tacs msg_success
-         begin fun () ->
-           hlp (k + 1) ts
-         end
-  in
-  run 1 pretactics msg_success
-    begin fun () ->
-      hlp 1 tactics
-    end
+  let fail () = Tacticals.tclZEROMSG (Pp.str "The reconstruction batch failed.") in
+  (* When the clearing or the batch fails, [msg_fail] runs on the goal as it was
+     before clearing. *)
+  Proofview.tclORELSE
+    ((if clear_ids = [] then Tacticals.tclIDTAC else Tactics.clear clear_ids) >>= fun () ->
+     Proofview.Goal.enter begin fun gl ->
+       let run_batch () =
+         let needs_dep = !uip_axiom && needs_dep_elim gl inverts in
+         msg_batch (stage + 1);
+         run !Opt.reconstr_timelimit (List.nth (batches needs_dep) stage) msg_success fail
+       in
+       if stage = 0 then run 1 pretactics msg_success run_batch else run_batch ()
+     end)
+    (fun _ -> try_tactic (fun () -> msg_fail (stage + 1 < List.length (batches false))))
 
-(* Runs jobs from `seq` in parallel, each invoking one ATP on the
-   premises returned by its selection function. Each element of `seq`
-   is: (index, (prover description, enabled, prover,
-   selection function)). *)
 (* Reports the prover that succeeded and what it used.  Both prover paths end
    here so that the message, the minimization and the dependency listing stay
-   in step; the greedy schedule reports from the parent, once the winner is
-   known, rather than from each child that happened to finish. *)
+   in step; the greedy schedule reports from the parent, for a proof about to
+   be reconstructed, rather than from each child that happened to finish. *)
 let report_success pname info hyps deps goal =
   Msg.info (pname ^ " succeeded");
   let info =
@@ -811,88 +796,79 @@ let report_success pname info hyps deps goal =
     Msg.info msg;
   info
 
+(* The ATP proofs of a batch of provers, each with the slot of the job that
+   found it.  [next] waits for the next proof within the batch's time limit,
+   [ready] returns those that have already arrived, [slots] returns the slots
+   that are done (they returned a proof or reported a failure) and the others,
+   and [stop] stops the jobs still running.  The jobs keep running while a
+   proof is reconstructed and are not suspended, since each prover's time
+   limit is measured by the clock. *)
+type gs_batch = {
+  next : unit -> (int * string * Provers.atp_info) option;
+  ready : unit -> (int * string * Provers.atp_info) list;
+  slots : unit -> int list * int list;
+  stop : unit -> unit;
+}
+
+let atp_failure () =
+  raise (HammerFailure "ATPs failed to find a proof.\nYou may try increasing the ATP time limit with 'Set Hammer ATPLimit N' (default: 20s).")
+
+(* Starts the jobs of the first [!Opt.gs_mode] elements of [seq], each
+   invoking one ATP on the premises returned by its selection function.  Each
+   element of [seq] is: (index, (prover description, prover, selection
+   function)). *)
 let run_gs_provers hyps deps goal clean seq =
-  let candidates = List.filter (fun (_, (_, enabled, _, _)) -> enabled) seq in
-  let rec split_batch n lst acc =
-    if n <= 0 then (List.rev acc, lst)
-    else
-      match lst with
-      | [] -> (List.rev acc, [])
-      | x :: xs -> split_batch (n - 1) xs (x :: acc)
-  in
-  let failure () =
-    clean ();
-    raise (HammerFailure "ATPs failed to find a proof.\nYou may try increasing the ATP time limit with 'Set Hammer ATPLimit N' (default: 20s).")
-  in
-  let run_batches tried candidates =
-    match split_batch !Opt.gs_mode candidates [] with
-    | [], _ -> failure ()
-    | enabled_seq, _ ->
-       let failed = ref [] in
-       let report_failed idx =
-         if not (List.mem idx !failed) then
-           failed := idx :: !failed
-       in
-       let jobs =
-         List.map
-           begin fun (idx, (pname, enabled, prover, select)) progress ->
-             if not enabled then
-               begin
-                 progress idx;
-                 Unix._exit 1
-               end;
-             try
-               let deps1 = select () in
-               (* All hypotheses are always passed to the ATPs (only deps
-                  are subject to premise selection) *)
-               (* The schedule's own label names the premise selection this
-                  slot used, which the prover itself knows nothing about. *)
-               let (_, info) = Provers.predict ~only:prover deps1 hyps deps goal in
-               (idx, pname, info)
-             with
-             | HammerError(msg) ->
-                Msg.error ("Hammer error: " ^ msg);
-                progress idx;
-                Unix._exit 1
-             | _ ->
-                progress idx;
-                Unix._exit 1
-           end
-           enabled_seq
-       in
-       let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
-       Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
-       let ret =
-         try
-           Parallel.run_parallel report_failed (fun _ -> ()) time jobs
-         with e ->
-           clean (); raise e
-       in
-       match ret with
-       | None, _ ->
-          failure ()
-       | Some (idx, pname, info), unfinished ->
-          begin
-            let unfinished_idx =
-              List.map
-                (fun pos -> fst (List.nth enabled_seq pos))
-                unfinished
-            in
-            (* Explicit failure reports take precedence because [unfinished]
-               is deliberately an over-approximation. *)
-            let preempted =
-              List.filter
-                (fun unfinished_idx ->
-                   unfinished_idx <> idx &&
-                   not (List.mem unfinished_idx !failed))
-                unfinished_idx
-            in
-            clean ();
-            let info = report_success pname info hyps deps goal in
-            (idx :: (!failed @ tried), preempted, info)
-          end
-  in
-  run_batches [] candidates
+  match Hhlib.take !Opt.gs_mode seq with
+  | [] -> clean (); atp_failure ()
+  | enabled_seq ->
+     let failed = ref [] in
+     let report_failed idx =
+       if not (List.mem idx !failed) then
+         failed := idx :: !failed
+     in
+     let jobs =
+       List.map
+         begin fun (idx, (pname, prover, select)) progress ->
+           try
+             let deps1 = select () in
+             (* All hypotheses are always passed to the ATPs (only deps
+                are subject to premise selection) *)
+             (* The schedule's own label names the premise selection this
+                slot used, which the prover itself knows nothing about. *)
+             let (_, info) = Provers.predict ~only:prover deps1 hyps deps goal in
+             (idx, pname, info)
+           with
+           | HammerError(msg) ->
+              Msg.error ("Hammer error: " ^ msg);
+              progress idx;
+              Unix._exit 1
+           | _ ->
+              progress idx;
+              Unix._exit 1
+         end
+         enabled_seq
+     in
+     let time = (float_of_int !Opt.atp_timelimit) *. 1.5 in
+     Msg.info ("Running provers (" ^ string_of_int (List.length enabled_seq) ^ " threads)...");
+     let batch = Parallel.create report_failed time in
+     stop_open_batch := (fun () -> Parallel.stop batch);
+     (try Parallel.start batch jobs with e -> clean (); raise e);
+     let arrived = ref [] in
+     let note ((idx, _, _) as proof) =
+       arrived := idx :: !arrived;
+       proof
+     in
+     { next = (fun () -> Option.map note (Parallel.next batch));
+       ready = (fun () -> List.map note (Parallel.ready batch));
+       slots =
+         begin fun () ->
+           let finished = !arrived @ !failed in
+           (finished,
+            List.filter
+              (fun idx -> not (List.mem idx finished))
+              (List.map fst enabled_seq))
+         end;
+       stop = (fun () -> Parallel.stop batch; clean ()) }
 
 (* Each prover of the schedules with the name the schedules report it by *)
 let cvc5 = ("CVC5", Provers.cvc5)
@@ -904,12 +880,9 @@ let z3 = ("Z3", Provers.z3)
 (* All (prover, premise) combinations in the greedy order of the cvc5
    evaluation, so that the available provers take the slots of missing ones;
    GSMode and ReconstrRetries bound how many of them run. *)
-let greedy_predictor_sequence () =
+let greedy_predictor_sequence =
   List.map
-    begin fun ((pname, prover), pred_method, preds_num) ->
-      (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
-       Provers.prover_enabled prover, prover, pred_method, preds_num)
-    end
+    (fun (prover, pred_method, preds_num) -> (prover, (pred_method, preds_num)))
     [(cvc5max, "knn", 128);
      (cvc5, "knn", 256);
      (cvc5, "knn", 64);
@@ -961,14 +934,16 @@ let greedy_predictor_sequence () =
      (z3, "nbayes", 1024);
      (z3, "knn", 1024)]
 
-(* The order fixes the indices [do_choice] launches its jobs under, so
-   [retry_available] must compute retry availability from this very sequence:
-   a membership or order mismatch would test indices that no longer correspond
-   to the launched jobs. *)
-let choice_prover_sequence () =
-  List.map
-    (fun (pname, prover) -> (pname, Provers.prover_enabled prover, prover))
-    [cvc5; vampire; eprover; z3]
+let choice_prover_sequence =
+  List.map (fun prover -> (prover, ())) [cvc5; vampire; eprover; z3]
+
+(* The slots of a schedule with an enabled prover, except those in [tried],
+   each with its index in the schedule. *)
+let remaining_slots schedule tried =
+  List.filter
+    (fun (idx, ((_, prover), _)) ->
+       Provers.prover_enabled prover && not (List.mem idx tried))
+    (List.mapi (fun idx slot -> (idx, slot)) schedule)
 
 let greedy_selected_deps ctx pred_method preds_num fname =
   let predicted = Features.run_predict ctx fname preds_num pred_method in
@@ -981,26 +956,36 @@ let dump_deps ctx hyps goal =
      requested predictor/count even when GSMode is enabled. *)
   Features.predict ctx hyps goal
 
-let do_predict ctx tried hyps deps goal =
+(* With GSMode 0 the provers run in the parent, so the batch is the one proof
+   they found and there are no slots to exclude: [retry_available] is
+   false. *)
+let run_in_parent deps1 hyps deps goal =
+  let (pname, info) = Provers.predict deps1 hyps deps goal in
+  let proof = ref (Some (0, pname, info)) in
+  { next = (fun () -> let ret = !proof in proof := None; ret);
+    ready = (fun () -> []);
+    slots = (fun () -> ([], []));
+    stop = (fun () -> ()) }
+
+let do_predict ctx slots hyps deps goal =
   if !Opt.gs_mode > 0 then
     let fname = Features.extract ctx hyps goal in
     let seq =
-      List.mapi
-        begin fun idx (pname, enabled, prover, pred_method, preds_num) ->
+      List.map
+        begin fun (idx, ((pname, prover), (pred_method, preds_num))) ->
           (idx,
-           (pname, enabled && not (List.mem idx tried), prover,
+           (pname ^ " (" ^ pred_method ^ "-" ^ string_of_int preds_num ^ ")",
+            prover,
             fun () -> greedy_selected_deps ctx pred_method preds_num fname))
         end
-        (greedy_predictor_sequence ())
+        slots
     in
     let clean () = Features.clean fname in
     run_gs_provers hyps deps goal clean seq
   else (* Opts.gs_mode = 0 *)
-    let deps1 = Features.predict ctx hyps goal in
-    let (pname, info) = Provers.predict deps1 hyps deps goal in
-    ([], [], report_success pname info hyps deps goal)
+    run_in_parent (Features.predict ctx hyps goal) hyps deps goal
 
-let do_choice tried hyps deps goal lems =
+let do_choice slots hyps deps goal lems =
   (* ATP premises are selected from [deps], so append any requested lemmas
      missing from the search results (e.g. because of the search blacklist or a
      module filter). *)
@@ -1014,15 +999,13 @@ let do_choice tried hyps deps goal lems =
   let deps1 = Features.choose_given_lemmas hyps deps lems goal in
   if !Opt.gs_mode > 0 then
     let seq =
-      List.mapi
-        (fun idx (pname, enabled, prover) ->
-           (idx, (pname, enabled && not (List.mem idx tried), prover, fun () -> deps1)))
-        (choice_prover_sequence ())
+      List.map
+        (fun (idx, ((pname, prover), ())) -> (idx, (pname, prover, fun () -> deps1)))
+        slots
     in
     run_gs_provers hyps deps goal (fun () -> ()) seq
   else (* Opts.gs_mode = 0 *)
-    let (pname, info) = Provers.predict deps1 hyps deps goal in
-    ([], [], report_success pname info hyps deps goal)
+    run_in_parent deps1 hyps deps goal
 
 let try_sauto () =
   if !Opt.sauto_timelimit = 0 then
@@ -1041,87 +1024,191 @@ let try_sauto () =
 
 let provers_detected = ref false
 
+(* A round's batch with what [hammer_main_tac] needs to go on from it:
+   [tried] and [once] as they were when it started. *)
+type round = {
+  batch : gs_batch;
+  tried : int list;
+  once : int list;
+}
+
 let hammer_main_tac env sigma gl mode =
   let (goal, hyps, defs) = get_goal_context env sigma gl in
-  let run_provers =
+  let evar_ids = Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl) in
+  (* [commands] are the tactics that give [expanded]. *)
+  let (expanded, commands) =
+    Evar_goal.expand_applied_evars env sigma (decls_of gl evar_ids)
+      (Proofview.Goal.concl gl)
+  in
+  (* Both functions take the slots already tried. *)
+  let on_slots schedule run =
+    let slots = remaining_slots schedule in
+    ((fun tried -> run (slots tried)),
+     (fun tried -> not (List.is_empty (slots tried))))
+  in
+  let (run_provers, slots_remain) =
     match mode with
     | Prediction ->
        let ctx = make_extraction_ctx hyps defs goal in
-       fun tried -> do_predict ctx tried hyps defs goal
+       on_slots greedy_predictor_sequence
+         (fun slots -> do_predict ctx slots hyps defs goal)
     | Choice glems ->
-       fun tried ->
-         (* An empty lemma list is allowed: then the premises are the
-            definitions directly referenced by the goal or the hypotheses. *)
-         do_choice tried hyps defs goal (get_given_lemmas env sigma glems)
+       (* An empty lemma list is allowed: then the premises are the
+          definitions directly referenced by the goal or the hypotheses. *)
+       on_slots choice_prover_sequence
+         (fun slots ->
+            do_choice slots hyps defs goal (get_given_lemmas env sigma glems))
   in
   let reconstruction_failure_msg =
     "proof reconstruction failed.\nYou may try increasing the reconstruction time limit with 'Set Hammer ReconstrLimit N' (default: 5s).\nOther options are to disable the ATP which found this proof (Unset Hammer CVC5/Vampire/Eprover/Z3), or try to prove the goal manually using the displayed dependencies. Note that if the proof found by the ATP is inherently classical, it can never be reconstructed with CoqHammer's intuitionistic proof search procedure. As a last resort, you may also try enabling legacy reconstruction tactics with 'From Hammer Require Reconstr'."
   in
-  let retry_available tried =
-    !Opt.gs_mode > 0 &&
-    let candidates =
-      match mode with
-      | Prediction ->
-         List.mapi
-           (fun idx (_, enabled, _, _, _) -> (idx, enabled))
-           (greedy_predictor_sequence ())
-      | Choice _ ->
-         List.mapi
-           (fun idx (_, enabled, _) -> (idx, enabled))
-           (choice_prover_sequence ())
-    in
-    List.exists (fun (idx, enabled) -> enabled && not (List.mem idx tried)) candidates
-  in
+  let retry_available tried = !Opt.gs_mode > 0 && slots_remain tried in
   if !Opt.debug_mode then
     Msg.info ("Found " ^ string_of_int (List.length defs) ^
                 " accessible Coq objects.");
-  (* Every round adds at least its winner to [tried], and a candidate is
-     launched at most twice: once fresh and once more after preemption. *)
-  let rec attempt round tried once =
-    let (attempt_ids, preempted, info) =
-      Opt.with_temp_dir (fun () -> run_provers tried)
+  (* What [run_tactics] gets, which identifies an ATP proof. *)
+  let args_key (clear_ids, deps, defs, inverts) =
+    (List.map Id.to_string clear_ids,
+     List.sort Stdlib.compare (List.map (globref_to_string sigma) deps),
+     List.map Utils.constant_to_string defs,
+     List.map Utils.inductive_to_string inverts)
+  in
+  (* An ATP proof with its premise count (taken before minimization, which
+     runs only for a proof about to be tried) and its key. *)
+  let candidate (_, pname, info) =
+    let (_, deps, defs, inverts) as args =
+      reconstruction_args env sigma gl evar_ids info
     in
-    let promoted =
-      List.filter (fun idx -> List.mem idx once) preempted
+    (List.length deps + List.length defs + List.length inverts,
+     args_key args, pname, info)
+  in
+  (* The batch's proofs that have arrived and are not yet tried, without those
+     whose key is in [seen]. *)
+  let arrived rd seen pending =
+    List.filter
+      (fun (_, key, _, _) -> not (List.mem key seen))
+      (pending @ List.map candidate (rd.batch.ready ()))
+  in
+  (* A round runs a batch of provers and reconstructs each ATP proof the
+     moment it is chosen, while the batch's other jobs go on running.  Most
+     proofs that can be reconstructed are by the first stage, so each proof
+     that has arrived goes through it before any goes through a later one.
+     The proof with the fewest premises is tried first, since sauto's search
+     space grows with the premises it is given; ties keep their order.  When
+     every proof that has arrived has failed at all stages, the next one is
+     awaited, and when the batch has nothing left the provers are rerun
+     without the slots that are done.  A candidate is launched at most twice:
+     once fresh and once more after preemption.  [count] is the number of ATP
+     proofs tried, [seen] has their keys, and [started] the next stage and the
+     arguments of those with a stage left. *)
+  let rec attempt count tried once seen =
+    let (batch, remove_temp_dir) =
+      Opt.with_kept_temp_dir (fun () -> run_provers tried)
     in
-    let tried' = promoted @ attempt_ids @ tried in
-    let once' =
-      List.filter
-        (fun idx ->
-           not (List.mem idx promoted) && not (List.mem idx attempt_ids))
-        once @
-      List.filter (fun idx -> not (List.mem idx once)) preempted
+    let stopped = ref false in
+    let stop () =
+      if not !stopped then
+        begin
+          stopped := true;
+          (* a stopped batch need not be kept alive until the next call *)
+          stop_open_batch := (fun () -> ());
+          batch.stop ();
+          remove_temp_dir ()
+        end
     in
-    let (deps, defs, inverts, used_ids) = get_tac_args env sigma info in
-    let clear_ids = hyps_to_clear env sigma gl used_ids in
-    let sdeps = List.map (Utils.constr_to_string sigma) deps
+    stop_open_batch := stop;
+    let rd = { batch = { batch with stop }; tried; once } in
+    match batch.next () with
+    | None when seen <> [] -> raise (HammerFailure reconstruction_failure_msg)
+    | None -> atp_failure ()
+    | Some proof -> next_proof rd count seen [candidate proof] []
+  and next_proof rd count seen pending started =
+    match arrived rd seen pending, started with
+    | (_ :: _ as pending), _ when count <= !Opt.reconstr_retries ->
+       let best =
+         List.min (fun (m, _, _, _) (n, _, _, _) -> Int.compare m n) pending
+       in
+       try_proof rd count seen best (List.filter (fun p -> p != best) pending) started
+    | pending, _ :: _ ->
+       let ((stage, args) as next) =
+         List.min (fun (m, _) (n, _) -> Int.compare m n) started
+       in
+       reconstruct rd count seen stage args pending
+         (List.filter (fun p -> p != next) started)
+    | _, [] ->
+       begin
+         match rd.batch.next () with
+         | Some proof -> next_proof rd count seen [candidate proof] []
+         | None ->
+            rd.batch.stop ();
+            let (finished, preempted) = rd.batch.slots () in
+            let promoted =
+              List.filter (fun idx -> List.mem idx rd.once) preempted
+            in
+            let tried = promoted @ finished @ rd.tried in
+            let once =
+              List.filter
+                (fun idx ->
+                   not (List.mem idx promoted) && not (List.mem idx finished))
+                rd.once @
+              List.filter (fun idx -> not (List.mem idx rd.once)) preempted
+            in
+            if retry_available tried then
+              attempt count tried once seen
+            else
+              raise (HammerFailure reconstruction_failure_msg)
+       end
+  and try_proof rd count seen (_, key, pname, info) pending started =
+    let info =
+      Opt.with_temp_dir (fun () -> report_success pname info hyps defs goal)
+    in
+    let args = reconstruction_args env sigma gl evar_ids info in
+    (* minimization may lead to a proof already tried *)
+    if List.mem (args_key args) seen then
+      next_proof rd count (key :: seen) pending started
+    else
+      begin
+        Msg.info ("Reconstructing the proof...");
+        reconstruct rd (count + 1) (key :: args_key args :: seen) 0 args pending started
+      end
+  and reconstruct rd count seen stage ((clear_ids, deps, defs, inverts) as args)
+      pending started =
+    let sdeps = List.map (globref_to_string sigma) deps
     and sdefs = List.map Utils.constant_to_string defs
     and sinverts = List.map Utils.inductive_to_string inverts
+    and scommands = String.concat "" (List.map (fun tac -> tac ^ ".\n\t") commands)
     and sclear =
       match clear_ids with
       | [] -> ""
       | _ -> "clear " ^ String.concat " " (List.map Id.to_string clear_ids) ^ ".\n\t"
     in
-    Msg.info ("Reconstructing the proof...");
-    let retry_exists = retry_available tried' in
-    let can_retry = retry_exists && round < !Opt.reconstr_retries in
-    run_tactics clear_ids deps defs inverts
+    run_tactics stage clear_ids deps defs inverts
       begin fun tac ->
         Msg.info ("Tactic " ^ tac ^ " succeeded.");
-        Msg.info ("Replace the hammer tactic with:\n\t" ^ sclear ^
+        Msg.info ("Replace the hammer tactic with:\n\t" ^ scommands ^ sclear ^
                     tac ^ mk_lst_str " use:" sdeps ^
                       mk_lst_str " unfold:" sdefs ^
                         mk_lst_str " inv:" sinverts ^ ".")
       end
-      begin fun () ->
-        if can_retry then
+      begin fun more ->
+        let started = if more then started @ [(stage + 1, args)] else started in
+        let pending = arrived rd seen pending in
+        let (finished, running) = rd.batch.slots () in
+        let retry_exists =
+          pending <> [] || running <> [] ||
+          retry_available (finished @ rd.tried)
+        in
+        let retry = retry_exists && count <= !Opt.reconstr_retries in
+        if started <> [] then
+          next_proof rd count seen pending started
+        else if retry then
           begin
             Msg.info "Proof reconstruction failed for this ATP proof; trying another ATP proof...";
-            attempt (round + 1) tried' once'
+            next_proof rd count seen pending []
           end
         else
           let msg =
-            if retry_exists && round >= !Opt.reconstr_retries then
+            if retry_exists then
               reconstruction_failure_msg ^
               "\nYou may allow more ATP-proof retries with 'Set Hammer ReconstrRetries N' (default: 3)."
             else
@@ -1133,7 +1220,7 @@ let hammer_main_tac env sigma gl mode =
         Msg.info ("Trying reconstruction batch " ^ string_of_int k ^ "...")
       end
   in
-  attempt 0 [] []
+  Proofview.Unsafe.tclEVARSADVANCE expanded <*> attempt 0 [] [] []
 
 let hammer_tac mode =
   Proofview.Goal.enter
@@ -1143,20 +1230,17 @@ let hammer_tac mode =
     Proofview.tclORELSE
       (try_sauto ())
       begin fun _ ->
+        closing_batch @@ fun () ->
         try_tactic begin fun () ->
           if not !provers_detected then
             begin
               Msg.info "Detecting provers...";
-              if not (Provers.detect ()) then
-                Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
-              else
-                begin
-                  provers_detected := true;
-                  hammer_main_tac env sigma gl mode
-                end
-            end
-          else
+              provers_detected := Provers.detect ()
+            end;
+          if !provers_detected then
             hammer_main_tac env sigma gl mode
+          else
+            Tacticals.tclZEROMSG (Pp.str "No ATPs found. See https://coqhammer.github.io for instructions on how to install the provers.")
         end
       end
     end
@@ -1175,21 +1259,13 @@ let predict_tac n pred_method =
         Msg.error "The number of predictions must be positive"
       else
         begin
-          let old_pred_method = !Opt.predict_method
-          and old_n = !Opt.predictions_num in
-          Opt.predict_method := pred_method;
-          Opt.predictions_num := n;
-          let restore () =
-            Opt.predict_method := old_pred_method;
-            Opt.predictions_num := old_n
+          let defs1 =
+            Hhlib.with_ref Opt.predict_method pred_method (fun () ->
+              Hhlib.with_ref Opt.predictions_num n (fun () ->
+                let ctx = make_extraction_ctx hyps defs goal in
+                Opt.with_temp_dir (fun () -> Features.predict ctx hyps goal)))
           in
-          try
-            let ctx = make_extraction_ctx hyps defs goal in
-            let defs1 = Opt.with_temp_dir (fun () -> Features.predict ctx hyps goal) in
-            restore ();
-            Msg.notice (Hhlib.sfold Hh_term.get_hhdef_name ", " defs1)
-          with e ->
-            restore (); raise e
+          Msg.notice (Hhlib.sfold Hh_term.get_hhdef_name ", " defs1)
         end;
       Tacticals.tclIDTAC
     end
@@ -1206,68 +1282,59 @@ let hammer_features_tac () =
       Tacticals.tclIDTAC
     end
 
-let hammer_print name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
+(* Applies [f] to the definition of the global [name]. *)
+let with_global_def name f =
+  let env = Global.env () in
+  let sigma = Evd.from_env env in
   try
-    let glob = Utils.get_global name in
-    let (_, (const, opaque, kind, ty, trm)) = hhdef_of_global env sigma glob in
-    Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
-    Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
-    Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));
-    Msg.notice (" : " ^ Hh_term.string_of_hhterm kind);
-    if opaque then Msg.notice ("(opaque)")
+    f env sigma (hhdef_of_global env sigma (Utils.get_global name))
   with Not_found ->
     Msg.error ("Not found: " ^ name)
 
-let hammer_transl name0 =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name0 in
-    let (_, def) = hhdef_of_global env sigma glob in
-    let name = Hh_term.get_hhdef_name def in
-    Coq_transl.remove_def name;
-    Coq_transl.reinit (get_defs env sigma);
-    List.iter
-      begin fun (n, a) ->
-        if not (Hhlib.string_begins_with n "_HAMMER_") then
-          Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
-      end
-      (Coq_transl.translate name)
-  with Not_found ->
-    Msg.error ("Not found: " ^ name0)
+let hammer_print name =
+  with_global_def name
+    begin fun _ _ (const, opaque, kind, ty, trm) ->
+      Msg.notice (Hh_term.string_of_hhterm const ^ " = ");
+      Msg.notice (Hh_term.string_of_hhterm (Hh_term.force_hhterm trm));
+      Msg.notice (" : " ^ Hh_term.string_of_hhterm (Hh_term.force_hhterm ty));
+      Msg.notice (" : " ^ Hh_term.string_of_hhterm kind);
+      if opaque then Msg.notice ("(opaque)")
+    end
 
-(* Report how many speculative schema-application candidates were rejected
-   after having produced dependency or ownership effects, and how many such
-   effects were discarded with them. *)
-let hammer_speculation_stats () =
-  let rejected, effects = Coq_transl.speculation_stats () in
-  Msg.notice
-    (Printf.sprintf "rejected_schema_candidates_with_effects=%d discarded_effects=%d"
-       rejected effects)
+let print_axioms axioms =
+  List.iter
+    (fun (n, a) -> Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a))
+    axioms
+
+let hammer_transl name =
+  with_global_def name
+    begin fun env sigma def ->
+      let name = Hh_term.get_hhdef_name def in
+      Coq_transl.remove_def name;
+      Coq_transl.reinit (get_defs env sigma);
+      print_axioms (Coq_transl.translate name)
+    end
 
 (* Dump the complete axiom closure of one declaration without resetting the
    translation caches.  Unlike [hammer_dump], this diagnostic performs no
    premise selection; it is useful for checking that metadata replayed from a
    prior owner's structural cache hit is attached to the current owner alone. *)
-let hammer_dump_transl name0 fname =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name0 in
-    let (_, def) = hhdef_of_global env sigma glob in
-    let name = Hh_term.get_hhdef_name def in
-    Coq_transl.reinit (get_defs env sigma);
-    Coq_transl.retranslate [name];
-    let oc = open_out (Opt.resolve_dump_path fname) in
-    Fun.protect ~finally:(fun () -> close_out_noerr oc)
-      begin fun () ->
-        Tptp_out.write_fol_problem (Tptp_out.format_of_file fname) (output_string oc)
-          (Coq_transl.get_axioms [name])
-          ("_HAMMER_DIAGNOSTIC",
-           Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
-        flush oc
-      end
-  with Not_found ->
-    Msg.error ("Not found: " ^ name0)
+let hammer_dump_transl name fname =
+  with_global_def name
+    begin fun env sigma def ->
+      let name = Hh_term.get_hhdef_name def in
+      Coq_transl.reinit (get_defs env sigma);
+      Coq_transl.retranslate [name];
+      let oc = open_out (Opt.resolve_dump_path fname) in
+      Fun.protect ~finally:(fun () -> close_out_noerr oc)
+        begin fun () ->
+          Tptp_out.write_fol_problem (Tptp_out.format_of_file fname) (output_string oc)
+            (Coq_transl.get_axioms [name])
+            ("_HAMMER_DIAGNOSTIC",
+             Coqterms.Equal(Coqterms.Const "$True", Coqterms.Const "$True"));
+          flush oc
+        end
+    end
 
 let hammer_transl_tac () =
   try_goal_tactic
@@ -1278,12 +1345,9 @@ let hammer_transl_tac () =
       let name = Hh_term.get_hhdef_name goal in
       Coq_transl.remove_def name;
       List.iter (fun d -> Coq_transl.remove_def (Hh_term.get_hhdef_name d)) hyps;
-      Coq_transl.reinit (goal :: hyps @ defs);
-      List.iter
-        begin fun (n, a) ->
-          Msg.notice (n ^ ": " ^ Coqterms.string_of_coqterm a)
-        end
-        (Coq_transl.translate name);
+      Coq_transl.reinit_problem (goal :: hyps @ defs)
+        (List.map Hh_term.get_hhdef_name hyps);
+      print_axioms (Coq_transl.translate name);
       Tacticals.tclIDTAC
     end
 
@@ -1305,56 +1369,50 @@ let hammer_dump fname ~pstate =
   let _, _, () = Proof.run_tactic (Global.env ()) (hammer_dump_tac fname) proof in
   ()
 
-let hammer_features name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name in
-    let (_, def) = hhdef_of_global env sigma glob in
-    Msg.notice (Hhlib.sfold (fun x -> x) ", " (Features.get_def_features def))
-  with Not_found ->
-    Msg.error ("Not found: " ^ name)
+let print_features features_of name =
+  with_global_def name
+    (fun _ _ def -> Msg.notice (Hhlib.sfold (fun x -> x) ", " (features_of def)))
 
-let hammer_features_cached name =
-  let env, sigma = let e = Global.env () in e, Evd.from_env e in
-  try
-    let glob = Utils.get_global name in
-    let (_, def) = hhdef_of_global env sigma glob in
-    Msg.notice (Hhlib.sfold (fun x -> x) ", " (Features.get_def_features_cached def))
-  with Not_found ->
-    Msg.error ("Not found: " ^ name)
+let hammer_features = print_features Features.get_def_features
+
+let hammer_features_cached = print_features Features.get_def_features_cached
 
 let hammer_objects () =
   let env, sigma = let e = Global.env () in e, Evd.from_env e in
   Msg.info ("Found " ^ string_of_int (List.length (get_defs env sigma)) ^ " accessible Coq objects.")
 
-let write_selection_metadata oc (metadata : Features.selection_metadata) =
-  let string_of_occurrence = function
-    | Some occurrence -> string_of_int occurrence
-    | None -> "none"
+(* The mode of [hammer_hook] and the premise settings it runs on.  The mode is
+   the first line of coqhammer.opt.  The second line, which is optional, lists
+   the settings, as in "knn-32 nbayes-1024"; without it they are the full
+   grid. *)
+let read_hook_options () =
+  let grid = "knn-32 knn-64 knn-128 knn-256 knn-1024 \
+              nbayes-32 nbayes-64 nbayes-128 nbayes-256 nbayes-1024"
   in
-  Printf.fprintf oc "d_size=%d min_occ=%s median_occ=%s k=%d\n"
-    metadata.def_candidates
-    (string_of_occurrence metadata.seed_min_occ)
-    (string_of_occurrence metadata.seed_median_occ)
-    metadata.forced_slots
+  let ic = open_in "coqhammer.opt" in
+  Hhlib.protect (fun () -> close_in ic)
+    begin fun () ->
+      let mode = input_line ic in
+      let settings = try input_line ic with End_of_file -> grid in
+      let parse setting =
+        try Scanf.sscanf setting "%[a-z]-%u%!" (fun met n -> (met, n))
+        with Scanf.Scan_failure _ | Failure _ | End_of_file ->
+          failwith ("Bad premise setting in coqhammer.opt: " ^ setting)
+      in
+      (mode, List.map parse (Str.split (Str.regexp " +") settings))
+    end
 
 let hammer_hook_tac prefix name =
-  let premises = [("knn", 32); ("knn", 64); ("knn", 128); ("knn", 256); ("knn", 1024);
-                  ("nbayes", 32); ("nbayes", 64); ("nbayes", 128); ("nbayes", 256); ("nbayes", 1024)]
-  and provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
+  let provers = [("vampire", Provers.extract_vampire_data); ("eprover", Provers.extract_eprover_data);
                  ("z3", Provers.extract_z3_data); ("cvc5", Provers.extract_cvc5_data);
                  ("cvc5max", Provers.extract_cvc5_data)]
-  in
-  let premise_prover_lst = Hhlib.mk_all_pairs premises provers
   in
   try_goal_tactic_nofail begin fun gl ->
     Msg.info ("Processing theorem " ^ name ^ "...");
     try
       if check_goal_prop gl then
         begin
-          let fopt = open_in "coqhammer.opt" in
-          let str = input_line fopt in
-          close_in fopt;
+          let (str, premises) = read_hook_options () in
           if str = "check" then
             Tacticals.tclIDTAC
           else if str = "gen-atp" then
@@ -1375,31 +1433,17 @@ let hammer_hook_tac prefix name =
                   Opt.predict_method := met;
                   let dir = "atp/problems/" ^ str in
                   ignore (Sys.command ("mkdir -p " ^ dir));
-                  (* Before the dump, not after: the metadata ranks the
-                     definitional candidates, and the dump releases the
-                     converted trees that ranking reads, so taking it second
-                     would convert every candidate whose size is not cached
-                     yet a second time. *)
-                  let metadata = Features.selection_metadata ctx n in
                   let defs1 =
                     Opt.with_temp_dir (fun () -> dump_deps ctx hyps goal)
                   in
                   let problem_base = dir ^ "/" ^ name in
                   let write = Provers.write_atp defs1 hyps defs goal in
-                  (* Stable format for the premise-screening summarizer. Only
-                     accessible, nontrivial seed constants are counted;
-                     [none] denotes an empty seed, and an even seed uses its
-                     lower middle occurrence count as the median. Per-goal
-                     paired publication avoids append races under [make -j]
-                     and makes [.p] the marker for a complete
-                     [.smt2]/[.meta]/[.p] set. *)
+                  (* [.p] is written last, as the marker for a complete
+                     [.smt2]/[.p] pair. *)
                   Paired_output.write
                     ~commit_path:(problem_base ^ ".p")
                     ~write_commit:(write Tptp_out.Tptp)
-                    ~companions:
-                      [(problem_base ^ ".smt2", write Tptp_out.Smtlib);
-                       (problem_base ^ ".meta",
-                        fun oc -> write_selection_metadata oc metadata)]
+                    ~companions:[(problem_base ^ ".smt2", write Tptp_out.Smtlib)]
                 end
                 premises;
               Msg.info ("Done processing " ^ name ^ ".\n");
@@ -1420,7 +1464,7 @@ let hammer_hook_tac prefix name =
                      and ofname =  odir ^ "/" ^ name ^ ".out"
                      in
                      ignore (Sys.command ("mkdir -p " ^ odir));
-                     if Sys.command ("grep -q -s \"SZS status Theorem\" \"" ^ fname ^ "\"") = 0 &&
+                     if Provers.proof_found fname &&
                        not (Sys.file_exists ofname)
                      then
                        let pid = Unix.fork () in
@@ -1432,23 +1476,32 @@ let hammer_hook_tac prefix name =
                              try_fun
                                begin fun () ->
                                  Msg.info ("Reconstructing theorem " ^ name ^ " (" ^ str ^ ")...");
-                                 let info = extract fname in
-                                 let (deps, defs, inverts, used_ids) = get_tac_args env sigma info in
-                                 let clear_ids = hyps_to_clear env sigma gl used_ids in
-                                 run_tactics clear_ids deps defs inverts
-                                   begin fun tac ->
-                                     let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 0
-                                   end
-                                   begin fun () ->
-                                     let msg = "Failure " ^ name ^ " " ^ str in
-                                     ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
-                                     Msg.info msg;
-                                     Unix._exit 1
-                                   end
-                                   (fun _ -> ())
+                                 let evar_ids =
+                                   Evar_goal.evar_hyps env sigma (Proofview.Goal.hyps gl)
+                                 in
+                                 let (clear_ids, deps, defs, inverts) =
+                                   reconstruction_args env sigma gl evar_ids (extract fname)
+                                 in
+                                 let rec go stage =
+                                   run_tactics stage clear_ids deps defs inverts
+                                     begin fun tac ->
+                                       let msg = "Success " ^ name ^ " " ^ str ^ " " ^ tac in
+                                       ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                       Msg.info msg;
+                                       Unix._exit 0
+                                     end
+                                     begin fun more ->
+                                       if more then
+                                         go (stage + 1)
+                                       else
+                                         let msg = "Failure " ^ name ^ " " ^ str in
+                                         ignore (Sys.command ("echo \"" ^ msg ^ "\" > \"" ^ ofname ^ "\""));
+                                         Msg.info msg;
+                                         Unix._exit 1
+                                     end
+                                     (fun _ -> ())
+                                 in
+                                 go 0
                                end
                                (fun p -> Feedback.msg_notice p; Unix._exit 1)
                            with _ ->
@@ -1465,7 +1518,7 @@ let hammer_hook_tac prefix name =
                 | [] ->
                    Tacticals.tclIDTAC
               in
-              hlp premise_prover_lst
+              hlp (Hhlib.mk_all_pairs premises provers)
             end
           else if str = "prove" then
             begin

@@ -1,4 +1,5 @@
-(* Regression tests for the decoding of the premise names an ATP reports back.
+(* Regression tests for the names the translation generates and for the decoding
+   of the premise names an ATP reports back.
    The names come from tptp_out, and recovering the Coq constant behind one is
    prefix and suffix surgery on hardcoded offsets, so a change to the emitted
    naming scheme silently mis-attributes premises rather than failing loudly.
@@ -14,13 +15,6 @@ let report label expected actual =
 let check_strings label expected actual =
   if expected <> actual then
     report label (String.concat "; " expected) (String.concat "; " actual)
-
-let check_pairs label expected actual =
-  let show l = String.concat "; " (List.map (fun (x, y) -> x ^ "/" ^ y) l) in
-  if expected <> actual then report label (show expected) (show actual)
-
-let check_string label expected actual =
-  if expected <> actual then report label expected actual
 
 (* The names a split axiom set produces: a definition split over its conjuncts,
    a case axiom split over its constructors and its linking axiom, and a lifted
@@ -55,29 +49,21 @@ let () =
   check_strings "nested cases"
     [ "Corelib.Init.Datatypes.nat" ]
     (Atp_names.get_cases [ "$_case_$_case_Corelib.Init.Datatypes.nat$3$O" ]);
-  check_string "nested case subject" "Corelib.Init.Datatypes.nat"
-    (Atp_names.case_name_subject
-       "$_case_$_case_Corelib.Init.Datatypes.nat$3$O");
   (* A name carrying no subject must not be mistaken for one. *)
-  check_string "subjectless case" "$none" (Atp_names.case_name_subject "$2$O")
+  check_strings "subjectless case" [] (Atp_names.get_cases [ "$_case_$2$O" ])
 
 (* A definition axiom that was not split keeps its name whole, and one that was
    loses only the suffix -- never a leading segment of the constant. *)
 let () =
-  check_string "unsplit name" "Foo.bar" (Atp_names.strip_dollar_suffix "Foo.bar");
-  check_string "split name" "Foo.bar"
-    (Atp_names.strip_dollar_suffix "Foo.bar$conj");
   check_strings "unsplit def" [ "Foo.bar" ]
-    (Atp_names.get_defs [ "$_def_Foo.bar" ])
+    (Atp_names.get_defs [ "$_def_Foo.bar" ]);
+  check_strings "split def" [ "Foo.bar" ]
+    (Atp_names.get_defs [ "$_def_Foo.bar$conj" ])
 
 (* The constructor-derived axioms carry their own prefixes. *)
 let () =
   check_strings "inversions" [ "Foo.tree" ]
-    (Atp_names.get_inversions [ "$_inversion_Foo.tree"; "$_def_Foo.bar" ]);
-  check_strings "injections" [ "Foo.N" ]
-    (Atp_names.get_injections [ "$_inj_Foo.N"; "$_case_Foo.tree$2$L" ]);
-  check_pairs "discrims" [ ("Foo.L", "Foo.N") ]
-    (Atp_names.get_discrims [ "$_discrim_Foo.L$Foo.N"; "$_def_Foo.bar" ])
+    (Atp_names.get_inversions [ "$_inversion_Foo.tree"; "$_def_Foo.bar" ])
 
 (* Internal names the translation invents are not premises to report. *)
 let () =
@@ -85,6 +71,74 @@ let () =
     (Atp_names.get_defs [ "$_def__HAMMER_bogus"; "$_def_$anonymous" ]);
   check_strings "duplicates collapsed" [ "Foo.bar" ]
     (Atp_names.get_defs [ "$_def_Foo.bar$conj"; "$_def_Foo.bar$S" ])
+
+(* A hypothesis and a qualified name may start with a Unicode letter. *)
+let () =
+  check_strings "unicode deps" [ "ε"; "Δ.lem" ]
+    (Atp_names.get_deps [ "ε"; "Δ.lem"; "$_def_Δ.lem"; "HAMMER_GOAL" ])
+
+(* The types are those of the constructor codes and the heads of the types
+   of the subjects of the other constructor-derived axioms (of a
+   discrimination, its first type), reserved or missing heads left out. *)
+let () =
+  let head = function
+    | "Foo.N" -> Some "Foo.tree"
+    | "Foo.L" -> Some "Foo.list"
+    | "Foo.M" -> Some "Foo.other"
+    | "Δ.t" -> Some "Δ.t"
+    | "Bar.u" -> Some "Bar.k"
+    | "Foo.Z" -> Some "$True"
+    | "Foo.f" -> Some "Foo.wrong"
+    | _ -> None
+  in
+  check_strings "types"
+    [ "Bar.k"; "Foo.codes"; "Foo.list"; "Foo.tree"; "Δ.t" ]
+    (Atp_names.get_types ~head
+       [ "$_ctor_code_Foo.codes$Foo.C9"; "$_inj_Foo.N"; "$_discrim_Foo.L$Foo.M";
+         "$_inversion_Δ.t"; "$_case_$_case_Bar.u$2$O"; "$_case_Foo.Z$1$link";
+         "$_case_Baz.v$1$link"; "$_def_Foo.f" ])
+
+(* What the builders make, the parsers take apart. *)
+let () =
+  let open Atp_names in
+  let nat = "Corelib.Init.Datatypes.nat" in
+  let case = case_name nat "2" in
+  check_strings "built defs" [ "Foo.f"; "Foo.g" ]
+    (get_defs
+       [ def_name "Foo.f"; suffixed (def_name "Foo.g") "term";
+         suffixed (def_name case) "O"; suffixed (def_name (lam_name "1")) "S" ]);
+  check_strings "built typings" [ "Foo.f"; "Foo.g" ]
+    (get_typings [ typeof_name "Foo.f"; suffixed (typeof_name "Foo.g") "applied" ]);
+  check_strings "built cases" [ nat ]
+    (get_cases [ suffixed case "link"; suffixed (case_name case "3") "O" ]);
+  check_strings "built inversions" [ "Foo.list"; "Foo.tree" ]
+    (get_inversion_premises
+       [ inversion_name "Foo.tree"; inversion_name "Foo.list" ]);
+  check_strings "built types"
+    [ nat; "Foo.C"; "Foo.D"; "Foo.codes"; "Foo.tree" ]
+    (get_types ~head:Option.some
+       [ inj_name "Foo.C"; discrim_name "Foo.D" "Foo.E"; case;
+         ctor_code_name "Foo.codes" "Foo.C9"; inversion_name "Foo.tree" ]);
+  let hinv = { hinv_owner = "H"; hinv_ind = "Foo.le"; hinv_eqs = [ "e1"; "e2" ] } in
+  check_strings "built local fact" [ hinv_name hinv ]
+    (List.map hinv_name (get_hinvs [ hinv_name hinv; def_name "H" ]));
+  check_strings "definition subjects" [ "Foo.f"; case ]
+    (List.map drop_def_prefix [ def_name "Foo.f"; case ]);
+  check_strings "lambda lifts" [ lam_name "1"; lam_name "2" ]
+    (List.filter_map lambda_symbol
+       [ lam_name "1"; suffixed (lam_name "2") "term"; type_name "3"; case;
+         def_name (lam_name "4") ]);
+  let bit = ctor_bit_name nat "0" in
+  check_strings "constructor bits" [ bit ]
+    (List.filter is_ctor_bit_name [ bit; ctor_code_name nat "O"; nat ]);
+  let generated =
+    [ bit; case; tydef_name (type_name "1"); link_name "2"; arrow_name "3";
+      fix_name "4" "f"; member_name "5"; prop_name "6"; cast_name "7";
+      let_name "x" "8" ]
+  in
+  check_strings "generated names" generated
+    (List.filter is_generated_name (nat :: "$HasType" :: "x" :: generated));
+  check_strings "generated names are no dependencies" [] (get_deps generated)
 
 let () =
   if !failures > 0 then

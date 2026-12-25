@@ -1,62 +1,167 @@
 open Hammer_lib
 
-let is_alpha = function 'A'..'Z'|'a'..'z'|'_' -> true | _ -> false
+(* The prefixes that both a builder and a parser below use. *)
+let def_prefix = "$_def_"
+let typeof_prefix = "$_typeof_"
+let inversion_prefix = "$_inversion_"
+let inj_prefix = "$_inj_"
+let discrim_prefix = "$_discrim_"
+let ctor_bit_prefix = "$_ctor_bit_"
+let ctor_code_prefix = "$_ctor_code_"
+let case_prefix = "$_case_"
+let lam_prefix = "$_lam_"
+let let_prefix = "$_let_"
+let hinv_prefix = "$_hinv_"
 
-let is_good_dep s = String.length s > 0 && is_alpha (String.get s 0) && not (Hhlib.string_begins_with s "_HAMMER_")
+let suffixed name suffix = name ^ "$" ^ suffix
 
-let remove_duplicates = Hhlib.sort_uniq Stdlib.compare
+let def_name c = def_prefix ^ c
+let typeof_name c = typeof_prefix ^ c
+let tydef_name c = "$_tydef_" ^ c
+let inversion_name ind = inversion_prefix ^ ind
+let inj_name ctor = inj_prefix ^ ctor
+let discrim_name ctor1 ctor2 = suffixed (discrim_prefix ^ ctor1) ctor2
+let ctor_code_name ind ctor = suffixed (ctor_code_prefix ^ ind) ctor
+let link_name id = "$_link_" ^ id
+let arrow_name id = "$_arrow_" ^ id
 
-let get_deps lst = List.filter is_good_dep lst
+let ctor_bit_name ind bit = suffixed (ctor_bit_prefix ^ ind) bit
+let case_name ind id = suffixed (case_prefix ^ ind) id
+let lam_name id = lam_prefix ^ id
+let fix_name id f = "$_fix_" ^ id ^ "_" ^ f
+let type_name id = "$_type_" ^ id
+let member_name id = "$_member_" ^ id
+let prop_name id = "$_prop_" ^ id
+let cast_name id = "$_cast_" ^ id
+let let_name x id = let_prefix ^ x ^ "_" ^ id
 
+let is_generated_name s = String.starts_with ~prefix:"$_" s
+
+let is_ctor_bit_name s = String.starts_with ~prefix:ctor_bit_prefix s
+
+let is_let_name s = String.starts_with ~prefix:let_prefix s
+
+let drop_def_prefix s = Hhlib.drop_prefix s def_prefix
+
+let lambda_symbol s =
+  if Hhlib.string_begins_with s lam_prefix then
+    match String.index_from_opt s (String.length lam_prefix) '$' with
+    | Some stop -> Some (String.sub s 0 stop)
+    | None -> Some s
+  else
+    None
+
+(* No initial-letter test applies: qualified Rocq names and locals can start
+   with a Unicode letter. *)
+let is_reserved_name s =
+  s = "" || s.[0] = '$' || s = "HAMMER_GOAL"
+  || Hhlib.string_begins_with s "_HAMMER_"
+
+let drop_reserved lst = List.filter (fun s -> not (is_reserved_name s)) lst
+
+let remove_duplicates lst = Hhlib.sort_uniq Stdlib.compare lst
+
+let get_deps lst = drop_reserved lst
+
+(* Drop the suffix a split axiom carries: $_def_c$conj -> c *)
 let strip_dollar_suffix s =
   try
     let i = String.index s '$' in
     if i > 0 then String.sub s 0 i else s
   with Not_found -> s
 
-let case_name_subject s =
-  let rec peel s =
-    if Hhlib.string_begins_with s "$_case_" then
-      peel (String.sub s 7 (String.length s - 7))
-    else
-      s
-  in
-  let s = peel s in
-  try
-    let i = String.index s '$' in
-    if i > 0 then String.sub s 0 i else "$none"
-  with Not_found -> "$none"
+(* The type a case axiom is about, with any number of $_case_ prefixes peeled
+   off; a reserved name when the axiom has no subject. *)
+let rec case_name_subject s =
+  if Hhlib.string_begins_with s case_prefix then
+    case_name_subject (Hhlib.drop_prefix s case_prefix)
+  else
+    strip_dollar_suffix s
+
+(* Keep the names carrying [prefix], strip it, and recover what each one is
+   about with [subject], which may reject the name. *)
+let prefixed_subjects prefix subject lst =
+  List.filter_map
+    (fun s ->
+       if Hhlib.string_begins_with s prefix then
+         subject (Hhlib.drop_prefix s prefix)
+       else
+         None)
+    lst
 
 (* Keep the names carrying [prefix], strip it, and recover the constant behind
    each one with [subject]. *)
 let get_prefixed prefix subject lst =
-  let n = String.length prefix in
-  List.filter is_good_dep
-    (List.map (fun s -> subject (String.sub s n (String.length s - n)))
-       (List.filter (fun s -> Hhlib.string_begins_with s prefix) lst))
+  drop_reserved (prefixed_subjects prefix (fun s -> Some (subject s)) lst)
 
 let get_defs lst =
-  remove_duplicates (get_prefixed "$_def_" strip_dollar_suffix lst)
+  remove_duplicates (get_prefixed def_prefix strip_dollar_suffix lst)
 
 let get_typings lst =
-  remove_duplicates (get_prefixed "$_typeof_" strip_dollar_suffix lst)
+  remove_duplicates (get_prefixed typeof_prefix strip_dollar_suffix lst)
 
 let get_cases lst =
-  remove_duplicates (get_prefixed "$_case_" case_name_subject lst)
+  remove_duplicates (get_prefixed case_prefix case_name_subject lst)
 
-let get_inversions lst = get_prefixed "$_inversion_" (fun s -> s) lst
+type hinv = { hinv_owner : string; hinv_ind : string; hinv_eqs : string list }
 
-let get_injections lst = get_prefixed "$_inj_" (fun s -> s) lst
+let hinv_name h =
+  hinv_prefix ^ String.concat "$" (h.hinv_owner :: h.hinv_ind :: h.hinv_eqs)
 
-let get_discrims lst =
-  List.filter (fun (x, y) -> is_good_dep x && is_good_dep y)
-    (List.map
-       begin fun s ->
-         let s = String.sub s 10 (String.length s - 10) in
-         let i = String.index s '$' in
-         let s1 = String.sub s 0 i
-         and s2 = String.sub s (i + 1) (String.length s - i - 1)
-         in
-         (s1, s2)
-       end
-       (List.filter (fun s -> Hhlib.string_begins_with s "$_discrim_") lst))
+let is_hinv_name s = Hhlib.string_begins_with s hinv_prefix
+
+let get_hinvs lst =
+  remove_duplicates
+    (prefixed_subjects hinv_prefix
+       (fun s ->
+          (* Hypothesis and inductive names contain no '$'. *)
+          match String.split_on_char '$' s with
+          | owner :: ind :: eqs ->
+             Some { hinv_owner = owner; hinv_ind = ind; hinv_eqs = eqs }
+          | _ ->
+             None)
+       lst)
+
+let get_inversion_premises lst =
+  remove_duplicates (get_prefixed inversion_prefix Fun.id lst)
+
+let get_inversions lst =
+  remove_duplicates
+    (get_inversion_premises lst
+     @ drop_reserved (List.map (fun h -> h.hinv_ind) (get_hinvs lst)))
+
+let inversion_hints ~block hinvs hints =
+  let local = List.map (fun h -> h.hinv_ind) hinvs in
+  List.rev
+    (List.fold_left
+       (fun kept x -> if List.mem x kept then kept else x :: kept)
+       []
+       (List.concat_map
+          (fun x -> if List.mem x local then x :: block x else [x])
+          hints))
+
+let get_owners lst =
+  (* A bare premise name carries no "$_" prefix; every prefixed name begins
+     with '$' and is dropped as reserved. *)
+  remove_duplicates
+    (drop_reserved
+       (lst
+        @ get_typings lst
+        @ get_defs lst
+        @ List.concat_map (fun h -> h.hinv_owner :: h.hinv_eqs)
+            (get_hinvs lst)))
+
+let get_types ~head lst =
+  let first_type s =
+    Option.map (fun stop -> String.sub s 0 stop) (String.index_opt s '$')
+  in
+  let subjects =
+    prefixed_subjects inversion_prefix (fun s -> Some s) lst
+    @ prefixed_subjects inj_prefix (fun s -> Some s) lst
+    @ prefixed_subjects discrim_prefix first_type lst
+    @ prefixed_subjects case_prefix (fun s -> Some (case_name_subject s)) lst
+  in
+  remove_duplicates
+    (drop_reserved
+       (prefixed_subjects ctor_code_prefix first_type lst
+        @ List.filter_map head subjects))
