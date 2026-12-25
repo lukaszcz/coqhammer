@@ -44,6 +44,16 @@ let test_stop_command () =
   assert (Unix.select [r] [] [] 10. <> ([], [], []));
   assert (match input_char ic with _ -> false | exception End_of_file -> true)
 
+(* [stop] does not wait for a job because this process ignores its signal *)
+let test_stop_ignored_signal () =
+  let previous = Sys.signal Sys.sigterm Sys.Signal_ignore in
+  let time = Unix.gettimeofday () in
+  let p = start ignore 30. [fun _ -> Unix.sleep 30] in
+  Unix.sleepf 0.2;
+  Parallel.stop p;
+  Sys.set_signal Sys.sigterm previous;
+  assert (Unix.gettimeofday () -. time < 10.)
+
 (* An interrupt sent only to this process stops the command of [command], which
    holds the pipe open *)
 let test_command () =
@@ -80,5 +90,6 @@ let () =
   test_long_results ();
   test_failed_jobs ();
   test_stop_command ();
+  test_stop_ignored_signal ();
   test_command ();
   test_interrupted_stop ()

@@ -15,21 +15,15 @@ let catch_errors (f : unit -> 'a) (g : exn -> 'a) =
 let try_bind_fun (x : 'a) (f : 'a -> 'b) (g : Pp.t -> 'b) =
   try
     f x
-  with
-  | HammerError(msg) ->
-     g (Pp.str @@ "Hammer error: " ^ msg)
-  | HammerFailure(msg) ->
-     g (Pp.str @@ "Hammer failed: " ^ msg)
-  | HammerTacticError(msg) ->
-     g (Pp.str msg)
-  | Failure s ->
-     g (Pp.str @@ "CoqHammer bug: please report: " ^ s)
-  | CErrors.UserError p ->
-     g p
-  | Stack_overflow ->
-     g (Pp.str "Hammer failed: stack overflow")
-  | e when recoverable e ->
-     g (Pp.str @@ "CoqHammer bug: please report: " ^ Printexc.to_string e)
+  with e when recoverable e ->
+    g (match e with
+       | HammerError(msg) -> Pp.str @@ "Hammer error: " ^ msg
+       | HammerFailure(msg) -> Pp.str @@ "Hammer failed: " ^ msg
+       | HammerTacticError(msg) -> Pp.str msg
+       | Failure s -> Pp.str @@ "CoqHammer bug: please report: " ^ s
+       | CErrors.UserError p -> p
+       | Stack_overflow -> Pp.str "Hammer failed: stack overflow"
+       | e -> Pp.str @@ "CoqHammer bug: please report: " ^ Printexc.to_string e)
 
 let try_fun f g = try_bind_fun () f g
 

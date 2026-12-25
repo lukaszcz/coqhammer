@@ -64,13 +64,15 @@ let start p (lst : (('a -> unit) -> 'b) list) =
   in
   let start f =
     (* Signals are blocked until the job is recorded, and in the child until
-       an interrupt kills it. *)
+       an interrupt kills it.  Nor can the child keep a handler of the parent
+       for the signal of [stop], which waits for it. *)
     let child =
       Hhlib.with_signals_blocked @@ fun () ->
       let (r, w) = Unix.pipe ~cloexec:true () in
       match Unix.fork () with
       | 0 ->
-         Sys.set_signal Sys.sigint Sys.Signal_default;
+         List.iter (fun s -> Sys.set_signal s Sys.Signal_default)
+           [Sys.sigint; Sys.sigterm];
          ignore (Unix.setsid ());
          Some (r, w)
       | pid ->
