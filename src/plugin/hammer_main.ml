@@ -1408,7 +1408,7 @@ let read_hook_options () =
         with Scanf.Scan_failure _ | Failure _ | End_of_file ->
           failwith ("Bad premise setting in coqhammer.opt: " ^ setting)
       in
-      (mode, List.map parse (String.split_on_char ' ' settings))
+      (mode, List.map parse (Str.split (Str.regexp " +") settings))
     end
 
 let hammer_hook_tac prefix name =

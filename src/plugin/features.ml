@@ -386,7 +386,7 @@ let choose_given_lemmas (hyps : hhdef list) (defs : hhdef list) (lems : hhdef li
 let run_predict ?(command = Sys.command) (ctx : selection_ctx) fname pred_num pred_method =
   let oname = Opt.temp_file ("coqhammer_out" ^ pred_method ^ string_of_int pred_num) "" in
   let file ext = Filename.quote (fname ^ ext) in
-  let cmd = !Opt.predict_path ^ " " ^ file "fea" ^ " " ^ file "dep" ^ " " ^
+  let cmd = Filename.quote !Opt.predict_path ^ " " ^ file "fea" ^ " " ^ file "dep" ^ " " ^
     file "seq" ^ " -n " ^ string_of_int pred_num ^
     " -p " ^ pred_method ^ " " ^ Opt.stderr_redirect () ^ " < " ^ file "conj" ^
     " > " ^ Filename.quote oname
