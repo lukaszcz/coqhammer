@@ -12,15 +12,15 @@ Proof. intros n h. hammer. Qed.
 Set Hammer ATPLimit 20.
 
 (* The dep: on batch is tried early on a goal that may need it, and never
-   introduces an axiom under AvoidUIP. *)
+   introduces an axiom without UIPAxiom. *)
 (* fake-output: cores/vec-inverse.out *)
 Lemma dep_goal : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
 Proof. intros A n v. idtac "begin dep_goal". hammer. Qed.
-Set Hammer AvoidUIP.
+Unset Hammer UIPAxiom.
 (* fake-output: cores/vec-inverse.out *)
 Lemma dep_goal_no_axiom : forall A n (v : vec A (S n)), exists x t, v = vcons A n x t.
 Proof. intros A n v. idtac "end dep_goal". Fail hammer. Abort.
-Unset Hammer AvoidUIP.
+Set Hammer UIPAxiom.
 
 (* Whether the goal may need the dep: on batch is found with a constructor
    without its parameter in an equation, and without computing the types of the

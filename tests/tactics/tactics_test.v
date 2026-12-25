@@ -1316,8 +1316,8 @@ Proof.
 Qed.
 End AbstractTransport.
 
-(* AvoidUIP leaves only UIP for types with decidable equality. *)
-Set Hammer AvoidUIP.
+(* Without UIPAxiom there is only UIP for types with decidable equality. *)
+Unset Hammer UIPAxiom.
 
 Lemma uip_transport_no_axiom :
   forall (P : nat -> Set) (a : nat) (e : a = a) (x : P a),
@@ -1339,7 +1339,7 @@ Inductive dvec (A : Type) : nat -> Type :=
 Goal forall (A : Type) (v : dvec A 0), v = dnil A.
 Proof.
   Fail sauto dep: on.
-  Unset Hammer AvoidUIP.
+  Set Hammer UIPAxiom.
   sauto dep: on.
 Qed.
 

@@ -2,8 +2,8 @@
 
 open Names
 
-(* The option Hammer AvoidUIP. *)
-val avoid_uip : bool ref
+(* The option Hammer UIPAxiom. *)
+val uip_axiom : bool ref
 
 type 'a soption = SNone | SAll | SSome of 'a
 
